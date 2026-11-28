@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import grp
+import json
 import os
 from pathlib import Path
 
@@ -86,7 +87,7 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
     assert "REBOOT PENDING on stale-node:" in run.output and "REBOOT PENDING on fresh-node" not in run.output, run.output
 
 
-def test_resolv_conf_link_does_not_touch_its_target() -> None:
+def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
     """Rule: the edge block that turns resolved's stub off holds one link, resolv.conf to resolved's upstream list
     (follow false), with no owner, group or mode: resolved replaces that file, so touching it leaves every run changed."""
     tasks = yaml.safe_load((ROLE_DIR / "tasks" / "main.yml").read_text(encoding="utf-8"))
@@ -94,3 +95,20 @@ def test_resolv_conf_link_does_not_touch_its_target() -> None:
     [link] = [task["ansible.builtin.file"] for task in edge if task.get("ansible.builtin.file", {}).get("state") == "link"]
     assert link.get("src") == "/run/systemd/resolve/resolv.conf" and link.get("follow") is False, link
     assert not link.keys() & {"owner", "group", "mode"}, link
+
+    # The task's own params on a temp link: a first run, and one after resolved replaces its file by rename.
+    target, dest = tmp_path / "resolv.conf", tmp_path / "resolv.conf.link"
+    target.write_text("nameserver upstream\n", encoding="utf-8")
+    dest.symlink_to(target)
+    task = {"name": "Link", "ansible.builtin.file": {**link, "src": str(target), "dest": str(dest)}}
+    play = local_play(tmp_path, f"    - {json.dumps(task)}\n")
+    kept = ("st_ino", "st_uid", "st_gid", "st_mode", "st_mtime_ns")
+    for replacement in (None, tmp_path / "resolv.conf.new"):
+        if replacement:
+            replacement.write_text("nameserver replaced\n", encoding="utf-8")
+            replacement.replace(target)
+        before = target.stat()
+        run = playbook(play, *LOCALHOST, json=True)
+        assert run.returncode == 0 and changed(run) == {"localhost": 0}, run.output
+        assert [getattr(target.stat(), name) for name in kept] == [getattr(before, name) for name in kept]
+        assert os.readlink(dest) == str(target)
