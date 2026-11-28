@@ -201,13 +201,12 @@ def add_env_from_spec(
     *,
     public_keys: list[str],
     hosts_text: str | None = HOSTS,
-    with_apps: bool = True,
     with_addons: bool = True,
 ) -> Path:
     """The env sample describes, in root: written by jarvis init's code, then the sample apps and
     add-on and the owner's hand-sealed files, minted, sealed and rendered."""
     # The example apps on, as jarvis init --with-examples turns them on.
-    sample = dataclasses.replace(sample, examples=with_apps and "app-hosting" in sample.features)
+    sample = dataclasses.replace(sample, examples="app-hosting" in sample.features)
     name = sample.name
     env_dir = scaffold.write_env(root, sample)
     scaffold.write_sops_rule(root, name, public_keys)
