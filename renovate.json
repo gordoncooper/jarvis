@@ -134,7 +134,7 @@
     {
       "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so those don't wait). Majors stay manual, and so do k3s and the Helm CLI, which wait for approval in the dependency dashboard.",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "matchDepNames": ["!k3s-io/k3s", "!helm/helm"],
+      "matchPackageNames": ["!k3s-io/k3s", "!helm/helm"],
       "automerge": true,
       "minimumReleaseAge": "3 days",
       "minimumReleaseAgeBehaviour": "timestamp-optional",
@@ -158,12 +158,13 @@
   "customManagers": [
     {
       "customType": "jsonata",
-      "description": "Core's k3s release in infra/ansible/group_vars/all.yml, which every env runs unless it overrides it, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256 beside k3s_version, which must come first.",
+      "description": "Core's k3s release in infra/ansible/group_vars/all.yml, which every env runs unless it overrides it, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256, which comes after k3s_version. The dep is named after its key, where Renovate starts looking for both values in the file (a JSONata match gives no span to replace).",
       "fileFormat": "yaml",
       "managerFilePatterns": ["/^infra\\/ansible\\/group_vars\\/all\\.yml$/"],
       "matchStrings": ["$[$exists(k3s_version)].{\"currentValue\": k3s_version, \"currentDigest\": k3s_sha256}"],
       "datasourceTemplate": "github-release-attachments",
-      "depNameTemplate": "k3s-io/k3s",
+      "depNameTemplate": "k3s_version",
+      "packageNameTemplate": "k3s-io/k3s",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
     },
     {

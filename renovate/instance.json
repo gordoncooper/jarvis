@@ -24,7 +24,7 @@
     },
     {
       "description": "k3s changes only after approval in the dependency dashboard. Renovate sets k3s_sha256 in the same PR.",
-      "matchDepNames": ["k3s-io/k3s"],
+      "matchPackageNames": ["k3s-io/k3s"],
       "dependencyDashboardApproval": true
     },
     {
@@ -66,12 +66,13 @@
     },
     {
       "customType": "jsonata",
-      "description": "k3s_version in an env's cluster-vars.yaml, when the env sets one, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256, which must come after k3s_version in the file.",
+      "description": "k3s_version in an env's cluster-vars.yaml, when the env sets one, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256, which comes after k3s_version in the file. The dep is named after its key, where Renovate starts looking for both values (a JSONata match gives no span to replace).",
       "fileFormat": "yaml",
       "managerFilePatterns": ["/^envs\\/[^/]+\\/values\\/cluster-vars\\.yaml$/"],
       "matchStrings": ["$[$exists(k3s_version)].{\"currentValue\": k3s_version, \"currentDigest\": k3s_sha256}"],
       "datasourceTemplate": "github-release-attachments",
-      "depNameTemplate": "k3s-io/k3s",
+      "depNameTemplate": "k3s_version",
+      "packageNameTemplate": "k3s-io/k3s",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
     },
     {
