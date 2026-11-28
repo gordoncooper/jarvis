@@ -184,7 +184,12 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: Cluster, *, r
         write_env_marker(tmp_path / "instance", "env-test", instance_marker)
         monkeypatch.setenv("INSTANCE", str(tmp_path / "instance"))
     monkeypatch.setattr(drill_tool, "WAIT_SECONDS", 0)
-    return drill_tool.run(cluster.kubectl, env="env-test", restore=cluster.restore, payload=PAYLOAD, **flags)
+    # drill leaves SIGINT to Python's default handler, which a run started in the background inherits as ignored.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        return drill_tool.run(cluster.kubectl, env="env-test", restore=cluster.restore, payload=PAYLOAD, **flags)
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 # What a drill prints up to its restore, after it, and after the restored volume's check.
