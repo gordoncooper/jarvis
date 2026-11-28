@@ -3,7 +3,7 @@
 Writes flux/kustomization.yaml, flux/kustomizations/services.yaml,
 flux/platform-configs/kustomization.yaml with a registration under platform-configs/backups/ for
 each app with backups on whose credential is sealed, and flux/generated/apps.yaml from
-values/apps.yaml. Names, slots and grants are checked before the first write; env-schema then checks what needs the whole env,
+values/apps.yaml. Names and grants are checked before the first write; env-schema then checks what needs the whole env,
 such as sealed files. A second run changes nothing.
 """
 

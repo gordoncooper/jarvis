@@ -7,6 +7,30 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- `jarvis validate`'s Flux identity rules are ValidatingPolicy `flux-identity`, beside `flux-prune`
+  in `jarvis/checks/git-rules.yaml`, and report under `policies`: validate prints six lines, not
+  eight. They now read every object the env applies, its charts' included: a chart that binds
+  `system:authenticated`, or an account it puts in `flux-system`, cluster-wide fails validate.
+  Three rules go: a health check may name another namespace, as Flux allows; an object's account
+  need not be declared in the env's tree (Flux reports a missing account as not Ready, which
+  `verify` reads); and a Kustomization's path may declare an account (`app-tenant` refuses a
+  tenant's ServiceAccounts and RBAC at admission).
+
+### Removed
+
+- The add-on machinery, written ahead of any add-on: validate's `addons` check, slots, the
+  add-on rules in env-schema, `addons/<name>/verify.py` and `jarvis encrypt --namespace`, with
+  `docs/add-an-addon.md`. The add-on stage stays: the `services` Kustomization and the `addons:`
+  switch, which still refuses a name core doesn't hold. The contract comes with the first add-on.
+
+### Upgrading
+
+- A script that runs `python -m jarvis.env.validate --only flux-identity` runs `--only policies`
+  instead; `--only addons` goes with its rules.
+- `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
+
 ## v0.8.4
 
 ### Changed

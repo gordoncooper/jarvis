@@ -184,6 +184,17 @@ def test_an_env_holds_each_file_something_reads(tmp_path: Path, change: dict, fe
     assert _problems(tmp_path) == []
 
 
+@pytest.mark.parametrize("rel", ["secrets/grafana-admin.sops.yaml", "secrets/hermes/token.sops.yaml"], ids=["top-level", "in-a-folder"])
+def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
+    """Rule: every sealed file under an env's secrets/ has a reader: one nothing reads fails, at the top level or in a
+    folder."""
+    env = _write_env(tmp_path)
+    assert _problems(tmp_path) == []
+    (env / rel).parent.mkdir(exist_ok=True)
+    (env / rel).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
+    assert _problems(tmp_path) == [f"env-test: envs/env-test/{rel} is sealed but nothing reads it; delete it, or enable what uses it"]
+
+
 def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) -> None:
     """Rule: a sealed file that is not SOPS-encrypted, or is encrypted to other recipients than the
     env's creation rule names, fails; jarvis secrets --update-recipients is the fix it names."""

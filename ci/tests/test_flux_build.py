@@ -10,7 +10,6 @@ import pytest
 import yaml
 
 from jarvis.checks.flux_build import EnvTree, env_tree
-from jarvis.checks.manifests import kustomize_build
 from support import REPO_ROOT, copy_sample, core_at, sample_root, write_flux_root
 
 _API = "kustomize.toolkit.fluxcd.io/v1"
@@ -64,9 +63,8 @@ def _layer(root: Path):
 
 def _digest(base: Path) -> str:
     digest = hashlib.sha256()
-    # __pycache__: another xdist worker importing a fixture's verify.py writes it mid-hash.
     for path in sorted(base.rglob("*")):
-        if path.is_file() and not {".git", "__pycache__"} & set(path.parts):
+        if path.is_file() and ".git" not in path.parts:
             digest.update(f"{path.relative_to(base)}\n".encode() + path.read_bytes())
     return digest.hexdigest()
 
@@ -74,7 +72,7 @@ def _digest(base: Path) -> str:
 def test_walking_the_sample_writes_nothing_to_the_repository(tmp_path: Path) -> None:
     """Rule: Flux builds in memory: the env and core's trees are byte-for-byte unchanged afterwards."""
     root = copy_sample(tmp_path / "instance")
-    trees = [root, REPO_ROOT / "core", REPO_ROOT / "addons", REPO_ROOT / "ci" / "tests" / "fixtures" / "addons"]
+    trees = [root, REPO_ROOT / "core", REPO_ROOT / "addons"]
     before = [_digest(tree) for tree in trees]
     tree = env_tree(root, "envs/env-00/flux")
     assert tree.error is None and any(path.docs for path in tree.paths), tree.error
@@ -150,8 +148,3 @@ def test_a_changed_file_rebuilds_the_tree(tmp_path: Path) -> None:
     layers.write_text(layers.read_text(encoding="utf-8").replace("one", "two-two"), encoding="utf-8")
     assert _layer(root).docs[0]["data"]["env"] == "two-two"
 
-
-@pytest.mark.parametrize("rel", ["envs/env-00/flux", "../elsewhere", "ci/tests"])
-def test_kustomize_build_reads_core_trees_only(rel: str) -> None:
-    """Rule: what an env applies is Flux's build; kustomize_build is for core's own folders."""
-    assert kustomize_build(REPO_ROOT, rel) == ([], f"{rel} is not one of core's trees (core, addons)")

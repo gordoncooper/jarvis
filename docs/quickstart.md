@@ -92,5 +92,5 @@ jarvis verify --smoke
 
 - **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, then steps 4 to 6 with `--env lab`.
 - **Day 2:** Renovate opens a pull request for each new core, k3s or app release. CI renders it and checks it, so you review and merge. When a release's notes say hosts change, run `jarvis site`.
-- **A hosted app, an add-on, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [add-an-addon.md](add-an-addon.md), [secrets.md](secrets.md).
+- **A hosted app, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [secrets.md](secrets.md).
 - **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`). It installs the same tools in a container and mounts your age key, kubeconfigs and SSH keys. It needs the repository, so it cannot run `jarvis init` itself.

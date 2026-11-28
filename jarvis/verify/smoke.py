@@ -12,7 +12,6 @@ run is deleted first); the admission probe is a server-side dry run, which leave
                address, with Traefik's address
   app-hosting  a copy of a running pod of a listed app is admitted, and the same copy with one
                risky item the env does not grant that app is refused for that grant
-  <add-on>     the probes an add-on's verify.py registers with registry.register_smoke
 """
 
 from __future__ import annotations

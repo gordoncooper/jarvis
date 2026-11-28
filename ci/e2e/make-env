@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["SOPS_AGE_KEY_FILE"] = str(args.key_file)
     # The working key, and a throwaway public key standing in for the offline recovery key.
     keys = [age.public_key(args.key_file), age.new_key_in_memory()[1]]
-    sample.add_env_from_spec(ROOT, spec, public_keys=keys, hosts_text=None, with_addons=False)
+    sample.add_env_from_spec(ROOT, spec, public_keys=keys, hosts_text=None)
     return 0
 
 

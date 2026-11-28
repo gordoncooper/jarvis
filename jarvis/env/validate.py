@@ -20,8 +20,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from jarvis import paths as _paths
-from jarvis.checks import addons, app_hosting, flux_identity
+from jarvis.checks import app_hosting
 from jarvis.checks.rendered import scan_kubeconform, scan_policies
 from jarvis.env.runtime import instance_root
 from jarvis.paths import PRODUCT_ROOT
@@ -64,13 +63,6 @@ def _secret_scan(instance: Path) -> list[str]:
     return [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or ["gitleaks found a leak"]
 
 
-def _scan(module) -> Callable[[Path], list[str]]:
-    """A check whose module has scan_<name>(instance) and format_violations."""
-    name = module.__name__.rsplit(".", 1)[1]
-    scan = getattr(module, f"scan_{name}")
-    return lambda instance: module.format_violations(scan(instance))
-
-
 # Name, then the check. Core's CI runs each under the same name, so a failure reads the same everywhere.
 CHECKS: dict[str, Callable[[Path], list[str]]] = {
     "env-schema": _env_schema,
@@ -78,9 +70,7 @@ CHECKS: dict[str, Callable[[Path], list[str]]] = {
     # Flux's build and the rendered charts, read by kubeconform and the Kyverno CLI.
     "kubeconform": scan_kubeconform,
     "policies": scan_policies,
-    "addons": lambda instance: addons.format_violations(addons.scan_addons(_paths.core_root(), instance)),
-    "app-hosting": _scan(app_hosting),
-    "flux-identity": _scan(flux_identity),
+    "app-hosting": lambda instance: app_hosting.format_violations(app_hosting.scan_app_hosting(instance)),
     "secret-scan": _secret_scan,
 }
 

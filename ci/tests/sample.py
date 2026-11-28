@@ -2,10 +2,10 @@
 
 Core ships no env of its own. Tests and the env-level rule checks run on an instance written by
 the same code jarvis init runs (jarvis/env/scaffold.py), then edited as an owner would: more
-nodes, the sample hosted apps from the apps fixture, the fixture add-on, and placeholder sealed
-files for what an owner seals by hand. Its secrets are sealed to a throwaway age key that stays
-in the instance's own .age/ folder. Like an env jarvis init writes with no --feature, it is core
-only unless its caller lists features and the add-on; this script lists every one.
+nodes, the sample hosted apps from the apps fixture, and placeholder sealed files for what an
+owner seals by hand. Its secrets are sealed to a throwaway age key that stays in the instance's
+own .age/ folder. Like an env jarvis init writes with no --feature, it is core only unless its
+caller lists features; this script lists every one.
 
   python ci/tests/sample.py <dest>               writes a sample instance at <dest> and prints its path
   python ci/tests/sample.py --validate <dest>    and runs every env check on it (ci/checks/sample-instance)
@@ -35,7 +35,6 @@ from jarvis.env.switches import FEATURE_COMPONENTS  # noqa: E402
 # Every feature core holds, in core's order.
 ALL_FEATURES = tuple(FEATURE_COMPONENTS)
 FIXTURE_APPS_REPO = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "jarvis-apps"
-FIXTURE_ADDONS = REPO_ROOT / "ci" / "tests" / "fixtures" / "addons"
 NAME = "env-00"
 # The alerts feature's sealed target: testapp in the cluster, at a path only alerts POST to.
 ALERTS_TARGET = "http://testapp.platform-testapp.svc.cluster.local:8080/alerts-e2e"
@@ -106,40 +105,6 @@ def fixture_apps_checkout() -> Path:
     return apps_repo(base / "jarvis-apps")
 
 
-def test_core(dest: Path) -> Path:
-    """Core as the tests run it, at dest: core's core/ tree, and its add-ons with the fixture one
-    (hello) beside them. The product ships no sample add-on, so the add-on rules run on the
-    fixture; an instance never holds these trees (jarvis.paths.core_root)."""
-    dest.mkdir(parents=True, exist_ok=True)
-    if not (dest / "core").exists():
-        (dest / "core").symlink_to(REPO_ROOT / "core", target_is_directory=True)
-    addons = dest / "addons"
-    addons.mkdir(exist_ok=True)
-    for source in (REPO_ROOT / "addons", FIXTURE_ADDONS):
-        for entry in source.iterdir():
-            if entry.name != "__pycache__" and not (addons / entry.name).exists():
-                (addons / entry.name).symlink_to(entry)
-    return dest
-
-
-def use_test_core() -> Path:
-    """Point jarvis.paths.core_root at a test core for this process, once. Every test and the
-    sample-instance check run against it."""
-    from jarvis import paths
-
-    if getattr(paths.core_root, "test_core", None) is None:
-        base = Path(tempfile.mkdtemp(prefix="jarvis-test-core-"))
-        atexit.register(shutil.rmtree, base, True)
-        core = test_core(base)
-
-        def core_root() -> Path:
-            return core
-
-        core_root.test_core = core  # type: ignore[attr-defined]
-        paths.core_root = core_root
-    return paths.core_root()
-
-
 def throwaway_key(root: Path) -> str:
     """A new age key in root/.age/keys.txt; returns its public half."""
     folder = root / ".age"
@@ -151,7 +116,7 @@ def throwaway_key(root: Path) -> str:
     return found.group(0)
 
 
-def _seal(root: Path, env: str, name: str, namespace: str, data: dict[str, str], *, folder: str | None = None) -> None:
+def _seal(root: Path, env: str, name: str, namespace: str, data: dict[str, str]) -> None:
     from jarvis.secrets.sops import encrypt_secret_to_file
 
     document = {
@@ -162,7 +127,7 @@ def _seal(root: Path, env: str, name: str, namespace: str, data: dict[str, str],
         "stringData": data,
     }
     encrypt_secret_to_file(
-        repo_root=root, env=env, name=name, namespace=folder, document=document, sops_bin=shutil.which("sops") or "sops"
+        repo_root=root, env=env, name=name, document=document, sops_bin=shutil.which("sops") or "sops"
     )
 
 
@@ -183,16 +148,12 @@ def add_env(
     name: str = NAME,
     *,
     hosts_text: str | None = HOSTS,
-    with_addons: bool = False,
     features: Iterable[str] = (),
     public_keys: list[str],
 ) -> Path:
     """One sample env in root: scaffolded, edited as an owner would, sealed and rendered. Core
-    only unless features or with_addons say otherwise."""
-    return add_env_from_spec(
-        root, spec(name, features=features), public_keys=public_keys,
-        hosts_text=hosts_text, with_addons=with_addons,
-    )  # fmt: skip
+    only unless features say otherwise."""
+    return add_env_from_spec(root, spec(name, features=features), public_keys=public_keys, hosts_text=hosts_text)
 
 
 def add_env_from_spec(
@@ -201,10 +162,9 @@ def add_env_from_spec(
     *,
     public_keys: list[str],
     hosts_text: str | None = HOSTS,
-    with_addons: bool = True,
 ) -> Path:
     """The env sample describes, in root: written by jarvis init's code, then the sample apps and
-    add-on and the owner's hand-sealed files, minted, sealed and rendered."""
+    the owner's hand-sealed files, minted, sealed and rendered."""
     # The example apps on, as jarvis init --with-examples turns them on.
     sample = dataclasses.replace(sample, examples="app-hosting" in sample.features)
     name = sample.name
@@ -214,12 +174,6 @@ def add_env_from_spec(
         (env_dir / "inventory" / "hosts.yml").write_text(hosts_text, encoding="utf-8")
     values = env_dir / "values" / "cluster-vars.yaml"
     values.write_text(values.read_text(encoding="utf-8") + "lan_cidrs:\n  - 10.200.0.0/24\n", encoding="utf-8")
-    switches = env_dir / "values" / "switches.yaml"
-    text = switches.read_text(encoding="utf-8")
-    if with_addons:
-        names = sorted(entry.name for entry in FIXTURE_ADDONS.iterdir() if entry.is_dir())
-        text = text.replace("addons: []\n", "addons:\n" + "".join(f"  - {name}\n" for name in names))
-    switches.write_text(text, encoding="utf-8")
     previous = os.environ.get("APPS_REPO")
     os.environ.setdefault("APPS_REPO", str(fixture_apps_checkout()))
     try:
@@ -227,12 +181,6 @@ def add_env_from_spec(
     finally:
         if previous is None:
             os.environ.pop("APPS_REPO", None)
-    from jarvis import paths
-    from jarvis.schema.env import addon_documents, addon_secret_namespaces, enabled_addons
-
-    for addon in enabled_addons(env_dir):
-        for namespace in addon_secret_namespaces(addon_documents(paths.core_root(), addon)):
-            _seal(root, name, f"{namespace}-fixture", namespace, {"greeting": "placeholder"}, folder=namespace)
     return env_dir
 
 
@@ -254,9 +202,7 @@ def _render_sealed(root: Path, sample: scaffold.EnvSpec, env_dir: Path) -> None:
 
 
 def build(root: Path, name: str = NAME, **options) -> Path:
-    """A sample instance at root: one sample env, sealed to a throwaway key, read against the
-    test core (use_test_core)."""
-    use_test_core()
+    """A sample instance at root: one sample env, sealed to a throwaway key."""
     root.mkdir(parents=True, exist_ok=True)
     (root / ".gitignore").write_text(".age/\n", encoding="utf-8")
     public = throwaway_key(root)
@@ -266,12 +212,12 @@ def build(root: Path, name: str = NAME, **options) -> Path:
 
 if __name__ == "__main__":
     # sample.py <dest>             writes the sample instance at <dest> and prints its path
-    # sample.py --validate <dest>  then runs jarvis validate on it, against the test core
+    # sample.py --validate <dest>  then runs jarvis validate on it
     validate = sys.argv[1] == "--validate"
     dest = Path(sys.argv[-1]).resolve()
     os.environ.setdefault("APPS_REPO", str(fixture_apps_checkout()))
     subprocess.run(["git", "init", "-q", str(dest)], check=True)
-    build(dest, features=ALL_FEATURES, with_addons=True)
+    build(dest, features=ALL_FEATURES)
     for args in (["add", "-A"], ["-c", "user.email=sample@example.invalid", "-c", "user.name=sample", "commit", "-q", "-m", "sample"]):
         subprocess.run(["git", "-C", str(dest), *args], check=True)
     if not validate:

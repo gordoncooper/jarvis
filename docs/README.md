@@ -14,7 +14,6 @@
 | [deploy.md](deploy.md) | Every step of a deploy in detail: init, node prep, site, verify |
 | [backups.md](backups.md) | Restore, drill, rebuild a node, rotate the restic password, app credentials, the off-host copy |
 | [releasing.md](releasing.md) | Cut a core release, and move an env to it |
-| [add-an-addon.md](add-an-addon.md) | Write an add-on, and turn it on or off in an env |
 | [add-a-hosted-app.md](add-a-hosted-app.md) | Write a hosted app's folder, and turn it on or off in an env |
 | [../ci/README.md](../ci/README.md) | What `ci/run-checks` and the test suite do before a push |
 | [../README.md](../README.md) | What this repo is, and the hardware limits |
@@ -44,8 +43,7 @@
 | [../core/feature/CONTRACT.md](../core/feature/CONTRACT.md) | Optional core pieces and how an env enables them |
 | [../core/platform/testapp/CONTRACT.md](../core/platform/testapp/CONTRACT.md) | Platform canary |
 | [../core/platform/traefik/CONTRACT.md](../core/platform/traefik/CONTRACT.md) | Exposure: the Gateway and its doors |
-| [../addons/CONTRACT.md](../addons/CONTRACT.md) | Add-ons: what every add-on meets |
-| [../ci/tests/fixtures/addons/hello/CONTRACT.md](../ci/tests/fixtures/addons/hello/CONTRACT.md) | Sample add-on (a test fixture) |
+| [../addons/CONTRACT.md](../addons/CONTRACT.md) | Add-ons: the stage they run in |
 
 ## Env docs
 
