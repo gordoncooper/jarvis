@@ -7,7 +7,7 @@
     "managerFilePatterns": ["/^jarvis\\/kit\\/devcontainer\\/devcontainer\\.json$/"]
   },
   "flux": {
-    "description": "Chart pins (OCIRepository tags, HelmRelease chart versions) and the images in HelmRelease values.",
+    "description": "Chart pins (OCIRepository tags with their digests, HelmRelease chart versions) and the images in HelmRelease values.",
     "managerFilePatterns": ["/^(core|addons)\\/.+\\.ya?ml$/"]
   },
   "kubernetes": {
@@ -21,19 +21,19 @@
       "matchPackageNames": ["fluxcd/flux2"]
     },
     {
-      "description": "k3s host binary is pinned in cluster-vars.yaml and changes only by PR, opened after approval in the dependency dashboard. A bump has to re-check core/platform/traefik and update the bundled chart and k3s versions in core/platform/traefik/CONTRACT.md.",
-      "matchDatasources": ["github-releases"],
+      "description": "The k3s host binary (infra/ansible/group_vars/all.yml) changes only by PR, opened after approval in the dependency dashboard; Renovate sets k3s_sha256 in the same PR. A bump has to re-check core/platform/traefik and update the bundled chart and k3s versions in core/platform/traefik/CONTRACT.md.",
       "matchPackageNames": ["k3s-io/k3s"],
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Mover image stays on the VolSync chart minor. The backups contract depends on that minor's behaviour. Raise the cap in the same PR that bumps the chart to the next minor. One PR still updates every mover pin.",
-      "groupName": "volsync-image",
+      "description": "Mover image stays on the VolSync chart minor. The backups contract depends on that minor's behaviour. Raise the cap in the same PR that bumps the chart to the next minor. One PR updates the chart and every mover pin.",
+      "groupName": "volsync",
       "matchDepNames": ["quay.io/backube/volsync"],
       "allowedVersions": "<0.18"
     },
     {
       "description": "The VolumeSnapshot CRD is vendored and nothing updates it. Put the re-check where the reviewer of a VolSync chart bump sees it.",
+      "groupName": "volsync",
       "matchDepNames": ["volsync"],
       "prBodyNotes": [
         "Re-check `core/platform/backups/controller/volumesnapshot-crd.yaml` against the external-snapshotter client this VolSync release imports."
@@ -65,6 +65,18 @@
       "description": "The flux-operator chart and its image digest pin (the chart's appVersion) move in one PR.",
       "groupName": "flux-operator",
       "matchDepNames": ["ghcr.io/controlplaneio-fluxcd/charts/flux-operator", "ghcr.io/controlplaneio-fluxcd/flux-operator"]
+    },
+    {
+      "description": "App DNS's chart and its image digest pin move in one PR.",
+      "groupName": "k8s-gateway",
+      "matchDepNames": ["codeberg.org/k8s-gateway/charts/k8s-gateway", "codeberg.org/k8s-gateway/k8s_gateway"]
+    },
+    {
+      "description": "Core's OCI charts are pinned by digest beside their tag (spec.ref.digest), which Flux pulls and jarvis validate renders, so a tag pushed again changes nothing until a PR moves both. VolSync's chart comes from a Helm repository, which has no digest, so it stays pinned by its exact version.",
+      "matchManagers": ["flux"],
+      "matchDatasources": ["docker"],
+      "matchDepTypes": ["HelmChart"],
+      "pinDigests": true
     },
     {
       "description": "Helm host CLI version and sha256 are bumped together by PR, opened after approval in the dependency dashboard.",
@@ -105,6 +117,11 @@
       "allowedVersions": "<2.23"
     },
     {
+      "description": "uv (mise.toml) and the uv_build backend that builds the jarvis package (pyproject.toml) move in one PR, so the pinned uv builds jarvis with its own backend and downloads nothing to do it.",
+      "groupName": "uv",
+      "matchDepNames": ["uv", "uv_build"]
+    },
+    {
       "description": "The devcontainer's base image is pinned by tag; Renovate adds and moves its digest.",
       "matchManagers": ["devcontainer"],
       "pinDigests": true
@@ -115,10 +132,12 @@
       "enabled": false
     },
     {
-      "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Majors stay manual; k3s and the Helm CLI need a sha256 by hand.",
+      "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so those don't wait). Majors stay manual, and so do k3s and the Helm CLI, which wait for approval in the dependency dashboard.",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
       "matchDepNames": ["!k3s-io/k3s", "!helm/helm"],
       "automerge": true,
+      "minimumReleaseAge": "3 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
       "platformAutomerge": false,
       "rebaseWhen": "behind-base-branch",
       "timezone": "America/Los_Angeles",
@@ -126,10 +145,11 @@
       "updateNotScheduled": false
     },
     {
-      "description": "Below 1.0 a minor can break, so those stay manual like a major.",
+      "description": "Below 1.0 a minor can break, so those stay manual like a major, and open without waiting.",
       "matchUpdateTypes": ["minor"],
       "matchCurrentVersion": "/^v?0\\./",
       "automerge": false,
+      "minimumReleaseAge": null,
       "rebaseWhen": "conflicted",
       "schedule": ["at any time"],
       "updateNotScheduled": true
@@ -138,11 +158,11 @@
   "customManagers": [
     {
       "customType": "jsonata",
-      "description": "Core's k3s release in infra/ansible/group_vars/all.yml, which every env runs unless it overrides it. k3s_sha256 is bumped by hand in the same PR.",
+      "description": "Core's k3s release in infra/ansible/group_vars/all.yml, which every env runs unless it overrides it, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256 beside k3s_version, which must come first.",
       "fileFormat": "yaml",
       "managerFilePatterns": ["/^infra\\/ansible\\/group_vars\\/all\\.yml$/"],
-      "matchStrings": ["$[$exists(k3s_version)].{\"currentValue\": k3s_version}"],
-      "datasourceTemplate": "github-releases",
+      "matchStrings": ["$[$exists(k3s_version)].{\"currentValue\": k3s_version, \"currentDigest\": k3s_sha256}"],
+      "datasourceTemplate": "github-release-attachments",
       "depNameTemplate": "k3s-io/k3s",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
     },
@@ -175,7 +195,7 @@
   ],
   "lockFileMaintenance": {
     "enabled": true,
-    "description": "A PR refreshing the packages uv.lock and mise.lock hold beyond the direct pins (Python's transitive dependencies). It merges on its own once every check is green, with the auto-merge rule's keys: Renovate opens, rebases and merges it only overnight Pacific.",
+    "description": "A PR refreshing the packages uv.lock and mise.lock hold beyond the direct pins (Python's transitive dependencies). It merges on its own once every check is green, with the auto-merge rule's keys: Renovate opens, rebases and merges it only overnight Pacific. Renovate has no release time for a lock refresh, so uv's own exclude-newer (pyproject.toml) holds back any package released in the last three days.",
     "automerge": true,
     "platformAutomerge": false,
     "rebaseWhen": "behind-base-branch",

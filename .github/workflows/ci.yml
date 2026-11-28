@@ -59,7 +59,7 @@ jobs:
           mise bin-paths >> "${GITHUB_PATH}"
 
       # The chart archives and kubeconform schemas the env checks download (jarvis/checks/rendered.py),
-      # kept by source and version, so a run that finds them reaches no chart host. The newest cache
+      # an OCI chart kept by its digest, so a run that finds them reaches no chart host. The newest cache
       # restores, and each run saves its own, so only a moved pin (chart or k3s) downloads, once.
       - name: Restore the chart and schema cache
         if: matrix.group == 'checks'
