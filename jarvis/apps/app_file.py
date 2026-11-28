@@ -144,10 +144,19 @@ def _schema_problems(app: str, k3s: str) -> tuple[str, ...]:
     return tuple(kubeconform([yaml.safe_load(CRD_FILE.read_text(encoding="utf-8")), json.loads(app)], k3s))
 
 
+# The cluster builds an app's deploy/ with remote bases off (Flux's multi-tenancy lockdown), so
+# kustomize here fetches nothing either: git takes no transport at all, and every HTTP fetch goes
+# to a proxy that refuses it, so an app's folder can't make validate and render clone with the
+# operator's git credentials. Go sends no loopback address to a proxy, so a resource at
+# http://127.0.0.1/ or http://localhost/ is still read from the controller itself.
+_NO_REMOTE = {"GIT_ALLOW_PROTOCOL": "none", "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+              "https_proxy": "", "http_proxy": "", "NO_PROXY": "", "no_proxy": ""}  # fmt: skip
+
+
 def _deploy_objects(deploy: Path, name: str) -> tuple[list[dict], str | None]:
     """deploy/'s objects as the app's Kustomization applies them: kustomize when it holds a
-    kustomization.yaml, Flux's strict substitution of the one value it gives, app_host, and its
-    targetNamespace, app-<name>."""
+    kustomization.yaml, with remote resources off, Flux's strict substitution of the one value it
+    gives, app_host, and its targetNamespace, app-<name>."""
     from jarvis.checks.rendered import _tool
 
     if not deploy.is_dir():
@@ -156,9 +165,10 @@ def _deploy_objects(deploy: Path, name: str) -> tuple[list[dict], str | None]:
         kustomize = shutil.which("kustomize")
         if kustomize is None:
             return [], "has a kustomization.yaml, and kustomize is not on PATH"
-        proc = subprocess.run([kustomize, "build", str(deploy)], capture_output=True, text=True, check=False)
+        proc = subprocess.run([kustomize, "build", str(deploy)], capture_output=True, text=True, check=False,
+                              env={**os.environ, **_NO_REMOTE})  # fmt: skip
         if proc.returncode != 0:
-            return [], f"kustomize build failed: {proc.stderr.strip()}"
+            return [], f"kustomize build failed (remote resources are off, as on the cluster): {proc.stderr.strip()}"
         texts = [proc.stdout]
     else:
         texts = [

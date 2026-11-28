@@ -28,13 +28,18 @@ def _validator(name: str) -> Draft202012Validator:
 
 
 @cache
-def _env_name_validator() -> Draft202012Validator:
-    return Draft202012Validator(schema(CLUSTER_VARS)["properties"]["jarvis_env"])
+def _key_validator(key: str) -> Draft202012Validator:
+    return Draft202012Validator(schema(CLUSTER_VARS)["properties"][key])
+
+
+def cluster_var_ok(key: str, value: Any) -> bool:
+    """The schema's rule for one cluster-vars key, for the guards that act on a value before an
+    env's files are read or written."""
+    return _key_validator(key).is_valid(value)
 
 
 def env_name_ok(name: str) -> bool:
-    """The schema's rule for jarvis_env, for the guards that act on an env before its files are read."""
-    return _env_name_validator().is_valid(name)
+    return cluster_var_ok("jarvis_env", name)
 
 
 def defaults(name: str) -> dict[str, Any]:

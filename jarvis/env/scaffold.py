@@ -5,8 +5,8 @@ flux/ is render output, so a new env is these few files plus a render. The keys 
 ones the schema requires (schema/cluster-vars.schema.json), with defaults that suit one small
 cluster; every other key is optional and documented in schema/CONTRACT.md.
 
-The working age key lives on the controller (age_key_file). Every env's secrets are also
-encrypted to an offline recovery key: init prints its private half once and keeps no copy.
+Each env has its own age keys: a working key on the controller (age_key_file), and an offline
+recovery key whose private half init and env add print once and keep no copy of.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from jarvis.schema import values as _values
 from jarvis.schema.values import env_name_ok
 from jarvis.secrets import age as _age
 
@@ -33,11 +34,17 @@ EXAMPLE_APPS = KIT / "examples-apps.yaml"
 ROLES = ("control_plane", "workers", "backup", "edge", "gpu")
 # One node with every role but gpu: the smallest whole cluster.
 SINGLE_NODE_ROLES = ("control_plane", "workers", "backup", "edge")
-# The working key's path when neither --age-key-file nor SOPS_AGE_KEY_FILE names one. The env
-# records the path it was made with (age_key_file), so nothing else holds a default.
-DEFAULT_KEY_FILE = "~/.config/sops/age/keys.txt"
+# The working key's path when neither --age-key-file nor SOPS_AGE_KEY_FILE names one: init's
+# first env's, and each env env add makes its own (env_key_file). The env records the path it was
+# made with (age_key_file), so nothing else holds a default.
+KEY_DIR = "~/.config/sops/age"
+DEFAULT_KEY_FILE = f"{KEY_DIR}/keys.txt"
+
+
+def env_key_file(name: str) -> str:
+    """The working key env add makes for a new env when --age-key-file names none."""
+    return f"{KEY_DIR}/{name}.txt"
 _HOST = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?")
-_DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
 _GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?")
 
 
@@ -92,10 +99,6 @@ class EnvSpec:
     def check(self) -> None:
         if not env_name_ok(self.name):
             raise ScaffoldError(f"env name {self.name!r} is not a DNS label (lowercase letters, digits, -)")
-        if not _DOMAIN.fullmatch(self.domain):
-            raise ScaffoldError(f"--domain {self.domain!r} is not a DNS name")
-        if not self.repo_url.startswith(("ssh://", "https://")):
-            raise ScaffoldError("--repo-url must be an ssh:// or https:// URL Flux can read")
         if not self.nodes:
             raise ScaffoldError("give at least one --node")
         held = {role for node in self.nodes for role in node.roles}
@@ -108,6 +111,13 @@ class EnvSpec:
             raise ScaffoldError("no node holds the edge role")
         if self.examples and ("app-hosting" not in self.features or not self.apps_repo_url):
             raise ScaffoldError("the example apps need the app-hosting feature and an apps repository")
+        # The values as they will be written, held to the schema before the first write.
+        try:
+            problems = _values.problems(_values.CLUSTER_VARS, yaml.safe_load(cluster_vars(self)), "values/cluster-vars.yaml")
+        except yaml.YAMLError as exc:
+            problems = [f"values/cluster-vars.yaml would not be YAML: {exc}"]
+        if problems:
+            raise ScaffoldError(f"the schema refuses the env's values: {'; '.join(problems)}")
 
 
 def example_apps() -> dict:
@@ -246,11 +256,21 @@ jobs:
 """
 
 
-PRE_COMMIT = """#!/bin/sh
-# Installed by jarvis init: before each commit, the checks CI runs, for each env it touches.
-envs=$(git diff --cached --name-only -- envs | cut -d/ -f2 | sort -u)
+# The hook's second line, after #!/bin/sh, marks it as jarvis's: doctor replaces an older one that
+# carries it.
+HOOK_MARK = "# Installed by jarvis init"
+PRE_COMMIT = f"""#!/bin/sh
+{HOOK_MARK}: before each commit, the checks CI runs, for each env it touches. Each
+# validate's secret scan also reads what the commit stages, so a commit that touches no env runs
+# the first env's validate.
+envs=
+for env in $(git diff --cached --name-only -- envs | cut -d/ -f2 | sort -u); do
+  [ -d "envs/$env" ] && envs="$envs $env"
+done
+if [ -z "$envs" ]; then
+  for dir in envs/*/; do [ -d "$dir" ] && envs=$(basename "$dir"); break; done
+fi
 for env in $envs; do
-  [ -d "envs/$env" ] || continue
   jarvis --env "$env" validate || exit 1
 done
 """
@@ -263,27 +283,41 @@ Clusters run by [Jarvis]({core_url}). Each folder under `envs/` is
 one cluster: its values, its inventory and its sealed secrets. Everything under an env's `flux/`
 is written by `jarvis render`; change `values/` instead.
 
-Run `jarvis --help` from this folder. The age key that opens `envs/*/secrets/` is not in this
-repository.
+Run `jarvis --help` from this folder. Each env's age keys, which open its `secrets/`, are not in
+this repository, and no env's key opens another env's secrets.
 
 No tools on this machine? Open the folder in its devcontainer (`.devcontainer/`): it installs
-mise, uv and the jarvis CLI, and mounts your age key, kubeconfigs and SSH keys from the machine.
+mise, uv and the jarvis CLI, and mounts your age keys, kubeconfigs and SSH keys from the machine.
 """
 
 
-def write_sops_rule(instance: Path, env: str, public_keys: list[str]) -> None:
-    path = instance / ".sops.yaml"
-    if _age.recipients(path, env):
+def _refuse_rule(instance: Path, env: str) -> None:
+    if _age.recipients(instance / ".sops.yaml", env):
         raise ScaffoldError(f".sops.yaml already has a creation rule for envs/{env}/secrets/")
+
+
+def _refuse_folder(instance: Path, env: str) -> None:
+    if (instance / "envs" / env).exists():
+        raise ScaffoldError(f"envs/{env} already exists")
+
+
+def refuse_taken(instance: Path, env: str) -> None:
+    """A new env's name has no folder and no .sops.yaml rule yet."""
+    _refuse_folder(instance, env)
+    _refuse_rule(instance, env)
+
+
+def write_sops_rule(instance: Path, env: str, public_keys: list[str]) -> None:
+    _refuse_rule(instance, env)
+    path = instance / ".sops.yaml"
     _age.write_creation_rules(path, [*_age.creation_rules(path), _age.creation_rule(env, public_keys)])
 
 
 def write_env(instance: Path, spec: EnvSpec) -> Path:
     """The env's own files: values and inventory. Its secrets and flux/ come after."""
     spec.check()
+    _refuse_folder(instance, spec.name)
     env_dir = instance / "envs" / spec.name
-    if env_dir.exists():
-        raise ScaffoldError(f"envs/{spec.name} already exists")
     (env_dir / "values").mkdir(parents=True)
     (env_dir / "inventory").mkdir()
     (env_dir / "secrets").mkdir()

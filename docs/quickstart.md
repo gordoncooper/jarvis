@@ -42,7 +42,7 @@ cd my-clusters
 
 This writes a whole repository for one cluster, `home`, whose services are named under `home.lan`. It holds the cluster's values, its inventory, its sealed secrets and its Flux wiring, plus CI and Renovate setup. It also makes two age keys, which open the secrets: a working key on this machine, and a **recovery key**.
 
-- The recovery key's private half is printed **once**. Store it offline now, on paper or in a password manager entry you don't use day to day. It opens every secret if this machine is lost.
+- The recovery key's private half is printed **once**. Store it offline now, on paper or in a password manager entry you don't use day to day. It opens every secret of this cluster if this machine is lost.
 - A **deploy key** is printed for an `ssh://` repository. Add it on GitHub: the repository's **Settings → Deploy keys → Add deploy key**, with **Allow write access** off.
 
 `jarvis init --help` lists the rest: more nodes (`--node` per host, with roles), features (`--feature app-dns`), the example apps (`--with-examples`), and the coding-agent kit (`--with-agents`).
@@ -90,7 +90,7 @@ jarvis verify --smoke
 
 ## Next
 
-- **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, then steps 4 to 6 with `--env lab`.
+- **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, then steps 4 to 6 with `--env lab`. Each cluster has its own keys: env add prints lab's own recovery key once, so store it offline as in step 3.
 - **Day 2:** Renovate opens a pull request for each new core, k3s or app release. CI renders it and checks it, so you review and merge. When a release's notes say hosts change, run `jarvis site`.
 - **A hosted app, an add-on, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [add-an-addon.md](add-an-addon.md), [secrets.md](secrets.md).
 - **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`). It installs the same tools in a container and mounts your age key, kubeconfigs and SSH keys. It needs the repository, so it cannot run `jarvis init` itself.

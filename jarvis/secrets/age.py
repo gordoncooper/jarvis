@@ -1,8 +1,9 @@
 """The env's age keys: the working key on the controller, and the recipients in .sops.yaml.
 
-Every env's secrets are encrypted to two recipients: the working key, kept on the controller at
-age_key_file, and an offline recovery key, whose private half is shown once by jarvis init and
-then lives only where the owner keeps it. Losing the working key is then not fatal.
+Every env's secrets are encrypted to two recipients of its own: the working key, kept on the
+controller at age_key_file, and an offline recovery key, whose private half jarvis init or env
+add shows once and then lives only where the owner keeps it. Losing the working key is then not
+fatal, and no env's key opens another env's secrets.
 """
 
 from __future__ import annotations
@@ -98,12 +99,21 @@ def write_creation_rules(sops_config: Path, rules: list) -> None:
     sops_config.write_text(yaml.safe_dump({**data, "creation_rules": rules}, sort_keys=False), encoding="utf-8")
 
 
+def _rule_keys(rule: dict) -> list[str]:
+    return [part.strip() for part in str(rule.get("age", "")).split(",") if part.strip()]
+
+
 def recipients(sops_config: Path, env: str) -> list[str]:
     """The age recipients of the env's creation rule in .sops.yaml, in order; empty when none."""
     for rule in creation_rules(sops_config):
         if is_rule_for(rule, env):
-            return [part.strip() for part in str(rule.get("age", "")).split(",") if part.strip()]
+            return _rule_keys(rule)
     return []
+
+
+def every_recipient(sops_config: Path) -> set[str]:
+    """The age recipients of every creation rule in .sops.yaml: the keys some env already holds."""
+    return {key for rule in creation_rules(sops_config) if isinstance(rule, dict) for key in _rule_keys(rule)}
 
 
 def creation_rule(env: str, public_keys: list[str]) -> dict[str, str]:

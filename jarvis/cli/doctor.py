@@ -1,7 +1,8 @@
 """jarvis doctor: is this controller ready to run the env? Changes nothing but a missing hook.
 
-Checks the pinned CLIs, the age key's mode and owner, the repository Flux reads, and that
-every inventory host resolves, and installs the pre-commit hook in a clone that lacks it. Exit 0
+Checks the pinned CLIs, the age key's mode and owner, the repository Flux reads, and that every
+inventory host resolves, and installs the pre-commit hook in a clone that lacks it or replaces an
+older release's. Exit 0
 when nothing fails, 4 when something does.
 """
 
@@ -110,18 +111,23 @@ def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
 
 
 def check_hook(instance: Path) -> list[tuple[str, str]]:
-    """The pre-commit hook jarvis init installs: a fresh clone does not have it."""
-    from jarvis.env.scaffold import hook_path, install_hook
+    """The pre-commit hook jarvis init installs: a fresh clone does not have it, and one an older
+    release installed is replaced with this one's."""
+    from jarvis.env.scaffold import HOOK_MARK, PRE_COMMIT, hook_path, install_hook
 
     hook = hook_path(instance)
     if hook is None:
         return [("WARN", f"{instance} is not a git repository; commits are not checked before they are made")]
-    if hook.is_file() and "jarvis" in hook.read_text(encoding="utf-8", errors="ignore"):
+    text = hook.read_text(encoding="utf-8", errors="ignore") if hook.is_file() else None
+    if text == PRE_COMMIT:
         return [("PASS", "the pre-commit hook runs jarvis validate")]
+    if text is not None and text.splitlines()[1:2] and text.splitlines()[1].startswith(HOOK_MARK):
+        install_hook(instance)
+        return [("PASS", f"replaced an older release's pre-commit hook at {hook}")]
     if not hook.exists():
         install_hook(instance)
         return [("PASS", f"installed the pre-commit hook at {hook} (a fresh clone or worktree has none)")]
-    return [("WARN", f"{hook} is not jarvis's; commits are not checked before they are made")]
+    return [("WARN", f"{hook} is not jarvis's, so doctor leaves it; jarvis's hook would run jarvis validate before each commit")]
 
 
 def run(instance: Path, env_dir: Path) -> int:

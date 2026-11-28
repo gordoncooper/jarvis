@@ -270,8 +270,8 @@ def set_switches(env_dir: Path, **sections: list[str]) -> None:
 
 
 def render_switches(env_dir: Path, root: Path) -> None:
-    """Render the env's Flux wiring from its switches, as an owner would."""
-    from jarvis.render.switches import render_env
+    """Render the env's flux/ from its values, as an owner would (jarvis render)."""
+    from jarvis.render.env import render_env
 
     render_env(env_dir, root)
 

@@ -71,6 +71,10 @@ def _no_match(key: str, value: str) -> str:
                      id="data-is-the-mount"),
         pytest.param({"local_path_data": "/var/lib/jarvis/../etc"}, _no_match("local_path_data", "/var/lib/jarvis/../etc"),
                      id="data-dot-segment"),
+        pytest.param({"dns_suffix": "lan"}, _no_match("dns_suffix", "lan"), id="dns-suffix-one-label"),
+        pytest.param({"dns_suffix": "home.local"}, _no_match("dns_suffix", "home.local"), id="dns-suffix-local"),
+        pytest.param({"core_git_repo_url": "https://github.com/example-owner/example-core/"},
+                     _no_match("core_git_repo_url", "https://github.com/example-owner/example-core/"), id="core-url-trailing-slash"),
         pytest.param({"jarvis_env": "env-other"}, "jarvis_env must match the env directory name (env-test)",
                      id="jarvis-env-not-the-folder"),
         pytest.param({"time_zone": "Not/AZone"}, "time_zone must be an IANA time zone", id="time-zone-unknown"),
@@ -109,6 +113,8 @@ def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, 
         pytest.param({"apps_git_repo_url": "https://github.com/other-owner/example-apps"}, id="apps-repo-another-owners"),
         pytest.param(dict.fromkeys(OPTIONAL_KEYS), id="optional-keys-omitted"),
         pytest.param({"ssh_user": None}, id="ssh-user-omitted"),
+        # Only a zone under .local is refused, not a label that starts with local.
+        pytest.param({"dns_suffix": "home.localdomain"}, id="dns-suffix-localdomain"),
         pytest.param({"flux_git_repo_url": LAN_ROOT, "flux_known_hosts": "git.example.lan ssh-ed25519 AAAAC3Nza="},
                      id="known-hosts-own-forge"),
         pytest.param({"flux_git_repo_url": "ssh://git@github.com/o/r",
@@ -160,13 +166,17 @@ def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: s
     ("change", "features", "rel", "message"),
     [
         *(pytest.param({}, [], rel, f"env-test: missing required file envs/env-test/{rel}", id=Path(rel).name.split(".")[0])
-          for rel in ("values/cluster-vars.yaml", "inventory/hosts.yml", "values/switches.yaml",
-                      "secrets/k3s-token.sops.yaml", "secrets/cert-manager-ca.sops.yaml", "secrets/backups-restic.sops.yaml")),
+          for rel in ("values/cluster-vars.yaml", "inventory/hosts.yml", "values/switches.yaml")),
+        *(pytest.param({}, [], rel, f"env-test: missing required file envs/env-test/{rel}; jarvis secrets --env env-test mints it",
+                       id=Path(rel).name.split(".")[0])
+          for rel in ("secrets/k3s-token.sops.yaml", "secrets/cert-manager-ca.sops.yaml", "secrets/backups-restic.sops.yaml")),
         pytest.param({"flux_git_repo_url": "ssh://git@github.com/example-owner/example-cluster"}, [],
                      "secrets/flux-deploy-key.sops.yaml",
-                     "env-test: missing required file envs/env-test/secrets/flux-deploy-key.sops.yaml", id="ssh-root-deploy-key"),
+                     "env-test: missing required file envs/env-test/secrets/flux-deploy-key.sops.yaml;"
+                     " jarvis secrets --env env-test --rotate deploy-key makes one", id="ssh-root-deploy-key"),
         *(pytest.param({}, [feature], f"secrets/{file}",
-                       f"env-test: values/switches.yaml lists {feature}, missing required file envs/env-test/secrets/{file}",
+                       f"env-test: values/switches.yaml lists {feature}, missing required file envs/env-test/secrets/{file};"
+                       f" seal it with jarvis encrypt --env env-test --name {file.removesuffix('.sops.yaml')} <manifest>",
                        id=feature)
           for feature, adds in FEATURE_COMPONENTS.items() for file in adds.get("sealed", ())),
     ],

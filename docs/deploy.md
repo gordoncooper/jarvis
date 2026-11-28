@@ -33,7 +33,7 @@ cd my-clusters
 
 `--node <host>` gives one node every role but `gpu`; `--node <host>:<role>,<role>` per node for more. `--feature <name>` turns a feature on, `--apps-repo-url` names the apps repository, `--with-examples` turns on the example apps, `--with-agents` adds the agent kit ([agents/README.md](../agents/README.md)), `--ssh-user` and `--time-zone` set those values. Anything left out is asked for. `jarvis init --help` lists every flag.
 
-`jarvis init` makes the git repository, creates the working age key if there is none, prints the **recovery key**'s private half once (store it offline now: [secrets.md](secrets.md#age-key-custody)), writes the env's values, inventory, `.sops.yaml` rule, README, devcontainer, Renovate config and CI caller (unless `--no-ci`), mints the secrets and `ca.crt`, seals a deploy key for an `ssh://` URL and prints its public half, renders `flux/`, and installs a pre-commit hook running `jarvis validate`. The env passes `jarvis validate` at once. Then:
+`jarvis init` makes the git repository, creates the working age key if there is none, prints the **recovery key**'s private half once (store it offline now: [secrets.md](secrets.md#age-key-custody)), writes the env's values, inventory, `.sops.yaml` rule, README, devcontainer, Renovate config and CI caller (unless `--no-ci`), mints the secrets and `ca.crt`, seals a deploy key for an `ssh://` URL and prints its public half, renders `flux/`, and installs a pre-commit hook running `jarvis validate`, whose secret scan also reads what each commit stages (`jarvis doctor` replaces an older release's hook). The env passes `jarvis validate` at once. Then:
 
 1. Add the printed deploy key to the repository, read-only.
 2. Set up the render App ([Renovate and CI](#renovate-and-ci)).
@@ -41,7 +41,7 @@ cd my-clusters
 4. `git add -A && git commit -m "home: first cluster" && git remote add origin <url> && git push -u origin main`.
 5. `jarvis up`: doctor, validate, render check, secrets, site, a wait for Flux, then verify.
 
-`jarvis env add <name> --domain <suffix> --node <host>` adds another cluster to the same repository with its own deploy key, CA and secrets.
+`jarvis env add <name> --domain <suffix> --node <host>` adds another cluster to the same repository, independent of the others: its own working key (`~/.config/sops/age/<name>.txt` unless `--age-key-file`), its own recovery key, printed once (or `--recovery-recipient`), and its own `.sops.yaml` rule, deploy key, CA and secrets. No env's key opens another's secrets.
 
 Everything under `flux/` is render output, replaced whole by `jarvis render`; a change goes in `values/`. `jarvis validate` runs every env-level check, and the instance CI runs the same command.
 
