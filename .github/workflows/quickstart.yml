@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout 120 bash -c 'until [[ "$(timedatectl show -p NTPSynchronized --value)" == yes ]]; do sleep 2; done' \
-            || { timedatectl; echo "::error::the runner's clock did not sync within 2 minutes"; exit 1; }
+            || { timedatectl || true; echo "::error::the runner's clock did not sync within 2 minutes"; exit 1; }
           sudo apt-get install -y -qq openssh-server >/dev/null
           sudo systemctl start ssh
           install -d -m 700 ~/.ssh
