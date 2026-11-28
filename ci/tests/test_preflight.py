@@ -31,7 +31,7 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
     machine through core's roles inventory: cp-1 the control plane unless control_plane says otherwise, gpu naming the gpu
     hosts, host_vars a host's own vars. The sample env's vars with values over them (None drops one); k3s's paths and the
     data path point at nothing in tmp_path; the fake systemctl's is-active exits 4 (no such unit) unless told otherwise.
-    Returns the run and the systemctl calls, sorted."""
+    Returns the run and its systemctl calls but `--version`, sorted."""
     require_cli("ansible-playbook")
     hosts = {name: {"node_roles": ["control_plane" if name in control_plane else "workers", *(["gpu"] if name in gpu else [])],
                     **(host_vars or {}).get(name, {})} for name in _BOTH}
@@ -44,7 +44,8 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
                                                      **{key: str(tmp_path / name) for key, name in paths.items()}, **values})
     run = playbook("site.yml", "-i", inventory, "-i", roles_inventory_path(), "-e", f"@{site}", "--tags", "always", *flags,
                    json=True, env={"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
-    return run, sorted(log.read_text(encoding="utf-8").splitlines())
+    # Base OS's fact gathering runs `systemctl --version` where systemd booted the machine (CI's runner): no task's call.
+    return run, sorted(call for call in log.read_text(encoding="utf-8").splitlines() if call != "--version")
 
 
 def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str]]:
