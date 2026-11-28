@@ -621,7 +621,7 @@ def _helm_archive(tmp_path: Path, binary: str) -> tuple[Path, str]:
 
 def test_helm_cli_missing_or_another_version_is_replaced_then_left_alone(tmp_path: Path) -> None:
     """Rule: a helm that is missing or reports another version is replaced from the pinned archive; one at the pin is
-    left alone, and nothing is downloaded (fixed seed 11)."""
+    left alone, and nothing is downloaded."""
     log = tmp_path / "helm.log"
     installed = tmp_path / "bin" / "helm"
     installed.parent.mkdir()
