@@ -48,8 +48,8 @@ _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def _cache(name: str) -> Path:
     """A download cache in the jarvis cache. kubeconform's schemas are fixed by the Kubernetes
-    version, and a chart by its digest (or a Helm repository's by its version), so one cache
-    serves every run."""
+    version, and a chart by the digest its OCI source pins (an app's chart, or one from a Helm
+    repository, by its version), so one cache serves every run."""
     path = _paths.cache_dir() / name
     path.mkdir(parents=True, exist_ok=True)
     return path
