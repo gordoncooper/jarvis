@@ -38,6 +38,16 @@ def test_a_renovate_bump_runs_the_tests_its_file_reaches(tmp_path, monkeypatch) 
     assert select("renovate/k8s-gateway", ["core/feature/app-dns/helmrelease.yaml"]) == "ci/tests/test_folder.py"
 
 
+def test_a_top_level_folder_selects_by_a_path_in_it_not_by_its_name(tmp_path, monkeypatch) -> None:
+    """Rule: a folder of one name is a word too (addons), so a change in it runs the tests that name
+    a path in it, not those whose text holds the word."""
+    # Built here, so this file names no path in that folder.
+    (tmp_path / "test_path.py").write_text("/".join(("addons", "widget", "kustomization.yaml")), encoding="utf-8")
+    (tmp_path / "test_word.py").write_text('{"addons": ["hello"]}', encoding="utf-8")
+    monkeypatch.setattr(select_tests, "TESTS", tmp_path)
+    assert select("renovate/x", ["/".join(("addons", "kustomization.yaml"))]) == "ci/tests/test_path.py"
+
+
 def test_a_renovate_change_it_cannot_place_runs_everything() -> None:
     """Rule: a file no test names, or one every test can reach, runs the whole suite."""
     # Built here, so this file does not name it.

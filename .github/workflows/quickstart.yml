@@ -67,7 +67,13 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME}"
           else
-            git push -q origin "HEAD:refs/tags/${QS_REF}"
+            # A push GitHub refuses for a moment is tried again, up to three times.
+            for try in 1 2 3 4; do
+              git push -q origin "HEAD:refs/tags/${QS_REF}" && break
+              (( try < 4 )) || exit 1
+              echo "push refused; trying again in 10 s (${try} of 3)" >&2
+              sleep 10
+            done
             version="${QS_REF}"
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
@@ -85,10 +91,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      # What a fresh node gives you: SSH in as a sudo user with your key, under a name DNS resolves.
+      # What a fresh node gives you: SSH in as a sudo user with your key, under a name DNS resolves,
+      # and a synced clock. A runner's may still be syncing, and node prep then asks one question more
+      # than the answers below hold.
       - name: Make this runner the node
         run: |
           set -euo pipefail
+          timeout 120 bash -c 'until [[ "$(timedatectl show -p NTPSynchronized --value)" == yes ]]; do sleep 2; done' \
+            || { timedatectl; echo "::error::the runner's clock did not sync within 2 minutes"; exit 1; }
           sudo apt-get install -y -qq openssh-server >/dev/null
           sudo systemctl start ssh
           install -d -m 700 ~/.ssh
