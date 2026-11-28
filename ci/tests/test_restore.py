@@ -228,7 +228,7 @@ def test_kubectl_is_bound_to_the_environment_file(tmp_path: Path, monkeypatch, c
 
     def record(argv: list[str], **_kwargs: object) -> CompletedProcess[str]:
         seen.append(argv)
-        return completed(argv, {"data": {"jarvis_env": "env-01"}})
+        return completed(argv, {"data": {"jarvis_env": "env-other"}})
 
     monkeypatch.setattr(subprocess, "run", record)
     assert restore_tool.main(["--env", "env-00", "--namespace", "demo"]) == 1
