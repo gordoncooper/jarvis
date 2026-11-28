@@ -242,9 +242,9 @@ def test_git_error_does_not_mint_a_new_restic_password(root: Path) -> None:
     shutil.rmtree(root / ".git")
     (root / ".git").write_text("gitdir: /no/such/gitdir\n")
     # git words this error by version (2.43: "not a git repository", 2.56: "gitfile does not point to a valid
-    # repository"), so its line is read from git itself, on the same repository and in mint's C locale.
+    # repository"), so its line is read from git itself, on the same repository and in mint's own git environment.
     git = subprocess.run(["git", f"--git-dir={root / '.git'}", "status"], capture_output=True, text=True,
-                         env={**os.environ, "LC_ALL": "C"})  # fmt: skip
+                         env=mint._git_env())  # fmt: skip
     assert _refused(mint.bootstrap, ENV) == (
         f"refusing to mint secrets because git could not say whether {RESTIC} is already recorded: "
         f"{git.stderr.splitlines()[0]}"
