@@ -12,7 +12,6 @@ import re
 import shlex
 import sys
 import time
-import zlib
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,10 +19,10 @@ from subprocess import CompletedProcess
 
 import yaml
 
-from jarvis.backups.etcd_image import etcd_snapshot_image
 from jarvis.env.runtime import (
     EnvError,
     instance_root,
+    kubeconfig_for,
     not_found,
     reason,
     repository_values,
@@ -40,9 +39,6 @@ REPO_ROOT = PRODUCT_ROOT
 PAUSE_BUDGET_SECONDS = 120
 RESTORE_BUDGET_SECONDS = 30 * 60
 _POLL_SECONDS = 5.0
-# Restore's binder pods: restore-bind-<claim>, or the claim's crc32 where that passes 63 characters.
-_NAME_MAX = 63
-_BIND_PREFIX = "restore-bind-"
 _NO_SNAPSHOT = "No eligible snapshots found"
 # VolSync's restic log filter keeps a line that starts with "restoring" after a real restore.
 _RESTORING = re.compile(r"(?im)^\s*restoring\b")
@@ -50,11 +46,11 @@ _RESTORING = re.compile(r"(?im)^\s*restoring\b")
 _SNAPSHOT_ID = re.compile(r"(?im)^\s*restoring\s+snapshot\s+([0-9a-f]{8})\b")
 _FLUX_NAME = "kustomize.toolkit.fluxcd.io/name"
 _FLUX_NS = "kustomize.toolkit.fluxcd.io/namespace"
+# The rebuild hold (core/platform/backups/CONTRACT.md): verify and drill read these names too.
 HOLD_NAMESPACE = "kube-system"
 HOLD_NAME = "backup-rebuild-hold"
 _DONE_PHASES = {"Succeeded", "Failed"}
-# local-path is WaitForFirstConsumer: the binder pod's node becomes the volume's node.
-_PLACEMENT_KEYS = ("nodeSelector", "affinity", "tolerations")
+# local-path is WaitForFirstConsumer: an unbound claim's volume is made on its restore mover's node.
 _NODE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
 
 Kubectl = Callable[..., CompletedProcess[str]]
@@ -122,11 +118,6 @@ def _load_if_present(proc: CompletedProcess[str], what: str) -> dict | None:
     return _load(proc, what)
 
 
-def _binder_name(pvc: str) -> str:
-    plain = _BIND_PREFIX + pvc
-    return plain if len(plain) <= _NAME_MAX else f"{_BIND_PREFIX}{zlib.crc32(pvc.encode()) & 0xFFFFFFFF:08x}"
-
-
 def restore_as_of(created: str) -> str:
     stamp = datetime.fromisoformat(created.replace("Z", "+00:00"))
     earlier = stamp - timedelta(seconds=1)
@@ -154,7 +145,13 @@ def eligible(item: dict) -> bool:
     return True
 
 
-def destination_body(namespace: str, pvc: str, as_of: str, manual: str) -> dict:
+def destination_body(namespace: str, pvc: str, as_of: str, manual: str, placement: dict | None = None) -> dict:
+    """The one-shot restore. For an unbound claim, placement puts its mover, the claim's first
+    consumer, where the volume belongs; VolSync takes moverAffinity and moverTolerations over its
+    own choice."""
+    placed = placement or {}
+    mover = {key: placed[field] for key, field in (("moverAffinity", "affinity"), ("moverTolerations", "tolerations"))
+             if placed.get(field)}
     return {
         "apiVersion": "volsync.backube/v1alpha1",
         "kind": "ReplicationDestination",
@@ -167,6 +164,7 @@ def destination_body(namespace: str, pvc: str, as_of: str, manual: str) -> dict:
                 "copyMethod": "Direct",
                 "enableFileDeletion": True,
                 "restoreAsOf": as_of,
+                **mover,
             },
         },
     }
@@ -203,13 +201,6 @@ def _replication_source(kubectl: Kubectl, namespace: str, pvc: str) -> dict | No
         kubectl(["get", "replicationsource", pvc, "-n", namespace, "-o", "json"]),
         f"get replicationsource {namespace}/{pvc}",
     )
-
-
-def _source_paused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    body = _replication_source(kubectl, namespace, pvc)
-    if body is None:
-        return False
-    return (body.get("spec") or {}).get("paused") is True
 
 
 def _source_unpaused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
@@ -254,15 +245,11 @@ def volume_holders(kubectl: Kubectl, namespace: str, pvc: str) -> list[str]:
         kubectl(["get", "pods", "-n", namespace, "-o", "json"]),
         f"list pods {namespace}",
     )
-    names: list[str] = []
-    for pod in body.get("items") or []:
-        meta = pod.get("metadata") or {}
-        name = str(meta.get("name") or "")
-        if name.startswith(_BIND_PREFIX):
-            continue
-        if _pod_mounts(pod, pvc) and _pod_blocks_volume(pod):
-            names.append(name)
-    return names
+    return [
+        str((pod.get("metadata") or {}).get("name") or "")
+        for pod in body.get("items") or []
+        if _pod_mounts(pod, pvc) and _pod_blocks_volume(pod)
+    ]
 
 
 def _secret_ready(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
@@ -270,13 +257,22 @@ def _secret_ready(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
     return proc.returncode == 0
 
 
-def _paused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    return (
-        _source_paused(kubectl, namespace, pvc)
-        and _mover_stopped(kubectl, namespace, pvc)
-        and not volume_holders(kubectl, namespace, pvc)
-        and _secret_ready(kubectl, namespace, pvc)
-    )
+def _not_paused(kubectl: Kubectl, namespace: str, pvc: str, *, unbound: bool) -> str | None:
+    """What the restore still waits on before it writes, or None. An unbound claim has no source
+    yet: Kyverno makes it, paused, once the restore's mover binds the claim."""
+    source = _replication_source(kubectl, namespace, pvc)
+    if source is None and not unbound:
+        return "no ReplicationSource"
+    if source is not None and (source.get("spec") or {}).get("paused") is not True:
+        return "its ReplicationSource is not paused"
+    if not _mover_stopped(kubectl, namespace, pvc):
+        return "its ReplicationSource's mover Job still runs"
+    holders = volume_holders(kubectl, namespace, pvc)
+    if holders:
+        return f"pods still mounted ({', '.join(holders)})"
+    if not _secret_ready(kubectl, namespace, pvc):
+        return f"no Secret restic-{pvc}"
+    return None
 
 
 def _restored(kubectl: Kubectl, namespace: str, name: str, manual: str) -> bool:
@@ -504,9 +500,7 @@ def _unquiesce(kubectl: Kubectl, namespace: str, state: _Quiesce) -> None:
     state.kustomizations.clear()
 
 
-def _kubectl_prefix(kubeconfig: Path | None) -> str:
-    if kubeconfig is None:
-        return "kubectl"
+def _kubectl_prefix(kubeconfig: Path) -> str:
     return f"kubectl --kubeconfig {shlex.quote(str(kubeconfig))}"
 
 
@@ -515,7 +509,7 @@ def _print_left(
     pvc: str,
     state: _Quiesce,
     *,
-    kubeconfig: Path | None,
+    kubeconfig: Path,
 ) -> None:
     command = _kubectl_prefix(kubeconfig)
     if state.paused:
@@ -563,31 +557,43 @@ def _node_placement(node: str) -> dict:
                 }
             }
         },
-        # The operator named this node, so its taints must not keep the binder off it.
+        # The operator named this node, so its taints must not keep the mover off it.
         "tolerations": [{"operator": "Exists"}],
     }
 
 
-def binder_placement(kubectl: Kubectl, namespace: str, pvc: str, node: str | None) -> dict:
-    """Where the binder runs: the named node, or the placement of the workloads that mount the PVC.
-    It runs at their PriorityClass, if they share one: a namespace may refuse a pod without it."""
+def _workload_placement(template: dict) -> dict:
+    """A pod template's placement as VolSync's mover takes it, which has no nodeSelector: each
+    label the template selects joins every required node term, as the scheduler reads the two."""
+    if template.get("nodeName"):
+        # nodeName skips the scheduler, so the mover gets the same node by affinity.
+        return _node_placement(str(template["nodeName"]))
+    affinity = dict(template.get("affinity") or {})
+    selected = [{"key": key, "operator": "In", "values": [value]}
+                for key, value in sorted((template.get("nodeSelector") or {}).items())]
+    if selected:
+        node = dict(affinity.get("nodeAffinity") or {})
+        required = node.get("requiredDuringSchedulingIgnoredDuringExecution") or {}
+        terms = required.get("nodeSelectorTerms") or [{}]
+        node["requiredDuringSchedulingIgnoredDuringExecution"] = {**required, "nodeSelectorTerms": [
+            {**term, "matchExpressions": [*(term.get("matchExpressions") or []), *selected]} for term in terms]}
+        affinity["nodeAffinity"] = node
+    return {key: value for key, value in (("affinity", affinity), ("tolerations", template.get("tolerations"))) if value}
+
+
+def mover_placement(kubectl: Kubectl, namespace: str, pvc: str, node: str | None) -> dict:
+    """Where an unbound claim's restore mover runs, and so where its volume is made: the named
+    node, or where the workloads that mount the claim run."""
+    if node is not None:
+        return _node_placement(node)
     owns: dict[str, Callable[[dict], bool]] = {
         "deployment": lambda obj: _claim_in_pod_spec(_pod_template(obj, "deployment"), pvc),
         "statefulset": lambda obj: _sts_owns(obj, pvc),
         "cronjob": lambda obj: _cronjob_owns(obj, pvc),
     }
-    templates = [
-        _pod_template(obj, kind) for kind, mounts in owns.items() for obj in _items(kubectl, kind, namespace) if mounts(obj)
-    ]
-    classes = {template.get("priorityClassName") for template in templates}
-    priority = {"priorityClassName": next(iter(classes))} if len(classes) == 1 and None not in classes else {}
-    if node is not None:
-        return {**_node_placement(node), **priority}
     placements = [
-        # nodeName skips the scheduler, so the binder gets the same node by affinity.
-        _node_placement(str(template["nodeName"])) if template.get("nodeName")
-        else {key: template[key] for key in _PLACEMENT_KEYS if template.get(key)}
-        for template in templates
+        _workload_placement(_pod_template(obj, kind))
+        for kind, mounts in owns.items() for obj in _items(kubectl, kind, namespace) if mounts(obj)
     ]
     if not placements:
         raise Fail(
@@ -599,100 +605,13 @@ def binder_placement(kubectl: Kubectl, namespace: str, pvc: str, node: str | Non
             f"{namespace}/{pvc}: the workloads that mount it ask for different placement;"
             " pass --node <node>"
         )
-    return {**placements[0], **priority}
+    return placements[0]
 
 
 def _check_node(kubectl: Kubectl, node: str) -> None:
     proc = kubectl(["get", "node", node, "-o", "name"])
     if proc.returncode != 0:
         raise Fail(f"node {node}: {reason(proc)}")
-
-
-def _binder_body(namespace: str, pvc: str, image: str, placement: dict) -> dict:
-    """A pod that only mounts the claim, so the volume binds where placement (with its priority
-    class) puts it. It meets core's rules everywhere (sized, run to completion) and the strictest
-    pod baseline: Pod Security restricted, memory request equal to its limit."""
-    return {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {"name": _binder_name(pvc), "namespace": namespace},
-        "spec": {
-            "restartPolicy": "Never",
-            **placement,
-            "securityContext": {"runAsNonRoot": True, "runAsUser": 65534, "seccompProfile": {"type": "RuntimeDefault"}},
-            "containers": [
-                {
-                    "name": "bind",
-                    "image": image,
-                    "command": ["sh", "-c", "exit 0"],
-                    "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
-                    "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"memory": "16Mi"}},
-                    "volumeMounts": [{"name": "data", "mountPath": "/data"}],
-                }
-            ],
-            "volumes": [
-                {"name": "data", "persistentVolumeClaim": {"claimName": pvc}},
-            ],
-        },
-    }
-
-
-def _binder_gone(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    body = _load(
-        kubectl(["get", "pods", "-n", namespace, "-o", "json"]),
-        f"list pods {namespace}",
-    )
-    name = _binder_name(pvc)
-    for pod in body.get("items") or []:
-        if (pod.get("metadata") or {}).get("name") == name:
-            return False
-    return True
-
-
-def _bind(
-    kubectl: Kubectl,
-    namespace: str,
-    pvc: str,
-    *,
-    image: str,
-    placement: dict,
-    monotonic: Mono,
-    sleep: Sleeper,
-    pause_budget_s: float,
-) -> None:
-    body = yaml.safe_dump(_binder_body(namespace, pvc, image, placement), sort_keys=False)
-    _ok(kubectl(["apply", "-f", "-"], input=body), f"bind {namespace}/{pvc}")
-
-    def bound() -> bool:
-        current = _load(
-            kubectl(["get", "pvc", pvc, "-n", namespace, "-o", "json"]),
-            f"get pvc {namespace}/{pvc}",
-        )
-        return bool((current.get("spec") or {}).get("volumeName"))
-
-    if not _wait(bound, budget_s=pause_budget_s, monotonic=monotonic, sleep=sleep):
-        raise Fail(f"{namespace}/{pvc}: PVC did not bind")
-    _ok(
-        kubectl(
-            [
-                "delete",
-                "pod",
-                _binder_name(pvc),
-                "-n",
-                namespace,
-                "--wait=false",
-                "--ignore-not-found=true",
-            ]
-        ),
-        f"delete binder {namespace}/{pvc}",
-    )
-    if not _wait(
-        lambda: _binder_gone(kubectl, namespace, pvc),
-        budget_s=pause_budget_s,
-        monotonic=monotonic,
-        sleep=sleep,
-    ):
-        raise Fail(f"{namespace}/{pvc}: binder pod did not exit")
 
 
 def _hold_repos(kubectl: Kubectl) -> list[str] | None:
@@ -735,6 +654,25 @@ def _snapshot_id(logs: str) -> str:
     return found.group(1)
 
 
+def mover_result(status: dict) -> str:
+    """A VolSync object's latest mover result and the last line of its log, as VolSync keeps them."""
+    latest = status.get("latestMoverStatus") or {}
+    lines = [line.strip() for line in str(latest.get("logs") or "").splitlines() if line.strip()]
+    result = str(latest.get("result") or "no mover result yet")
+    return f"latest mover {result}: {lines[-1]}" if lines else f"latest mover {result}"
+
+
+def volsync_status(body: dict | None) -> str:
+    """A ReplicationSource's or ReplicationDestination's conditions and latest mover, to print
+    before a restore or drill that waited on it gives up."""
+    if body is None:
+        return "it does not exist"
+    status = body.get("status") or {}
+    conditions = [f"{item.get('type')} {item.get('status')}: {item.get('message') or item.get('reason')}"
+                  for item in status.get("conditions") or [] if isinstance(item, dict)]
+    return "; ".join([*conditions, mover_result(status)])
+
+
 def _mover_logs(kubectl: Kubectl, namespace: str, pvc: str) -> str:
     # VolSync 0.17 writes the filtered mover log here, then deletes the Job.
     name = f"restore-{pvc}"
@@ -752,12 +690,11 @@ def _restore_one(
     pvc: str,
     created: str,
     *,
-    image: str,
     placement: dict | None,
     as_of: str | None,
     resume: bool,
     accept_empty: bool,
-    kubeconfig: Path | None,
+    kubeconfig: Path,
     monotonic: Mono,
     sleep: Sleeper,
     now: Callable[[], float],
@@ -774,36 +711,23 @@ def _restore_one(
             f"annotate {namespace}/{pvc}",
         )
         state.paused = True
-        volume = (current.get("spec") or {}).get("volumeName") or ""
-        if not volume:
-            if placement is None:
-                raise Fail(f"{namespace}/{pvc}: was bound when selected and is unbound now")
-            _bind(
-                kubectl,
-                namespace,
-                pvc,
-                image=image,
-                placement=placement,
-                monotonic=monotonic,
-                sleep=sleep,
-                pause_budget_s=pause_budget_s,
-            )
-        if not _wait(
-            lambda: _paused(kubectl, namespace, pvc),
-            budget_s=pause_budget_s,
-            monotonic=monotonic,
-            sleep=sleep,
-        ):
-            holders = volume_holders(kubectl, namespace, pvc)
-            if holders:
-                raise Fail(f"{namespace}/{pvc}: pods still mounted ({', '.join(holders)})")
-            raise Fail(f"{namespace}/{pvc}: ReplicationSource did not pause")
+        unbound = not (current.get("spec") or {}).get("volumeName")
+        if unbound and placement is None:
+            raise Fail(f"{namespace}/{pvc}: was bound when selected and is unbound now")
+        waiting: list[str | None] = [None]
+
+        def paused() -> bool:
+            waiting[0] = _not_paused(kubectl, namespace, pvc, unbound=unbound)
+            return waiting[0] is None
+
+        if not _wait(paused, budget_s=pause_budget_s, monotonic=monotonic, sleep=sleep):
+            raise Fail(f"{namespace}/{pvc}: not ready to restore: {waiting[0]}")
         chosen_as_of = as_of if as_of is not None else restore_as_of(created)
         manual = f"restore-{int(now())}"
         name = f"restore-{pvc}"
         _line(f"restore {namespace}/{pvc} as-of {chosen_as_of}")
         body = yaml.safe_dump(
-            destination_body(namespace, pvc, chosen_as_of, manual),
+            destination_body(namespace, pvc, chosen_as_of, manual, placement if unbound else None),
             sort_keys=False,
         )
         # An interrupted apply may still have reached the API server.
@@ -815,7 +739,11 @@ def _restore_one(
             monotonic=monotonic,
             sleep=sleep,
         ):
-            raise Fail(f"{namespace}/{pvc}: ReplicationDestination did not finish")
+            found = _load_if_present(
+                kubectl(["get", "replicationdestination", name, "-n", namespace, "-o", "json"]),
+                f"get replicationdestination {namespace}/{name}",
+            )
+            raise Fail(f"{namespace}/{pvc}: ReplicationDestination did not finish: {volsync_status(found)}")
         logs = _mover_logs(kubectl, namespace, pvc)
         if _NO_SNAPSHOT not in logs and _RESTORING.search(logs) is None:
             # An empty log is what VolSync stores when it cannot read the mover pod.
@@ -848,20 +776,6 @@ def _restore_one(
     except NoSnapshot:
         raise
     except BaseException:
-        try:
-            kubectl(
-                [
-                    "delete",
-                    "pod",
-                    _binder_name(pvc),
-                    "-n",
-                    namespace,
-                    "--wait=false",
-                    "--ignore-not-found=true",
-                ]
-            )
-        except BaseException:
-            pass
         _print_left(namespace, pvc, state, kubeconfig=kubeconfig)
         raise
 
@@ -952,7 +866,7 @@ def _print_hold_recovery(
     hold: list[str],
     done: list[tuple[str, str]],
     *,
-    kubeconfig: Path | None,
+    kubeconfig: Path,
 ) -> None:
     command = _kubectl_prefix(kubeconfig)
     for namespace, pvc in done:
@@ -973,7 +887,7 @@ def _lift_hold(
     done: list[tuple[str, str]],
     retired: set[str],
     *,
-    kubeconfig: Path | None,
+    kubeconfig: Path,
     monotonic: Mono,
     sleep: Sleeper,
     pause_budget_s: float,
@@ -1046,7 +960,7 @@ def run(
     retire: Sequence[str] | None = None,
     accept_empty: Sequence[str] | None = None,
     node: str | None = None,
-    kubeconfig: Path | None = None,
+    kubeconfig: Path,
     monotonic: Mono | None = None,
     sleep: Sleeper | None = None,
     now: Callable[[], float] | None = None,
@@ -1071,7 +985,6 @@ def run(
         _validate_environment(kubectl, env)
         if override is not None:
             override = normalize_as_of(override)
-        image = etcd_snapshot_image()
         chosen, present, unbound = _select(kubectl, None if all_pvcs else in_namespace)
         hold = _hold_repos(kubectl)
         retired = _names(retire)
@@ -1100,9 +1013,9 @@ def run(
             raise Fail("no PVC to restore")
         if node is not None:
             _check_node(kubectl, node)
-        # A binder that cannot be placed must stop the run before the first change.
+        # An unbound claim whose mover cannot be placed stops the run before the first change.
         placements = {
-            (namespace, pvc): binder_placement(kubectl, namespace, pvc, node)
+            (namespace, pvc): mover_placement(kubectl, namespace, pvc, node)
             for namespace, pvc, _created in chosen
             if (namespace, pvc) in unbound
         }
@@ -1116,7 +1029,6 @@ def run(
                     namespace,
                     pvc,
                     created,
-                    image=image,
                     placement=placements.get((namespace, pvc)),
                     as_of=override,
                     resume=hold is None,
@@ -1189,7 +1101,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Node for every unbound PVC this run binds (default: where its workload runs)",
     )
     args = parser.parse_args(argv)
-    kubeconfig = Path.home() / ".kube" / f"jarvis-{args.env}.yaml"
+    kubeconfig = kubeconfig_for(args.env)
     if not kubeconfig.is_file():
         _line(f"FAIL kubeconfig does not exist: {kubeconfig}")
         return 1

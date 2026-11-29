@@ -9,8 +9,8 @@ Every PVC is backed up by VolSync's restic mover to a rest-server on the backup-
 | Namespace `platform-backups` | Layer `platform`, Pod Security `privileged` (its pods run as root on host paths). Does not set `volsync.backube/privileged-movers`; no mover runs here. |
 | Service `restic`, port 8000 | rest-server on hostPath `backup_path/restic`, htpasswd auth, no `--append-only`, no `--private-repos`. Its only user is core's. No route. |
 | Secret `backups-restic` | `RESTIC_PASSWORD`, `RESTIC_REPOSITORY` (`rest:http://restic.platform-backups.svc.cluster.local:8000/`), `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`, bcrypt `htpasswd`. Minted once by `jarvis secrets`. |
-| Enrollment: GeneratingPolicy `pvc-backup` | For each bound PVC in a namespace labelled `jarvis.io/layer` `platform` or `feature`: Secret `restic-<pvc>` from `backups-restic` and ReplicationSource `<pvc>` in its namespace. Repository `ns-<namespace>/pvc-<pvc>`. A StatefulSet volume gets one source per ordinal PVC. |
-| ReplicationSource | restic mover, `copyMethod: Direct`, `cacheCapacity: 1Gi`, schedule `backup_schedule`, retain `backup_retention_*` plus `within: 7d`, `pruneIntervalDays: 7`. |
+| Enrollment: GeneratingPolicy `pvc-backup` | For each PVC in a namespace labelled `jarvis.io/layer` `platform` or `feature`: Secret `restic-<pvc>` from `backups-restic`, and once the claim binds, ReplicationSource `<pvc>` in its namespace. Repository `ns-<namespace>/pvc-<pvc>`. A StatefulSet volume gets one source per ordinal PVC. |
+| ReplicationSource | As `enrollment.yaml` builds it: a restic mover on `backup_schedule`, keeping `backup_retention_*`. App hosting's enrollment copies it. |
 | PVC annotation `backup: none` | Never enrolled. Allowed on a hosted app's volume its app file declares `backup: false`. |
 | PVC annotation `backup: paused`, ConfigMap `kube-system/backup-rebuild-hold` | Either one sets `spec.paused` on the source. `site.yml` creates the hold only on a new cluster (no `flux-system/flux-system` GitRepository) whose backup host already has `ns-*/pvc-*` repositories; `data.repos` lists them. |
 | CronJob `etcd-snapshots` | Hourly (`15 * * * *`, `time_zone`) on the control-plane node: `restic backup --skip-if-unchanged` of `backup_path/etcd-snapshots` (read-only) into `host-etcd-snapshots`, then `forget --prune` with `backup_retention_*`. Host name `etcd-snapshots`. |
@@ -26,16 +26,16 @@ Every PVC is backed up by VolSync's restic mover to a rest-server on the backup-
 | HelmRelease `flux-system/volsync` Ready before the policies apply. Its chart comes from Helm repository `backube`, which has no digest, so it is pinned by its exact version. | `platform-controllers` health check |
 | Kyverno's background controller may list ConfigMaps (the hold) and Secrets in `platform-backups` | [kyverno](../kyverno/CONTRACT.md) |
 | Namespaces with enrolled PVCs set `volsync.backube/privileged-movers: "true"` (local-path ignores `fsGroup`) | the namespace's own manifest |
-| `jarvis restore` and `jarvis drill` run the `restic/restic` image `etcd-snapshots.yaml` names in the env's pinned core; `drill` finds CronJob `etcd-snapshots` | this component |
+| `jarvis drill` runs the `restic/restic` image `etcd-snapshots.yaml` names in the env's pinned core, and finds CronJob `etcd-snapshots` | this component |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
 | Service `restic` | a ready endpoint |
-| Each PVC not `backup: none` outside `app-*`, and each ReplicationSource | has `restic-<pvc>` and ReplicationSource `<pvc>`, and the source syncs within one schedule interval; a source made inside its first interval (a restored volume) warns until its first sync |
-| `restic-check` | last success within one interval plus 12 hours; before the first success, a warning while the first run is due |
-| `etcd-snapshots` | last success within one interval; the newest k3s snapshot is in the latest restic snapshot (`jarvis drill`) |
+| Each bound PVC not `backup: none` outside `app-*`, and each ReplicationSource | has ReplicationSource `<pvc>`, not paused, whose last sync is no further past its `nextSyncTime` than the gap between the two (VolSync's own deadline); a source that has not synced yet passes with a note until its first mover fails |
+| `restic-check`, `etcd-snapshots` | not suspended, and the latest scheduled run succeeded or one is running; before the first run, a pass with a note |
+| `etcd-snapshots` | the newest k3s snapshot is in the latest restic snapshot (`jarvis drill`) |
 | `jarvis drill` | a scratch volume restored with matching checksums, and the etcd copy matching the k3s file |
 
 ## Limits

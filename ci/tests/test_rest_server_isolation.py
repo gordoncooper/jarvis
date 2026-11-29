@@ -22,6 +22,8 @@ from jarvis.secrets.mint import _htpasswd_line
 from support import REPO_ROOT, free_port, wait_listening
 
 APPS_MANIFEST = REPO_ROOT / "core/feature/app-hosting/backups/rest-server.yaml"
+# The apps server runs core's image: app hosting's Component copies it from here.
+CORE_MANIFEST = REPO_ROOT / "core/platform/backups/rest-server.yaml"
 
 
 def _require_pinned(name: str, version_args: list[str], manifest: Path, image: str) -> str:
@@ -38,12 +40,8 @@ def _require_pinned(name: str, version_args: list[str], manifest: Path, image: s
 @pytest.fixture
 def servers(tmp_path: Path):
     """Both servers on one data directory, each binary the release the manifests pin, and three logins."""
-    rest_server = _require_pinned("rest-server", ["--version"], APPS_MANIFEST, "restic/rest-server")
+    rest_server = _require_pinned("rest-server", ["--version"], CORE_MANIFEST, "restic/rest-server")
     restic = _require_pinned("restic", ["version"], REPO_ROOT / "core/platform/backups/restic-check.yaml", "restic/restic")
-    # One binary stands in for both servers: they must run one image.
-    image = re.compile(r"image: restic/rest-server:\S+")
-    core_manifest = REPO_ROOT / "core/platform/backups/rest-server.yaml"
-    assert image.findall(APPS_MANIFEST.read_text(encoding="utf-8")) == image.findall(core_manifest.read_text(encoding="utf-8"))
     data, creds, auth = tmp_path / "data", tmp_path / "credentials", tmp_path / "auth"
     for folder in (data, creds, auth):
         folder.mkdir()

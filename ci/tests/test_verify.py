@@ -14,11 +14,12 @@ from subprocess import CompletedProcess
 import pytest
 import yaml
 
+from jarvis.backups.restore import HOLD_NAME
 from jarvis.env import flux_state
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import registry
 from jarvis.verify import run as verify_tool
-from jarvis.verify.backups import HOLD_NAME, SECRET_KEYS_TEMPLATE
+from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
 from support import REPO_ROOT, completed, write_env_marker
 
@@ -26,7 +27,8 @@ SECRET_VALUE = "SHOULD_NOT_PRINT"
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
 
-def _cronjob(created: str, schedule: str, zone, last, scheduled=None, active: str | None = None) -> dict:
+def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, suspend: bool = False) -> dict:
+    """A backup CronJob as Kubernetes keeps its status: its last success, its latest scheduled run, a running Job."""
     status: dict = {}
     if last is not None:
         status["lastSuccessfulTime"] = last
@@ -34,8 +36,13 @@ def _cronjob(created: str, schedule: str, zone, last, scheduled=None, active: st
         status["lastScheduleTime"] = scheduled
     if active:
         status["active"] = [{"kind": "Job", "name": f"{active}-1"}]
-    spec = {"schedule": schedule, "timeZone": zone}
-    return {"metadata": {"creationTimestamp": created}, "spec": spec, "status": status}
+    return {"spec": {"schedule": schedule, "timeZone": "Etc/UTC", "suspend": suspend}, "status": status}
+
+
+def _job(cronjob: str, name: str, created: str) -> dict:
+    """A Job its CronJob owns."""
+    owner = {"apiVersion": "batch/v1", "kind": "CronJob", "name": cronjob, "controller": True}
+    return {"metadata": {"name": name, "creationTimestamp": created, "ownerReferences": [owner]}}
 
 
 _ROOT_REVISION = "refs/heads/main@sha1:0123456789abcdef0123456789abcdef01234567"
@@ -68,9 +75,8 @@ class Cluster:
     """A sound env for verify: its own files, kubectl on its cluster and the canary's HTTPS answers. Each field is one
     piece a case can change. It records each kubectl call."""
 
-    # The env's files: its marker and time zone in cluster-vars, and its switches and apps files when given.
+    # The env's files: its marker in cluster-vars, and its switches and apps files when given.
     repo_marker: str = "env-test"
-    time_zone: str | None = "Etc/UTC"
     switches: str | None = None
     apps: str | None = None
     marker: str = "env-test"
@@ -81,21 +87,17 @@ class Cluster:
     secret_rc: int = 0
     node_roles: set[str] = field(default_factory=lambda: {"control_plane", "edge"})
     enablelb: bool = True
+    # Source app/data's status, as VolSync keeps it: synced daily at 01:00, the next sync due tomorrow.
     source: bool = True
-    source_schedule: str = "0 1 * * *"
-    source_sync: str | None = "2026-10-31T01:01:00Z"
-    source_created: str = "2026-01-01T00:00:00Z"
-    etcd_schedule: str = "5 */12 * * *"
-    etcd_zone: str | None = "Etc/UTC"
-    etcd_sync: str | None = "2026-10-31T05:10:00Z"
-    etcd_scheduled: str | None = None
-    etcd_created: str = "2026-01-01T00:00:00Z"
-    etcd_active: bool = False
-    check_sync: str | None = "2026-10-28T06:40:00Z"
-    check_created: str = "2026-01-01T00:00:00Z"
-    check_scheduled: str | None = None
-    check_active: bool = False
-    offsite_sync: str = "2026-10-31T04:20:00Z"
+    source_status: dict = field(default_factory=lambda: {"lastSyncTime": "2026-10-31T01:01:00Z",
+                                                         "nextSyncTime": "2026-11-01T01:00:00Z"})  # fmt: skip
+    source_paused: bool = False
+    claim_annotations: dict[str, str] = field(default_factory=dict)
+    # Each backup CronJob's status (_cronjob), and the Jobs they own.
+    etcd: dict = field(default_factory=lambda: _cronjob("15 * * * *", "2026-10-31T11:16:00Z", "2026-10-31T11:15:00Z"))
+    check: dict = field(default_factory=lambda: _cronjob("30 6 * * 3", "2026-10-28T06:40:00Z", "2026-10-28T06:30:00Z"))
+    offsite: dict = field(default_factory=lambda: _cronjob("0 4 * * *", "2026-10-31T04:20:00Z", "2026-10-31T04:00:00Z"))
+    jobs: list[dict] = field(default_factory=list)
     hold: bool = False
     # How the hold's read fails when there is no hold.
     hold_error: str = 'Error from server (NotFound): configmap "hold" not found'
@@ -163,29 +165,20 @@ class Cluster:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
             return completed(argv, {"items": self.pods})
         if read == "get pvc -A -o json":
-            items = [{"metadata": {"namespace": ns, "name": name}, "spec": {"volumeName": f"pv-{name}"}}
-                     for ns, name in self.pvcs]  # fmt: skip
+            items = [{"metadata": {"namespace": ns, "name": name, "annotations": self.claim_annotations},
+                      "spec": {"volumeName": f"pv-{name}"}} for ns, name in self.pvcs]  # fmt: skip
             return completed(argv, {"items": items})
         if read == "get replicationsource -A -o json":
             if self.bad_sources_json:
                 return completed(argv, {"items": "unreadable"})
-            source = {
-                "metadata": {"namespace": "app", "name": "data", "creationTimestamp": self.source_created},
-                "spec": {"trigger": {"schedule": self.source_schedule}},
-                "status": {"lastSyncTime": self.source_sync},
-            }
+            source = {"metadata": {"namespace": "app", "name": "data"}, "spec": {"paused": self.source_paused},
+                      "status": self.source_status}  # fmt: skip
             return completed(argv, {"items": [source] if self.source else []})
-        if read == "get cronjob etcd-snapshots -n platform-backups -o json":
-            active = "etcd-snapshots" if self.etcd_active else None
-            job = _cronjob(self.etcd_created, self.etcd_schedule, self.etcd_zone, self.etcd_sync, self.etcd_scheduled,
-                           active)  # fmt: skip
-            return completed(argv, job)
-        if read == "get cronjob restic-check -n platform-backups -o json":
-            active = "restic-check" if self.check_active else None
-            job = _cronjob(self.check_created, "30 6 * * 3", "Etc/UTC", self.check_sync, self.check_scheduled, active)
-            return completed(argv, job)
-        if read == "get cronjob restic-offsite -n platform-backups -o json":
-            return completed(argv, _cronjob("2026-01-01T00:00:00Z", "0 4 * * *", "Etc/UTC", self.offsite_sync))
+        cronjobs = {"etcd-snapshots": self.etcd, "restic-check": self.check, "restic-offsite": self.offsite}
+        if argv[:2] == ["get", "cronjob"] and read == f"get cronjob {argv[2]} -n platform-backups -o json":
+            return completed(argv, cronjobs[argv[2]])
+        if read == "get jobs -n platform-backups -o json":
+            return completed(argv, {"items": self.jobs})
         if read == f"get configmap {HOLD_NAME} -n kube-system -o json":
             if self.hold:
                 return completed(argv, {"data": {"repos": "ns-app/pvc-data\n"}})
@@ -196,7 +189,7 @@ class Cluster:
 def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None,
          enabled: Sequence[str] | None = None) -> int:
     """jarvis verify of env-test, its files written as the cluster's fields say."""
-    env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example", time_zone=cluster.time_zone)
+    env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example")
     (env_dir / "ca.crt").write_text("fixture CA\n", encoding="utf-8")
     for name, text in (("switches", cluster.switches), ("apps", cluster.apps)):
         if text is not None:
@@ -298,45 +291,47 @@ _STATES = {
     "pending-in-grace": ({"pods": [_pod("Pending", "2026-10-31T11:56:00Z")]}, _out()),
     "pending-no-timestamp": ({"pods": [_pod("Pending", None)]}, _out(pods="FAIL pod health: app/web: Pending")),
     "no-source": ({"source": False}, _out(freshness="FAIL backup freshness: app/data: no ReplicationSource")),
-    "stale-source": ({"source_sync": "2026-10-27T01:00:00Z"},
-                     _out(freshness="FAIL backup freshness: app/data: last successful sync is stale")),
-    "source-one-run-behind": ({"source_sync": "2026-10-30T01:30:00Z"}, _out()),
+    # Synced at 12:01 two days ago, due at 12:01 yesterday: stale a day after that, VolSync's own deadline. A minute
+    # inside it passes; a minute past fails, naming the latest mover's result and the last line of its log.
+    "source-one-run-behind": ({"source_status": {"lastSyncTime": "2026-10-29T12:01:00Z", "nextSyncTime": "2026-10-30T12:01:00Z"}},
+                              _out()),
+    "stale-source": ({"source_status": {"lastSyncTime": "2026-10-29T12:01:00Z", "nextSyncTime": "2026-10-30T12:00:00Z",
+                                        "latestMoverStatus": {"result": "Failed", "logs": "Fatal: unable to open repository\n"}}},
+                     _out(freshness="FAIL backup freshness: app/data: last sync 2026-10-29T12:01:00Z is stale; latest mover "
+                          "Failed: Fatal: unable to open repository")),
+    "no-next-sync": ({"source_status": {"lastSyncTime": "2026-10-31T01:01:00Z"}}, _out(freshness="FAIL backup freshness: "
+                     "app/data: synced at 2026-10-31T01:01:00Z, and VolSync has no next sync scheduled")),
+    "unreadable-sync-time": ({"source_status": {"lastSyncTime": "2026-10-31T01:01:00Z", "nextSyncTime": "soon"}},
+                             _out(freshness="FAIL backup freshness: app/data: invalid timestamp 'soon'")),
+    # VolSync starts a new source's first sync at once, as on a restored volume: it passes with a note until its mover
+    # fails.
+    "first-sync-pending": ({"source_status": {}}, _out(freshness="PASS backup freshness (app/data first sync pending)")),
+    "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:59:00Z"}},
+                               _out(freshness="PASS backup freshness (app/data first sync in progress)")),
+    "first-sync-failed": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:00:00Z", "latestMoverStatus": {
+                           "result": "Failed", "logs": "=== Starting backup ===\nFatal: wrong password or no key found\n"}}},
+                          _out(freshness="FAIL backup freshness: app/data: first sync failed; latest mover Failed: Fatal: "
+                               "wrong password or no key found")),
+    # A paused source fails at once, synced or not; one its claim's backup: paused annotation pauses names the undo.
+    "paused-by-its-claim": ({"source_paused": True, "claim_annotations": {"backup": "paused"}}, _out(freshness=(
+                            "FAIL backup freshness: app/data: backups paused by its claim's annotation backup: paused, "
+                            "which jarvis restore sets while it runs; once no restore runs, kubectl -n app annotate pvc "
+                            "data backup-"))),
+    "paused": ({"source_paused": True, "source_status": {}}, _out(freshness="FAIL backup freshness: app/data: backups paused")),
     "sources-not-json": ({"bad_sources_json": True}, _out(freshness="FAIL backup freshness: list ReplicationSources: invalid items")),
-    "stale-etcd-copy": ({"etcd_sync": "2026-10-29T05:00:00Z"}, _out(freshness="FAIL backup freshness: etcd snapshot copy is stale")),
-    "rebuild-hold": ({"hold": True}, _out(freshness="FAIL backup freshness: backup rebuild hold is present")),
+    # The hold is read first: it pauses every source, and its line says what lifts it.
+    "rebuild-hold": ({"hold": True, "source_paused": True}, _out(freshness="FAIL backup freshness: backup rebuild hold is "
+                     "present, so every source is paused: run jarvis restore --all --env env-test")),
     "hold-unreadable": ({"hold_error": "Error from server (Forbidden): configmaps is forbidden"},
                         _out(freshness="FAIL backup freshness: read backup rebuild hold: Error from server (Forbidden): "
                              "configmaps is forbidden")),
-    # A volume's source made inside its first interval, as a restore leaves it, warns until it syncs (daily at 01:00);
-    # past that interval it fails, and a hold still fails.
-    "restored": ({"source_sync": None, "source_created": "2026-10-31T09:00:00Z"},
-                 _out(freshness="WARN backup freshness: app/data pending first scheduled sync")),
-    "never-synced": ({"source_sync": None, "source_created": "2026-10-29T09:00:00Z"},
-                     _out(freshness="FAIL backup freshness: app/data: no completed scheduled sync")),
-    "restored-under-hold": ({"source_sync": None, "source_created": "2026-10-31T09:00:00Z", "hold": True},
-                            _out(freshness="FAIL backup freshness: backup rebuild hold is present")),
     # An app- volume is never backed up with core's credential; one with no source yet is the apps component's.
     "app-volume-without-a-source": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                     _out()),
-    # A schedule or time zone verify cannot read fails closed.
-    "source-not-cron": ({"source_schedule": "not a cron"},
-                        _out(freshness="FAIL backup freshness: invalid five-field schedule 'not a cron'")),
-    "etcd-not-cron": ({"etcd_schedule": "not a cron"}, _out(freshness="FAIL backup freshness: invalid five-field schedule 'not a cron'")),
-    "cron-field-out-of-range": ({"source_schedule": "60 1 * * *"},
-                                _out(freshness="FAIL backup freshness: unsupported cron field '60'")),
-    "bad-env-zone": ({"time_zone": "Not/AZone"}, _out(freshness="FAIL backup freshness: invalid backup timestamp or time zone")),
-    "no-env-zone": ({"time_zone": None}, _out(freshness="FAIL backup freshness: 'time_zone'")),
-    "bad-etcd-zone": ({"etcd_zone": "Not/AZone"}, _out(freshness="FAIL backup freshness: invalid backup timestamp or time zone")),
-    "no-etcd-zone": ({"etcd_zone": None},
-                     _out(freshness="FAIL backup freshness: etcd snapshot copy has no successful scheduled run")),
-    # One interval plus grace: the weekly check is Wednesday 06:30, so 7d12h before NOW; an env that lists the
-    # off-host copy gets its last success checked the same way.
-    "check-in-grace": ({"check_sync": "2026-10-24T01:00:00Z"}, _out()),
-    "check-stale": ({"check_sync": "2026-10-23T23:00:00Z"},
-                    _out(check="FAIL repository integrity check: repository check is stale; read the restic-check Job logs")),
+    # Every note in the check's one line.
+    "notes-together": ({"source_status": {}, "etcd": _cronjob("15 * * * *", None)}, _out(freshness="PASS backup freshness "
+                       "(app/data first sync pending; etcd snapshot copy first run due at 15 * * * * (Etc/UTC))")),
     "offsite-fresh": ({"switches": "features: [offsite-backup-copy]\n"}, _out(offsite="PASS off-host copy")),
-    "offsite-stale": ({"switches": "features: [offsite-backup-copy]\n", "offsite_sync": "2026-10-29T04:20:00Z"},
-                      _out(offsite="FAIL off-host copy: off-host copy is stale; read the restic-offsite Job logs")),
     "certificate-rejected": ({"canary": (1, "certificate rejected")},
                              _out(https="FAIL LAN HTTPS and certificate: LAN HTTPS testapp.test.example: certificate rejected")),
     "chain-unverified": ({"issued": (1, "verify error:num=19:self signed certificate")}, _out(https="FAIL LAN HTTPS and "
@@ -356,47 +351,56 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
-# NOW is Saturday 12:00Z. One interval is 12h for the etcd copy and 7d for the weekly check.
-_FIRST_RUN_CHECKS = {
-    "etcd": ("freshness", "backup freshness", "etcd snapshot copy"),
-    "check": ("check", "repository integrity check", "repository check"),
+# Each backup CronJob verify reads: its key in _LINES, its line's label, its name in the line, its Cluster field and
+# schedule, and an env that lists it.
+_BACKUP_JOBS = {
+    "etcd-snapshots": ("freshness", "backup freshness", "etcd snapshot copy", "etcd", "15 * * * *", None),
+    "restic-check": ("check", "repository integrity check", "repository check", "check", "30 6 * * 3", None),
+    "restic-offsite": ("offsite", "off-host copy", "off-host copy", "offsite", "0 4 * * *", "features: [offsite-backup-copy]\n"),
 }
-_YOUNG = "2026-10-31T11:00:00Z"
-_PAST_INTERVAL = "2026-10-20T00:00:00Z"
-_NO_RUN = "FAIL {label}: {what} has no successful scheduled run"
-_IN_PROGRESS = "WARN {label}: {what} first run in progress"
+_FAILED = "FAIL {label}: {what}: its latest run failed; read its logs: kubectl -n platform-backups logs job/{name}-2"
 
 
-@pytest.mark.parametrize("check", sorted(_FIRST_RUN_CHECKS))
+@pytest.mark.parametrize("name", sorted(_BACKUP_JOBS))
 @pytest.mark.parametrize(
-    ("created", "scheduled", "active", "line"),
+    ("last", "scheduled", "active", "suspend", "line"),
     [
-        (_YOUNG, None, False, "WARN {label}: {what} pending first run"),
-        (_YOUNG, "2026-10-31T11:05:00Z", True, _IN_PROGRESS),
-        (_YOUNG, "2026-10-31T11:05:00Z", False, _NO_RUN),
-        (_PAST_INTERVAL, "2026-10-31T11:05:00Z", True, _NO_RUN),
-        (_PAST_INTERVAL, None, False, _NO_RUN),
-        # A first run still going just past one interval: the weekly check gets a grace, the 12h etcd copy none.
-        ("2026-10-24T06:00:00Z", "2026-10-31T06:30:00Z", True, {"check": _IN_PROGRESS, "etcd": _NO_RUN}),
-        ("2026-10-23T23:00:00Z", "2026-10-31T06:30:00Z", True, _NO_RUN),
-        ("2026-10-30T23:30:00Z", "2026-10-31T05:05:00Z", True, {"check": _IN_PROGRESS, "etcd": _NO_RUN}),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, False, "PASS {label}", id="latest-run-succeeded"),
+        # A manual run's success, with no scheduled run yet.
+        pytest.param("2026-10-31T10:05:00Z", None, False, False, "PASS {label}", id="manual-run-only"),
+        # A run in progress passes: its activeDeadlineSeconds bounds it.
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", True, False, "PASS {label}", id="next-run-in-progress"),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", False, False, _FAILED, id="latest-run-failed"),
+        pytest.param(None, "2026-10-31T11:00:00Z", False, False, _FAILED, id="first-run-failed"),
+        pytest.param(None, None, False, False, "PASS {label} ({what} first run due at {schedule} (Etc/UTC))", id="first-run-due"),
+        pytest.param(None, "2026-10-31T11:00:00Z", True, False, "PASS {label} ({what} first run in progress)",
+                     id="first-run-in-progress"),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, True, "FAIL {label}: {what}: CronJob {name} is "
+                     "suspended; resume it: kubectl -n platform-backups patch cronjob {name} --type merge -p "
+                     "'{{\"spec\":{{\"suspend\":false}}}}'", id="suspended"),
     ],
-    ids=[
-        "pending", "running", "finished-unsuccessful", "running-past-interval", "never-ran",
-        "just-past-one-interval", "past-the-grace", "etcd-past-12h",
-    ],
-)
-def test_first_run_warns_only_while_pending_or_running_in_its_first_interval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, check: str, created: str, scheduled, active: bool, line
-) -> None:
-    """Rule: both CronJob checks share one rule: a run that finished without success, or a job past its first
-    interval, fails; a pending or running first run only warns."""
-    key, label, what = _FIRST_RUN_CHECKS[check]
-    line = (line[check] if isinstance(line, dict) else line).format(label=label, what=what)
-    fields = {"sync": None, "created": created, "scheduled": scheduled, "active": active}
-    cluster = Cluster(**{f"{check}_{name}": value for name, value in fields.items()})
+)  # fmt: skip
+def test_each_backup_job_is_judged_by_its_cronjob_status(tmp_path, monkeypatch, capsys, name: str, last, scheduled,
+                                                         active: bool, suspend: bool, line: str) -> None:
+    """Rule: a backup CronJob passes while its latest scheduled run succeeded or one runs, and with a note before its
+    first run; a run that ended without success fails at once, naming the newest Job the CronJob owns, and a suspended
+    one fails, naming its resume."""
+    key, label, what, knob, schedule, switches = _BACKUP_JOBS[name]
+    jobs = [_job(name, f"{name}-1", "2026-10-31T10:00:00Z"), _job(name, f"{name}-2", "2026-10-31T11:00:00Z"),
+            _job("other", "other-3", "2026-10-31T11:30:00Z")]  # fmt: skip
+    cronjob = _cronjob(schedule, last, scheduled, name if active else None, suspend)
+    cluster = Cluster(switches=switches, jobs=jobs, **{knob: cronjob})
+    line = line.format(label=label, what=what, name=name, schedule=schedule)
     assert _run(tmp_path, cluster, monkeypatch) == int(line.startswith("FAIL"))
     assert capsys.readouterr().out == _out(**{key: line})
+
+
+def test_a_failed_backup_job_with_no_job_left_says_so(tmp_path, monkeypatch, capsys) -> None:
+    """Rule: a failed run whose Job Kubernetes no longer keeps says the next run's logs will tell, naming no Job."""
+    cluster = Cluster(check=_cronjob("30 6 * * 3", "2026-10-21T06:40:00Z", "2026-10-28T06:30:00Z"))
+    assert _run(tmp_path, cluster, monkeypatch) == 1
+    assert capsys.readouterr().out == _out(check="FAIL repository integrity check: repository check: its latest run failed;"
+                                           " no Job of restic-check is left to read; its next run's logs will say")
 
 
 _MARKER_READ = ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]
