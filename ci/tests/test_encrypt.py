@@ -175,10 +175,10 @@ def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, mon
                      id="undefined-alias"),
     ],
 )  # fmt: skip
-def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd,
                                                        text: str | bytes | None, message: str) -> None:
     """Rule: a manifest jarvis encrypt cannot read or parse is refused with one line, which quotes none of its text
-    (only where the parser stopped), before sops runs."""
+    (only where the parser stopped), before sops runs, and nothing else is printed."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, marker = support.marker_sops(tmp_path)
@@ -190,7 +190,8 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
     with pytest.raises(SystemExit) as refused:
         encrypt.main(["--env", "env-test", "--name", "sample-secret", str(plain)])
 
-    assert (refused.value.code, marker.exists()) == (message.format(plain=plain), False)
+    # capfd reads the process fds, so a parser message printed on the way out fails here too.
+    assert (refused.value.code, marker.exists(), capfd.readouterr()) == (message.format(plain=plain), False, ("", ""))
 
 
 @pytest.mark.parametrize(
