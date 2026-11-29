@@ -67,7 +67,7 @@
       "matchDepNames": ["ghcr.io/controlplaneio-fluxcd/charts/flux-operator", "ghcr.io/controlplaneio-fluxcd/flux-operator"]
     },
     {
-      "description": "App DNS's chart and its image digest pin move in one PR.",
+      "description": "App DNS's chart and its image digest pin move in one PR when both have a release. Upstream tags images before charts, so the image may also move alone.",
       "groupName": "k8s-gateway",
       "matchDepNames": ["codeberg.org/k8s-gateway/charts/k8s-gateway", "codeberg.org/k8s-gateway/k8s_gateway"]
     },

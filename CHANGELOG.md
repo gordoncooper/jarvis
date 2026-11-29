@@ -29,7 +29,8 @@ the upgrade.
   CLI, so their groups still move in one PR. `uv.lock` takes no package released in the last
   three days (uv's `exclude-newer`), so a lock refresh waits too, and so does every PyPI update,
   a major or a 0.x minor included, since a sooner one could not lock.
-- App DNS's chart and image move in one Renovate PR, as do VolSync's chart and images.
+- App DNS's chart and image move in one Renovate PR when both have a release, as do VolSync's
+  chart and images. App DNS's image is often released before its chart, so it may still move alone.
 - The jarvis package builds with uv's own backend (`uv_build`), so installing it at core's uv
   fetches nothing outside `uv.lock`. Its package version is always `0`: `jarvis --version` names
   the release, from the install record, and `uv tool list` shows `0`.
@@ -39,8 +40,8 @@ the upgrade.
 - An instance with more than one env: the first core PR to this release still comes from the old
   preset, which moves every env, the CI caller and the preset in one PR. To move the envs apart,
   first merge a PR that moves only `renovate.json`'s `#<tag>` to this release. Renovate then
-  reads this preset and replaces that PR with one per env, each changing only its env's folder,
-  and one for the CI caller.
+  reads this preset, closes its grouped PR and opens one per env, each changing only its env's
+  folder, and one for the CI caller.
 - An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
   `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
 
