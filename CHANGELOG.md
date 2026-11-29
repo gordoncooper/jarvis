@@ -100,20 +100,27 @@ the upgrade.
 In this order, in the instance repository. The move is the env's core PR (`docs/releasing.md`,
 "Move an env to a release").
 
-1. **An instance with more than one env, first:** the first core PR to this release still comes
-   from the old preset, which moves every env, the CI caller and the preset in one PR. To move
-   the envs apart, first merge a PR that moves only `renovate.json`'s `#<tag>` to this release.
-   Renovate then reads this preset, closes its grouped PR and opens one per env, each changing
-   only its env's folder, and one for the CI caller, which may merge before or after any env's:
-   the instance workflow checks each env with the core that env pins. A hold rule the old preset
-   suggested (`enabled: false` on `envs/<env>/**`) can go: that env's PR waits unmerged instead.
-2. **Before the env moves, its values:**
+1. **Before the preset moves:**
+   - An instance Renovate rule that names k3s with `matchDepNames: ["k3s-io/k3s"]` switches to
+     `matchPackageNames`, which works under both presets: this one names the dep `k3s_version`.
+   - An instance with more than one env: the first core PR to this release still comes from the
+     old preset, which moves every env, the CI caller and the preset in one PR. To move the envs
+     apart, leave it unmerged and first merge a PR that moves only `renovate.json`'s `#<tag>` to
+     this release. Renovate then reads this preset, closes its grouped PR and opens one per env,
+     each changing only its env's folder, and one for the CI caller, which may merge before or
+     after any env's: the instance workflow checks each env with the core that env pins. A hold
+     rule the old preset suggested (`enabled: false` on `envs/<env>/**`) can go: that env's PR
+     waits unmerged instead.
+2. **Before the env moves:**
    - A `dns_suffix` of one label or under `.local` fails validate, so the env's core PR stays
      red: pick a new zone, then rebuild the env (its CA is constrained to the old one).
    - A `core_git_repo_url` ending in `/` fails validate, and Renovate reads no core pin from
-     it, so no core PR opens for the env: drop the slash first.
+     it, so no core PR opens for the env: drop the slash first, then run `jarvis render`.
    - An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
      `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
+   - A job or clone that runs `jarvis validate` fetches the whole history (`fetch-depth: 0`):
+     once the env pins this release, its validate (in CI, `jarvis up` or the pre-commit hook)
+     fails a shallow clone. Core's instance workflow already does.
 3. **The move:** merge the env's core PR, then wait until `jarvis verify` passes on this release.
    No role changes, so the `jarvis up` after it changes nothing on the nodes.
 4. **Each clone of the instance repository:** run `jarvis --env <env> doctor`, naming an env that
@@ -138,11 +145,6 @@ In this order, in the instance repository. The move is the env's core PR (`docs/
    - `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
    - A script that reads `jarvis age-key-check`'s output reads its exit status, or the first
      word: a `FAIL` line now carries its cause.
-   - A job that runs `jarvis validate` in a shallow clone fetches the whole history
-     (`fetch-depth: 0`), since the secret scan fails a shallow clone. Core's instance workflow
-     already does.
-   - An instance Renovate rule that matches k3s with `matchDepNames: ["k3s-io/k3s"]` uses
-     `matchPackageNames` instead: the dep is now named `k3s_version`.
 
 ## v0.8.4
 
