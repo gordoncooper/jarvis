@@ -1,33 +1,37 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Shared preset for a Jarvis instance repository: extend it from the instance's renovate.json as github>OWNER/jarvis//renovate/instance.json#<core tag>. It opens one PR per pin an env holds: the core release tag, k3s and app pins; Flux comes with the core tag. Nothing merges on its own.",
+  "description": "Shared preset for a Jarvis instance repository: extend it from the instance's renovate.json as github>OWNER/jarvis//renovate/instance.json#<core tag>. Each env's pins (its core release tag, k3s and app pins; Flux comes with the core tag) come in PRs of that env's own, so one env can move before another. Nothing merges on its own.",
   "extends": ["config:recommended"],
   "automerge": false,
   "gitIgnoredAuthors": ["jarvis-render@noreply.invalid"],
   "packageRules": [
     {
-      "description": "A core release is one PR: every env's core_git_ref, plus the instance workflow and this preset (the two rules below share its group). Core's instance workflow renders each env's flux/ at the new tag and pushes it to the PR. To move one env later than the rest, add a packageRule with matchFileNames [\"envs/<env>/**\"] and enabled false, and remove it when that env should follow.",
+      "description": "A core release is one PR per env: its core_git_ref. Core's instance workflow renders that env's flux/ at the new tag and pushes it to the PR.",
       "groupName": "jarvis core",
       "matchDepTypes": ["jarvis-core"],
       "prBodyNotes": ["Follow this release's **Upgrading** notes in core's `CHANGELOG.md`."]
     },
     {
-      "description": "The instance workflow (uses: <owner>/jarvis/.github/workflows/instance.yml@<tag>) and this preset's own ref move with the core release.",
-      "groupName": "jarvis core",
+      "description": "The instance workflow (uses: <owner>/jarvis/.github/workflows/instance.yml@<tag>) and this preset's own ref move together, in a PR of their own: the workflow checks each env with the core that env pins, so it may move before or after any env. Merge it first when a release's Upgrading says so.",
+      "groupName": "jarvis core workflow and preset",
       "matchManagers": ["github-actions", "renovate-config"],
       "matchDepNames": ["/^[^/]+/jarvis$/"]
     },
     {
       "description": "One PR per hosted-app release an env pins (an app's version in values/apps.yaml); core's instance workflow renders the app wiring for it. Tags read from the apps repository, which the instance names: add a packageRule matching depType jarvis-app with overridePackageName set to its apps_git_repo_url.",
       "matchDepTypes": ["jarvis-app"],
-      "additionalBranchPrefix": "{{{replace '^envs/([^/]+)/.*$' '$1-' packageFileDir}}}",
       "prBodyNotes": ["Read the app's changes between the two tags in the apps repository before merging; the app's file may ask for new grants."]
     },
     {
-      "description": "k3s changes only after approval in the dependency dashboard. k3s_sha256 is bumped by hand in the same PR.",
-      "matchDepNames": ["k3s-io/k3s"],
-      "dependencyDashboardApproval": true,
-      "prBodyNotes": ["Set `k3s_sha256` to the `k3s` line of the release's `sha256sum-amd64.txt` in this PR."]
+      "description": "k3s changes only after approval in the dependency dashboard. Renovate sets k3s_sha256 in the same PR.",
+      "matchPackageNames": ["k3s-io/k3s"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Each env folder's pins get branches of their own (renovate/<env>-...) and PR titles that end with the env's name, so a PR changes one env's folder.",
+      "matchFileNames": ["envs/**"],
+      "additionalBranchPrefix": "{{{replace '^envs/([^/]+)/.*$' '$1-' packageFileDir}}}",
+      "commitMessageSuffix": "{{{replace '^envs/([^/]+)/.*$' '($1)' packageFileDir}}}"
     },
     {
       "description": "The devcontainer's base image is pinned by tag; Renovate adds and moves its digest.",
@@ -62,12 +66,13 @@
     },
     {
       "customType": "jsonata",
-      "description": "k3s_version in an env's cluster-vars.yaml, when the env sets one.",
+      "description": "k3s_version in an env's cluster-vars.yaml, when the env sets one, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256, which comes after k3s_version in the file. The dep is named after its key, where Renovate starts looking for both values (a JSONata match gives no span to replace).",
       "fileFormat": "yaml",
       "managerFilePatterns": ["/^envs\\/[^/]+\\/values\\/cluster-vars\\.yaml$/"],
-      "matchStrings": ["$[$exists(k3s_version)].{\"currentValue\": k3s_version}"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "k3s-io/k3s",
+      "matchStrings": ["$[$exists(k3s_version)].{\"currentValue\": k3s_version, \"currentDigest\": k3s_sha256}"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "k3s_version",
+      "packageNameTemplate": "k3s-io/k3s",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
     },
     {

@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import os
-import re
 import secrets
 import subprocess
 import sys
@@ -37,6 +36,7 @@ from jarvis.apps import backups as _app_backups
 from jarvis.apps import values as _apps
 from jarvis.env.runtime import instance_root, kubeconfig_for
 from jarvis.paths import PRODUCT_ROOT
+from jarvis.schema import values as _values
 from jarvis.secrets import age as _age
 from jarvis.secrets import sops as _sops
 
@@ -49,13 +49,6 @@ CA_SECRET_FILENAME = "cert-manager-ca.sops.yaml"
 K3S_TOKEN_FILENAME = "k3s-token.sops.yaml"
 _CERT_MARK = "-----BEGIN CERTIFICATE-----"
 _KEY_MARK = "PRIVATE KEY"
-
-# Hostname labels, and at least two, so a CA name constraint cannot permit a
-# whole single label. The value is placed in a critical permitted DNS subtree.
-_DNS_SUFFIX = re.compile(
-    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
-    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
-)
 
 # One htpasswd user. The password stays out of the repository URL.
 RESTIC_REST_USERNAME = "restic"
@@ -94,13 +87,6 @@ def _cluster_vars(env: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _dns_suffix(env: str) -> str:
-    suffix = str(_cluster_vars(env).get("dns_suffix") or "")
-    if not _DNS_SUFFIX.fullmatch(suffix):
-        raise SystemExit("refusing to mint a CA without a DNS suffix")
-    return suffix
-
-
 def _sops_child_env(env: str) -> dict[str, str]:
     """sops opens the env's files with its working key (age.key_path)."""
     return {**os.environ, "SOPS_AGE_KEY_FILE": str(_key_file(env))}
@@ -109,8 +95,10 @@ def _sops_child_env(env: str) -> dict[str, str]:
 def _generate_ca_material(dns_suffix: str) -> tuple[str, str]:
     """Return (certificate PEM, key PEM). The key stays in memory. The CA signs only names under
     dns_suffix: no IP address, mail address or URI outside it."""
-    if not _DNS_SUFFIX.fullmatch(dns_suffix):
-        raise SystemExit("refusing to mint a CA without a DNS suffix")
+    # The suffix is the CA's one permitted DNS subtree, so it holds two or more labels (the schema's
+    # rule): a CA for a whole top-level name would sign for anything under it.
+    if not _values.cluster_var_ok("dns_suffix", dns_suffix):
+        raise SystemExit(f"refusing to mint a CA for dns_suffix {dns_suffix!r}, which the schema refuses")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "jarvis-internal-ca"), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "jarvis")])
     usage = dict.fromkeys(("digital_signature", "content_commitment", "key_encipherment", "data_encipherment", "key_agreement", "encipher_only", "decipher_only"), False)
@@ -231,16 +219,6 @@ def _htpasswd_line(username: str, password: str) -> str:
     return f"{username}:{hashed}\n"
 
 
-def _htpasswd_accepts(line: str, username: str, password: str) -> bool:
-    user, sep, hashed = line.strip().partition(":")
-    if not sep or user != username or not hashed.startswith("$2"):
-        return False
-    try:
-        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("ascii"))
-    except ValueError:
-        return False
-
-
 def _restic_string_data() -> dict[str, str]:
     rest_password = _random_token(32)
     return {
@@ -294,7 +272,7 @@ def _specs(env: str) -> list[SecretSpec]:
             CA_SECRET_FILENAME,
             lambda: _tls_secret_doc(
                 {"name": "cert-manager-ca", "namespace": "platform-cert-manager"},
-                *_generate_ca_material(_dns_suffix(env)),
+                *_generate_ca_material(str(_cluster_vars(env).get("dns_suffix") or "")),
             ),
         ),
         SecretSpec(

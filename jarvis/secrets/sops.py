@@ -19,7 +19,7 @@ _SEGMENT = re.compile(r"^[a-z0-9-]+$")
 def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = None) -> Path:
     """Return envs/<env>/secrets/[<namespace>/]<name>.sops.yaml, or refuse before sops runs.
 
-    An add-on's Secrets sit in its namespace's folder. The env directory must already
+    An app's credential sits in its namespace's folder. The env directory must already
     exist. The resolved file's parent must be that folder, so a symlinked secrets/
     cannot leave the repo.
     """

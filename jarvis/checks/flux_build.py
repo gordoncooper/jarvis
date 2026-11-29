@@ -174,10 +174,11 @@ def _walk(root: Path, env_rel: str) -> EnvTree:
     if top is None:
         return EnvTree([], [], f"{env_rel}/{SYNC_FILE} declares no root Kustomization {ROOT_SOURCE}")
     with root_artifact(root, env_rel) as artifact:
-        values, problems = _substitute_from(top, [])
+        # The root takes inline values only: the sync.yaml jarvis render writes has no substituteFrom.
+        values = {str(k): str(v) for k, v in (((top.get("spec") or {}).get("postBuild") or {}).get("substitute") or {}).items()}
         env_docs, error = build(artifact, top, values)
-        if error or problems:
-            return EnvTree(env_docs, [], "; ".join([*problems, *([error] if error else [])]))
+        if error:
+            return EnvTree(env_docs, [], error)
         built = list(env_docs)
         paths: list[FluxPath] = []
         queue: list[tuple[dict, dict | None]] = [(doc, None) for doc in env_docs if is_flux_kustomization(doc) and _name(doc) != ROOT_SOURCE]

@@ -57,14 +57,24 @@ def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
     assert render.main(["--env", "env-00", "--check"]) == 0
 
 
-def test_a_refused_render_leaves_flux_as_it_was(tmp_path: Path, monkeypatch) -> None:
-    """Rule: the render works on a copy; values it refuses change nothing under flux/."""
+@pytest.mark.parametrize(
+    ("rel", "text", "message"),
+    [
+        pytest.param("values/switches.yaml", "features: [no-such-feature]\n",
+                     f"envs/env-00/values/switches.yaml: features: unknown name 'no-such-feature' (known: {', '.join(FEATURE_COMPONENTS)})",
+                     id="switches"),
+        pytest.param("values/apps.yaml", "notes: {version: v0.3.0}\n",
+                     "envs/env-00/values/apps.yaml: lists apps, but app hosting is off; list app-hosting under features in values/switches.yaml",
+                     id="apps"),
+    ],
+)  # fmt: skip
+def test_a_refused_render_names_the_envs_file_and_leaves_flux_as_it_was(tmp_path: Path, monkeypatch, rel: str, text: str,
+                                                                       message: str) -> None:
+    """Rule: values the render refuses are named by the env's own file, which its owner can open, and change nothing
+    under flux/."""
     flux = _flux(tmp_path, monkeypatch)
     before = _files(flux)
-    (flux.parent / "values" / "switches.yaml").write_text("features: [no-such-feature]\n", encoding="utf-8")
+    (flux.parent / rel).write_text(text, encoding="utf-8")
     with pytest.raises(SystemExit) as refused:
         render.main(["--env", "env-00"])
-    # The refusal names the render's working copy of values/switches.yaml, not the env's.
-    known = ", ".join(FEATURE_COMPONENTS)
-    assert str(refused.value.code).endswith(f"/env-00/values/switches.yaml: features: unknown name 'no-such-feature' (known: {known})")
-    assert _files(flux) == before
+    assert (refused.value.code, _files(flux)) == (message, before)

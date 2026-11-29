@@ -16,11 +16,10 @@ for _key, _value in (("maintenance.auto", "false"), ("gc.auto", "0"), ("user.ema
     _count += 1
 os.environ["GIT_CONFIG_COUNT"] = str(_count)
 
-# Every test reads env trees against the test core: core's trees plus the fixture add-on
-# (sample.use_test_core). A test with its own core trees swaps it with support.core_at.
+# Every test reads env trees against this checkout's core; a test with its own core trees swaps
+# it with support.core_at.
 import sample  # noqa: E402
 
-sample.use_test_core()
 # The default APPS_REPO: the fixture apps repository, tagged at the pins the sample env lists.
 if not os.environ.get("INSTANCE") and "APPS_REPO" not in os.environ:
     os.environ["APPS_REPO"] = str(sample.fixture_apps_checkout())
@@ -52,11 +51,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 @pytest.fixture(scope="session")
 def example_copy(tmp_path_factory: pytest.TempPathFactory):
-    """One bootstrapped copy of the sample env with every feature and the fixture add-on, for the
-    structural env rules and for test_flux_entry.py, the flux build select-tests runs for every core change."""
+    """One bootstrapped copy of the sample env with every feature, for the structural env rules and for
+    test_flux_entry.py, the flux build select-tests runs for every core change."""
     from support import bootstrap_example_copy
 
-    return bootstrap_example_copy(tmp_path_factory.mktemp("example-copy"), features=sample.ALL_FEATURES, addons=True)
+    return bootstrap_example_copy(tmp_path_factory.mktemp("example-copy"), features=sample.ALL_FEATURES)
 
 
 def ci_mode() -> bool:

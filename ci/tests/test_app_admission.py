@@ -15,8 +15,10 @@ from __future__ import annotations
 import copy
 import datetime
 import ipaddress
+import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -428,6 +430,46 @@ def test_app_check_refuses_what_admission_refuses(tmp_path: Path, app: str, doc:
     """Rule: the app check holds the folder's objects to app-tenant and app-file as its tenant applies them (its route
     at ${app_host}, a YAML date as its string), and a kind the CLI cannot map stops it."""
     assert check_folder(_folder(tmp_path, app, doc)) == [f"{app}/deploy: {problem}"]
+
+
+# What each fetch's refusal says: Go's for the proxy that refuses HTTP, git's own for a transport GIT_ALLOW_PROTOCOL
+# leaves out (taken from git, in its wording).
+_NO_PROXY = "proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused"
+
+
+def _git_refusal(url: str) -> str:
+    return subprocess.run(["git", "ls-remote", url], env={**os.environ, "GIT_ALLOW_PROTOCOL": "none"},
+                          capture_output=True, text=True, check=False).stderr.strip()  # fmt: skip
+
+
+def _local_base(tmp_path: Path) -> str:
+    """A git repository on this machine holding a base, named as kustomize names a remote one."""
+    repo = tmp_path / "local-repo"
+    (repo / "base").mkdir(parents=True)
+    (repo / "base" / "kustomization.yaml").write_text("resources: []\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    return f"file://{repo}//base?ref=main"
+
+
+@pytest.mark.parametrize(
+    ("resource", "refusals"),
+    [
+        pytest.param(lambda _tmp: "https://example.invalid/remote.yaml", lambda _url: [_NO_PROXY], id="file-url"),
+        pytest.param(lambda _tmp: "https://example.invalid/owner/repo//deploy?ref=v1",
+                     lambda _url: [_NO_PROXY, _git_refusal("https://example.invalid/owner/repo")], id="git-repository"),
+        pytest.param(_local_base, lambda url: [_git_refusal(url.split("//base")[0])], id="local-git-repository"),
+    ],
+)  # fmt: skip
+def test_app_check_builds_deploy_with_remote_resources_off(tmp_path: Path, resource, refusals) -> None:
+    """Rule: an app's deploy/ builds as the cluster builds it, with remote resources off: a resource it names by URL
+    is fetched neither over HTTP nor by git, from another host or a repository on this machine."""
+    folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
+    url = resource(tmp_path)
+    (folder / "deploy" / "kustomization.yaml").write_text(f"resources:\n  - web.yaml\n  - {url}\n")
+    (problem,) = check_folder(folder)
+    assert problem.startswith("web-demo/deploy: kustomize build failed (remote resources are off, as on the cluster): "), problem
+    assert [refusal for refusal in refusals(url) if refusal not in problem] == [], problem
 
 
 def _edit_app(folder: Path, edit) -> None:

@@ -25,7 +25,7 @@ def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
 
 
 def test_sops_secret_leaves_stay_encrypted(example_copy: ExampleCopy) -> None:
-    """Rule: every sealed file's data and stringData leaves are SOPS ciphertext, an add-on's folder included."""
+    """Rule: every sealed file's data and stringData leaves are SOPS ciphertext, an app credential's folder included."""
     secrets = example_copy.env_dir / "secrets"
     paths = sorted(secrets.rglob("*.sops.yaml"))
     assert any(path.parent != secrets for path in paths), paths
@@ -54,13 +54,63 @@ def test_secret_scan_rejects_planted_age_key(tmp_path: Path, monkeypatch: pytest
     assert clean == [] and found and found[-1].split(" ", 1)[1].startswith("WRN leaks found: "), found
 
 
+def test_secret_scan_reads_what_is_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: the secret scan also reads what is staged, so the pre-commit hook's validate stops an age key before
+    the commit that would hold it."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
+    subprocess.run(["age-keygen", "-o", str(tmp_path / "key.txt")], check=True, capture_output=True)
+    git(tmp_path, "add", "key.txt")
+    found = CHECKS["secret-scan"](tmp_path)
+    # Each finding names its file; gitleaks's last line, after the time, counts them.
+    assert "File:        key.txt" in found and found[-1].split(" ", 1)[1].startswith("WRN leaks found: "), found
+
+
+def _shallow(tmp_path: Path) -> Path:
+    """A clone of a two-commit repository that holds its last commit only."""
+    source = tmp_path / "source"
+    git(source.parent, "init", "-q", str(source))
+    for message in ("one", "two"):
+        git(source, "commit", "-q", "--allow-empty", "-m", message)
+    git(tmp_path, "clone", "-q", "--depth", "1", f"file://{source}", str(tmp_path / "shallow"))
+    return tmp_path / "shallow"
+
+
+def _no_git(tmp_path: Path) -> Path:
+    (tmp_path / "plain").mkdir()
+    return tmp_path / "plain"
+
+
+@pytest.mark.parametrize(
+    ("folder", "lines"),
+    [
+        # git's own refusal, in its wording, from git on the same folder.
+        pytest.param(_no_git, lambda path: [f"git cannot read {path}'s history, so there is nothing to scan:",
+                                            *subprocess.run(["git", "-C", str(path), "rev-parse", "--is-shallow-repository"],
+                                                            capture_output=True, text=True).stderr.strip().splitlines()],
+                     id="no-git"),
+        pytest.param(_shallow, lambda path: [f"{path} is a shallow clone, so its history cannot be scanned whole; run git fetch --unshallow"],
+                     id="shallow-clone"),
+    ],
+)  # fmt: skip
+def test_secret_scan_fails_a_history_it_cannot_read_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder,
+                                                           lines) -> None:
+    """Rule: the secret scan fails a folder git cannot read, and a shallow clone, where gitleaks would pass having
+    scanned nothing or part of the history."""
+    # git looks no higher than tmp_path, so a run whose temporary folder sits in a checkout finds no repository above.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    path = folder(tmp_path)
+    assert CHECKS["secret-scan"](path) == lines(path)
+
+
 def test_no_object_is_applied_by_two_flux_paths(example_copy: ExampleCopy) -> None:
-    """Rule: the full env's Flux paths build, those a built path applies (the add-on's) included, and no
-    object is applied by two of them, the root included (they would fight)."""
+    """Rule: the full env's Flux paths build, and no object is applied by two of them, the root included (they
+    would fight). The walk reaches the paths a built path applies (each app's own, read from the apps repository)."""
     tree = env_tree(example_copy.root, f"envs/{example_copy.name}/flux")
     named = [(path.kustomization["metadata"]["name"], path) for path in tree.paths]
     assert (tree.error, {name: path.error for name, path in named if path.error}) == (None, {})
-    assert any(path.parent and path.docs for _, path in named), [name for name, _ in named]
+    assert any(path.parent and path.partial for _, path in named), [name for name, _ in named]
     seen: dict[tuple[str, str, str], str] = {}
     for name, docs in [("flux-system", tree.env_docs), *((name, path.docs) for name, path in named)]:
         for doc in docs:

@@ -8,7 +8,7 @@ How an env's secrets are made, kept and recovered. `jarvis init` and `jarvis env
 jarvis secrets --env <env>
 ```
 
-Encryption uses the public recipients in `.sops.yaml`. Decryption (only to restore a missing `ca.crt`) uses the private key at `SOPS_AGE_KEY_FILE`, else `age_key_file`. It creates missing files only; a second run changes nothing. Commit the `*.sops.yaml` files and `ca.crt`, never the private key.
+Encryption uses the public recipients in `.sops.yaml`. Decryption (only to restore a missing `ca.crt`) uses the private key at `SOPS_AGE_KEY_FILE`, else the env's `age_key_file`. It creates missing files only; a second run changes nothing. `SOPS_AGE_KEY_FILE` holds for every env, so unset it before you work on another. Commit the `*.sops.yaml` files and `ca.crt`, never the private key.
 
 | File | What | When it is missing |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Every sealed file needs a reader; one nothing reads fails `jarvis validate`.
 
 ## Age-key custody
 
-Every env's secrets are encrypted to two recipients (its rule in `.sops.yaml`): the **working key** on the controller at `age_key_file`, and the **recovery key**, offline only. `jarvis init` prints the recovery key's private half once and keeps no copy; store it on paper or in a password manager entry you do not use day to day. Either key opens every secret. `jarvis validate` fails a sealed file that does not open for exactly those recipients, and `jarvis doctor` warns while an env has only one; `jarvis secrets --add-recovery-key` adds it (prints it once, re-encrypts everything; commit and push).
+Every env's secrets are encrypted to two recipients of its own (its rule in `.sops.yaml`): the **working key** on the controller at `age_key_file`, and the **recovery key**, offline only. Each env in a repository is independent: no env's key opens another env's secrets, so a controller holds only the keys of the envs it runs. `jarvis init` and `jarvis env add` print the new env's recovery key's private half once and keep no copy; store it on paper or in a password manager entry you do not use day to day. Either key opens every secret of its env. `jarvis env add` makes the env's working key at `~/.config/sops/age/<env>.txt` unless `--age-key-file` names another, and takes `--recovery-recipient` as `init` does; it refuses a key another env holds. `jarvis validate` fails a sealed file that does not open for exactly those recipients, and `jarvis doctor` warns while an env has only one; `jarvis secrets --add-recovery-key` adds it (prints it once, re-encrypts everything; commit and push).
 
 Prove each copy as the owner, never as a coding-agent user:
 
@@ -38,7 +38,7 @@ It test-decrypts one secret and prints `PASS`, or `FAIL` and why: the file is mi
 
 Keep these where a lost controller cannot take them:
 
-1. The recovery key's private half.
+1. Each env's recovery key's private half.
 2. With the off-host copy: the target's login and its restic password (`backups-offsite`).
 
 The working key and the deploy key are not on the list: each can be replaced (below). Add a line only when something new cannot be brought back from a key in git.
@@ -80,7 +80,6 @@ The restic passwords, the CA and the k3s tokens live in running systems too, so 
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Do not delete sealed files or run `jarvis secrets`.
 3. **The cluster is up and every key is gone:** make a new age key, put its public key on the env's rule, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
    - `secrets/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --force <file>`.
-   - `secrets/<namespace>/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --namespace <namespace> --force <file>` (only `--namespace` picks the folder, and must match `metadata.namespace`).
    - `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`: `jarvis encrypt --env <env> --app app-<name> --force <file>`.
 
    Never print a value. Prove the new key with `jarvis age-key-check` before replacing `flux-system/sops-age`. Do not run `jarvis secrets`.

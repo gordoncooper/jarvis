@@ -5,10 +5,11 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
 import sample
 import yaml
 
-from jarvis.checks.rendered import core_rules, git_rules, kubeconform, policies
+from jarvis.checks.rendered import _chart, _key, core_rules, git_rules, kubeconform, policies
 from support import REPO_ROOT, ExampleCopy, flux_built, render_switches, set_switches
 
 PINNED = "registry.example/app:1.0@sha256:" + "a" * 64
@@ -18,6 +19,7 @@ RULES = [*yaml.safe_load_all((REPO_ROOT / "core/platform/kyverno/rules/rules.yam
 FLUX = {"kustomize.toolkit.fluxcd.io/name": "platform-configs", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
 KEPT = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
 CRD, RELEASE = "apiextensions.k8s.io/v1", "helm.toolkit.fluxcd.io/v2"
+KUSTOMIZATION, RBAC = "kustomize.toolkit.fluxcd.io/v1", "rbac.authorization.k8s.io/v1"
 
 
 def _applied(kind: str, name: str, *, api: str = "v1", namespace: str | None = None, flux: bool = True,
@@ -26,6 +28,23 @@ def _applied(kind: str, name: str, *, api: str = "v1", namespace: str | None = N
     meta = {"name": name, **({"namespace": namespace} if namespace else {}),
             **({"labels": FLUX} if flux else {}), **({"annotations": annotations} if annotations else {})}
     return {"apiVersion": api, "kind": kind, "metadata": meta, **({"spec": spec} if spec else {})}
+
+
+def _flux(kind: str, name: str, account: str | None = None, *, by: str = "flux-system", namespace: str = "flux-system",
+          **spec: object) -> dict:
+    """A Kustomization (on the root source) or HelmRelease that the Kustomization by applies, running as account."""
+    body = {"path": "./envs/env-00/flux", "sourceRef": {"kind": "GitRepository", "name": "flux-system"}} if kind == "Kustomization" else {}
+    body |= {**({"serviceAccountName": account} if account else {}), **spec}
+    labels = {"kustomize.toolkit.fluxcd.io/name": by, "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
+    meta = {"name": name, "namespace": namespace, "labels": labels, **({"annotations": KEPT} if kind == "HelmRelease" else {})}
+    return {"apiVersion": KUSTOMIZATION if kind == "Kustomization" else RELEASE, "kind": kind, "metadata": meta, "spec": body}
+
+
+def _binding(name: str, subject: dict, role: str = "view", namespace: str | None = None) -> dict:
+    """A RoleBinding in namespace (none: a ClusterRoleBinding) of ClusterRole role to subject."""
+    return {"apiVersion": RBAC, "kind": "RoleBinding" if namespace else "ClusterRoleBinding",
+            "metadata": {"name": name, **({"namespace": namespace} if namespace else {})},
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role}, "subjects": [subject]}
 
 
 def _deployment(name: str, namespace: str = "demo", init: dict | None = None, **container: object) -> dict:
@@ -44,6 +63,14 @@ UNPROBED = "needs a liveness and a readiness probe: web"
 PRUNED = "Flux keeps this kind: it carries kustomize.toolkit.fluxcd.io/prune: disabled, so a bad commit or a moved path cannot delete it"
 OPTED_OUT = "a PVC in Git does not opt out of backups (backup: none)"
 THROTTLED = {**SIZED, "limits": {"cpu": "1", "memory": "32Mi"}}
+UNSET = "spec.serviceAccountName is unset: under lockdown it runs as its namespace's default account"
+WIRING = "an app's wiring runs as flux-platform and applies app hosting's tree from the root source, with no components or patches"
+PLATFORM_ONLY = ("only platform-controllers, platform-configs, services, an app's wiring and what platform-controllers and"
+                 " platform-configs apply run as flux-platform")
+OWN_NAMESPACE = "sourceRef, chartRef and dependsOn stay in the object's namespace"
+OTHER = {"kind": "GitRepository", "name": "x", "namespace": "other"}
+TENANT = {"kind": "ServiceAccount", "name": "app-web", "namespace": "flux-system"}
+WIRED = {"account": "flux-platform", "path": "./core/feature/app-hosting/app"}
 DB = _deployment("db")
 # Each object breaks one field, so each line shows its rule caught that break on its own.
 SEEDED = [
@@ -73,6 +100,46 @@ SEEDED = [
     (_applied("HelmRelease", "kyverno", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "flux-platform"}),
      f"flux-prune: flux-system/HelmRelease/kyverno: {PRUNED}"),
     (_applied("Namespace", "platform-demo"), f"flux-prune: Namespace/platform-demo: {PRUNED}"),
+    (_applied("FluxInstance", "flux", api="fluxcd.controlplane.io/v1", namespace="flux-system", annotations=KEPT,
+              spec={"cluster": {"multitenant": False}}),
+     "flux-identity: flux-system/FluxInstance/flux: spec.cluster.multitenant is not true: Flux's multi-tenancy lockdown is off"),
+    (_flux("Kustomization", "no-account"), f"flux-identity: flux-system/Kustomization/no-account: {UNSET}"),
+    (_flux("HelmRelease", "no-account"), f"flux-identity: flux-system/HelmRelease/no-account: {UNSET}"),
+    (_flux("Kustomization", "flux-system", "app-web"),
+     "flux-identity: flux-system/Kustomization/flux-system: the root Kustomization runs as kustomize-controller"),
+    (_flux("Kustomization", "as-a-controller", "helm-controller"),
+     "flux-identity: flux-system/Kustomization/as-a-controller: only the root Kustomization runs as a Flux controller's account"),
+    (_flux("Kustomization", "app-a-wiring", "flux-platform", path="./core/platform"),
+     f"flux-identity: flux-system/Kustomization/app-a-wiring: {WIRING}"),
+    (_flux("Kustomization", "app-b-wiring", **WIRED, components=["./extra"]), f"flux-identity: flux-system/Kustomization/app-b-wiring: {WIRING}"),
+    (_flux("Kustomization", "app-c-wiring", "flux-platform", path="./core/feature/app-hosting/../../platform"),
+     f"flux-identity: flux-system/Kustomization/app-c-wiring: {WIRING}"),
+    (_flux("Kustomization", "app-d-wiring", **{**WIRED, "account": "app-d"}), f"flux-identity: flux-system/Kustomization/app-d-wiring: {WIRING}"),
+    (_flux("Kustomization", "tenant", "flux-platform"), f"flux-identity: flux-system/Kustomization/tenant: {PLATFORM_ONLY}"),
+    (_flux("HelmRelease", "on-a-tenant-path", "flux-platform", by="app-web-wiring"),
+     f"flux-identity: flux-system/HelmRelease/on-a-tenant-path: {PLATFORM_ONLY}"),
+    (_flux("HelmRelease", "on-the-services-path", "flux-platform", by="services"),
+     f"flux-identity: flux-system/HelmRelease/on-the-services-path: {PLATFORM_ONLY}"),
+    (_flux("Kustomization", "decrypts", "app-web", namespace="app-web", decryption={"provider": "sops"}),
+     "flux-identity: app-web/Kustomization/decrypts: sets spec.decryption outside flux-system; only flux-system decrypts with the env key"),
+    (_flux("Kustomization", "source-elsewhere", "app-web", sourceRef=OTHER), f"flux-identity: flux-system/Kustomization/source-elsewhere: {OWN_NAMESPACE}"),
+    (_flux("Kustomization", "depends-elsewhere", "app-web", dependsOn=[{"name": "x", "namespace": "other"}]),
+     f"flux-identity: flux-system/Kustomization/depends-elsewhere: {OWN_NAMESPACE}"),
+    (_flux("HelmRelease", "chart-ref-elsewhere", "app-web", chartRef={**OTHER, "kind": "OCIRepository"}),
+     f"flux-identity: flux-system/HelmRelease/chart-ref-elsewhere: {OWN_NAMESPACE}"),
+    (_flux("HelmRelease", "chart-elsewhere", "app-web", chart={"spec": {"chart": "x", "sourceRef": {**OTHER, "kind": "HelmRepository"}}}),
+     f"flux-identity: flux-system/HelmRelease/chart-elsewhere: {OWN_NAMESPACE}"),
+    (_binding("tenant-cluster-wide", TENANT), "flux-identity: ClusterRoleBinding/tenant-cluster-wide: binds a tenant account cluster-wide"),
+    (_binding("tenant-user", {"kind": "User", "name": "system:serviceaccount:flux-system:app-web"}),
+     "flux-identity: ClusterRoleBinding/tenant-user: binds a tenant account cluster-wide"),
+    (_binding("flux-system-group", {"kind": "Group", "name": "system:serviceaccounts:flux-system"}),
+     "flux-identity: ClusterRoleBinding/flux-system-group: binds a tenant account cluster-wide"),
+    (_binding("everyone", {"kind": "Group", "name": "system:authenticated"}),
+     "flux-identity: ClusterRoleBinding/everyone: binds a tenant account cluster-wide"),
+    (_binding("tenant-in-flux-system", TENANT, "app", "flux-system"),
+     "flux-identity: flux-system/RoleBinding/tenant-in-flux-system: binds a tenant account in flux-system, where the Flux objects live"),
+    *((_binding(f"tenant-{role}", TENANT, role, "app-web"), f"flux-identity: app-web/RoleBinding/tenant-{role}: binds a tenant account to {role}")
+      for role in ("cluster-admin", "admin", "edit")),
 ]  # fmt: skip
 SOUND = [
     _deployment("web"),
@@ -87,6 +154,18 @@ SOUND = [
     _applied("CustomResourceDefinition", "widgets.example.io", api=CRD, flux=False),
     _applied("HelmRelease", "app-web", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "app-web"}),
     _applied("Namespace", "platform-testapp"),
+    # The stages, an app's wiring and what platform-configs applies run as flux-platform; flux-system decrypts; a
+    # tenant's health check may name another namespace, as Flux allows. (The root, as kustomize-controller, is every
+    # env's own: jarvis init's passes every check in test_init.)
+    _flux("Kustomization", "platform-configs", "flux-platform", decryption={"provider": "sops"}),
+    _flux("Kustomization", "app-web-wiring", **WIRED),
+    _flux("HelmRelease", "cert-manager", "flux-platform", by="platform-configs"),
+    _flux("Kustomization", "app-web", "app-web", healthChecks=[{"kind": "Service", "name": "x", "namespace": "other"}]),
+    # A tenant's narrow Role in its own namespace; the platform's and the Flux Operator's cluster-admin.
+    _binding("tenant", TENANT, "app", "app-web"),
+    _binding("flux-platform", {**TENANT, "name": "flux-platform"}, "cluster-admin"),
+    _binding("flux-operator", {**TENANT, "name": "flux-operator"}, "cluster-admin"),
+    _binding("flux-platform-user", {"kind": "User", "name": "system:serviceaccount:flux-system:flux-platform"}, "cluster-admin"),
 ]  # fmt: skip
 
 
@@ -126,3 +205,49 @@ def test_kubeconform_reads_a_kind_from_the_crd_beside_it() -> None:
     (problem,) = kubeconform([crd, widget], "v1.36.5+k3s1")
     # kubeconform names the schema file it read, in a temporary folder, between these two.
     assert problem.startswith("Widget w: ") and problem.endswith(" - at '/spec': additional properties 'colour' not allowed"), problem
+
+
+@pytest.mark.parametrize(
+    ("kind", "schema"),
+    [
+        pytest.param({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "Gateway",
+                      "spec": {"gatewayClassName": "traefik", "listeners": [{"name": "web", "port": 80, "protocol": "HTTP"}]}},
+                     "gateway.networking.k8s.io/gateway_v1.json", id="Gateway"),
+        pytest.param({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute",
+                      "spec": {"hostnames": ["demo.example"]}}, "gateway.networking.k8s.io/httproute_v1.json", id="HTTPRoute"),
+        pytest.param({"apiVersion": "helm.cattle.io/v1", "kind": "HelmChartConfig",
+                      "spec": {"valuesContent": "{}"}}, "helm.cattle.io/helmchartconfig_v1.json", id="HelmChartConfig"),
+    ],
+)  # fmt: skip
+def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, schema: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a kind k3s ships with no CRD in the env is checked against core's own copy of its
+    schema, strictly, with no network: an unknown field fails, naming core's file."""
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    sound = {**kind, "metadata": {"name": "demo", "namespace": "demo"}}
+    assert kubeconform([sound], "v1.36.5+k3s1") == []
+    (problem,) = kubeconform([{**sound, "spec": {**kind["spec"], "colour": "red"}}], "v1.36.5+k3s1")
+    assert problem == (f"{kind['kind']} demo: problem validating schema. Check JSON formatting: jsonschema validation failed with"
+                       f" 'file://{REPO_ROOT}/jarvis/checks/schemas/{schema}#' - at '/spec': additional properties 'colour' not allowed")
+
+
+@pytest.mark.parametrize(
+    ("ref", "pulled"),
+    [
+        pytest.param({"tag": "1.0.0", "digest": "sha256:" + "b" * 64},
+                     (["oci://registry.example/charts/demo@sha256:" + "b" * 64], None), id="by-digest"),
+        pytest.param({"tag": "1.0.0"},
+                     ([], "chartRef OCIRepository/demo is not an OCIRepository with spec.ref.digest in the build"), id="tag-only"),
+    ],
+)  # fmt: skip
+def test_an_oci_chart_is_rendered_from_the_digest_flux_pulls(ref: dict, pulled: tuple) -> None:
+    """Rule: a HelmRelease's OCI chart is pulled by the digest its source pins, as Flux pulls it, so
+    a tag pushed again is not read; a source with no digest is refused."""
+    source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository",
+              "metadata": {"name": "demo", "namespace": "flux-system"},
+              "spec": {"url": "oci://registry.example/charts/demo", "ref": ref}}  # fmt: skip
+    release = {"apiVersion": RELEASE, "kind": "HelmRelease", "metadata": {"name": "demo", "namespace": "flux-system"},
+               "spec": {"chartRef": {"kind": "OCIRepository", "name": "demo"}}}  # fmt: skip
+    assert _chart(release, {_key(source): source}) == pulled

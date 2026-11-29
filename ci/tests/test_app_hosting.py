@@ -1,4 +1,4 @@
-"""the app-hosting check (jarvis validate), the env's apps in env-schema, and the app wiring in flux-identity."""
+"""the app-hosting check (jarvis validate), the env's apps in env-schema, and the app wiring in policy flux-identity."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import yaml
 
 from jarvis.apps import values as _apps
 from jarvis.checks.app_hosting import scan_app_hosting
-from jarvis.checks.flux_identity import scan_flux_identity
+from jarvis.checks.rendered import git_rules, policies
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from support import REPO_ROOT, core_at, sample_root
@@ -99,12 +99,15 @@ def test_listed_app_without_wiring_and_wiring_without_listing_fail(tmp_path: Pat
 
 
 def test_flux_identity_holds_the_wiring_to_core_template(tmp_path: Path) -> None:
-    """Rule: only app-<name>-wiring applying core's app template runs as the platform account."""
+    """Rule: the wiring render writes for each app passes policy flux-identity, and a wiring that applies another
+    core path as the platform account fails it."""
     _product, instance = _tree(tmp_path)
     generated = instance / "envs" / "env-00" / "flux" / _apps.GENERATED_REL
-    _edit(generated, "path: ./core/feature/app-hosting/app", "path: ./core/platform")
-    messages = [item.message for item in scan_flux_identity(instance)]
-    assert any("an app's wiring runs as flux-platform" in item for item in messages), messages
+    found = [policies(list(yaml.safe_load_all(generated.read_text(encoding="utf-8"))), git_rules())]
+    _edit(generated, "path: ./core/feature/app-hosting/app-deploy", "path: ./core/platform")
+    found.append(policies(list(yaml.safe_load_all(generated.read_text(encoding="utf-8"))), git_rules()))
+    assert found == [[], ["flux-identity: flux-system/Kustomization/app-hello-web-wiring: an app's wiring runs as"
+                          " flux-platform and applies app hosting's tree from the root source, with no components or patches"]]
 
 
 def _env(**grants: list[str]) -> dict:

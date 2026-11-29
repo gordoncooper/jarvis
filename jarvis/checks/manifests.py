@@ -1,33 +1,6 @@
-"""Small readers for Kubernetes documents, and `kustomize build` of one of core's own folders."""
+"""Small readers for Kubernetes documents."""
 
 from __future__ import annotations
-
-import shutil
-import subprocess
-from pathlib import Path
-
-import yaml
-
-from jarvis.schema.env import ADDONS_DIR, CORE_SOURCE_DIR
-
-# The trees the root artifact takes from the core repository.
-_CORE_TREES = (CORE_SOURCE_DIR, ADDONS_DIR)
-
-
-def kustomize_build(core: Path, rel: str) -> tuple[list[dict], str | None]:
-    """The documents `kustomize build` renders for one of core's own folders (core/... or
-    addons/...) on its own, before any Flux Kustomization applies it: an add-on's wiring, the apps
-    rest-server. What an env applies is Flux's build (flux_build.env_tree), never this."""
-    rel = rel.strip().removeprefix("./")
-    if rel.split("/", 1)[0] not in _CORE_TREES:
-        return [], f"{rel} is not one of core's trees ({', '.join(_CORE_TREES)})"
-    kustomize = shutil.which("kustomize")
-    if kustomize is None:
-        return [], "kustomize not found on PATH (run jarvis doctor)"
-    proc = subprocess.run([kustomize, "build", str(core / rel)], capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        return [], f"kustomize build {rel} failed: {(proc.stderr or proc.stdout).strip()}"
-    return [doc for doc in yaml.safe_load_all(proc.stdout) if isinstance(doc, dict)], None
 
 
 def namespace_of(doc: dict) -> str:

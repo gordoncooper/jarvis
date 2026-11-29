@@ -10,6 +10,5 @@ export PYTHONPATH="${repo_root}${PYTHONPATH:+:${PYTHONPATH}}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-# The sample's apps are the fixture apps repository, tagged at the versions its env pins; its
-# add-on is the fixture one, in the test core the sample is read against.
+# The sample's apps are the fixture apps repository, tagged at the versions its env pins.
 python3 ci/tests/sample.py --validate "${work}/instance"

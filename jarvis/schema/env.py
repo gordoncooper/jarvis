@@ -43,13 +43,8 @@ DEPLOY_KEY_FILE = "flux-deploy-key.sops.yaml"
 # Sealed once bootstrap-secrets has run; platform-configs applies the last two.
 _BOOTSTRAP_SEALED = ("k3s-token", "cert-manager-ca", "backups-restic")
 # Add-ons: one folder each under core's addons/, a kustomize Component the services
-# Kustomization lists in spec.components. Slot contracts live under addons/slots/.
+# Kustomization lists in spec.components.
 ADDONS_DIR = "addons"
-SLOTS_DIR = "slots"
-# On an add-on's Flux Kustomization: the slot it fills.
-SLOT_LABEL = "addons.jarvis.io/slot"
-# An add-on's sealed Secrets are under envs/<env>/secrets/<namespace>/.
-ADDON_SECRETS_PATH = "./envs/${jarvis_env}/secrets/"
 # Each values file and the schema that holds its shape. switches_problems applies switches'.
 _FILES = {
     "values/cluster-vars.yaml": _values.CLUSTER_VARS,
@@ -179,10 +174,18 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     cluster_path = env_dir / "values" / "cluster-vars.yaml"
     # jarvis init and env add seal the bootstrap secrets before they return.
     required = [cluster_path, env_dir / "inventory" / "hosts.yml", env_dir / _switches.SWITCHES_FILE]
-    required += [secrets / f"{item}.sops.yaml" for item in _BOOTSTRAP_SEALED]
+    minted = [secrets / f"{item}.sops.yaml" for item in _BOOTSTRAP_SEALED]
+    required += minted
     if cluster_path.is_file() and _ssh_root(cluster_path):
         required.append(secrets / DEPLOY_KEY_FILE)
-    errors = [f"{name}: missing required file {_rel(path, repo_root)}" for path in required if not path.is_file()]
+    # What makes each sealed file: jarvis init made them, and jarvis secrets makes them again.
+    makes = {**dict.fromkeys(minted, f"jarvis secrets --env {name} mints it"),
+             secrets / DEPLOY_KEY_FILE: f"jarvis secrets --env {name} --rotate deploy-key makes one"}  # fmt: skip
+    errors = [
+        f"{name}: missing required file {_rel(path, repo_root)}" + (f"; {makes[path]}" if path in makes else "")
+        for path in required
+        if not path.is_file()
+    ]
     if errors:
         return errors, None
 
@@ -318,59 +321,14 @@ def addon_names(core: Path) -> tuple[str, ...]:
         sorted(
             child.name
             for child in base.iterdir()
-            if child.is_dir() and child.name != SLOTS_DIR and (child / "kustomization.yaml").is_file()
+            if child.is_dir() and (child / "kustomization.yaml").is_file()
         )
     )
 
 
-def slot_names(core: Path) -> tuple[str, ...]:
-    """Every slot core defines: a folder under addons/slots/."""
-    base = core / ADDONS_DIR / SLOTS_DIR
-    return tuple(sorted(child.name for child in base.iterdir() if child.is_dir())) if base.is_dir() else ()
-
-
-def enabled_addons(env_dir: Path) -> list[str]:
-    """The add-ons an env turns on, by name in its switches."""
-    data, errors = _switches.load(env_dir)
-    return [] if errors else _switches.names(data, _switches.ADDONS)
-
-
-def addon_documents(core: Path, name: str) -> list[dict]:
-    """The objects in the files an add-on's Component lists. Add-on wiring lists files only."""
-    folder = core / ADDONS_DIR / name
-    listing = yaml.safe_load((folder / "kustomization.yaml").read_text(encoding="utf-8"))
-    docs: list[dict] = []
-    for item in (listing or {}).get("resources") or []:
-        path = folder / str(item)
-        if path.is_file():
-            docs.extend(doc for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")) if isinstance(doc, dict))
-    return docs
-
-
-def addon_slots(docs: list[dict]) -> set[str]:
-    """Slots an add-on fills, from the label on its Flux Kustomizations."""
-    return {
-        doc["metadata"]["labels"][SLOT_LABEL]
-        for doc in docs
-        if doc.get("kind") == "Kustomization" and isinstance(((doc.get("metadata") or {}).get("labels") or {}).get(SLOT_LABEL), str)
-    }
-
-
-def addon_secret_namespaces(docs: list[dict]) -> list[str]:
-    """Namespaces whose sealed Secrets an add-on's decrypting Kustomizations read from the env."""
-    found = []
-    for doc in docs:
-        spec = doc.get("spec") or {}
-        path = spec.get("path")
-        if doc.get("kind") == "Kustomization" and spec.get("decryption") and isinstance(path, str):
-            if path.startswith(ADDON_SECRETS_PATH):
-                found.append(path.removeprefix(ADDON_SECRETS_PATH).strip("/"))
-    return found
-
-
 def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
-    """Why the env's switches cannot render: a shape its schema refuses, a feature or add-on core
-    does not ship, or two add-ons for one slot."""
+    """Why the env's switches cannot render: a shape its schema refuses, or a feature or add-on core
+    does not ship."""
     rel = _rel(env_dir / _switches.SWITCHES_FILE, repo_root)
     data, errors = _switches.load(env_dir)
     errors = [f"{rel}: {problem}" for problem in errors] or _values.problems("switches", data, rel)
@@ -382,19 +340,11 @@ def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
         for name in _switches.names(data, _switches.FEATURES)
         if name not in features
     ]
-    core = _paths.core_root()
-    known = addon_names(core)
-    by_slot: dict[str, list[str]] = {}
-    for name in _switches.names(data, _switches.ADDONS):
-        if name not in known:
-            errors.append(f"{rel}: {_switches.ADDONS}: unknown name {name!r} (known: {', '.join(known) or 'none'})")
-            continue
-        for slot in addon_slots(addon_documents(core, name)):
-            by_slot.setdefault(slot, []).append(name)
+    known = addon_names(_paths.core_root())
     errors.extend(
-        f"{rel}: add-ons {', '.join(names)} all fill slot {slot}; an env enables at most one per slot"
-        for slot, names in sorted(by_slot.items())
-        if len(names) > 1
+        f"{rel}: {_switches.ADDONS}: unknown name {name!r} (known: {', '.join(known) or 'none'})"
+        for name in _switches.names(data, _switches.ADDONS)
+        if name not in known
     )
     return errors
 
@@ -460,43 +410,28 @@ def _apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any])
 
 def sealed_readers(env_dir: Path, repo_root: Path, cluster_vars_path: Path) -> set[Path]:
     """Every sealed file something reads: the bootstrap secrets, the deploy key of an ssh://
-    root, each listed feature's sealed files, the files in each folder an enabled add-on
-    decrypts, and each registered app credential."""
+    root, each listed feature's sealed files, and each registered app credential."""
     secrets = env_dir / "secrets"
     read = {secrets / f"{name}.sops.yaml" for name in _BOOTSTRAP_SEALED}
     if _ssh_root(cluster_vars_path):
         read.add(secrets / DEPLOY_KEY_FILE)
     read.update(secrets / file for _feature, file in _feature_sealed(env_dir))
-    core = _paths.core_root()
-    known = addon_names(core)
-    for name in enabled_addons(env_dir):
-        if name in known:
-            for namespace in addon_secret_namespaces(addon_documents(core, name)):
-                read.update((secrets / namespace).glob("*.sops.yaml"))
     for namespace in app_registrations(env_dir):
         read.add(repo_root / _app_backups.sealed_rel(env_dir.name, namespace))
     return read
 
 
 def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list[str]:
-    """Each thing that reads a sealed file has it: a listed feature, an add-on's namespace folder.
-    An app credential is sealed only in its own folder. A sealed file nothing reads is a
+    """Each listed feature has its sealed files. An app credential is sealed only in its own folder. A sealed file nothing reads is a
     credential with no owner, so it fails."""
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [
-        f"{name}: {_switches.SWITCHES_FILE} lists {feature}, missing required file {_rel(secrets / file, repo_root)}"
+        f"{name}: {_switches.SWITCHES_FILE} lists {feature}, missing required file {_rel(secrets / file, repo_root)};"
+        f" seal it with jarvis encrypt --env {name} --name {file.removesuffix('.sops.yaml')} <manifest>"
         for feature, file in _feature_sealed(env_dir)
         if not (secrets / file).is_file()
     ]
-    core = _paths.core_root()
-    for addon in set(enabled_addons(env_dir)) & set(addon_names(core)):
-        for namespace in addon_secret_namespaces(addon_documents(core, addon)):
-            if not any((secrets / namespace).glob("*.sops.yaml")):
-                errors.append(
-                    f"{name}: add-on {addon} decrypts {_rel(secrets / namespace, repo_root)}, "
-                    f"which holds no sealed file; seal one with jarvis encrypt --namespace {namespace}"
-                )
     for path in sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml")):
         namespace = path.name.removeprefix(_app_backups.secret_name("")).removesuffix(".sops.yaml")
         if path.parent != secrets / namespace:

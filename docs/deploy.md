@@ -9,7 +9,7 @@ The [Quickstart](quickstart.md) is the same path in seven steps; this page is th
 - Inventory hostnames resolve from the controller and every node.
 - An empty private instance repository. Flux reads it over `ssh://` with a read-only deploy key, or `https://` with no credential (`flux_git_repo_url`), and reads core over `https://` (`core_git_repo_url`).
 - The age private key on the controller (`age_key_file`, which `jarvis init` writes; `SOPS_AGE_KEY_FILE` overrides) for any `jarvis site` that touches k3s, mode `0600` and yours. A label-only run (`--tags labels`) needs none. Keep it offline otherwise.
-- k3s: core's release (`infra/ansible/group_vars/all.yml`) unless the env sets both `k3s_version` and `k3s_sha256` (the `k3s` line of `https://github.com/k3s-io/k3s/releases/download/<k3s_version>/sha256sum-amd64.txt`, `+` as `%2B`).
+- k3s: core's release (`infra/ansible/group_vars/all.yml`) unless the env sets both `k3s_version` and `k3s_sha256` (the `k3s` line of `https://github.com/k3s-io/k3s/releases/download/<k3s_version>/sha256sum-amd64.txt`, `+` as `%2B`), `k3s_sha256` after `k3s_version`: Renovate's k3s PR moves both.
 - With App DNS, the router or LAN DNS forwards `dns_suffix` to an edge node ([app-dns](../core/feature/app-dns/CONTRACT.md)).
 
 ## Install tools
@@ -33,7 +33,7 @@ cd my-clusters
 
 `--node <host>` gives one node every role but `gpu`; `--node <host>:<role>,<role>` per node for more. `--feature <name>` turns a feature on, `--apps-repo-url` names the apps repository, `--with-examples` turns on the example apps, `--with-agents` adds the agent kit ([agents/README.md](../agents/README.md)), `--ssh-user` and `--time-zone` set those values. Anything left out is asked for. `jarvis init --help` lists every flag.
 
-`jarvis init` makes the git repository, creates the working age key if there is none, prints the **recovery key**'s private half once (store it offline now: [secrets.md](secrets.md#age-key-custody)), writes the env's values, inventory, `.sops.yaml` rule, README, devcontainer, Renovate config and CI caller (unless `--no-ci`), mints the secrets and `ca.crt`, seals a deploy key for an `ssh://` URL and prints its public half, renders `flux/`, and installs a pre-commit hook running `jarvis validate`. The env passes `jarvis validate` at once. Then:
+`jarvis init` makes the git repository, creates the working age key if there is none, prints the **recovery key**'s private half once (store it offline now: [secrets.md](secrets.md#age-key-custody)), writes the env's values, inventory, `.sops.yaml` rule, README, devcontainer, Renovate config and CI caller (unless `--no-ci`), mints the secrets and `ca.crt`, seals a deploy key for an `ssh://` URL and prints its public half, renders `flux/`, and installs a pre-commit hook running `jarvis validate`, whose secret scan also reads what each commit stages (`jarvis doctor` replaces an older release's hook). The env passes `jarvis validate` at once. Then:
 
 1. Add the printed deploy key to the repository, read-only.
 2. Set up the render App ([Renovate and CI](#renovate-and-ci)).
@@ -41,13 +41,13 @@ cd my-clusters
 4. `git add -A && git commit -m "home: first cluster" && git remote add origin <url> && git push -u origin main`.
 5. `jarvis up`: doctor, validate, render check, secrets, site, a wait for Flux, then verify.
 
-`jarvis env add <name> --domain <suffix> --node <host>` adds another cluster to the same repository with its own deploy key, CA and secrets.
+`jarvis env add <name> --domain <suffix> --node <host>` adds another cluster to the same repository, independent of the others: its own working key (`~/.config/sops/age/<name>.txt` unless `--age-key-file`), its own recovery key, printed once (or `--recovery-recipient`), and its own `.sops.yaml` rule, deploy key, CA and secrets. No env's key opens another's secrets.
 
 Everything under `flux/` is render output, replaced whole by `jarvis render`; a change goes in `values/`. `jarvis validate` runs every env-level check, and the instance CI runs the same command.
 
 ### Renovate and CI
 
-`renovate.json` extends core's instance preset at the env's core tag: one PR per pin (the core tag, k3s, each app's `version` in `values/apps.yaml`), never merged on its own. `.github/workflows/ci.yml` calls core's instance workflow, which validates each env with its pinned core and, on a Renovate PR, renders and pushes the result. For that push, create a GitHub App once: no webhook, Contents read and write, installed on the instance repository only. Set repository variable `RENDER_CLIENT_ID` to its client ID and secret `RENDER_PRIVATE_KEY` to a private key it generates. Without it, the check names the stale files and the render command.
+`renovate.json` extends core's instance preset at the env's core tag: one PR per pin and env (the core tag, k3s, each app's `version` in `values/apps.yaml`), so each env moves on its own, and one for the instance workflow and the preset together; none merges on its own. `.github/workflows/ci.yml` calls core's instance workflow, which validates each env with its pinned core and, on a Renovate PR, renders and pushes the result. For that push, create a GitHub App once: no webhook, Contents read and write, installed on the instance repository only. Set repository variable `RENDER_CLIENT_ID` to its client ID and secret `RENDER_PRIVATE_KEY` to a private key it generates. Without it, the check names the stale files and the render command.
 
 ### Deploy key
 
@@ -94,7 +94,7 @@ It validates the env first. It installs k3s and node labels, writes `~/.kube/jar
 jarvis verify --env <env> [--smoke]
 ```
 
-Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. `WARN` is a scheduled job or a restored volume's backup whose first run is still due. Right after a boot, until every node's kubelet reports again, verify prints `FAIL too freshly started to judge` and runs no check, since the cluster still holds status from before the boot. `--smoke` adds one short-lived probe per enabled capability in namespace `platform-smoke`: a Certificate from the internal CA, a new App DNS name for a route the core door accepted (asked on port 53 from the controller), a hosted app's pod admitted and the same pod with an ungranted risk refused, and each add-on's own probe.
+Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. `WARN` is a scheduled job or a restored volume's backup whose first run is still due. Right after a boot, until every node's kubelet reports again, verify prints `FAIL too freshly started to judge` and runs no check, since the cluster still holds status from before the boot. `--smoke` adds one short-lived probe per enabled capability in namespace `platform-smoke`: a Certificate from the internal CA, a new App DNS name for a route the core door accepted (asked on port 53 from the controller), and a hosted app's pod admitted and the same pod with an ungranted risk refused.
 
 ## Alerts
 

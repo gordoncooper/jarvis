@@ -9,8 +9,8 @@ metadata:
   namespace: flux-system
 ---
 # platform-controllers and platform-configs install CRDs, cluster policies,
-# webhooks and charts in their own namespaces. services applies each enabled
-# add-on's namespaces and tenant identity, which the add-on cannot create itself.
+# webhooks and charts in their own namespaces. services applies each listed
+# add-on, none of which ships yet.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
