@@ -92,8 +92,8 @@ class Cluster:
     source: bool = True
     source_status: dict = field(default_factory=lambda: {"lastSyncTime": "2026-10-31T01:01:00Z",
                                                          "nextSyncTime": "2026-11-01T01:00:00Z"})  # fmt: skip
-    # When VolSync's source was made: an hour ago, inside a first sync's day.
-    source_created: str = "2026-10-31T11:00:00Z"
+    # When VolSync's source was made: yesterday, just over a first sync's day ago.
+    source_created: str = "2026-10-30T11:59:00Z"
     source_paused: bool = False
     claim_annotations: dict[str, str] = field(default_factory=dict)
     # Each backup CronJob's status (_cronjob), and the Jobs they own.
@@ -316,10 +316,10 @@ _STATES = {
                              _out(freshness="FAIL backup freshness: app/data: invalid timestamp 'soon'")),
     # VolSync starts a new source's first sync at once, as on a restored volume: it passes with a note until its mover
     # fails, or until a day after the source was made, since a first sync that never starts never fails either.
-    "first-sync-pending": ({"source_status": {}}, _out(freshness="PASS backup freshness (app/data first sync pending)")),
-    "first-sync-never-started": ({"source_status": {}, "source_created": "2026-10-30T11:59:00Z"}, _out(freshness="FAIL "
-                                 "backup freshness: app/data: first sync not started, source made at 2026-10-30T11:59:00Z; "
-                                 "latest mover no mover result yet")),
+    "first-sync-pending": ({"source_status": {}, "source_created": "2026-10-30T12:01:00Z"},
+                           _out(freshness="PASS backup freshness (app/data first sync pending)")),
+    "first-sync-never-started": ({"source_status": {}}, _out(freshness="FAIL backup freshness: app/data: first sync not "
+                                 "started, source made at 2026-10-30T11:59:00Z; latest mover no mover result yet")),
     # Its first sync passes while it runs, for up to a day; it fails once its mover failed, VolSync reports an error,
     # or a day has passed, a mover that is never admitted or placed being one that never fails.
     "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-30T12:01:00Z"}},
@@ -352,7 +352,8 @@ _STATES = {
     "app-volume-without-a-source": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                     _out()),
     # Every note in the check's one line.
-    "notes-together": ({"source_status": {}, "etcd": _cronjob("15 * * * *", None)}, _out(freshness="PASS backup freshness "
+    "notes-together": ({"source_status": {}, "source_created": "2026-10-30T12:01:00Z", "etcd": _cronjob("15 * * * *", None)},
+                       _out(freshness="PASS backup freshness "
                        "(app/data first sync pending; etcd snapshot copy first run due at 15 * * * * (Etc/UTC))")),
     "offsite-fresh": ({"switches": "features: [offsite-backup-copy]\n"}, _out(offsite="PASS off-host copy")),
     "certificate-rejected": ({"canary": (1, "certificate rejected")},
