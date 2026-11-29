@@ -500,7 +500,8 @@ def _unquiesce(kubectl: Kubectl, namespace: str, state: _Quiesce) -> None:
     state.kustomizations.clear()
 
 
-def _kubectl_prefix(kubeconfig: Path) -> str:
+def kubectl_command(kubeconfig: Path) -> str:
+    """kubectl on the env's kubeconfig, as a printed next step names it."""
     return f"kubectl --kubeconfig {shlex.quote(str(kubeconfig))}"
 
 
@@ -511,7 +512,7 @@ def _print_left(
     *,
     kubeconfig: Path,
 ) -> None:
-    command = _kubectl_prefix(kubeconfig)
+    command = kubectl_command(kubeconfig)
     if state.paused:
         _line(f"{command} annotate pvc {pvc} -n {namespace} backup-")
     for name, replicas in state.deployments.items():
@@ -868,7 +869,7 @@ def _print_hold_recovery(
     *,
     kubeconfig: Path,
 ) -> None:
-    command = _kubectl_prefix(kubeconfig)
+    command = kubectl_command(kubeconfig)
     for namespace, pvc in done:
         _line(
             f"{command} annotate pvc {pvc} -n {namespace}"

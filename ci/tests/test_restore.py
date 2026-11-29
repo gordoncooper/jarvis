@@ -387,24 +387,32 @@ _HOLDERS = [  # pods that mount drill: running, not started, terminating (still 
 ]
 
 
+_UNBOUND_DRILL = {"items": [_pvc("demo", "drill", volume="")]}
+
+
 @pytest.mark.parametrize(
-    ("knobs", "message"),
+    ("knobs", "flags", "message"),
     [
-        pytest.param({"no_source": True}, "no ReplicationSource", id="bound-with-no-source"),
-        pytest.param({"will_pause": False}, "its ReplicationSource is not paused", id="source-never-pauses"),
-        pytest.param({"jobs": [_mover("drill", 1), _mover("keep", 0)]}, "its ReplicationSource's mover Job still runs",
+        pytest.param({"no_source": True}, {}, "no ReplicationSource", id="bound-with-no-source"),
+        pytest.param({"will_pause": False}, {}, "its ReplicationSource is not paused", id="source-never-pauses"),
+        pytest.param({"jobs": [_mover("drill", 1), _mover("keep", 0)]}, {}, "its ReplicationSource's mover Job still runs",
                      id="mover-still-running"),
-        pytest.param({"pods": _HOLDERS}, "pods still mounted (app, starting, stopping, old-mover)",
+        pytest.param({"pods": _HOLDERS}, {}, "pods still mounted (app, starting, stopping, old-mover)",
                      id="a-pod-mounts-the-pvc"),
-        pytest.param({"no_secret": True}, "no Secret restic-drill", id="no-restic-secret"),
+        pytest.param({"no_secret": True}, {}, "no Secret restic-drill", id="no-restic-secret"),
+        # An unbound PVC has no source yet, but still waits for its Secret and for every pod that mounts it.
+        pytest.param({**_UNBOUND_DRILL, "no_secret": True}, {"node": "node-a"}, "no Secret restic-drill",
+                     id="unbound-with-no-secret"),
+        pytest.param({**_UNBOUND_DRILL, "pods": _HOLDERS}, {"node": "node-a"},
+                     "pods still mounted (app, starting, stopping, old-mover)", id="unbound-and-mounted"),
     ],
 )
-def test_restore_writes_nothing_until_the_source_has_paused(knobs: dict, message: str, capsys) -> None:
+def test_restore_writes_nothing_until_the_source_has_paused(knobs: dict, flags: dict, message: str, capsys) -> None:
     """Rule: no destination is written while a bound PVC has no source or an unpaused one, its mover Job (found by its
     controller owner) runs, a pod mounts the PVC until it finishes (even while it terminates), or its restic Secret is
     missing; restore fails without resuming, and names the first of these it still waits on."""
     cluster = _Cluster(**knobs)
-    assert _run(cluster, pause_budget_s=0) == 1
+    assert _run(cluster, pause_budget_s=0, **flags) == 1
     assert (cluster.applied, cluster.resumed) == ([], set())
     assert capsys.readouterr().out.splitlines() == [
         "pause demo/drill", f"{_KUBECTL} annotate pvc drill -n demo backup-",
@@ -480,15 +488,15 @@ def _placement(destination: dict) -> dict:
     return {key: value for key, value in destination["spec"]["restic"].items() if key.startswith("mover")}
 
 
-def _pinned(node: str, *, mover: bool = False) -> dict:
-    """The placement on a node the operator named, matched by name whatever its taints; as a destination's when mover."""
+def _pinned(node: str) -> dict:
+    """The placement on a node the operator named, matched by name whatever its taints."""
     term = {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [node]}]}
-    placement = {"affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}},
-                 "tolerations": [{"operator": "Exists"}]}  # fmt: skip
-    return {f"mover{key.title()}": value for key, value in placement.items()} if mover else placement
+    return {"affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}},
+            "tolerations": [{"operator": "Exists"}]}  # fmt: skip
 
 
 def _as_mover(placement: dict) -> dict:
+    """A placement as a destination gives it to VolSync's mover."""
     return {f"mover{key.title()}": value for key, value in placement.items()}
 
 
@@ -505,7 +513,7 @@ def test_unbound_pvc_is_restored_by_a_mover_placed_on_the_node(capsys) -> None:
         ["annotate", "pvc", "pending", "-n", "demo", "backup-"],
     ]
     assert [(doc["spec"]["restic"]["destinationPVC"], _placement(doc)) for doc in cluster.applied] == [
-        ("pending", _pinned("node-a", mover=True))]
+        ("pending", _as_mover(_pinned("node-a")))]
     assert capsys.readouterr().out.splitlines() == [
         *_restored("demo/pending"), "SUMMARY restored=1 accepted=0 retired=0",
     ]
@@ -528,8 +536,8 @@ def test_restore_all_node_pins_every_unbound_pvc(capsys) -> None:
     cluster = _Cluster([_pvc("demo", "one", volume=""), _pvc("other", "two", volume=""), _pvc("demo", "bound")])
     assert _run(cluster, **_ALL, node="node-a") == 0
     placed = [(doc["metadata"]["namespace"], doc["spec"]["restic"]["destinationPVC"], _placement(doc)) for doc in cluster.applied]
-    assert placed == [("demo", "bound", {}), ("demo", "one", _pinned("node-a", mover=True)),
-                      ("other", "two", _pinned("node-a", mover=True))]  # fmt: skip
+    assert placed == [("demo", "bound", {}), ("demo", "one", _as_mover(_pinned("node-a"))),
+                      ("other", "two", _as_mover(_pinned("node-a")))]  # fmt: skip
     assert capsys.readouterr().out.splitlines() == [
         *_restored("demo/bound", "demo/one", "other/two"), "SUMMARY restored=3 accepted=0 retired=0",
     ]

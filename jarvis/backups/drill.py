@@ -694,8 +694,14 @@ def _run(
             except EnvError as exc:
                 raise DrillError(str(exc)) from exc
 
+        def source_status() -> str:
+            try:
+                return f"ReplicationSource {NAMESPACE}/{PVC}: {volsync_status(source())}"
+            except DrillError as exc:
+                return str(exc)
+
         _wait(lambda: bool(((source() or {}).get("status") or {}).get("lastSyncTime")), "fresh volume backup",
-              status=lambda: f"ReplicationSource {NAMESPACE}/{PVC}: {volsync_status(source())}")
+              status=source_status)
         _ok(
             kubectl(
                 ["annotate", "pvc", PVC, "-n", NAMESPACE, "backup=paused", "--overwrite"]
