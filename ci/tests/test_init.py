@@ -18,6 +18,7 @@ from jarvis.secrets import age
 from support import REPO_ROOT, checks_without_charts, git
 
 CORE = ("https://github.com/example-owner/example-core", "v0.5.0")
+_DNS_SUFFIX_PATTERN = json.loads((REPO_ROOT / "schema" / "cluster-vars.schema.json").read_text())["properties"]["dns_suffix"]["pattern"]
 
 
 @pytest.fixture
@@ -175,13 +176,17 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
         pytest.param(lambda dest, home: (["lab"], {"SOPS_AGE_KEY_FILE": str(home)}),
                      "SOPS_AGE_KEY_FILE ({home}) is not the age_key_file the env would record (~/.config/sops/age/lab.txt);"
                      " unset it, or pass the same path as --age-key-file", id="sops-age-key-file-set"),
+        pytest.param(lambda dest, home: (["lab", "--domain", "lan"], {}),
+                     "the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: 'lan' does not match"
+                     " {pattern!r}", id="domain-the-schema-refuses"),
     ],
 )  # fmt: skip
 def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch, capsys, setup, message: str
 ) -> None:
-    """Rule: env add refuses a name the repo holds, and a working or recovery key another env holds, before it
-    makes a key, prints one or writes a file."""
+    """Rule: env add refuses a name the repo holds, a working or recovery key another env holds, and values the
+    schema refuses, before it makes a key, prints one or writes a file. Each row's flags come after the shared ones,
+    so a row's --domain wins (argparse keeps the last)."""
     code, dest = _init(tmp_path)
     assert code == 0
     home = controller / ".config" / "sops" / "age" / "keys.txt"
@@ -191,8 +196,9 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     before = _files(dest, controller)
     capsys.readouterr()
     with pytest.raises(scaffold.ScaffoldError) as raised:
-        init.run_env_add(dest, [*name_and_flags, "--domain", "lab.lan", "--node", "n1.lab.lan"], CORE)
-    assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1])
+        init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
+    assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
+                                               pattern=_DNS_SUFFIX_PATTERN)  # fmt: skip
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
 
 
@@ -245,12 +251,11 @@ def test_a_key_path_sops_would_not_read_is_refused_before_anything_is_written(
 def test_init_refuses_a_domain_the_schema_refuses_before_anything_is_written(tmp_path: Path, controller: Path, domain: str) -> None:
     """Rule: init holds the values it would write to the schema before its first write, so a one-label or .local
     domain leaves nothing half made (mint would refuse its CA midway)."""
-    pattern = json.loads((REPO_ROOT / "schema" / "cluster-vars.schema.json").read_text())["properties"]["dns_suffix"]["pattern"]
     with pytest.raises(scaffold.ScaffoldError) as raised:
         init.run_init([str(tmp_path / "lab"), "--env", "home", "--domain", domain, "--repo-url", "ssh://git@github.com/me/lab",
                        "--node", "node1.home.lan", "--ssh-user", "ops"], CORE)  # fmt: skip
     assert str(raised.value) == (
-        f"the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: {domain!r} does not match {pattern!r}")
+        f"the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: {domain!r} does not match {_DNS_SUFFIX_PATTERN!r}")
     assert not (tmp_path / "lab").exists() and not (controller / ".config").exists()
 
 

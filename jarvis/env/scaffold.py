@@ -45,7 +45,7 @@ def env_key_file(name: str) -> str:
     """The working key env add makes for a new env when --age-key-file names none."""
     return f"{KEY_DIR}/{name}.txt"
 _HOST = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?")
-_GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?")
+_GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/]+?)(?:\.git)?")
 
 
 class ScaffoldError(Exception):
