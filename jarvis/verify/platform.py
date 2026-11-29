@@ -31,8 +31,8 @@ HTTP_TIMEOUT_SECONDS = 30
 TRAEFIK_NAMESPACE = "kube-system"
 TRAEFIK_SERVICE = "traefik"
 PENDING_GRACE_SECONDS = 300
-# Core's own namespaces carry this label; its workloads are judged there.
-LAYER_LABEL = "jarvis.io/layer"
+# Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
+CORE_LAYERS = "jarvis.io/layer in (platform,feature)"
 WORKLOADS = "deployments,statefulsets,daemonsets"
 
 
@@ -206,11 +206,11 @@ def _leases(kubectl: Kubectl, namespace: str) -> dict[str, dict]:
     return {str((lease.get("metadata") or {}).get("name")): lease.get("spec") or {} for lease in listed}
 
 
-def _unreported(kubectl: Kubectl, leases: dict[str, dict]) -> dict[str, str]:
-    """Each node whose kubelet has not renewed its Lease within the Lease's own duration (the node
-    controller's rule), with since when. In the minute after a control-plane restart, the node
-    controller still shows such a node Ready. Now is the cluster's: the newest renewal among
-    kube-system's Leases, which the API server (its identity Lease) and any leader-elected
+def _unreported(kubectl: Kubectl, names: list[str]) -> dict[str, str]:
+    """Each named node whose kubelet has not renewed its Lease within the Lease's own duration
+    (the node controller's rule), with since when. In the minute after a control-plane restart,
+    the node controller still shows such a node Ready. Now is the cluster's: the newest renewal
+    among kube-system's Leases, which the API server (its identity Lease) and any leader-elected
     controller renew every few seconds, so the clock of the machine running verify plays no part.
     A kubelet's renewTime is its node's clock: a node whose clock is off by more than the Lease's
     duration reads as fresh."""
@@ -218,8 +218,10 @@ def _unreported(kubectl: Kubectl, leases: dict[str, dict]) -> dict[str, str]:
     if not clock:
         raise CheckError("no Lease in kube-system to read the cluster's time from")
     now = max(clock)
+    leases = _leases(kubectl, "kube-node-lease")
     stale = {}
-    for name, spec in leases.items():
+    for name in names:
+        spec = leases.get(name) or {}
         at = _renewed(spec)
         if at is None:
             stale[name] = "kubelet has not reported"
@@ -232,19 +234,21 @@ def _unreported(kubectl: Kubectl, leases: dict[str, dict]) -> dict[str, str]:
 def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
     """Every node is Ready, its kubelet reports, and it runs the env's k3s release (core's, or the
     env's own k3s_version)."""
-    listed = items(kubectl(["get", "nodes", "-o", "json"]), "list nodes")
-    leases = _leases(kubectl, "kube-node-lease")
-    unreported = _unreported(kubectl, leases)
+    listed = sorted(items(kubectl(["get", "nodes", "-o", "json"]), "list nodes"),
+                    key=lambda node: str((node.get("metadata") or {}).get("name")))  # fmt: skip
+    names = [str((item.get("metadata") or {}).get("name") or "") for item in listed]
+    if not all(names):
+        raise CheckError("node has no name")
     problems: list[str] = []
-    for item in sorted(listed, key=lambda node: str((node.get("metadata") or {}).get("name"))):
-        name = (item.get("metadata") or {}).get("name")
-        if not name:
-            raise CheckError("node has no name")
+    try:
+        unreported = _unreported(kubectl, names)
+    except CheckError as exc:
+        problems.append(str(exc))
+        unreported = {}
+    for name, item in zip(names, listed, strict=True):
         if not _node_ready(item):
             problems.append(f"{name}: not Ready")
-        if name not in leases:
-            problems.append(f"{name}: kubelet has not reported")
-        elif name in unreported:
+        if name in unreported:
             problems.append(f"{name}: {unreported[name]}")
         running = ((item.get("status") or {}).get("nodeInfo") or {}).get("kubeletVersion")
         if running != k3s_version:
@@ -254,35 +258,58 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
 
 
 def _workload_waits(item: dict) -> str | None:
-    """What a Deployment, StatefulSet or DaemonSet still waits on, by the rules kubectl rollout
-    status reads: its controller has seen its current spec, and every replica it wants is updated
-    and available. None once it is there."""
+    """What a Deployment, StatefulSet or DaemonSet still waits on, by kubectl rollout status's
+    rules, or None once it is there. One that updates OnDelete has no rollout to finish, which
+    kubectl won't judge: only its pods' readiness is."""
     meta, spec, status = item.get("metadata") or {}, item.get("spec") or {}, item.get("status") or {}
-    if int(status.get("observedGeneration") or 0) < int(meta.get("generation") or 0):
+    observed = int(status.get("observedGeneration") or 0)
+    if observed == 0 or observed < int(meta.get("generation") or 0):
         return "its controller has not seen its current spec"
+    count = {key: int(status.get(key) or 0) for key in (
+        "replicas", "updatedReplicas", "availableReplicas", "readyReplicas",
+        "desiredNumberScheduled", "updatedNumberScheduled", "numberAvailable")}  # fmt: skip
+    replicas = int(spec["replicas"]) if spec.get("replicas") is not None else 1
+    strategy = spec.get("updateStrategy") or {}
+    rolling = strategy.get("type", "RollingUpdate") == "RollingUpdate"
     kind = item.get("kind")
+    if kind == "Deployment":
+        progressing = next((c for c in status.get("conditions") or [] if c.get("type") == "Progressing"), {})
+        if progressing.get("reason") == "ProgressDeadlineExceeded":
+            return f"exceeded its progress deadline: {progressing.get('message')}"
+        if count["updatedReplicas"] < replicas:
+            return f"{count['updatedReplicas']} of {replicas} replicas updated"
+        if count["replicas"] > count["updatedReplicas"]:
+            return f"{count['replicas'] - count['updatedReplicas']} old replicas still terminating"
+        if count["availableReplicas"] < count["updatedReplicas"]:
+            return f"{count['availableReplicas']} of {count['updatedReplicas']} updated replicas available"
+        return None
     if kind == "DaemonSet":
-        wanted = int(status.get("desiredNumberScheduled") or 0)
-        counts = {"updated": status.get("updatedNumberScheduled"), "available": status.get("numberAvailable")}
-    else:
-        wanted = int(spec["replicas"]) if spec.get("replicas") is not None else 1
-        counts = {"updated": status.get("updatedReplicas"), "available": status.get("availableReplicas")}
-        if kind == "Deployment" and int(status.get("replicas") or 0) > wanted:
-            return f"{int(status['replicas']) - wanted} old replicas still terminating"
-        if kind == "StatefulSet" and status.get("updateRevision") != status.get("currentRevision"):
-            return f"rolling out revision {status.get('updateRevision')}"
-    for what, count in counts.items():
-        if int(count or 0) < wanted:
-            return f"{int(count or 0)} of {wanted} {what}"
+        wanted = count["desiredNumberScheduled"]
+        if rolling and count["updatedNumberScheduled"] < wanted:
+            return f"{count['updatedNumberScheduled']} of {wanted} pods updated"
+        if count["numberAvailable"] < wanted:
+            return f"{count['numberAvailable']} of {wanted} pods available"
+        return None
+    if count["readyReplicas"] < replicas:
+        return f"{count['readyReplicas']} of {replicas} pods ready"
+    if not rolling:
+        return None
+    if strategy.get("rollingUpdate") is not None:
+        partition = strategy["rollingUpdate"].get("partition")
+        if partition is not None and count["updatedReplicas"] < replicas - int(partition):
+            return f"{count['updatedReplicas']} of {replicas - int(partition)} pods updated (partition {partition})"
+        return None
+    if status.get("updateRevision") != status.get("currentRevision"):
+        return f"rolling out revision {status.get('updateRevision')}"
     return None
 
 
 def check_workloads(kubectl: Kubectl) -> None:
-    """Every Deployment, StatefulSet and DaemonSet in core's namespaces (labelled jarvis.io/layer)
-    is at its current spec, with every replica updated and available."""
+    """Every Deployment, StatefulSet and DaemonSet in core's namespaces (labelled jarvis.io/layer
+    platform or feature) is at its current spec, with every replica updated and available."""
     namespaces = {
         str((item.get("metadata") or {}).get("name"))
-        for item in items(kubectl(["get", "namespaces", "-l", LAYER_LABEL, "-o", "json"]), "list core namespaces")
+        for item in items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
     }
     waiting = []
     for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
