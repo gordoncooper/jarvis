@@ -174,10 +174,18 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     cluster_path = env_dir / "values" / "cluster-vars.yaml"
     # jarvis init and env add seal the bootstrap secrets before they return.
     required = [cluster_path, env_dir / "inventory" / "hosts.yml", env_dir / _switches.SWITCHES_FILE]
-    required += [secrets / f"{item}.sops.yaml" for item in _BOOTSTRAP_SEALED]
+    minted = [secrets / f"{item}.sops.yaml" for item in _BOOTSTRAP_SEALED]
+    required += minted
     if cluster_path.is_file() and _ssh_root(cluster_path):
         required.append(secrets / DEPLOY_KEY_FILE)
-    errors = [f"{name}: missing required file {_rel(path, repo_root)}" for path in required if not path.is_file()]
+    # What makes each sealed file: jarvis init made them, and jarvis secrets makes them again.
+    makes = {**dict.fromkeys(minted, f"jarvis secrets --env {name} mints it"),
+             secrets / DEPLOY_KEY_FILE: f"jarvis secrets --env {name} --rotate deploy-key makes one"}  # fmt: skip
+    errors = [
+        f"{name}: missing required file {_rel(path, repo_root)}" + (f"; {makes[path]}" if path in makes else "")
+        for path in required
+        if not path.is_file()
+    ]
     if errors:
         return errors, None
 
@@ -419,7 +427,8 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [
-        f"{name}: {_switches.SWITCHES_FILE} lists {feature}, missing required file {_rel(secrets / file, repo_root)}"
+        f"{name}: {_switches.SWITCHES_FILE} lists {feature}, missing required file {_rel(secrets / file, repo_root)};"
+        f" seal it with jarvis encrypt --env {name} --name {file.removesuffix('.sops.yaml')} <manifest>"
         for feature, file in _feature_sealed(env_dir)
         if not (secrets / file).is_file()
     ]

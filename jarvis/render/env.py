@@ -49,7 +49,11 @@ def _render_into(env_dir: Path, repo_root: Path) -> None:
 
 
 def _fresh(env_dir: Path, work: Path, repo_root: Path) -> Path:
-    """A copy of env_dir under work, its flux/ rendered from scratch from the values."""
+    """A copy of env_dir under work, its flux/ rendered from scratch from the values. SystemExit
+    names what the values get wrong, in the env's own folder."""
+    problems = render_switches.refusals(env_dir, repo_root)
+    if problems:
+        raise SystemExit("; ".join(problems))
     copy = work / env_dir.name
     shutil.copytree(env_dir, copy, ignore=lambda folder, _names: [FLUX_DIR] if Path(folder) == env_dir else [])
     _render_into(copy, repo_root)

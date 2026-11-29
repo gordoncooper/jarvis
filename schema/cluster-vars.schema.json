@@ -37,7 +37,7 @@
   },
   "properties": {
     "age_key_file": {
-      "description": "The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. jarvis init writes the path it used. SOPS_AGE_KEY_FILE overrides it.",
+      "description": "The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. Each env has its own: jarvis init and jarvis env add write the path they used. SOPS_AGE_KEY_FILE overrides it for every env, so unset it when you work on another env.",
       "type": "string",
       "pattern": "\\S"
     },
@@ -101,15 +101,15 @@
       "pattern": "\\S"
     },
     "core_git_repo_url": {
-      "description": "The public core repository, Flux's core source. https, read with no credential.",
+      "description": "The public core repository, Flux's core source. https, read with no credential, with no trailing slash.",
       "type": "string",
-      "pattern": "^https://[^/@?#\\s]+(/[^/?#\\s]+){2,}/?$"
+      "pattern": "^https://[^/@?#\\s]+(/[^/?#\\s]+){2,}$"
     },
     "dns_suffix": {
-      "description": "The env's internal DNS zone: services are <name>.<dns_suffix>, hosted apps <app>.apps.<dns_suffix>. A lowercase DNS name.",
+      "description": "The env's internal DNS zone: services are <name>.<dns_suffix>, hosted apps <app>.apps.<dns_suffix>. A lowercase DNS name of two or more labels (the env's CA is constrained to it, so it never covers a whole top-level name), and not under .local, which most clients resolve over mDNS without asking the LAN's DNS.",
       "type": "string",
       "maxLength": 253,
-      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+      "pattern": "^(?!.*\\.local$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
     },
     "flux_git_ref": {
       "description": "The root source's Git ref, e.g. refs/heads/main.",

@@ -49,8 +49,9 @@ Never change a gate in the PR that has to pass it: a required check, the CI job 
 ## Workflow
 
 - **One session, one batch.** A batch is one step of the current work, one to three PRs. Start from a fresh checkout of `main`, on a branch `agent/<topic>`, with no stacked PRs. When the batch's PRs are open, report and stop.
-- **Only the main agent writes.** Subagents may search, read and review; only the session's main agent edits, commits and pushes.
-- **Before pushing:** `bash ci/run-checks`, `bash ci/lint` and the tests near the change. CI at the head commit is the record. After two failures on the same problem, stop and report.
+- **The main agent writes.** Subagents search, read, review and run long checks. The session's main agent writes each PR's code and tests, commits and pushes; it may hand independent PRs that share no files to parallel subagents, each in its own worktree, and reviews what each made before it pushes.
+- **Fake keys in tests:** the secret scan reads every commit on every branch, so make an age key or a private key at run time, or keep one PEM literal per file and reuse it by name.
+- **Before pushing:** `bash ci/run-checks`, `bash ci/lint`, the tests near the change, and `gitleaks git . --redact --verbose --log-opts=origin/main..HEAD`. CI at the head commit is the record. After two failures on the same problem, stop and report.
 - **Before calling it ready:** read the whole diff for leftovers (debug output, commented-out experiments, env literals) and retitle the PR to what landed. From then on scope is frozen; new ideas go to a follow-up PR.
 - **Review by another session.** A session that did not build the PR reviews it with [review.md](review.md) and posts its verdict as a review comment. The owner merges on green CI and an APPROVE.
 

@@ -20,7 +20,7 @@ from jarvis.apps import checkout
 from jarvis.cli import core as cli_core
 from jarvis.cli import doctor, up
 from jarvis.cli import main as cli
-from jarvis.env import validate
+from jarvis.env import scaffold, validate
 from jarvis.env.pin import pin_problem
 from jarvis.node import site
 from support import REPO_ROOT, copy_sample, git, sample_root
@@ -247,9 +247,67 @@ def test_doctor_installs_the_hook_where_git_runs_it_and_keeps_anyone_elses(tmp_p
     hook = main / ".git" / "hooks" / "pre-commit"
     assert doctor.check_hook(instance) == [("PASS", f"installed the pre-commit hook at {hook} (a fresh clone or worktree has none)")]
     assert doctor.check_hook(instance) == [("PASS", "the pre-commit hook runs jarvis validate")]
-    hook.write_text("#!/bin/sh\nmy own\n", encoding="utf-8")
-    assert doctor.check_hook(instance) == [("WARN", f"{hook} is not jarvis's; commits are not checked before they are made")]
-    assert hook.read_text(encoding="utf-8") == "#!/bin/sh\nmy own\n"
+    # jarvis's mark anywhere but its second line, after #!/bin/sh, is the owner's own words.
+    own = "#!/bin/sh\nmy own\n# Installed by jarvis init once, and since made my own\njarvis validate\n"
+    hook.write_text(own, encoding="utf-8")
+    assert doctor.check_hook(instance) == [
+        ("WARN", f"{hook} is not jarvis's, so doctor leaves it; jarvis's hook would run jarvis validate before each commit")]
+    assert hook.read_text(encoding="utf-8") == own
+
+
+# The hook v0.8.4's jarvis init installed: it checked only the envs a commit touches.
+_OLDER_HOOK = """#!/bin/sh
+# Installed by jarvis init: before each commit, the checks CI runs, for each env it touches.
+envs=$(git diff --cached --name-only -- envs | cut -d/ -f2 | sort -u)
+for env in $envs; do
+  [ -d "envs/$env" ] || continue
+  jarvis --env "$env" validate || exit 1
+done
+"""
+
+
+def test_doctor_replaces_an_older_releases_hook(tmp_path: Path) -> None:
+    """Rule: doctor replaces the pre-commit hook an older release installed with this release's, once."""
+    instance = _repo(tmp_path / "main")
+    hook = instance / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(_OLDER_HOOK, encoding="utf-8")
+    assert doctor.check_hook(instance) == [("PASS", f"replaced an older release's pre-commit hook at {hook}")]
+    assert doctor.check_hook(instance) == [("PASS", "the pre-commit hook runs jarvis validate")]
+    assert hook.read_text(encoding="utf-8") != _OLDER_HOOK and os.access(hook, os.X_OK)
+
+
+def _commit_all(instance: Path) -> None:
+    git(instance, "add", "-A")
+    git(instance, "commit", "-q", "--no-verify", "-m", "envs")
+
+
+@pytest.mark.parametrize(
+    ("stage", "validated"),
+    [
+        pytest.param(lambda repo: git(repo, "add", "envs/lab/values/a.yaml", "envs/home/values/b.yaml"), ["home", "lab"],
+                     id="each-env-touched"),
+        pytest.param(lambda repo: git(repo, "add", "README.md"), ["home"], id="no-env-touched"),
+        pytest.param(lambda repo: git(repo, "add", "envs/README.md"), ["home"], id="only-a-file-under-envs"),
+        pytest.param(lambda repo: (_commit_all(repo), git(repo, "rm", "-rq", "envs/lab")), ["home"], id="an-env-deleted"),
+    ],
+)  # fmt: skip
+def test_the_hook_validates_each_env_a_commit_touches_or_the_first(tmp_path: Path, stage, validated: list[str]) -> None:
+    """Rule: the pre-commit hook runs jarvis validate for each env folder the commit stages a file in, and the first
+    env's for a commit that touches none, so the secret scan reads every commit's staged files."""
+    instance = _repo(tmp_path / "instance")
+    for rel in ["envs/home/values/b.yaml", "envs/lab/values/a.yaml", "envs/README.md", "README.md"]:
+        (instance / rel).parent.mkdir(parents=True, exist_ok=True)
+        (instance / rel).write_text("x\n", encoding="utf-8")
+    stage(instance)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "jarvis").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path / "ran"}\n', encoding="utf-8")
+    (bin_dir / "jarvis").chmod(0o755)
+    hook = scaffold.install_hook(instance)
+    done = subprocess.run([str(hook)], cwd=instance, env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+                          capture_output=True, text=True, check=False)  # fmt: skip
+    assert (done.returncode, (tmp_path / "ran").read_text().splitlines()) == (0, [f"--env {env} validate" for env in validated])
 
 
 def _pushed_instance(tmp_path: Path) -> Path:

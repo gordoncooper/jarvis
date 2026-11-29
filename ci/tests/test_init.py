@@ -18,6 +18,7 @@ from jarvis.secrets import age
 from support import REPO_ROOT, checks_without_charts, git
 
 CORE = ("https://github.com/example-owner/example-core", "v0.5.0")
+_DNS_SUFFIX_PATTERN = json.loads((REPO_ROOT / "schema" / "cluster-vars.schema.json").read_text())["properties"]["dns_suffix"]["pattern"]
 
 
 @pytest.fixture
@@ -83,12 +84,9 @@ def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, 
     recovery = tmp_path / "recovery.txt"
     recovery.write_text(secret + "\n", encoding="utf-8")
     recovery.chmod(0o600)
-    for key_file in (controller / ".config" / "sops" / "age" / "keys.txt", recovery):
-        opened = subprocess.run(
-            ["sops", "decrypt", str(dest / "envs" / "home" / "secrets" / "k3s-token.sops.yaml")],
-            env={**os.environ, "SOPS_AGE_KEY_FILE": str(key_file)}, capture_output=True, text=True,
-        )  # fmt: skip
-        assert opened.returncode == 0, (key_file, opened.stderr)
+    (tmp_path / "empty").mkdir()
+    token = dest / "envs" / "home" / "secrets" / "k3s-token.sops.yaml"
+    assert [_opens(key_file, token, tmp_path / "empty") for key_file in (controller / ".config" / "sops" / "age" / "keys.txt", recovery)] == [True, True]
 
 
 def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Path, capsys) -> None:
@@ -119,22 +117,89 @@ def test_a_given_recovery_recipient_is_used_and_nothing_is_printed(tmp_path: Pat
     assert not (dest / "renovate.json").exists() and not (dest / ".github").exists()
 
 
-def test_env_add_reuses_the_recipients_and_passes_the_env_checks(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: env add seals to the repo's recipients, reads Flux's source from the first env, passes the
-    env checks as written, and refuses a name the repo already holds."""
+def _files(*roots: Path) -> dict[Path, bytes]:
+    """Every file under roots, by path."""
+    return {path: path.read_bytes() for root in roots for path in root.rglob("*") if path.is_file()}
+
+
+def _opens(key_file: Path, sealed: Path, empty: Path) -> bool:
+    """sops opens sealed with key_file alone: sops also reads the key at its default path, so HOME is an empty folder."""
+    env = {**os.environ, "SOPS_AGE_KEY_FILE": str(key_file), "HOME": str(empty), "XDG_CONFIG_HOME": str(empty)}
+    return subprocess.run(["sops", "decrypt", str(sealed)], env=env, capture_output=True).returncode == 0
+
+
+def _lab(dest: Path, *extra: str) -> int:
+    return init.run_env_add(dest, ["lab", "--domain", "lab.lan", "--node", "n1.lab.lan", *extra], CORE)
+
+
+def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: Path, controller: Path, capsys) -> None:
+    """Rule: env add makes the new env's own working key (~/.config/sops/age/<env>.txt, mode 0600) and recovery
+    key, printed once and written nowhere, seals to those two alone, so neither env's working key opens the other's
+    secrets; it reads Flux's source from the first env and passes the env checks as written."""
     code, dest = _init(tmp_path)
     assert code == 0
-    with pytest.raises(scaffold.ScaffoldError) as raised:
-        init.run_env_add(dest, ["home", "--domain", "home.lan", "--node", "n1.home.lan"], CORE)
-    assert str(raised.value) == "envs/home already exists"
-    assert init.run_env_add(dest, ["lab", "--domain", "lab.lan", "--node", "n1.lab.lan"], CORE) == 0
-    assert age.recipients(dest / ".sops.yaml", "lab") == age.recipients(dest / ".sops.yaml", "home")
+    capsys.readouterr()
+    assert _lab(dest) == 0
+    out = capsys.readouterr().out
+    keys = controller / ".config" / "sops" / "age"
     values = yaml.safe_load((dest / "envs" / "lab" / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    assert (values["age_key_file"], oct((keys / "lab.txt").stat().st_mode & 0o777)) == ("~/.config/sops/age/lab.txt", "0o600")
+    (secret,) = [line.strip() for line in out.splitlines() if line.strip().startswith("AGE-SECRET-KEY-")]
+    lab, home = age.recipients(dest / ".sops.yaml", "lab"), age.recipients(dest / ".sops.yaml", "home")
+    assert len(lab) == 2 and lab[0] == age.public_key(keys / "lab.txt") and not set(lab) & set(home)
+    assert [path for path, data in _files(dest, controller).items() if secret.encode() in data] == []
+    tokens = {env: dest / "envs" / env / "secrets" / "k3s-token.sops.yaml" for env in ("home", "lab")}
+    (tmp_path / "empty").mkdir()
+    (tmp_path / "recovery.txt").write_text(secret + "\n", encoding="utf-8")
+    assert _opens(tmp_path / "recovery.txt", tokens["lab"], tmp_path / "empty")
+    assert {(key, env): _opens(keys / key, tokens[env], tmp_path / "empty") for key in ("keys.txt", "lab.txt") for env in tokens} == {
+        ("keys.txt", "home"): True, ("keys.txt", "lab"): False, ("lab.txt", "home"): False, ("lab.txt", "lab"): True}
     assert values["flux_git_repo_url"] == "ssh://git@github.com/me/lab" and values["flux_git_ref"] == "refs/heads/main"
     git(dest, "add", "-A")
     git(dest, "commit", "--no-verify", "-qm", "two")
     # The second env renders the same charts as the first, which test_init_writes_an_instance_that_passes_every_check checks.
     assert _validate(dest, "lab", charts=False) == 0, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        pytest.param(lambda dest, home: (["home"], {}), "envs/home already exists", id="name-taken"),
+        pytest.param(lambda dest, home: (["lab", "--age-key-file", str(home)], {}),
+                     "the age key file {home} holds another env's key, a recipient of its rule in .sops.yaml; each env has its"
+                     " own: pass another --age-key-file (default ~/.config/sops/age/lab.txt)", id="another-envs-working-key"),
+        pytest.param(lambda dest, home: (["lab", "--recovery-recipient", "age1nope"], {}),
+                     "--recovery-recipient 'age1nope' is not an age public key", id="recovery-not-a-key"),
+        pytest.param(lambda dest, home: (["lab", "--recovery-recipient", age.recipients(dest / ".sops.yaml", "home")[1]], {}),
+                     "--recovery-recipient {recovery} is another env's recipient in .sops.yaml; each env has its own",
+                     id="another-envs-recovery-key"),
+        pytest.param(lambda dest, home: (["lab"], {"SOPS_AGE_KEY_FILE": str(home)}),
+                     "SOPS_AGE_KEY_FILE ({home}) is not the age_key_file the env would record (~/.config/sops/age/lab.txt);"
+                     " unset it, or pass the same path as --age-key-file", id="sops-age-key-file-set"),
+        pytest.param(lambda dest, home: (["lab", "--domain", "lan"], {}),
+                     "the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: 'lan' does not match"
+                     " {pattern!r}", id="domain-the-schema-refuses"),
+    ],
+)  # fmt: skip
+def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
+    tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch, capsys, setup, message: str
+) -> None:
+    """Rule: env add refuses a name the repo holds, a working or recovery key another env holds, and values the
+    schema refuses, before it makes a key, prints one or writes a file. Each row's flags come after the shared ones,
+    so a row's --domain wins (argparse keeps the last)."""
+    code, dest = _init(tmp_path)
+    assert code == 0
+    home = controller / ".config" / "sops" / "age" / "keys.txt"
+    name_and_flags, environ = setup(dest, home)
+    for key, value in environ.items():
+        monkeypatch.setenv(key, value)
+    before = _files(dest, controller)
+    capsys.readouterr()
+    with pytest.raises(scaffold.ScaffoldError) as raised:
+        init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
+    assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
+                                               pattern=_DNS_SUFFIX_PATTERN)  # fmt: skip
+    assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
 
 
 _ROLES = "(roles: control_plane, workers, backup, edge, gpu)"
@@ -180,6 +245,18 @@ def test_a_key_path_sops_would_not_read_is_refused_before_anything_is_written(
         f"({tmp_path / 'recorded.txt'}); unset it, or pass the same path as --age-key-file"
     )
     assert not any(path.exists() for path in (tmp_path / "lab", tmp_path / "other.txt", tmp_path / "recorded.txt"))
+
+
+@pytest.mark.parametrize("domain", ["lan", "home.local"])
+def test_init_refuses_a_domain_the_schema_refuses_before_anything_is_written(tmp_path: Path, controller: Path, domain: str) -> None:
+    """Rule: init holds the values it would write to the schema before its first write, so a one-label or .local
+    domain leaves nothing half made (mint would refuse its CA midway)."""
+    with pytest.raises(scaffold.ScaffoldError) as raised:
+        init.run_init([str(tmp_path / "lab"), "--env", "home", "--domain", domain, "--repo-url", "ssh://git@github.com/me/lab",
+                       "--node", "node1.home.lan", "--ssh-user", "ops"], CORE)  # fmt: skip
+    assert str(raised.value) == (
+        f"the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: {domain!r} does not match {_DNS_SUFFIX_PATTERN!r}")
+    assert not (tmp_path / "lab").exists() and not (controller / ".config").exists()
 
 
 def test_the_installed_cli_knows_its_own_release(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -351,7 +351,7 @@ def test_new_ca_permits_only_the_dns_suffix(ca: tuple[Path, Path], tmp_path: Pat
 
 def test_single_label_dns_suffix_is_not_a_ca_constraint() -> None:
     """Rule: a single label would permit every name under it, so no CA is minted for it."""
-    assert _refused(mint._generate_ca_material, "lan") == "refusing to mint a CA without a DNS suffix"
+    assert _refused(mint._generate_ca_material, "lan") == "refusing to mint a CA for dns_suffix 'lan', which the schema refuses"
 
 
 def test_age_key_file_is_used_when_sops_age_key_file_is_unset(root: Path) -> None:

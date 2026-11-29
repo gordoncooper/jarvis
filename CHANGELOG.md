@@ -45,6 +45,26 @@ the upgrade.
 - `jarvis encrypt --app` refuses a manifest that names another namespace with
   `metadata.namespace must be platform-backups`, where it said
   `metadata.namespace must match --namespace`.
+- `jarvis env add` gives the new env keys of its own, as `jarvis init` does for the first: a
+  working key at `~/.config/sops/age/<env>.txt` unless `--age-key-file` names another, a recovery
+  key printed once (or `--recovery-recipient`), and its own `.sops.yaml` rule. It no longer
+  reuses the first env's keys, so no env's key opens another's secrets. It refuses a key another
+  env holds, and an exported `SOPS_AGE_KEY_FILE` that names another file, before it writes.
+- `dns_suffix` takes two or more labels and nothing under `.local`; `core_git_repo_url` takes no
+  trailing slash. `jarvis init` and `env add` hold the values they would write to the schema
+  before their first write, so `--domain lan` no longer leaves a half-made repository.
+- `jarvis validate` prints `SKIP <check>: env-schema failed` for every check that reads the env
+  once env-schema fails, instead of repeating its problem as Flux's or the render's; the secret
+  scan still runs. A missing bootstrap or feature sealed file names the command that makes it.
+- A refused `jarvis render` names the env's own file, not its working copy's.
+- The secret scan fails a folder git cannot read and a shallow clone, shows each finding
+  (redacted), and also reads what is staged. The pre-commit hook runs `jarvis validate` for a
+  commit that touches no env too (the first env's), so every commit's staged files are scanned
+  once that env pins this release. `jarvis doctor` replaces a hook whose second line is an older
+  release's mark, edits to it included, and leaves any other hook, with a WARN.
+- An app's `deploy/` builds with remote resources off, as the cluster builds it: git takes no
+  transport and HTTP goes to a proxy that refuses it. A loopback address (`localhost`,
+  `127.0.0.1`) is still fetched, since Go sends none to a proxy.
 
 ### Removed
 
@@ -65,6 +85,21 @@ the upgrade.
 - A script that runs `python -m jarvis.env.validate --only flux-identity` runs `--only policies`
   instead; `--only addons` goes with its rules.
 - `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
+- Run `jarvis doctor` in each clone: it replaces the pre-commit hook an older release installed.
+- A `dns_suffix` of one label or under `.local` fails validate: pick a new zone, then rebuild
+  the env (its CA is constrained to the old one). A `core_git_repo_url` ending in `/` fails
+  validate: drop the slash.
+- An env that v0.8.4's `jarvis env add` made shares the first env's keys, and its cluster's
+  `sops-age` holds the first env's working key. To split it: copy the shared key file to
+  `~/.config/sops/age/<env>.txt` and point the env's `age_key_file` at it, run
+  `jarvis secrets --env <env> --rotate age`, replace the recovery key on its rule in `.sops.yaml`
+  with a new one's public key (`age-keygen`, kept offline), and run
+  `jarvis secrets --env <env> --update-recipients`. Delete the shared identity's lines from the
+  new file, and apply the new working key to the cluster as `docs/secrets.md` says after
+  `--rotate age`. Then rotate the first env's working key the same way, since the second env's
+  cluster and its backups held it, and delete the shared key file from any controller that runs
+  only the second env. The second env's old values stay readable in git history with the first
+  env's keys.
 
 ## v0.8.4
 

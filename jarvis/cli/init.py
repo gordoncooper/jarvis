@@ -8,8 +8,9 @@ inventory, .sops.yaml, a README, and unless --no-ci the Renovate config and the 
 creates the working age key if there is none, makes the offline recovery key and prints its
 private half once, mints the env's secrets (jarvis secrets), seals a read-only deploy key for an
 ssh:// --repo-url, renders the env and installs a pre-commit hook. The env passes jarvis validate
-as soon as init returns. env add does the same for one more env in an existing repo, with
-the same age recipients as the repo's first env.
+as soon as init returns. env add does the same for one more env in an existing repo. Each env is
+independent: its own working key (env add's default: ~/.config/sops/age/<env>.txt), its own
+recovery key and its own .sops.yaml rule, so no env's key opens another env's secrets.
 
 The env pins the core release this command runs from. Omitted values are asked for when run
 from a terminal.
@@ -50,13 +51,13 @@ def parser(command: str) -> argparse.ArgumentParser:
             action="store_true",
             help="Add the coding-agent kit: AGENTS.md, CLAUDE.md and the deny lists in .claude/ and .cursor/",
         )
-        p.add_argument(
-            "--recovery-recipient",
-            help="Use this age public key as the recovery key instead of making one (it must be offline)",
-        )
     else:
         p.add_argument("name", help="The new env's name (a DNS label)")
-    p.add_argument("--domain", help="The env's DNS suffix, e.g. home.lan")
+    p.add_argument(
+        "--recovery-recipient",
+        help="Use this age public key as the env's recovery key instead of making one (it must be offline)",
+    )
+    p.add_argument("--domain", help="The env's DNS suffix, e.g. home.arpa")
     p.add_argument("--node", action="append", default=[], help="<host> or <host>:<role>,<role> (repeat per node)")
     p.add_argument("--ssh-user", help="The user Ansible logs in as on the nodes (asked for from a terminal; default: the schema's)")
     p.add_argument("--time-zone", default="Etc/UTC", help="The nodes' time zone (default: Etc/UTC)")
@@ -67,10 +68,11 @@ def parser(command: str) -> argparse.ArgumentParser:
         action="store_true",
         help="Turn on app-hosting with the example apps, for a first-run tour (their apps repository, unless --apps-repo-url)",
     )
+    default = f"SOPS_AGE_KEY_FILE, else {scaffold.DEFAULT_KEY_FILE}" if command == "init" else scaffold.env_key_file("<name>")
     p.add_argument(
         "--age-key-file",
         default="",
-        help=f"The working age key, recorded as the env's age_key_file (default: SOPS_AGE_KEY_FILE, else {scaffold.DEFAULT_KEY_FILE})",
+        help=f"The env's working age key, recorded as its age_key_file and made if missing (default: {default})",
     )
     return p
 
@@ -96,13 +98,13 @@ def _ssh_user(given: str | None) -> str:
     return input(f"the user Ansible logs in to the nodes as (--ssh-user; blank for {DEFAULT_SSH_USER}): ").strip()
 
 
-def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, core: tuple[str, str]) -> scaffold.EnvSpec:
+def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, core: tuple[str, str], key_file: str) -> scaffold.EnvSpec:
     domain = _ask(args.domain, "the env's DNS suffix (--domain)")
     raw_nodes = args.node or [_ask(None, "the first node's host name (--node)")]
     nodes = [scaffold.Node.parse(text, only=len(raw_nodes) == 1) for text in raw_nodes]
     features = list(dict.fromkeys(args.feature + (["app-hosting"] if args.with_examples else [])))
     apps_repo_url = args.apps_repo_url or (scaffold.example_apps_repository() if args.with_examples else "")
-    age_key_file = args.age_key_file or os.environ.get("SOPS_AGE_KEY_FILE") or scaffold.DEFAULT_KEY_FILE
+    age_key_file = args.age_key_file or key_file
     if _age.key_path(age_key_file) != Path(age_key_file).expanduser():
         # Every command reads SOPS_AGE_KEY_FILE before age_key_file, so the env must record that key.
         raise scaffold.ScaffoldError(
@@ -126,6 +128,22 @@ def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, co
     )
 
 
+def _refuse_shared_keys(instance: Path, spec: scaffold.EnvSpec, given_recovery: str | None) -> None:
+    """Before any key is made or printed: the env's working key file and recovery key are no other
+    env's recipients, and a given recovery key is an age public key."""
+    taken = _age.every_recipient(instance / ".sops.yaml")
+    path = _age.key_path(spec.age_key_file)
+    if path.exists() and taken & set(_age.public_keys(path)):
+        raise scaffold.ScaffoldError(
+            f"the age key file {path} holds another env's key, a recipient of its rule in .sops.yaml; each env has its own: "
+            f"pass another --age-key-file (default {scaffold.env_key_file(spec.name)})"
+        )
+    if given_recovery and not _age.PUBLIC_KEY.fullmatch(given_recovery):
+        raise scaffold.ScaffoldError(f"--recovery-recipient {given_recovery!r} is not an age public key")
+    if given_recovery in taken:
+        raise scaffold.ScaffoldError(f"--recovery-recipient {given_recovery} is another env's recipient in .sops.yaml; each env has its own")
+
+
 def _working_key(spec: scaffold.EnvSpec) -> str:
     path = _age.key_path(spec.age_key_file)
     if path.exists():
@@ -139,8 +157,6 @@ def _working_key(spec: scaffold.EnvSpec) -> str:
 
 def _recovery_key(given: str | None) -> str:
     if given:
-        if not _age.PUBLIC_KEY.fullmatch(given):
-            raise scaffold.ScaffoldError(f"--recovery-recipient {given!r} is not an age public key")
         return given
     secret, public = _age.new_key_in_memory()
     _recipients.print_recovery_key(secret, public)
@@ -222,10 +238,12 @@ def run_init(argv: list[str], core: tuple[str, str]) -> int:
         return 3
     name = _ask(args.name, "the first env's name (--env)")
     repo_url = _ask(args.repo_url, "the URL Flux reads this repo from (--repo-url)")
-    spec = _spec(args, name=name, repo_url=repo_url, branch=args.branch, core=core)
+    key_file = os.environ.get("SOPS_AGE_KEY_FILE") or scaffold.DEFAULT_KEY_FILE
+    spec = _spec(args, name=name, repo_url=repo_url, branch=args.branch, core=core, key_file=key_file)
     spec.check()
     if _refuse_missing_tools("init", spec):
         return 4
+    _refuse_shared_keys(instance, spec, args.recovery_recipient)
     instance.mkdir(parents=True, exist_ok=True)
     scaffold.git_init(instance, spec.branch)
     working = _working_key(spec)
@@ -242,24 +260,25 @@ def run_init(argv: list[str], core: tuple[str, str]) -> int:
 
 def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
     args = parser("env add").parse_args(argv)
-    sops_config = instance / ".sops.yaml"
     existing = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
-    keys = next((found for env in existing if (found := _age.recipients(sops_config, env))), [])
-    if not keys:
-        print("REFUSE env add: .sops.yaml has no env's age recipients to reuse; run jarvis init first", flush=True)
+    if not existing:
+        print("REFUSE env add: envs/ holds no env to add to; run jarvis init first", flush=True)
         return 3
+    # The repository Flux reads, and its branch, are the repo's: the first env's.
     cluster_vars = (instance / "envs" / existing[0] / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")
     first = yaml.safe_load(cluster_vars) or {}
-    # The new env's secrets open for the first env's recipients, so its working key is that env's.
-    args.age_key_file = args.age_key_file or str(first.get("age_key_file") or "")
     branch = str(first.get("flux_git_ref", "refs/heads/main")).removeprefix("refs/heads/")
-    spec = _spec(args, name=args.name, repo_url=str(first.get("flux_git_repo_url", "")), branch=branch, core=core)
+    spec = _spec(args, name=args.name, repo_url=str(first.get("flux_git_repo_url", "")), branch=branch, core=core,
+                 key_file=scaffold.env_key_file(args.name))  # fmt: skip
     spec.check()
     if _refuse_missing_tools("env add", spec):
         return 4
+    scaffold.refuse_taken(instance, spec.name)
+    _refuse_shared_keys(instance, spec, args.recovery_recipient)
+    working = _working_key(spec)
+    recovery = _recovery_key(args.recovery_recipient)
     scaffold.write_env(instance, spec)
-    scaffold.write_sops_rule(instance, spec.name, keys)
-    print(f"PASS envs/{spec.name}, encrypted to the same {len(keys)} age recipients as the repo's other envs")
+    scaffold.write_sops_rule(instance, spec.name, [working, recovery])
     _secrets(instance, spec)
     _finish(instance, spec, _deploy_key(instance, spec), [], up=f"jarvis up --env {spec.name}")
     return 0

@@ -17,15 +17,20 @@ from jarvis.apps import backups as _app_backups
 from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.render import apps as render_apps
-from jarvis.schema.env import switches_problems
+from jarvis.schema.env import apps_problems, switches_problems
+
+
+def refusals(env_dir: Path, repo_root: Path) -> list[str]:
+    """What the env's values give that the render refuses: its switches, then its apps, each read
+    at its pinned tag. Run on the env's own folder, so each names a file its owner can open."""
+    if not (env_dir / _switches.SWITCHES_FILE).is_file():
+        return [f"{env_dir.relative_to(repo_root)}: missing {_switches.SWITCHES_FILE}"]
+    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")) or {}
+    return switches_problems(env_dir, repo_root) or apps_problems(env_dir, repo_root, cluster_vars)
 
 
 def render_env(env_dir: Path, repo_root: Path) -> None:
-    if not (env_dir / _switches.SWITCHES_FILE).is_file():
-        raise SystemExit(f"{env_dir}: missing {_switches.SWITCHES_FILE}")
-    problems = switches_problems(env_dir, repo_root)
-    if problems:
-        raise SystemExit("; ".join(problems))
+    """Write the env's Flux wiring, once refusals has passed."""
     apps = render_apps.render_env(env_dir)
     data, _ = _switches.load(env_dir)
     flux = env_dir / "flux"
