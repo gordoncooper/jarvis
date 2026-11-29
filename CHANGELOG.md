@@ -81,13 +81,13 @@ the upgrade.
   - a missing tool is named: `<tool> is not on PATH (run jarvis doctor)`.
 
 - `jarvis verify` judges whether core runs, not only whether Flux applied it:
-  - a new check, `core workloads available`, runs `kubectl rollout status` on the Deployments,
-    StatefulSets and DaemonSets of each namespace labelled `jarvis.io/layer` `platform` or
-    `feature`, giving each one not rolled out 5 s. Where kubectl fails, the check fails with
-    kubectl's own lines for what waits (`Waiting for deployment "<name>" rollout to finish:
-    …`): a workload whose current spec hasn't rolled out, or with fewer available pods than it
-    wants (ready ones, for a StatefulSet). kubectl refuses one that updates `OnDelete`, so that
-    fails too;
+  - a new check, `core workloads available`, runs `kubectl rollout status` on each Deployment,
+    StatefulSet and DaemonSet in a namespace labelled `jarvis.io/layer` `platform` or
+    `feature`, giving each one not rolled out 5 s. Where kubectl fails, the check fails, naming
+    the workload with kubectl's own lines (`Waiting for deployment "<name>" rollout to finish:
+    …; error: timed out waiting for the condition`): a workload whose current spec hasn't
+    rolled out, with fewer available pods than it wants (ready ones, for a StatefulSet), or
+    past its progress deadline. kubectl refuses one that updates `OnDelete`, so that fails too;
   - `nodes Ready` fails a node whose kubelet has not renewed its Lease within the Lease's
     duration, naming since when, and a node that runs another k3s release than the env pins,
     naming `jarvis up --env <env>`. The boot gate goes: verify no longer prints

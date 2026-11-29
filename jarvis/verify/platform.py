@@ -34,7 +34,7 @@ PENDING_GRACE_SECONDS = 300
 # Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
 CORE_LAYERS = "jarvis.io/layer in (platform,feature)"
 WORKLOADS = "deployments,statefulsets,daemonsets"
-# How long kubectl rollout status waits on each workload that isn't there yet. Verify judges the
+# How long kubectl rollout status waits on a workload that isn't there yet. Verify judges the
 # state now, so only long enough for a busy API server to answer; one there passes at once.
 ROLLOUT_TIMEOUT = "5s"
 
@@ -262,17 +262,22 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
 
 def check_workloads(kubectl: Kubectl) -> None:
     """Every Deployment, StatefulSet and DaemonSet in core's namespaces (labelled jarvis.io/layer
-    platform or feature) has rolled out, as kubectl rollout status judges it: its exit status is
-    the verdict, and its own lines say what each workload still waits on."""
-    namespaces = items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
+    platform or feature) has rolled out, as kubectl rollout status judges it, one call each: its
+    exit status is the verdict, and its own lines say what the workload waits on."""
+    core = {
+        str((item.get("metadata") or {}).get("name"))
+        for item in items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
+    }
     waiting = []
-    for namespace in (str((item.get("metadata") or {}).get("name")) for item in namespaces):
-        proc = kubectl(["rollout", "status", WORKLOADS, "-n", namespace, f"--timeout={ROLLOUT_TIMEOUT}"])
+    for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
+        meta = item.get("metadata") or {}
+        namespace, name, kind = str(meta.get("namespace")), str(meta.get("name")), str(item.get("kind"))
+        if namespace not in core:
+            continue
+        proc = kubectl(["rollout", "status", f"{kind.lower()}/{name}", "-n", namespace, f"--timeout={ROLLOUT_TIMEOUT}"])
         if proc.returncode:
-            # One "timed out waiting for the condition" per waiting workload; its line above says why.
-            lines = dict.fromkeys(line for line in f"{proc.stdout}\n{proc.stderr}".splitlines()
-                                  if line.strip() and not line.endswith("successfully rolled out"))
-            waiting.append(f"{namespace}: {'; '.join(lines) or 'kubectl failed'}")
+            lines = [line for line in f"{proc.stdout}\n{proc.stderr}".splitlines() if line.strip()]
+            waiting.append(f"{kind} {namespace}/{name}: {'; '.join(lines)}")
     if waiting:
         raise CheckError("; ".join(waiting))
 

@@ -63,18 +63,22 @@ def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str 
     return {"metadata": metadata, "status": status}
 
 
-# kubectl rollout status's answers, as kubectl 1.36 gave them on env-02: core's namespaces in the order kubectl lists
-# them, their workloads rolled out, and a namespace whose Deployment, StatefulSet and DaemonSet never turn ready.
-_ROLLED_OUT = {
-    "kyverno": (0, 'deployment "kyverno-admission-controller" successfully rolled out\n'
-                'deployment "kyverno-background-controller" successfully rolled out\n', ""),
-    "platform-backups": (0, 'deployment "restic" successfully rolled out\n', ""),
+# Core's workloads and the one outside its layers, each with kubectl rollout status's exit status, stdout and stderr
+# for it, as kubectl 1.36 answered on env-02: a Deployment and a StatefulSet (its own words) rolled out, and k3s's
+# DaemonSet, which kubectl would fail, outside every layer.
+_WORKLOADS = {
+    "kyverno-admission-controller": ("Deployment", "kyverno",
+                                     (0, 'deployment "kyverno-admission-controller" successfully rolled out\n', "")),
+    "restic": ("Deployment", "platform-backups", (0, 'deployment "restic" successfully rolled out\n', "")),
+    "cache": ("StatefulSet", "platform-backups", (0, "partitioned roll out complete: 1 new pods have been updated...\n", "")),
+    "svclb-traefik": ("DaemonSet", "kube-system", (1, "", "error: timed out waiting for the condition\n")),
 }
-_NEVER_READY = ('deployment "restic" successfully rolled out\n'
-                'Waiting for deployment "never-ready" rollout to finish: 0 of 1 updated replicas are available...\n')
-_EACH_KIND_NEVER_READY = (_NEVER_READY + "Waiting for 1 pods to be ready...\n"
-                          'Waiting for daemon set "ds-never-ready" rollout to finish: 0 of 1 updated pods are available...\n')
-_TIMED_OUT = "timed out waiting for the condition\n"
+_TIMED_OUT = "error: timed out waiting for the condition\n"
+
+
+def _rollouts(**answers: tuple[int, str, str]) -> dict:
+    """The env's workloads, the named ones answering kubectl rollout status as given."""
+    return {name: (kind, namespace, answers.get(name, answer)) for name, (kind, namespace, answer) in _WORKLOADS.items()}
 
 
 def _verbs(calls: list[list[str]]) -> set[str]:
@@ -127,9 +131,9 @@ class Cluster:
     control_plane_renewed: str | None = "2026-10-31T11:59:58.000000Z"
     # The k3s release node n1 runs (the env's, core's).
     k3s_running: str = field(default_factory=lambda: verify_platform.release({})[0])
-    # Core's namespaces, as kubectl lists them by layer, each with kubectl rollout status's exit status, stdout and
-    # stderr for its workloads.
-    rollouts: dict[str, tuple[int, str, str]] = field(default_factory=lambda: dict(_ROLLED_OUT))
+    # Core's namespaces' reads, and each workload by name: its kind, namespace and kubectl rollout status's answer.
+    namespaces_rc: int = 0
+    workloads: dict = field(default_factory=_rollouts)
     # The env's own k3s release, set in its cluster-vars with its checksum; None: core's.
     k3s_pin: str | None = None
     nodes_rc: int = 0
@@ -189,9 +193,13 @@ class Cluster:
             leases = [{"metadata": {"name": "n1"}, "spec": spec}] if self.lease_renewed else []
             return completed(argv, {"items": leases})
         if read == "get namespaces -l jarvis.io/layer in (platform,feature) -o json":
-            return completed(argv, {"items": [{"metadata": {"name": name}} for name in self.rollouts]})
-        rollout = {f"rollout status deployments,statefulsets,daemonsets -n {name} --timeout=5s": answer
-                   for name, answer in self.rollouts.items()}  # fmt: skip
+            names = [{"metadata": {"name": name}} for name in ("kyverno", "platform-backups")]
+            return completed(argv, {"items": names}, returncode=self.namespaces_rc, stderr="forbidden")
+        if read == "get deployments,statefulsets,daemonsets -A -o json":
+            return completed(argv, {"items": [{"kind": kind, "metadata": {"namespace": namespace, "name": name}}
+                                              for name, (kind, namespace, _) in self.workloads.items()]})  # fmt: skip
+        rollout = {f"rollout status {kind.lower()}/{name} -n {namespace} --timeout=5s": answer
+                   for name, (kind, namespace, answer) in self.workloads.items()}  # fmt: skip
         if read in rollout:
             returncode, stdout, stderr = rollout[read]
             return completed(argv, stdout, returncode=returncode, stderr=stderr)
@@ -340,22 +348,29 @@ _STATES = {
     "env-pins-its-own-k3s": ({"k3s_pin": "v1.99.1+k3s1", "k3s_running": "v1.99.1+k3s1"}, _out()),
     "node-left-on-cores-k3s": ({"k3s_pin": "v1.99.1+k3s1"}, _out(nodes=f"FAIL nodes Ready: n1: runs k3s "
                                f"{verify_platform.release({})[0]}, the env pins v1.99.1+k3s1: run jarvis up --env env-test")),
-    # kubectl rollout status's exit status is the verdict; its lines, but a rolled-out workload's, say why, each once.
-    "core-workload-not-ready": ({"rollouts": {**_ROLLED_OUT, "platform-backups": (1, _NEVER_READY, _TIMED_OUT)}},
-                                _out(workloads='FAIL core workloads available: platform-backups: Waiting for deployment '
-                                     '"never-ready" rollout to finish: 0 of 1 updated replicas are available...; timed out '
-                                     "waiting for the condition")),
-    "core-workloads-not-ready-each-kind": ({"rollouts": {**_ROLLED_OUT, "platform-backups": (1, _EACH_KIND_NEVER_READY,
-                                            _TIMED_OUT * 3)}}, _out(workloads='FAIL core workloads available: '
-                                           'platform-backups: Waiting for deployment "never-ready" rollout to finish: 0 of 1 '
-                                           "updated replicas are available...; Waiting for 1 pods to be ready...; Waiting for "
-                                           'daemon set "ds-never-ready" rollout to finish: 0 of 1 updated pods are '
-                                           "available...; timed out waiting for the condition")),
-    # kubectl refuses a workload that updates OnDelete, with no line of its own on stdout.
-    "core-workload-on-delete": ({"rollouts": {**_ROLLED_OUT, "platform-backups": (1, 'deployment "restic" successfully '
-                                 'rolled out\n', "rollout status is only available for RollingUpdate strategy type\n")}},
-                                _out(workloads="FAIL core workloads available: platform-backups: rollout status is only "
-                                     "available for RollingUpdate strategy type")),
+    # kubectl rollout status's exit status is the verdict, and its lines say why; a workload outside core's layers is
+    # not judged, and every core namespace's is.
+    "core-workload-not-ready": ({"workloads": _rollouts(restic=(1, 'Waiting for deployment "restic" rollout to finish: 0 '
+                                "of 1 updated replicas are available...\n", _TIMED_OUT))}, _out(workloads="FAIL core "
+                                'workloads available: Deployment platform-backups/restic: Waiting for deployment "restic" '
+                                "rollout to finish: 0 of 1 updated replicas are available...; error: timed out waiting for "
+                                "the condition")),
+    "core-workloads-not-ready-in-two-namespaces": ({"workloads": _rollouts(**{"kyverno-admission-controller": (1, "Waiting "
+                                                   'for deployment "kyverno-admission-controller" rollout to finish: 0 of 1 '
+                                                   "updated replicas are available...\n", _TIMED_OUT)}, cache=(1, "Waiting "
+                                                   "for 1 pods to be ready...\n", _TIMED_OUT))}, _out(workloads="FAIL core "
+                                                   "workloads available: Deployment kyverno/kyverno-admission-controller: "
+                                                   'Waiting for deployment "kyverno-admission-controller" rollout to finish: '
+                                                   "0 of 1 updated replicas are available...; error: timed out waiting for the "
+                                                   "condition; StatefulSet platform-backups/cache: Waiting for 1 pods to be "
+                                                   "ready...; error: timed out waiting for the condition")),
+    # kubectl refuses a workload that updates OnDelete, on stderr alone.
+    "core-workload-on-delete": ({"workloads": _rollouts(cache=(1, "", "error: rollout status is only available for "
+                                "RollingUpdate strategy type\n"))}, _out(workloads="FAIL core workloads available: "
+                                "StatefulSet platform-backups/cache: error: rollout status is only available for "
+                                "RollingUpdate strategy type")),
+    "core-namespaces-unreadable": ({"namespaces_rc": 1}, _out(workloads="FAIL core workloads available: list core "
+                                   "namespaces: forbidden")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
     # A pod's spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: app/web: CrashLoopBackOff")),
@@ -418,7 +433,7 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     cluster = Cluster(**knobs)
     assert _run(tmp_path, cluster, monkeypatch) == int("FAIL " in out)
     assert capsys.readouterr().out == out
-    assert _verbs(cluster.calls) == {"get", "rollout status"}
+    assert _verbs(cluster.calls) <= {"get", "rollout status"}
 
 
 # NOW is Saturday 12:00Z. One interval is 12h for the etcd copy and 7d for the weekly check.
