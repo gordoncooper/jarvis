@@ -121,14 +121,24 @@ jobs:
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git config user.name "e2e"
           git config user.email "e2e@users.noreply.github.com"
-          [[ "${core_ref}" == refs/heads/* ]] && git push -q origin "HEAD:${core_ref}"
+          # A push GitHub refuses for a moment is tried again, up to three times, rather than failing the leg.
+          push() {
+            local try
+            for try in 1 2 3 4; do
+              git push -q origin "$@" && return
+              (( try < 4 )) || return 1
+              echo "push refused; trying again in 10 s (${try} of 3)" >&2
+              sleep 10
+            done
+          }
+          [[ "${core_ref}" == refs/heads/* ]] && push "HEAD:${core_ref}"
           # The root source holds only the env, as an instance repository does: core/ and addons/
           # come from the core source by include, so the root must not carry its own.
           git checkout -q --orphan "${E2E_BRANCH}"
           git rm -rq --cached .
           git add -f envs/"${E2E_ENV}" .sops.yaml
           git commit -q -m "e2e env for run ${GITHUB_RUN_ID}"
-          git push -q origin "${E2E_BRANCH}"
+          push "${E2E_BRANCH}"
 
       - name: Create the k3d cluster at the env's k3s version
         run: |
@@ -158,6 +168,8 @@ jobs:
         working-directory: infra/ansible
         run: |
           set -euo pipefail
+          # mise's Helm, copied where the role may replace it: at the role's pin it downloads none.
+          install -m 755 "$(command -v helm)" "${RUNNER_TEMP}/helm"
           # What jarvis site passes every play: the env, validated, with what it resolves.
           ../../.venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.node.site import write_vars; write_vars(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))' \
             "${GITHUB_WORKSPACE}" "${E2E_ENV}" "${RUNNER_TEMP}/site-vars.json"
@@ -426,11 +438,11 @@ jobs:
       - name: Show Flux state
         if: failure()
         run: |
-          kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io -A || true
+          kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io,helmrepositories.source.toolkit.fluxcd.io -A || true
           kubectl get pods -A || true
           kubectl get apps.hosting.jarvis.io -A || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 60 || true
-          kubectl -n flux-system describe gitrepositories.source.toolkit.fluxcd.io || true
+          kubectl -n flux-system describe gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io,helmrepositories.source.toolkit.fluxcd.io || true
           kubectl -n flux-system logs deploy/source-controller --tail=100 || true
           kubectl -n flux-system logs deploy/kustomize-controller --tail=100 || true
           kubectl -n flux-system logs deploy/helm-controller --tail=100 || true
