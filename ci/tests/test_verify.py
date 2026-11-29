@@ -16,6 +16,7 @@ import yaml
 
 from jarvis.backups.restore import HOLD_NAME
 from jarvis.env import flux_state
+from jarvis.verify import backups as verify_backups
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import registry
 from jarvis.verify import run as verify_tool
@@ -189,6 +190,8 @@ class Cluster:
 def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None,
          enabled: Sequence[str] | None = None) -> int:
     """jarvis verify of env-test, its files written as the cluster's fields say."""
+    # The kubeconfig a printed next step names is the env's own, under this home.
+    monkeypatch.setenv("HOME", "/home/op")
     env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example")
     (env_dir / "ca.crt").write_text("fixture CA\n", encoding="utf-8")
     for name, text in (("switches", cluster.switches), ("apps", cluster.apps)):
@@ -206,6 +209,9 @@ _LINES = {
     "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
     "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=issuer=CN = fixture-ca",
 }
+
+
+_KUBECTL = "kubectl --kubeconfig /home/op/.kube/jarvis-env-test.yaml"
 
 
 def _out(**lines: str) -> str:
@@ -291,10 +297,13 @@ _STATES = {
     "pending-in-grace": ({"pods": [_pod("Pending", "2026-10-31T11:56:00Z")]}, _out()),
     "pending-no-timestamp": ({"pods": [_pod("Pending", None)]}, _out(pods="FAIL pod health: app/web: Pending")),
     "no-source": ({"source": False}, _out(freshness="FAIL backup freshness: app/data: no ReplicationSource")),
-    # Synced at 12:01 two days ago, due at 12:01 yesterday: stale a day after that, VolSync's own deadline. A minute
-    # inside it passes; a minute past fails, naming the latest mover's result and the last line of its log.
+    # Synced at 12:01 two days ago, due at 12:01 yesterday: stale a day after that, two scheduled starts after the
+    # sync, VolSync's own deadline. A minute inside it passes; a minute past fails, naming the latest mover's result and
+    # the last line of its log. A sync's own length counts: an hourly sync that took 41 minutes is due again 19 later.
     "source-one-run-behind": ({"source_status": {"lastSyncTime": "2026-10-29T12:01:00Z", "nextSyncTime": "2026-10-30T12:01:00Z"}},
                               _out()),
+    "long-sync-counts-its-length": ({"source_status": {"lastSyncTime": "2026-10-31T10:41:00Z", "nextSyncTime":
+                                     "2026-10-31T11:00:00Z", "lastSyncDuration": "41m0.5s"}}, _out()),
     "stale-source": ({"source_status": {"lastSyncTime": "2026-10-29T12:01:00Z", "nextSyncTime": "2026-10-30T12:00:00Z",
                                         "latestMoverStatus": {"result": "Failed", "logs": "Fatal: unable to open repository\n"}}},
                      _out(freshness="FAIL backup freshness: app/data: last sync 2026-10-29T12:01:00Z is stale; latest mover "
@@ -306,17 +315,26 @@ _STATES = {
     # VolSync starts a new source's first sync at once, as on a restored volume: it passes with a note until its mover
     # fails.
     "first-sync-pending": ({"source_status": {}}, _out(freshness="PASS backup freshness (app/data first sync pending)")),
-    "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:59:00Z"}},
+    # Its first sync passes while it runs, for up to a day; it fails once its mover failed, VolSync reports an error,
+    # or a day has passed, a mover that is never admitted or placed being one that never fails.
+    "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-30T12:01:00Z"}},
                                _out(freshness="PASS backup freshness (app/data first sync in progress)")),
+    "first-sync-stalled": ({"source_status": {"lastSyncStartTime": "2026-10-30T11:59:00Z"}}, _out(freshness="FAIL backup "
+                           "freshness: app/data: first sync running since 2026-10-30T11:59:00Z; latest mover no mover result yet")),
     "first-sync-failed": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:00:00Z", "latestMoverStatus": {
                            "result": "Failed", "logs": "=== Starting backup ===\nFatal: wrong password or no key found\n"}}},
-                          _out(freshness="FAIL backup freshness: app/data: first sync failed; latest mover Failed: Fatal: "
-                               "wrong password or no key found")),
+                          _out(freshness="FAIL backup freshness: app/data: first sync running since 2026-10-31T11:00:00Z; "
+                               "latest mover Failed: Fatal: wrong password or no key found")),
+    "first-sync-error": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:00:00Z", "conditions": [{
+                          "type": "Synchronizing", "status": "False", "reason": "Error",
+                          "message": 'Secret "restic-data" not found'}]}},
+                         _out(freshness="FAIL backup freshness: app/data: first sync running since 2026-10-31T11:00:00Z; "
+                              'Synchronizing False: Secret "restic-data" not found; latest mover no mover result yet')),
     # A paused source fails at once, synced or not; one its claim's backup: paused annotation pauses names the undo.
     "paused-by-its-claim": ({"source_paused": True, "claim_annotations": {"backup": "paused"}}, _out(freshness=(
                             "FAIL backup freshness: app/data: backups paused by its claim's annotation backup: paused, "
-                            "which jarvis restore sets while it runs; once no restore runs, kubectl -n app annotate pvc "
-                            "data backup-"))),
+                            f"which jarvis restore sets while it runs; once no restore runs, {_KUBECTL} annotate pvc data "
+                            "-n app backup-"))),
     "paused": ({"source_paused": True, "source_status": {}}, _out(freshness="FAIL backup freshness: app/data: backups paused")),
     "sources-not-json": ({"bad_sources_json": True}, _out(freshness="FAIL backup freshness: list ReplicationSources: invalid items")),
     # The hold is read first: it pauses every source, and its line says what lifts it.
@@ -351,6 +369,48 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
+_FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/restic-check-2 -n platform-backups"
+
+
+@pytest.mark.parametrize(
+    ("last", "scheduled", "active", "suspend", "jobs", "result"),
+    [
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, False, 2, None, id="latest-run-succeeded"),
+        # A manual run's success, with no scheduled run yet.
+        pytest.param("2026-10-31T10:05:00Z", None, False, False, 2, None, id="manual-run-only"),
+        # A run in progress passes: its activeDeadlineSeconds bounds it.
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", True, False, 2, None, id="next-run-in-progress"),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", False, False, 2, _FAILED, id="latest-run-failed"),
+        pytest.param(None, "2026-10-31T11:00:00Z", False, False, 2, _FAILED, id="first-run-failed"),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", False, False, 0, "{what}: its latest run failed; no Job "
+                     "of restic-check is left to read; its next run's logs will say", id="no-job-left"),
+        pytest.param(None, None, False, False, 0, "note: {what} first run due at 30 6 * * 3 (Etc/UTC)", id="first-run-due"),
+        pytest.param(None, "2026-10-31T11:00:00Z", True, False, 2, "note: {what} first run in progress",
+                     id="first-run-in-progress"),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, True, 2, "{what}: CronJob restic-check is "
+                     f"suspended; resume it: {_KUBECTL} patch cronjob restic-check -n platform-backups --type merge -p "
+                     "'{{\"spec\":{{\"suspend\":false}}}}'", id="suspended"),
+    ],
+)  # fmt: skip
+def test_a_backup_job_is_judged_by_its_cronjob_status(monkeypatch, last, scheduled, active: bool, suspend: bool, jobs: int,
+                                                       result: str | None) -> None:
+    """Rule: a backup CronJob passes while its latest scheduled run succeeded or one runs, and with a note before its
+    first run; a run that ended without success fails at once, naming the newest Job the CronJob owns, and a suspended
+    one fails, naming its resume."""
+    monkeypatch.setenv("HOME", "/home/op")
+    owned = [_job("restic-check", f"restic-check-{n}", f"2026-10-31T{9 + n}:00:00Z") for n in range(1, jobs + 1)]
+    cluster = Cluster(check=_cronjob("30 6 * * 3", last, scheduled, "restic-check" if active else None, suspend),
+                      jobs=[*owned, _job("other", "other-3", "2026-10-31T11:30:00Z")])  # fmt: skip
+    what = "repository check"
+    if result is None or result.startswith("note: "):
+        assert verify_backups.check_repository_integrity(cluster.kubectl, env="env-test") == (result and result[6:].format(
+            what=what))
+        return
+    with pytest.raises(verify_backups.CheckError) as raised:
+        verify_backups.check_repository_integrity(cluster.kubectl, env="env-test")
+    assert str(raised.value) == result.format(what=what)
+
+
 # Each backup CronJob verify reads: its key in _LINES, its line's label, its name in the line, its Cluster field and
 # schedule, and an env that lists it.
 _BACKUP_JOBS = {
@@ -358,49 +418,26 @@ _BACKUP_JOBS = {
     "restic-check": ("check", "repository integrity check", "repository check", "check", "30 6 * * 3", None),
     "restic-offsite": ("offsite", "off-host copy", "off-host copy", "offsite", "0 4 * * *", "features: [offsite-backup-copy]\n"),
 }
-_FAILED = "FAIL {label}: {what}: its latest run failed; read its logs: kubectl -n platform-backups logs job/{name}-2"
 
 
 @pytest.mark.parametrize("name", sorted(_BACKUP_JOBS))
 @pytest.mark.parametrize(
-    ("last", "scheduled", "active", "suspend", "line"),
+    ("last", "scheduled", "line"),
     [
-        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, False, "PASS {label}", id="latest-run-succeeded"),
-        # A manual run's success, with no scheduled run yet.
-        pytest.param("2026-10-31T10:05:00Z", None, False, False, "PASS {label}", id="manual-run-only"),
-        # A run in progress passes: its activeDeadlineSeconds bounds it.
-        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", True, False, "PASS {label}", id="next-run-in-progress"),
-        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", False, False, _FAILED, id="latest-run-failed"),
-        pytest.param(None, "2026-10-31T11:00:00Z", False, False, _FAILED, id="first-run-failed"),
-        pytest.param(None, None, False, False, "PASS {label} ({what} first run due at {schedule} (Etc/UTC))", id="first-run-due"),
-        pytest.param(None, "2026-10-31T11:00:00Z", True, False, "PASS {label} ({what} first run in progress)",
-                     id="first-run-in-progress"),
-        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, True, "FAIL {label}: {what}: CronJob {name} is "
-                     "suspended; resume it: kubectl -n platform-backups patch cronjob {name} --type merge -p "
-                     "'{{\"spec\":{{\"suspend\":false}}}}'", id="suspended"),
+        pytest.param(None, None, "PASS {label} ({what} first run due at {schedule} (Etc/UTC))", id="first-run-due"),
+        pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", f"FAIL {{label}}: {{what}}: its latest run failed; "
+                     f"read its logs: {_KUBECTL} logs job/{{name}}-1 -n platform-backups", id="latest-run-failed"),
     ],
-)  # fmt: skip
-def test_each_backup_job_is_judged_by_its_cronjob_status(tmp_path, monkeypatch, capsys, name: str, last, scheduled,
-                                                         active: bool, suspend: bool, line: str) -> None:
-    """Rule: a backup CronJob passes while its latest scheduled run succeeded or one runs, and with a note before its
-    first run; a run that ended without success fails at once, naming the newest Job the CronJob owns, and a suspended
-    one fails, naming its resume."""
+)
+def test_each_backup_job_prints_its_line(tmp_path, monkeypatch, capsys, name: str, last, scheduled, line: str) -> None:
+    """Rule: verify judges each backup CronJob it reads by that rule, on its own line: the etcd copy with the volumes'
+    freshness, the repository check, and the off-host copy for an env that lists it."""
     key, label, what, knob, schedule, switches = _BACKUP_JOBS[name]
-    jobs = [_job(name, f"{name}-1", "2026-10-31T10:00:00Z"), _job(name, f"{name}-2", "2026-10-31T11:00:00Z"),
-            _job("other", "other-3", "2026-10-31T11:30:00Z")]  # fmt: skip
-    cronjob = _cronjob(schedule, last, scheduled, name if active else None, suspend)
-    cluster = Cluster(switches=switches, jobs=jobs, **{knob: cronjob})
+    cluster = Cluster(switches=switches, jobs=[_job(name, f"{name}-1", "2026-10-31T11:00:00Z")],
+                      **{knob: _cronjob(schedule, last, scheduled)})  # fmt: skip
     line = line.format(label=label, what=what, name=name, schedule=schedule)
     assert _run(tmp_path, cluster, monkeypatch) == int(line.startswith("FAIL"))
     assert capsys.readouterr().out == _out(**{key: line})
-
-
-def test_a_failed_backup_job_with_no_job_left_says_so(tmp_path, monkeypatch, capsys) -> None:
-    """Rule: a failed run whose Job Kubernetes no longer keeps says the next run's logs will tell, naming no Job."""
-    cluster = Cluster(check=_cronjob("30 6 * * 3", "2026-10-21T06:40:00Z", "2026-10-28T06:30:00Z"))
-    assert _run(tmp_path, cluster, monkeypatch) == 1
-    assert capsys.readouterr().out == _out(check="FAIL repository integrity check: repository check: its latest run failed;"
-                                           " no Job of restic-check is left to read; its next run's logs will say")
 
 
 _MARKER_READ = ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]
