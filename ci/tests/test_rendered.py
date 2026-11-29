@@ -130,20 +130,20 @@ def test_kubeconform_reads_a_kind_from_the_crd_beside_it() -> None:
 
 
 @pytest.mark.parametrize(
-    "kind",
+    ("kind", "schema"),
     [
         pytest.param({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "Gateway",
                       "spec": {"gatewayClassName": "traefik", "listeners": [{"name": "web", "port": 80, "protocol": "HTTP"}]}},
-                     id="Gateway"),
+                     "gateway.networking.k8s.io/gateway_v1.json", id="Gateway"),
         pytest.param({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute",
-                      "spec": {"hostnames": ["demo.example"]}}, id="HTTPRoute"),
+                      "spec": {"hostnames": ["demo.example"]}}, "gateway.networking.k8s.io/httproute_v1.json", id="HTTPRoute"),
         pytest.param({"apiVersion": "helm.cattle.io/v1", "kind": "HelmChartConfig",
-                      "spec": {"valuesContent": "{}"}}, id="HelmChartConfig"),
+                      "spec": {"valuesContent": "{}"}}, "helm.cattle.io/helmchartconfig_v1.json", id="HelmChartConfig"),
     ],
 )  # fmt: skip
-def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, schema: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: a kind k3s ships with no CRD in the env is checked against core's own copy of its
-    schema, strictly, with no network: an unknown field fails."""
+    schema, strictly, with no network: an unknown field fails, naming core's file."""
     for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")
     for name in ("NO_PROXY", "no_proxy"):
@@ -151,7 +151,8 @@ def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, mon
     sound = {**kind, "metadata": {"name": "demo", "namespace": "demo"}}
     assert kubeconform([sound], "v1.36.5+k3s1") == []
     (problem,) = kubeconform([{**sound, "spec": {**kind["spec"], "colour": "red"}}], "v1.36.5+k3s1")
-    assert problem.startswith(f"{kind['kind']} demo: ") and problem.endswith(" - at '/spec': additional properties 'colour' not allowed"), problem
+    assert problem == (f"{kind['kind']} demo: problem validating schema. Check JSON formatting: jsonschema validation failed with"
+                       f" 'file://{REPO_ROOT}/jarvis/checks/schemas/{schema}#' - at '/spec': additional properties 'colour' not allowed")
 
 
 @pytest.mark.parametrize(

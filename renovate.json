@@ -23,7 +23,10 @@
     {
       "description": "The k3s host binary (infra/ansible/group_vars/all.yml) changes only by PR, opened after approval in the dependency dashboard; Renovate sets k3s_sha256 in the same PR. A bump has to re-check core/platform/traefik and update the bundled chart and k3s versions in core/platform/traefik/CONTRACT.md.",
       "matchPackageNames": ["k3s-io/k3s"],
-      "dependencyDashboardApproval": true
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": [
+        "Re-check `jarvis/checks/schemas/` against the Gateway API CRDs and HelmChartConfig CRD this k3s release ships (its Traefik chart and helm-controller), and copy them again if they moved."
+      ]
     },
     {
       "description": "Mover image stays on the VolSync chart minor. The backups contract depends on that minor's behaviour. Raise the cap in the same PR that bumps the chart to the next minor. One PR updates the chart and every mover pin.",
