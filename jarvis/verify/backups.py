@@ -15,8 +15,9 @@ from jarvis.verify.registry import Check, register
 
 BACKUP_NAMESPACE = "platform-backups"
 SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
-# A first sync still running a day after it began has stalled: a mover Job whose pods are never
-# admitted or placed never fails. A day is the default schedule's interval.
+# A first sync not done a day after it began, or after its source was made if it never began, is
+# stuck: neither a mover Job whose pods are never admitted or placed nor a sync that never starts
+# fails. A day is the default schedule's interval.
 FIRST_SYNC_LIMIT = timedelta(days=1)
 # lastSyncDuration is a Go duration, as VolSync writes it (1h2m3.5s).
 _GO_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)")
@@ -65,7 +66,8 @@ def _source(pvc: dict, source: dict, now: datetime, kubectl_line: str) -> str | 
     schedule after each success. A synced source is stale once now is past nextSyncTime by more
     than the gap from that sync's start: VolSync's own deadline, two scheduled starts after the
     last sync, on an even schedule. A paused source fails, and so does a first sync VolSync
-    reports an error for, whose mover failed, or that has run for FIRST_SYNC_LIMIT."""
+    reports an error for, whose mover failed, or that is not done FIRST_SYNC_LIMIT after it began,
+    or after its source was made if it never began."""
     meta = pvc.get("metadata") or {}
     namespace, name = meta.get("namespace"), meta.get("name")
     where = f"{namespace}/{name}"
@@ -80,11 +82,11 @@ def _source(pvc: dict, source: dict, now: datetime, kubectl_line: str) -> str | 
     if not last:
         syncing = next((item for item in status.get("conditions") or []
                         if isinstance(item, dict) and item.get("type") == "Synchronizing"), {})
-        started = status.get("lastSyncStartTime")
+        started, made = status.get("lastSyncStartTime"), (source.get("metadata") or {}).get("creationTimestamp")
         if (status.get("latestMoverStatus") or {}).get("result") == "Failed" or syncing.get("reason") == "Error" or (
-                started and now - _when(started, where) > FIRST_SYNC_LIMIT):
-            raise CheckError(f"{where}: first sync {f'running since {started}' if started else 'not started'};"
-                             f" {volsync_status(source)}")
+                now - _when(started or made, where) > FIRST_SYNC_LIMIT):
+            state = f"running since {started}" if started else f"not started, source made at {made}"
+            raise CheckError(f"{where}: first sync {state}; {volsync_status(source)}")
         return f"{where} first sync {'in progress' if started else 'pending'}"
     if not status.get("nextSyncTime"):
         raise CheckError(f"{where}: synced at {last}, and VolSync has no next sync scheduled")

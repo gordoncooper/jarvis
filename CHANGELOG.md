@@ -18,7 +18,8 @@ the upgrade.
   - a paused source fails at once, synced or not, and one its claim's `backup: paused` pauses
     names the `kubectl annotate` that lifts it, where it passed until stale. A first sync fails at
     once when its mover failed or VolSync reports an error (a missing `restic-<pvc>`, say), and
-    after a day still running, where it failed after one interval;
+    a day after it started, or after its source was made if it never started, where it failed
+    after one interval;
   - `etcd-snapshots`, `restic-check` and `restic-offsite` fail once their latest scheduled run
     ends without success, naming its Job's logs, where they failed up to an interval (12 hours
     for the weekly check) later; a run in progress passes, and a suspended CronJob fails with its

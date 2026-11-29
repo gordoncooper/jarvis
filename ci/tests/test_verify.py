@@ -92,6 +92,8 @@ class Cluster:
     source: bool = True
     source_status: dict = field(default_factory=lambda: {"lastSyncTime": "2026-10-31T01:01:00Z",
                                                          "nextSyncTime": "2026-11-01T01:00:00Z"})  # fmt: skip
+    # When VolSync's source was made: an hour ago, inside a first sync's day.
+    source_created: str = "2026-10-31T11:00:00Z"
     source_paused: bool = False
     claim_annotations: dict[str, str] = field(default_factory=dict)
     # Each backup CronJob's status (_cronjob), and the Jobs they own.
@@ -172,8 +174,8 @@ class Cluster:
         if read == "get replicationsource -A -o json":
             if self.bad_sources_json:
                 return completed(argv, {"items": "unreadable"})
-            source = {"metadata": {"namespace": "app", "name": "data"}, "spec": {"paused": self.source_paused},
-                      "status": self.source_status}  # fmt: skip
+            source = {"metadata": {"namespace": "app", "name": "data", "creationTimestamp": self.source_created},
+                      "spec": {"paused": self.source_paused}, "status": self.source_status}  # fmt: skip
             return completed(argv, {"items": [source] if self.source else []})
         cronjobs = {"etcd-snapshots": self.etcd, "restic-check": self.check, "restic-offsite": self.offsite}
         if argv[:2] == ["get", "cronjob"] and read == f"get cronjob {argv[2]} -n platform-backups -o json":
@@ -313,8 +315,11 @@ _STATES = {
     "unreadable-sync-time": ({"source_status": {"lastSyncTime": "2026-10-31T01:01:00Z", "nextSyncTime": "soon"}},
                              _out(freshness="FAIL backup freshness: app/data: invalid timestamp 'soon'")),
     # VolSync starts a new source's first sync at once, as on a restored volume: it passes with a note until its mover
-    # fails.
+    # fails, or until a day after the source was made, since a first sync that never starts never fails either.
     "first-sync-pending": ({"source_status": {}}, _out(freshness="PASS backup freshness (app/data first sync pending)")),
+    "first-sync-never-started": ({"source_status": {}, "source_created": "2026-10-30T11:59:00Z"}, _out(freshness="FAIL "
+                                 "backup freshness: app/data: first sync not started, source made at 2026-10-30T11:59:00Z; "
+                                 "latest mover no mover result yet")),
     # Its first sync passes while it runs, for up to a day; it fails once its mover failed, VolSync reports an error,
     # or a day has passed, a mover that is never admitted or placed being one that never fails.
     "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-30T12:01:00Z"}},
