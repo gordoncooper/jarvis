@@ -5,10 +5,11 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
 import sample
 import yaml
 
-from jarvis.checks.rendered import core_rules, git_rules, kubeconform, policies
+from jarvis.checks.rendered import _chart, _key, core_rules, git_rules, kubeconform, policies
 from support import REPO_ROOT, ExampleCopy, flux_built, render_switches, set_switches
 
 PINNED = "registry.example/app:1.0@sha256:" + "a" * 64
@@ -126,3 +127,49 @@ def test_kubeconform_reads_a_kind_from_the_crd_beside_it() -> None:
     (problem,) = kubeconform([crd, widget], "v1.36.5+k3s1")
     # kubeconform names the schema file it read, in a temporary folder, between these two.
     assert problem.startswith("Widget w: ") and problem.endswith(" - at '/spec': additional properties 'colour' not allowed"), problem
+
+
+@pytest.mark.parametrize(
+    ("kind", "schema"),
+    [
+        pytest.param({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "Gateway",
+                      "spec": {"gatewayClassName": "traefik", "listeners": [{"name": "web", "port": 80, "protocol": "HTTP"}]}},
+                     "gateway.networking.k8s.io/gateway_v1.json", id="Gateway"),
+        pytest.param({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute",
+                      "spec": {"hostnames": ["demo.example"]}}, "gateway.networking.k8s.io/httproute_v1.json", id="HTTPRoute"),
+        pytest.param({"apiVersion": "helm.cattle.io/v1", "kind": "HelmChartConfig",
+                      "spec": {"valuesContent": "{}"}}, "helm.cattle.io/helmchartconfig_v1.json", id="HelmChartConfig"),
+    ],
+)  # fmt: skip
+def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, schema: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a kind k3s ships with no CRD in the env is checked against core's own copy of its
+    schema, strictly, with no network: an unknown field fails, naming core's file."""
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    sound = {**kind, "metadata": {"name": "demo", "namespace": "demo"}}
+    assert kubeconform([sound], "v1.36.5+k3s1") == []
+    (problem,) = kubeconform([{**sound, "spec": {**kind["spec"], "colour": "red"}}], "v1.36.5+k3s1")
+    assert problem == (f"{kind['kind']} demo: problem validating schema. Check JSON formatting: jsonschema validation failed with"
+                       f" 'file://{REPO_ROOT}/jarvis/checks/schemas/{schema}#' - at '/spec': additional properties 'colour' not allowed")
+
+
+@pytest.mark.parametrize(
+    ("ref", "pulled"),
+    [
+        pytest.param({"tag": "1.0.0", "digest": "sha256:" + "b" * 64},
+                     (["oci://registry.example/charts/demo@sha256:" + "b" * 64], None), id="by-digest"),
+        pytest.param({"tag": "1.0.0"},
+                     ([], "chartRef OCIRepository/demo is not an OCIRepository with spec.ref.digest in the build"), id="tag-only"),
+    ],
+)  # fmt: skip
+def test_an_oci_chart_is_rendered_from_the_digest_flux_pulls(ref: dict, pulled: tuple) -> None:
+    """Rule: a HelmRelease's OCI chart is pulled by the digest its source pins, as Flux pulls it, so
+    a tag pushed again is not read; a source with no digest is refused."""
+    source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository",
+              "metadata": {"name": "demo", "namespace": "flux-system"},
+              "spec": {"url": "oci://registry.example/charts/demo", "ref": ref}}  # fmt: skip
+    release = {"apiVersion": RELEASE, "kind": "HelmRelease", "metadata": {"name": "demo", "namespace": "flux-system"},
+               "spec": {"chartRef": {"kind": "OCIRepository", "name": "demo"}}}  # fmt: skip
+    assert _chart(release, {_key(source): source}) == pulled

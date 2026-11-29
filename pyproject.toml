@@ -1,15 +1,16 @@
 # The jarvis package: the jarvis CLI and the Python behind it, its checks, schema and verify. It
 # is not published; `make deps` installs it editable into the repo's .venv with uv (uv.lock pins
 # every package with hashes; Renovate updates pyproject.toml and uv.lock together). A core release
-# is its git tag (CHANGELOG.md), and the package version is derived from it (hatch-vcs): exactly
-# 0.5.2 at v0.5.2, a dev version between tags. Nothing here moves at a release.
+# is its git tag (CHANGELOG.md), which `jarvis --version` reads from the install record; the
+# package version stays 0, so nothing here moves at a release. uv builds it with its own backend
+# at any uv of the minor mise.toml pins, so building it fetches nothing.
 [build-system]
-requires = ["hatchling==1.33.0", "hatch-vcs==0.5.0"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
 
 [project]
 name = "jarvis"
-dynamic = ["version"]
+version = "0"
 requires-python = ">=3.13"
 # What the operator tools and the app-check Action import.
 dependencies = [
@@ -43,14 +44,13 @@ dev = [
   "kubernetes==37.0.3",
 ]
 
-[tool.hatch.version]
-source = "vcs"
-# Only release tags (v<x.y.z>) are versions: CI's throwaway tags (quickstart/<run>) on the commit
-# under test are not, and must not break the build. A source tree with no git history still builds.
-raw-options = { fallback_version = "0", scm = { git = { describe_command = "git describe --dirty --tags --long --match v[0-9]*" } } }
+[tool.uv]
+# Each lock takes only packages released three days ago or more (Renovate's minimumReleaseAge
+# covers the updates it reads release times for; a lock refresh has none).
+exclude-newer = "3 days"
 
-[tool.hatch.build.targets.wheel]
-packages = ["jarvis"]
+[tool.uv.build-backend]
+module-root = ""
 
 [tool.ruff]
 target-version = "py312"
