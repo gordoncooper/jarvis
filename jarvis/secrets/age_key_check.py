@@ -1,4 +1,5 @@
-"""Test-decrypt one secret for an env. Prints PASS or FAIL and nothing else.
+"""Test-decrypt one secret for an env. Prints PASS, or FAIL and why; never the secret, nor sops's
+own words.
 
 The owner runs this under their own user, never a coding-agent user.
 The key file must be mode 0600 and owned by the current uid.
@@ -51,18 +52,24 @@ def _decrypt_env(key_file: Path, empty: str) -> dict[str, str]:
     }
 
 
-def check(env: str, key_file: Path) -> bool:
-    """Return True only when key_file decrypts one of the env's secrets."""
+def check(env: str, key_file: Path) -> str | None:
+    """None when key_file decrypts one of the env's secrets, else why not."""
     try:
         info = key_file.stat()
     except OSError:
-        return False
-    if not key_file.is_file() or (info.st_mode & 0o777) != _MODE_0600 or info.st_uid != os.getuid():
-        return False
+        return f"{key_file} is missing"
+    if not key_file.is_file():
+        return f"{key_file} is not a file"
+    if info.st_uid != os.getuid():
+        return f"{key_file} is not yours"
+    if (info.st_mode & 0o777) != _MODE_0600:
+        return f"{key_file} is mode {info.st_mode & 0o777:04o}, not 0600 (chmod 600 {key_file})"
     secret = _one_secret(env)
+    if secret is None:
+        return f"envs/{env}/secrets/ holds no sealed file to open"
     sops = shutil.which("sops")
-    if secret is None or sops is None:
-        return False
+    if sops is None:
+        return "sops is not on PATH (run jarvis doctor)"
     try:
         with tempfile.TemporaryDirectory(prefix="jarvis-age-key-check-") as empty:
             result = subprocess.run(
@@ -74,8 +81,10 @@ def check(env: str, key_file: Path) -> bool:
                 check=False,
             )
     except OSError:
-        return False
-    return result.returncode == 0 and bool(result.stdout.strip())
+        return "sops could not run"
+    if result.returncode == 0 and result.stdout.strip():
+        return None
+    return f"{key_file} does not open envs/{env}/secrets/{secret.name}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -84,12 +93,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key-file", required=True, type=Path, help="Age private key file")
     args = parser.parse_args(argv)
     try:
-        ok = check(args.env, args.key_file)
+        problem = check(args.env, args.key_file)
     except Exception:
-        # A traceback can quote decrypted bytes. The owner only sees PASS or FAIL.
-        ok = False
-    print("PASS" if ok else "FAIL")
-    return 0 if ok else 1
+        # A traceback can quote decrypted bytes. The owner sees FAIL and no more.
+        problem = ""
+    print("PASS" if problem is None else f"FAIL {problem}".rstrip())
+    return 0 if problem is None else 1
 
 
 if __name__ == "__main__":

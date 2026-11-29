@@ -38,7 +38,13 @@ def seal(
             raise SystemExit(f"refusing {name}: seal an app's backup credential with --app")
         folder = namespace
     out = _sops.secret_path(_repo_root(), env, name, folder)
-    doc = yaml.safe_load(plaintext)
+    try:
+        doc = yaml.safe_load(plaintext)
+    except yaml.YAMLError as exc:
+        # The parser's place only: its snippet and its problem can quote the manifest, a secret value.
+        mark = getattr(exc, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        raise SystemExit(f"the manifest is not YAML{where}") from None
     if not isinstance(doc, dict) or doc.get("kind") != "Secret":
         raise SystemExit("stdin must be a Kubernetes Secret manifest (kind: Secret)")
     meta = doc.get("metadata") or {}
@@ -113,7 +119,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--name or --app is required")
 
     if args.file:
-        plaintext = Path(args.file).read_text(encoding="utf-8")
+        try:
+            plaintext = Path(args.file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SystemExit(f"cannot read {args.file}: {exc.strerror}") from None
+        except UnicodeDecodeError:
+            raise SystemExit(f"cannot read {args.file}: it is not UTF-8 text") from None
     else:
         plaintext = sys.stdin.read()
     if not plaintext.strip():

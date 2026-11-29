@@ -260,6 +260,8 @@ def _start(command: str, args: list[str], core: str | None, env_name: str | None
             raise _core.CoreError(f"{PRODUCT_ROOT} is not core {tag}")
         _core.hand_off(_core.checkout_tag(url, tag), [command, *args, "--core-url", url, "--core-ref", tag])
     activate_toolchain(PRODUCT_ROOT)
+    from jarvis.secrets.sops import SopsError
+
     try:
         if command == "init":
             return init.run_init(args, (url, tag))
@@ -267,7 +269,7 @@ def _start(command: str, args: list[str], core: str | None, env_name: str | None
     except init.scaffold.ScaffoldError as exc:
         print(f"FAIL {command}: {exc}", file=sys.stderr)
         return USAGE
-    except init._age.AgeError as exc:
+    except (init._age.AgeError, SopsError) as exc:
         print(f"FAIL {command}: {exc}", file=sys.stderr)
         return ENVIRONMENT
 
@@ -338,7 +340,13 @@ def _main(argv: list[str]) -> int:
         from jarvis.apps.checkout import fetch_on_first_read
 
         fetch_on_first_read(instance)
-    return COMMANDS[command].run(instance, env, args)
+    from jarvis.secrets.sops import SopsError
+
+    try:
+        return COMMANDS[command].run(instance, env, args)
+    except SopsError as exc:
+        print(f"FAIL {command}: {exc}", file=sys.stderr)
+        return ENVIRONMENT
 
 
 if __name__ == "__main__":

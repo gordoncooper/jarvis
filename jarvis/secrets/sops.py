@@ -38,6 +38,17 @@ def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = No
     return repo_root / "envs" / env / folder / f"{name}.sops.yaml"
 
 
+class SopsError(Exception):
+    """sops failed; the message names what it was doing and gives sops's own reason."""
+
+
+def reason(result: subprocess.CompletedProcess[str]) -> str:
+    """sops's own reason for a failed run: all it printed, on one line (a failed decrypt's cause comes
+    before its generic tail). sops prints no secret value on a failure."""
+    lines = [line.strip() for line in (result.stderr or result.stdout or "").splitlines() if line.strip()]
+    return " ".join(lines) or f"exit status {result.returncode}"
+
+
 def require_sops() -> str:
     sops = shutil.which("sops")
     if not sops:
@@ -76,12 +87,7 @@ def encrypt_secret_to_file(
         check=False,
     )
     if result.returncode != 0:
-        raise subprocess.CalledProcessError(
-            result.returncode,
-            result.args,
-            result.stdout,
-            result.stderr,
-        )
+        raise SopsError(f"sops could not encrypt {override}: {reason(result)}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     enc_tmp_path: Path | None = None
     try:

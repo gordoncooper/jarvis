@@ -67,7 +67,7 @@ def kubectl(
             check=False,
         )
     except FileNotFoundError:
-        print("run jarvis doctor", flush=True)
+        print("kubectl is not on PATH (run jarvis doctor)", flush=True)
         raise SystemExit(1) from None
     except subprocess.TimeoutExpired:
         return CompletedProcess(argv, 1, "", "kubectl timed out")

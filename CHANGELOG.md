@@ -7,6 +7,28 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- A tool's failure is one line that names what failed and the tool's own reason, not a
+  traceback or a bare `FAIL`:
+  - a failed sops run (`jarvis encrypt`, `secrets`, `init`, `env add`) prints
+    `FAIL <command>: sops could not encrypt <file>: <sops's reason>` and exits 4;
+  - `jarvis encrypt` names a manifest it cannot read, or one that is not YAML (its line and
+    column, never its text);
+  - a core release the cache cannot fetch names the tag, the URL and `core_git_ref`, and a failed
+    `mise run deps` keeps the reason from its first error line on;
+  - `jarvis age-key-check` says why it fails (the key file missing, not a file, not yours or not
+    mode `0600`, no secret to open, no sops that runs, or the key does not open it), and never
+    sops's words;
+  - `jarvis doctor` gives git's reason when it cannot read `flux_git_repo_url`, and says so when
+    the forge gives no answer in 60 s;
+  - a missing tool is named: `<tool> is not on PATH (run jarvis doctor)`.
+
+### Upgrading
+
+- A script that reads `jarvis age-key-check`'s output reads its exit status, or the first word:
+  a `FAIL` line now carries its cause.
+
 ## v0.8.4
 
 ### Changed

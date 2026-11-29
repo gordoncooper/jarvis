@@ -190,8 +190,7 @@ def _extract_tls_crt(secret_path: Path, sops_bin: str, env: str) -> str:
         check=False,
     )
     if result.returncode != 0:
-        sys.stderr.write(result.stderr)
-        raise subprocess.CalledProcessError(result.returncode, result.args)
+        raise _sops.SopsError(f"sops could not decrypt the CA certificate in {secret_path.name} to restore ca.crt: {_sops.reason(result)}")
     return result.stdout
 
 

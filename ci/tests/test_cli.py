@@ -236,6 +236,144 @@ def test_doctor_names_a_host_that_does_not_resolve(tmp_path: Path) -> None:
     ]
 
 
+def _git_reason(*command: str) -> str:
+    """git's own reason for a failed command: all it printed, on one line, in its wording."""
+    done = subprocess.run(["git", *command], capture_output=True, text=True, check=False)
+    assert done.returncode != 0
+    return " ".join(line.strip() for line in done.stderr.splitlines() if line.strip())
+
+
+def _hangs(*_args, **kwargs):
+    raise subprocess.TimeoutExpired(["git"], kwargs["timeout"])
+
+
+@pytest.mark.parametrize(
+    ("url", "run", "result"),
+    [
+        pytest.param("file://{remote}", None, ("PASS", "flux_git_repo_url {url} is readable"), id="readable"),
+        pytest.param("", None, ("FAIL", "flux_git_repo_url is unset"), id="unset"),
+        pytest.param("file:///nonexistent/instance", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}"),
+                     id="unreadable"),
+        # git ls-remote --exit-code says nothing when the repository has no HEAD.
+        pytest.param("file://{empty}", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote exit 2"),
+                     id="empty"),
+        pytest.param("https://forge.example/o/r", _hangs,
+                     ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in 60 s"), id="no-answer"),
+    ],
+)  # fmt: skip
+def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, run,
+                                                    result: tuple[str, str]) -> None:
+    """Rule: doctor's remote check passes a repository git can read, and otherwise names git's whole reason, or the
+    wait it gave up on, rather than a bare FAIL or a traceback."""
+    remote = _repo(tmp_path / "remote")
+    git(remote, "commit", "-q", "--allow-empty", "-m", "one")
+    url = url.format(remote=remote, empty=_repo(tmp_path / "empty"))
+    env_dir = tmp_path / "envs" / "home"
+    (env_dir / "values").mkdir(parents=True)
+    (env_dir / "values" / "cluster-vars.yaml").write_text(f"flux_git_repo_url: '{url}'\n", encoding="utf-8")
+    status, message = result
+    if "{git}" in message:
+        message = message.replace("{git}", _git_reason("ls-remote", "--exit-code", url, "HEAD"))
+    if run is not None:
+        monkeypatch.setattr(doctor.subprocess, "run", run)
+    assert doctor.check_remote(env_dir) == [(status, message.format(url=url))]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [pytest.param("{source}", id="no-such-tag"), pytest.param("{tmp}/no-such-repository", id="no-such-repository")],
+)
+def test_a_core_that_cannot_be_fetched_names_its_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    """Rule: a core release the cache cannot fetch names the tag, the URL and the settings to check, with git's
+    whole reason, and leaves no checkout behind."""
+    source = _repo(tmp_path / "core")
+    git(source, "commit", "-q", "--allow-empty", "-m", "one")
+    url = where.format(source=source, tmp=tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # The same fetch the cache makes, from a remote named origin.
+    oracle = _repo(tmp_path / "oracle")
+    git(oracle, "remote", "add", "origin", url)
+    reason = _git_reason("-C", str(oracle), "fetch", "--quiet", "--depth", "1", "--no-tags", "origin", "refs/tags/v9.9.9:refs/tags/v9.9.9")
+    with pytest.raises(cli_core.CoreError) as failed:
+        cli_core.checkout_tag(url, "v9.9.9")
+    assert str(failed.value) == f"core v9.9.9: cannot fetch refs/tags/v9.9.9 from {url}: {reason}; check core_git_ref and core_git_repo_url"
+    assert not (tmp_path / "cache" / "jarvis" / "core" / "v9.9.9").exists()
+
+
+# mise run deps as it fails: it echoes each step, the failing tool prints its error, and mise closes the task.
+_MISE_INSTALL_FAILS = """[deps] $ mise install --locked
+mise ERROR Failed to install aqua:kubernetes/kubectl@1.36.6: checksum mismatch
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information
+[deps] ERROR task failed
+"""
+_UV_SYNC_FAILS = """[deps] $ mise install --locked
+[deps] $ uv sync --frozen
+Using CPython 3.14.0
+error: Failed to fetch: `https://pypi.org/simple/ruff/`
+  Caused by: Could not connect, are you offline?
+[deps] ERROR task failed
+"""
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        pytest.param(_MISE_INSTALL_FAILS, "mise ERROR Failed to install aqua:kubernetes/kubectl@1.36.6: checksum mismatch mise ERROR Run"
+                     " with --verbose or MISE_VERBOSE=1 for more information [deps] ERROR task failed", id="a-cli"),
+        pytest.param(_UV_SYNC_FAILS, "error: Failed to fetch: `https://pypi.org/simple/ruff/` Caused by: Could not connect, are you"
+                     " offline? [deps] ERROR task failed", id="the-packages"),
+    ],
+)  # fmt: skip
+def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str,
+                                                                  reason: str) -> None:
+    """Rule: when a cached core's deps do not install, the error keeps the failing tool's reason, from its first
+    error line on, not mise's step echoes before it nor only its closing line."""
+    core = tmp_path / "core"
+    (core / "jarvis" / "cli").mkdir(parents=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "output").write_text(output, encoding="utf-8")
+    (bin_dir / "mise").write_text(f'#!/bin/sh\n[ "$1" = trust ] && exit 0\ncat {tmp_path / "output"} >&2\nexit 1\n', encoding="utf-8")
+    (bin_dir / "mise").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(cli_core.CoreError) as failed:
+        cli_core.setup(core)
+    assert str(failed.value) == f"{core}: its pinned CLIs and packages did not install (mise run deps): {reason}"
+
+
+def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Rule: a command that needs a CLI the controller lacks names it, then stops."""
+    from jarvis.env import runtime
+    from jarvis.verify import platform
+
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    with pytest.raises(SystemExit) as stopped:
+        runtime.kubectl(["get", "nodes"], repo_root=tmp_path, kubeconfig=tmp_path / "kubeconfig")
+    with pytest.raises(SystemExit) as stopped_too:
+        platform._run(["curl", "--version"])
+    assert (stopped.value.code, stopped_too.value.code, capsys.readouterr().out) == (
+        1, 1, "kubectl is not on PATH (run jarvis doctor)\ncurl is not on PATH (run jarvis doctor)\n")
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Rule: a command whose sops run fails prints one FAIL line with sops's own reason and exits 4, with no
+    traceback, and writes nothing."""
+    instance = _repo(copy_sample(tmp_path / "instance"))
+    (instance / ".sops.yaml").write_text("creation_rules: []\n", encoding="utf-8")
+    plain = tmp_path / "plain.yaml"
+    plain.write_text("apiVersion: v1\nkind: Secret\nmetadata: {name: sample-secret}\nstringData: {token: x}\n", encoding="utf-8")
+    monkeypatch.chdir(instance)
+    before = sorted(path for path in instance.rglob("*") if ".git" not in path.parts)
+    assert cli.main(["--core", str(REPO_ROOT), "encrypt", "--name", "sample-secret", str(plain)]) == 4
+    # Before it, --core's own WARN that the env pins another release.
+    *warned, failed = capsys.readouterr().err.splitlines()
+    assert (failed, [line for line in warned if not line.startswith("WARN jarvis: unpinned run with --core: ")]) == (
+        "FAIL encrypt: sops could not encrypt envs/env-00/secrets/sample-secret.sops.yaml: error loading config: no matching"
+        " creation rules found", [])
+    assert sorted(path for path in instance.rglob("*") if ".git" not in path.parts) == before
+
+
 @pytest.mark.parametrize("worktree", [pytest.param(False, id="clone"), pytest.param(True, id="worktree")])
 def test_doctor_installs_the_hook_where_git_runs_it_and_keeps_anyone_elses(tmp_path: Path, worktree: bool) -> None:
     """Rule: doctor installs the pre-commit hook a fresh clone or worktree lacks where git runs it (a
