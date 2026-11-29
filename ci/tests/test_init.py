@@ -308,29 +308,18 @@ def test_the_agent_kit_is_opt_in(tmp_path: Path, controller: Path) -> None:
     assert json.loads((dest / ".claude/settings.json").read_text())["permissions"]["deny"]
 
 
-def test_the_package_version_is_the_release_tag(tmp_path: Path) -> None:
-    """Rule: a wheel built at v1.2.3 is 1.2.3 (hatch-vcs; nothing is bumped by hand), a throwaway tag is
-    no version, and the wheel holds everything init copies (init runs from the installed CLI)."""
+def test_the_wheel_builds_offline_and_holds_everything_init_copies(tmp_path: Path) -> None:
+    """Rule: uv builds the wheel with its own backend, so a build with no network and an empty cache
+    works, and the wheel holds everything init copies (init runs from the installed CLI)."""
+    source = tmp_path / "src"
     for rel in filter(None, git(REPO_ROOT, "ls-files", "-z").split("\0")):
-        source = REPO_ROOT / rel
-        if source.is_file() and not source.is_symlink():
-            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / rel).write_bytes(source.read_bytes())
-
-    def build(out: str) -> Path:
-        subprocess.run(["uv", "build", "--wheel", "-q", "-o", str(tmp_path / out)], cwd=tmp_path, check=True, capture_output=True)
-        return next((tmp_path / out).glob("*.whl"))
-
-    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "one"), ("tag", "-a", "v1.2.3", "-m", "v1.2.3")):
-        git(tmp_path, *args)
-    wheel = build("dist")
+        if (REPO_ROOT / rel).is_file() and not (REPO_ROOT / rel).is_symlink():
+            (source / rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / rel).write_bytes((REPO_ROOT / rel).read_bytes())
+    offline = {**os.environ, "UV_OFFLINE": "1", "UV_CACHE_DIR": str(tmp_path / "cache")}
+    built = subprocess.run(["uv", "build", "--wheel", "-q", "-o", str(tmp_path / "dist")], cwd=source, env=offline, capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    (wheel,) = (tmp_path / "dist").glob("*.whl")
     names = set(zipfile.ZipFile(wheel).namelist())
-    assert wheel.name.startswith("jarvis-1.2.3-")
-    metadata = next(name for name in names if name.endswith("METADATA"))
-    assert "Version: 1.2.3" in zipfile.ZipFile(wheel).read(metadata).decode()
     kit = {path.relative_to(REPO_ROOT).as_posix() for path in scaffold.KIT.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
     assert kit and kit <= names, sorted(kit - names)
-    # The quickstart gate tags the commit under test, past the release: that build is the next release's dev.
-    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "two")
-    git(tmp_path, "tag", "quickstart/1-1")
-    assert build("next").name.startswith("jarvis-1.2.4.dev1+g")

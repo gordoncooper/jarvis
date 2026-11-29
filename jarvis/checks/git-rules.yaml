@@ -55,3 +55,88 @@ spec:
   validations:
     - expression: object.metadata.?annotations['kustomize.toolkit.fluxcd.io/prune'].orValue('') == 'disabled'
       message: "Flux keeps this kind: it carries kustomize.toolkit.fluxcd.io/prune: disabled, so a bad commit or a moved path cannot delete it"
+---
+# flux-identity: under multi-tenancy lockdown (the FluxInstance turns it on), Flux runs each
+# Kustomization and HelmRelease as the account it names, in its own namespace. The platform's
+# stages, a hosted app's wiring and what the platform's stages apply run as flux-platform, which
+# holds cluster-admin; only the root runs as a Flux controller. A tenant (any other account in
+# flux-system, or a group that holds one) is bound only to a narrow role outside flux-system.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: flux-identity
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [kustomize.toolkit.fluxcd.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [kustomizations]}
+      - {apiGroups: [helm.toolkit.fluxcd.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [helmreleases]}
+      - {apiGroups: [fluxcd.controlplane.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [fluxinstances]}
+      - {apiGroups: [rbac.authorization.k8s.io], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [rolebindings, clusterrolebindings]}
+  variables:
+    - name: namespace
+      expression: object.metadata.?namespace.orValue('')
+    - name: spec
+      expression: "object.kind in ['Kustomization', 'HelmRelease', 'FluxInstance'] ? object.?spec.orValue({}) : {}"
+    - name: flux
+      expression: object.kind in ['Kustomization', 'HelmRelease']
+    - name: account
+      expression: variables.spec.?serviceAccountName.orValue('')
+    - name: root
+      expression: object.kind == 'Kustomization' && variables.namespace == 'flux-system' && object.metadata.name == 'flux-system'
+    # Flux's own accounts: its controllers (the FluxInstance) and the Flux Operator (its chart).
+    - name: controllers
+      expression: "['kustomize-controller', 'helm-controller', 'source-controller', 'notification-controller', 'flux-operator']"
+    - name: stage
+      expression: >-
+        object.kind == 'Kustomization' && variables.namespace == 'flux-system'
+        && object.metadata.name in ['platform-controllers', 'platform-configs', 'services']
+    - name: wiringName
+      expression: >-
+        object.kind == 'Kustomization' && variables.namespace == 'flux-system'
+        && object.metadata.name.matches('^app-[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?-wiring$')
+    # A hosted app's wiring makes the app's namespace and tenant, so it runs as flux-platform and
+    # applies only app hosting's own tree from the root source, unchanged.
+    - name: wiring
+      expression: >-
+        variables.wiringName && variables.account == 'flux-platform'
+        && variables.spec.?path.orValue('').startsWith('./core/feature/app-hosting/') && !variables.spec.path.contains('..')
+        && variables.spec.?sourceRef.orValue({}) == {'kind': 'GitRepository', 'name': 'flux-system'}
+        && !['components', 'patches', 'images', 'namePrefix', 'nameSuffix', 'kubeConfig', 'targetNamespace'].exists(f, f in variables.spec)
+    - name: appliedByPlatform
+      expression: >-
+        object.metadata.?labels['kustomize.toolkit.fluxcd.io/namespace'].orValue('') == 'flux-system'
+        && object.metadata.?labels['kustomize.toolkit.fluxcd.io/name'].orValue('') in ['platform-controllers', 'platform-configs']
+    - name: refs
+      expression: >-
+        [?variables.spec.?sourceRef, ?variables.spec.?chartRef, ?variables.spec.?chart.?spec.?sourceRef]
+        + variables.spec.?dependsOn.orValue([])
+    - name: tenants
+      expression: >-
+        object.kind.endsWith('RoleBinding') ? object.?subjects.orValue([]).filter(s,
+        (s.kind == 'ServiceAccount' && s.?namespace.orValue(variables.namespace) == 'flux-system' && !(s.name in ['flux-platform'] + variables.controllers))
+        || (s.kind == 'User' && s.name.startsWith('system:serviceaccount:flux-system:') && !(s.name.substring(34) in ['flux-platform'] + variables.controllers))
+        || (s.kind == 'Group' && s.name in ['system:authenticated', 'system:serviceaccounts', 'system:serviceaccounts:flux-system'])) : []
+  validations:
+    - expression: object.kind != 'FluxInstance' || variables.spec.?cluster.?multitenant.orValue(false) == true
+      message: "spec.cluster.multitenant is not true: Flux's multi-tenancy lockdown is off"
+    - expression: "!variables.flux || variables.account != ''"
+      message: "spec.serviceAccountName is unset: under lockdown it runs as its namespace's default account"
+    - expression: "!variables.root || variables.account == 'kustomize-controller'"
+      message: "the root Kustomization runs as kustomize-controller"
+    - expression: variables.root || !(variables.account in variables.controllers)
+      message: "only the root Kustomization runs as a Flux controller's account"
+    - expression: "!variables.wiringName || variables.wiring"
+      message: "an app's wiring runs as flux-platform and applies app hosting's tree from the root source, with no components or patches"
+    - expression: variables.account != 'flux-platform' || variables.stage || variables.wiring || variables.appliedByPlatform
+      message: "only platform-controllers, platform-configs, services, an app's wiring and what platform-controllers and platform-configs apply run as flux-platform"
+    - expression: object.kind != 'Kustomization' || !('decryption' in variables.spec) || variables.namespace == 'flux-system'
+      message: "sets spec.decryption outside flux-system; only flux-system decrypts with the env key"
+    - expression: variables.refs.all(r, r.?namespace.orValue(variables.namespace) == variables.namespace)
+      message: "sourceRef, chartRef and dependsOn stay in the object's namespace"
+    - expression: size(variables.tenants) == 0 || object.kind == 'RoleBinding'
+      message: "binds a tenant account cluster-wide"
+    - expression: size(variables.tenants) == 0 || variables.namespace != 'flux-system'
+      message: "binds a tenant account in flux-system, where the Flux objects live"
+    - expression: size(variables.tenants) == 0 || !(object.roleRef.name in ['cluster-admin', 'admin', 'edit'])
+      messageExpression: "'binds a tenant account to ' + object.roleRef.name"

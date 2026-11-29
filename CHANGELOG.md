@@ -9,6 +9,42 @@ the upgrade.
 
 ### Changed
 
+- Core's OCI charts (cert-manager, Kyverno, the Flux Operator, App DNS's k8s-gateway) are pinned
+  by digest beside their tag. Flux pulls the digest, so a tag pushed again at its registry
+  changes no env until a core PR moves both, and Renovate moves both in one PR. `jarvis validate`
+  renders each chart from that digest, and refuses an OCI chart source without
+  `spec.ref.digest`. VolSync's chart comes from a Helm repository, which has no digest, and stays
+  pinned by its exact version.
+- `jarvis validate` checks Gateway, HTTPRoute and HelmChartConfig (kinds k3s ships) against
+  schemas in core, so it no longer asks raw.githubusercontent.com for them on every run.
+- An instance's Renovate opens each env's pins (its core tag, k3s, each app) in PRs of that
+  env's own, on branches `renovate/<env>-…` with titles ending `(<env>)`, so one env can move
+  before another. The instance workflow and the preset move together in one PR of their own.
+- Renovate writes `k3s_sha256` with `k3s_version`, in core's k3s PR and in an env's, from the
+  release's `sha256sum-amd64.txt`. The pin is named `k3s_version` in Renovate's PRs and in the
+  dependency dashboard, where it was `k3s-io/k3s`.
+- What core's Renovate merges on its own waits until its release is three days old, where the
+  datasource gives a release time (PyPI, GitHub, Docker Hub). Charts and images on ghcr.io,
+  quay.io and codeberg.org have none and don't wait, and nor do VolSync's chart and the Kyverno
+  CLI, so their groups still move in one PR. `uv.lock` takes no package released in the last
+  three days (uv's `exclude-newer`), so a lock refresh waits too, and so does every PyPI update,
+  a major or a 0.x minor included, since a sooner one could not lock.
+- App DNS's chart and image move in one Renovate PR when both have a release, as do VolSync's
+  chart and images. App DNS's image is often released before its chart, so it may still move alone.
+- The jarvis package builds with uv's own backend (`uv_build`), so installing it at core's uv
+  fetches nothing outside `uv.lock`. Its package version is always `0`: `jarvis --version` names
+  the release, from the install record, and `uv tool list` shows `0`.
+- `jarvis validate`'s Flux identity rules are ValidatingPolicy `flux-identity`, beside `flux-prune`
+  in `jarvis/checks/git-rules.yaml`, and report under `policies`: validate prints six lines, not
+  eight. They now read every object the env applies, its charts' included: a chart that binds
+  `system:authenticated`, or an account it puts in `flux-system`, cluster-wide fails validate.
+  Three rules go: a health check may name another namespace, as Flux allows; an object's account
+  need not be declared in the env's tree (Flux reports a missing account as not Ready, which
+  `verify` reads); and a Kustomization's path may declare an account (`app-tenant` refuses a
+  tenant's ServiceAccounts and RBAC at admission).
+- `jarvis encrypt --app` refuses a manifest that names another namespace with
+  `metadata.namespace must be platform-backups`, where it said
+  `metadata.namespace must match --namespace`.
 - `jarvis env add` gives the new env keys of its own, as `jarvis init` does for the first: a
   working key at `~/.config/sops/age/<env>.txt` unless `--age-key-file` names another, a recovery
   key printed once (or `--recovery-recipient`), and its own `.sops.yaml` rule. It no longer
@@ -30,8 +66,25 @@ the upgrade.
   transport and HTTP goes to a proxy that refuses it. A loopback address (`localhost`,
   `127.0.0.1`) is still fetched, since Go sends none to a proxy.
 
+### Removed
+
+- The add-on machinery, written ahead of any add-on: validate's `addons` check, slots, the
+  add-on rules in env-schema, `addons/<name>/verify.py` and `jarvis encrypt --namespace`, with
+  `docs/add-an-addon.md`. The add-on stage stays: the `services` Kustomization and the `addons:`
+  switch, which still refuses a name core doesn't hold. The contract comes with the first add-on.
+
 ### Upgrading
 
+- An instance with more than one env: the first core PR to this release still comes from the old
+  preset, which moves every env, the CI caller and the preset in one PR. To move the envs apart,
+  first merge a PR that moves only `renovate.json`'s `#<tag>` to this release. Renovate then
+  reads this preset, closes its grouped PR and opens one per env, each changing only its env's
+  folder, and one for the CI caller.
+- An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
+  `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
+- A script that runs `python -m jarvis.env.validate --only flux-identity` runs `--only policies`
+  instead; `--only addons` goes with its rules.
+- `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
 - Run `jarvis doctor` in each clone: it replaces the pre-commit hook an older release installed.
 - A `dns_suffix` of one label or under `.local` fails validate: pick a new zone, then rebuild
   the env (its CA is constrained to the old one). A `core_git_repo_url` ending in `/` fails

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -65,7 +64,7 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     [
         pytest.param(("app-hosting",), "switches", {"features": ["app-hosting", "observability"]},
                      f"features: unknown name 'observability' (known: {', '.join(_switches.FEATURE_COMPONENTS)})", id="unknown-feature"),
-        pytest.param(None, "switches", {"addons": ["hello", "nope"]}, "addons: unknown name 'nope' (known: hello)", id="unknown-addon"),
+        pytest.param((), "switches", {"addons": ["nope"]}, "addons: unknown name 'nope' (known: none)", id="unknown-addon"),
         pytest.param((), "switches", {"apps": ["notes"]}, "(top level): Additional properties are not allowed ('apps' was unexpected)",
                      id="apps-listed"),
         pytest.param(("app-hosting",), "apps", {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}},
@@ -73,15 +72,11 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
                      " hostname <value>, lan-port <value>, lan-target <value>)", id="unknown-grant"),
     ],
 )  # fmt: skip
-def test_an_unknown_name_fails_and_refuses_the_render(example_copy: ExampleCopy, tmp_path: Path, features: tuple | None,
-                                                      values: str, change: dict, problem: str) -> None:
+def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: tuple, values: str, change: dict,
+                                                      problem: str) -> None:
     """Rule: validate refuses a feature or add-on core does not hold, app names in the switches (the apps an env runs are
     values/apps.yaml's entries only) and an unknown grant; the render refuses each with that message before it writes."""
-    # features None: a copy of the session's example copy, which lists the fixture add-on and holds its sealed file.
-    if features is None:
-        copy = ExampleCopy(shutil.copytree(example_copy.root, tmp_path / "repo", symlinks=True), example_copy.name)
-    else:
-        copy = _copy(tmp_path, *features)
+    copy = _copy(tmp_path, *features)
     _edit(copy.env_dir, values, change)
     message = f"envs/{copy.name}/values/{values}.yaml: {problem}"
     with pytest.raises(ValidationError) as caught:

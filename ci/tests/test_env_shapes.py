@@ -19,7 +19,7 @@ _SHAPES = Path(__file__).resolve().parent / "fixtures" / "env-shapes"
 
 
 def test_example_copy_passes_env_schema(example_copy: ExampleCopy) -> None:
-    """Rule: a copy of the sample env with every feature and the fixture add-on, as jarvis init and an owner write it,
+    """Rule: a copy of the sample env with every feature, as jarvis init and an owner write it,
     is a valid env."""
     validate_env_tree(example_copy.root)
 

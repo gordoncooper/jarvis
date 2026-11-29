@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jarvis.schema.env import ADDONS_DIR, SLOTS_DIR
-
-# Contract paths that must exist. core/platform/*, core/feature/*, the add-on contract at
-# addons/, each add-on addons/<name>/ and each slot addons/slots/<slot>/ are discovered at scan time.
+# Contract paths that must exist. core/platform/* and core/feature/* are discovered at scan time.
 # A root joins this list in the PR that creates it, and is removed when it is deleted.
 EXPLICIT_COMPONENT_ROOTS: tuple[str, ...] = (
+    "addons",
     "docs/code-delivery",
     "core/feature",
     "schema",
@@ -24,17 +22,6 @@ def component_roots(repo_root: Path | str) -> tuple[str, ...]:
         layer_dir = root / "core" / layer
         if layer_dir.is_dir():
             roots.update(f"core/{layer}/{child.name}" for child in layer_dir.iterdir() if child.is_dir())
-    services_dir = root / ADDONS_DIR
-    if services_dir.is_dir():
-        roots.add(ADDONS_DIR)
-        for child in sorted(services_dir.iterdir()):
-            if child.is_dir() and child.name != SLOTS_DIR:
-                roots.add(f"{ADDONS_DIR}/{child.name}")
-        slots_dir = services_dir / SLOTS_DIR
-        if slots_dir.is_dir():
-            for child in sorted(slots_dir.iterdir()):
-                if child.is_dir():
-                    roots.add(f"{ADDONS_DIR}/{SLOTS_DIR}/{child.name}")
     return tuple(sorted(roots))
 
 

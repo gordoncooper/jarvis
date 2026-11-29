@@ -89,7 +89,7 @@ def test_validate_runs_every_env_check_and_names_each_failure(tmp_path: Path, mo
     def check(name: str):
         def run(instance: Path) -> list[str]:
             ran.append((name, instance))
-            return ["it broke"] if name == "flux-identity" else []
+            return ["it broke"] if name == "app-hosting" else []
 
         return run
 
@@ -97,4 +97,4 @@ def test_validate_runs_every_env_check_and_names_each_failure(tmp_path: Path, mo
     assert validate.run(tmp_path) == 1
     assert ran == [(name, tmp_path) for name in validate.CHECKS]
     assert capsys.readouterr().out == "".join(
-        "FAIL flux-identity\n  it broke\n" if name == "flux-identity" else f"PASS {name}\n" for name in validate.CHECKS)
+        "FAIL app-hosting\n  it broke\n" if name == "app-hosting" else f"PASS {name}\n" for name in validate.CHECKS)

@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 
-from jarvis import paths as _paths
 from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import (
@@ -25,7 +24,6 @@ from jarvis.env.runtime import (
     kubectl as run_kubectl,
 )
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.schema.env import enabled_addons
 from jarvis.verify import apps as _apps_checks  # noqa: F401  (importing it registers its checks)
 from jarvis.verify import backups as _backups  # noqa: F401  (importing it registers its checks)
 from jarvis.verify import platform as _platform
@@ -38,7 +36,7 @@ from jarvis.verify.platform import (
     check_https,
     traefik_address,
 )
-from jarvis.verify.registry import collect, enabled_components, load_addons
+from jarvis.verify.registry import collect, enabled_components
 
 REPO_ROOT = PRODUCT_ROOT
 
@@ -108,14 +106,11 @@ def run(
         if switches_errors:
             raise CheckError(f"{_switches.SWITCHES_FILE}: {'; '.join(switches_errors)}")
         if enabled is None:
-            # The env's add-on list; checks for an add-on it does not enable never load.
-            enabled = load_addons(_paths.core_root(), enabled_addons(repo_root / "envs" / env))
             # Hosted-app checks only for an env that lists an app.
             apps_data, apps_errors = _apps.load_values(repo_root / "envs" / env)
             if apps_errors:
                 raise CheckError(f"values: {'; '.join(apps_errors)}")
-            if _apps.app_names(apps_data):
-                enabled = (*enabled, "apps")
+            enabled = ("apps",) if _apps.app_names(apps_data) else ()
         names = enabled_components(enabled)
         checks = collect(names, ctx)
     except CheckError as exc:

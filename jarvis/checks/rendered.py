@@ -5,16 +5,18 @@ and those only Git keeps (git-rules.yaml beside this file).
 
 The objects are Flux's build of every path on the root artifact (flux_build.env_tree) and each
 HelmRelease's chart, rendered by `helm template` from the source the build names, with the
-release's values, at the env's Kubernetes version. Each chart version is pulled once into the
-jarvis cache and rendered from there, so a run with the cache reaches no chart host.
+release's values, at the env's Kubernetes version. Each chart is pulled once into the jarvis
+cache, an OCI chart by the digest its source pins (what Flux pulls) and a Helm repository's by
+its version, and rendered from there, so a run with the cache reaches no chart host.
 helm-controller renders the same way; its postRenderers are not applied here. A hosted app's
 objects are the app checks' to read: its deploy/ paths read the apps repository, and its chart's
 release is left out here. k3s's own charts (Traefik, configured by a HelmChartConfig) ship inside
 k3s and are not rendered.
 
-kubeconform reads Kubernetes' schemas, then the CRDs these objects carry themselves and the ones
-the pinned flux CLI installs, then one pinned public catalog for the rest (k3s's Traefik and
-HelmChartConfig kinds). Every object must find a schema. CustomResourceDefinitions are not sent:
+kubeconform reads the CRDs these objects carry themselves and the ones the pinned flux CLI
+installs, then the kinds k3s ships with no CRD among them (Gateway, HTTPRoute, HelmChartConfig) from
+schemas/ beside this file, copied from datreeio/CRDs-catalog at 3eb90d4, then Kubernetes' schemas.
+Every object must find a schema. CustomResourceDefinitions are not sent:
 kubernetes-json-schema has none for them, the API server checks them in e2e, and here each one's
 own schema checks its objects.
 """
@@ -39,18 +41,15 @@ from jarvis.env.k3s import release
 from jarvis.schema.env import env_dirs, kubernetes_version_from_k3s
 
 GIT_RULES = Path(__file__).with_name("git-rules.yaml")
-# datreeio/CRDs-catalog, pinned: tags through v0.0.12 omit kinds this reads.
-CATALOG = (
-    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/3eb90d47aba8d61919d4419dd38301536e32a94b/"
-    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
-)
+SCHEMAS = Path(__file__).with_name("schemas")
+_LAYOUT = "/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _cache(name: str) -> Path:
     """A download cache in the jarvis cache. kubeconform's schemas are fixed by the Kubernetes
-    version and the catalog commit, and a chart by its source and version, so one cache serves
-    every run."""
+    version, and a chart by the digest its OCI source pins (an app's chart, or one from a Helm
+    repository, by its version), so one cache serves every run."""
     path = _paths.cache_dir() / name
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -74,10 +73,10 @@ def _chart(release_doc: dict, sources: dict[tuple[str, str, str], dict]) -> tupl
     namespace = _key(release_doc)[1]
     if ref := spec.get("chartRef"):
         source = sources.get((str(ref.get("kind")), str(ref.get("namespace") or namespace), str(ref.get("name"))))
-        tag = ((source or {}).get("spec") or {}).get("ref", {}).get("tag")
-        if source is None or source["kind"] != "OCIRepository" or not tag:
-            return [], f"chartRef {ref.get('kind')}/{ref.get('name')} is not an OCIRepository with spec.ref.tag in the build"
-        return [source["spec"]["url"], "--version", str(tag)], None
+        digest = ((source or {}).get("spec") or {}).get("ref", {}).get("digest")
+        if source is None or source["kind"] != "OCIRepository" or not digest:
+            return [], f"chartRef {ref.get('kind')}/{ref.get('name')} is not an OCIRepository with spec.ref.digest in the build"
+        return [f"{source['spec']['url']}@{digest}"], None
     chart = (spec.get("chart") or {}).get("spec") or {}
     ref = chart.get("sourceRef") or {}
     source = sources.get(("HelmRepository", str(ref.get("namespace") or namespace), str(ref.get("name"))))
@@ -199,9 +198,8 @@ def kubeconform(docs: list[dict], k3s: str) -> list[str]:
         proc = subprocess.run(
             [_tool("kubeconform"), "-strict", "-output", "json", "-kubernetes-version", kube,
              "-cache", str(_cache("kubeconform")),
-             "-schema-location", work + "/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
-             "-schema-location", "default",
-             "-schema-location", CATALOG],
+             "-schema-location", work + _LAYOUT, "-schema-location", str(SCHEMAS) + _LAYOUT,
+             "-schema-location", "default"],
             input=yaml.safe_dump_all(docs, sort_keys=False), capture_output=True, text=True, check=False,
         )  # fmt: skip
     try:

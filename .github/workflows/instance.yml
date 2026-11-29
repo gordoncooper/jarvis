@@ -29,7 +29,7 @@ name: instance
 # Each env is checked by the core its core_git_ref pins, checked out at .core/, not by this
 # workflow's own tag: that core's jarvis CLI runs jarvis validate, as an operator would. A core
 # before v0.5.0 has no CLI, so this workflow needs every env at v0.5.0 or later (Renovate moves
-# the env pins and this workflow's pin in one PR). On a Renovate PR it first renders each env with that core and pushes what
+# each env's pin and this workflow's pin in PRs of their own). On a Renovate PR it first renders each env with that core and pushes what
 # changed, so a pin bump (core, app or k3s) arrives with its generated files. The push uses a
 # GitHub App's token, not GITHUB_TOKEN: a push made with GITHUB_TOKEN starts no workflow, so the
 # PR's checks would never run on the rendered commit. Without the App (render-client-id unset)

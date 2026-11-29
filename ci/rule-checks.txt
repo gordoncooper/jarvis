@@ -1,4 +1,3 @@
-addons
 contract-md
 product-ci
 sample-instance
