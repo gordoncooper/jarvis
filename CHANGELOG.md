@@ -87,6 +87,12 @@ the upgrade.
   `docs/add-an-addon.md`. The add-on stage stays: the `services` Kustomization and the `addons:`
   switch, which still refuses a name core doesn't hold. The contract comes with the first add-on.
 
+### Fixed
+
+- `docs/backups.md`'s restic password rotation seals the new password with
+  `SOPS_AGE_KEY_FILE=<age_key_file> sops set`: a bare `sops set` looks for sops's default key
+  file, which an env with its own key doesn't use.
+
 ### Upgrading
 
 - An instance with more than one env: the first core PR to this release still comes from the old
