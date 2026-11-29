@@ -34,6 +34,9 @@ PENDING_GRACE_SECONDS = 300
 # Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
 CORE_LAYERS = "jarvis.io/layer in (platform,feature)"
 WORKLOADS = "deployments,statefulsets,daemonsets"
+# How long kubectl rollout status waits on each workload that isn't there yet. Verify judges the
+# state now, so only long enough for a busy API server to answer; one there passes at once.
+ROLLOUT_TIMEOUT = "5s"
 
 
 def role_label_prefix() -> str:
@@ -257,67 +260,21 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
         raise CheckError("; ".join(problems))
 
 
-def _workload_waits(item: dict) -> str | None:
-    """What a Deployment, StatefulSet or DaemonSet still waits on, by kubectl rollout status's
-    rules, or None once it is there. One that updates OnDelete has no rollout to finish, which
-    kubectl won't judge: only its pods' readiness is."""
-    meta, spec, status = item.get("metadata") or {}, item.get("spec") or {}, item.get("status") or {}
-    observed = int(status.get("observedGeneration") or 0)
-    if observed == 0 or observed < int(meta.get("generation") or 0):
-        return "its controller has not seen its current spec"
-    count = {key: int(status.get(key) or 0) for key in (
-        "replicas", "updatedReplicas", "availableReplicas", "readyReplicas",
-        "desiredNumberScheduled", "updatedNumberScheduled", "numberAvailable")}  # fmt: skip
-    replicas = int(spec["replicas"]) if spec.get("replicas") is not None else 1
-    strategy = spec.get("updateStrategy") or {}
-    rolling = strategy.get("type", "RollingUpdate") == "RollingUpdate"
-    kind = item.get("kind")
-    if kind == "Deployment":
-        progressing = next((c for c in status.get("conditions") or [] if c.get("type") == "Progressing"), {})
-        if progressing.get("reason") == "ProgressDeadlineExceeded":
-            return f"exceeded its progress deadline: {progressing.get('message')}"
-        if count["updatedReplicas"] < replicas:
-            return f"{count['updatedReplicas']} of {replicas} replicas updated"
-        if count["replicas"] > count["updatedReplicas"]:
-            return f"{count['replicas'] - count['updatedReplicas']} old replicas still terminating"
-        if count["availableReplicas"] < count["updatedReplicas"]:
-            return f"{count['availableReplicas']} of {count['updatedReplicas']} updated replicas available"
-        return None
-    if kind == "DaemonSet":
-        wanted = count["desiredNumberScheduled"]
-        if rolling and count["updatedNumberScheduled"] < wanted:
-            return f"{count['updatedNumberScheduled']} of {wanted} pods updated"
-        if count["numberAvailable"] < wanted:
-            return f"{count['numberAvailable']} of {wanted} pods available"
-        return None
-    if count["readyReplicas"] < replicas:
-        return f"{count['readyReplicas']} of {replicas} pods ready"
-    if not rolling:
-        return None
-    if strategy.get("rollingUpdate") is not None:
-        partition = strategy["rollingUpdate"].get("partition")
-        if partition is not None and count["updatedReplicas"] < replicas - int(partition):
-            return f"{count['updatedReplicas']} of {replicas - int(partition)} pods updated (partition {partition})"
-        return None
-    if status.get("updateRevision") != status.get("currentRevision"):
-        return f"rolling out revision {status.get('updateRevision')}"
-    return None
-
-
 def check_workloads(kubectl: Kubectl) -> None:
     """Every Deployment, StatefulSet and DaemonSet in core's namespaces (labelled jarvis.io/layer
-    platform or feature) is at its current spec, with every replica updated and available."""
-    namespaces = {
-        str((item.get("metadata") or {}).get("name"))
-        for item in items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
-    }
+    platform or feature) has rolled out, as kubectl rollout status judges it: its exit status is
+    the verdict, and its own lines say what each workload still waits on."""
+    namespaces = items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
     waiting = []
-    for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
-        meta = item.get("metadata") or {}
-        if meta.get("namespace") in namespaces and (why := _workload_waits(item)):
-            waiting.append(f"{item.get('kind')} {meta.get('namespace')}/{meta.get('name')}: {why}")
+    for namespace in (str((item.get("metadata") or {}).get("name")) for item in namespaces):
+        proc = kubectl(["rollout", "status", WORKLOADS, "-n", namespace, f"--timeout={ROLLOUT_TIMEOUT}"])
+        if proc.returncode:
+            # One "timed out waiting for the condition" per waiting workload; its line above says why.
+            lines = dict.fromkeys(line for line in f"{proc.stdout}\n{proc.stderr}".splitlines()
+                                  if line.strip() and not line.endswith("successfully rolled out"))
+            waiting.append(f"{namespace}: {'; '.join(lines) or 'kubectl failed'}")
     if waiting:
-        raise CheckError("; ".join(sorted(waiting)))
+        raise CheckError("; ".join(waiting))
 
 
 def _crash_loop(status: dict) -> bool:

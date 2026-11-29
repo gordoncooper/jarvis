@@ -55,29 +55,31 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None) -> dict:
     return {"kind": kind, "metadata": metadata, "spec": spec, "status": status}
 
 
-def _workload(namespace: str, kind: str = "Deployment", *, wanted: int = 1, generation: int = 1,
-              strategy: dict | None = None, **status: object) -> dict:
-    """A Deployment, StatefulSet or DaemonSet named restic as its controller reports it: at its generation, every
-    replica it wants updated and available, unless status says otherwise."""
-    meta = {"namespace": namespace, "name": "restic", "generation": generation}
-    spec: dict = {} if kind == "DaemonSet" else {"replicas": wanted}
-    if strategy:
-        spec["updateStrategy"] = strategy
-    sound = {
-        "Deployment": {"replicas": wanted, "updatedReplicas": wanted, "availableReplicas": wanted},
-        "StatefulSet": {"replicas": wanted, "readyReplicas": wanted, "updatedReplicas": wanted,
-                        "currentRevision": "restic-1", "updateRevision": "restic-1"},
-        "DaemonSet": {"desiredNumberScheduled": wanted, "updatedNumberScheduled": wanted, "numberAvailable": wanted},
-    }[kind]  # fmt: skip
-    return {"kind": kind, "metadata": meta, "spec": spec, "status": {"observedGeneration": 1, **sound, **status}}
-
-
 def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str | None = None) -> dict:
     metadata = {"namespace": "app", "name": "web", **({"creationTimestamp": created} if created else {})}
     status: dict = {"phase": phase}
     if waiting:
         status["containerStatuses"] = [{"state": {"waiting": {"reason": waiting}}}]
     return {"metadata": metadata, "status": status}
+
+
+# kubectl rollout status's answers, as kubectl 1.36 gave them on env-02: core's namespaces in the order kubectl lists
+# them, their workloads rolled out, and a namespace whose Deployment, StatefulSet and DaemonSet never turn ready.
+_ROLLED_OUT = {
+    "kyverno": (0, 'deployment "kyverno-admission-controller" successfully rolled out\n'
+                'deployment "kyverno-background-controller" successfully rolled out\n', ""),
+    "platform-backups": (0, 'deployment "restic" successfully rolled out\n', ""),
+}
+_NEVER_READY = ('deployment "restic" successfully rolled out\n'
+                'Waiting for deployment "never-ready" rollout to finish: 0 of 1 updated replicas are available...\n')
+_EACH_KIND_NEVER_READY = (_NEVER_READY + "Waiting for 1 pods to be ready...\n"
+                          'Waiting for daemon set "ds-never-ready" rollout to finish: 0 of 1 updated pods are available...\n')
+_TIMED_OUT = "timed out waiting for the condition\n"
+
+
+def _verbs(calls: list[list[str]]) -> set[str]:
+    """The kubectl verbs calls ran, rollout's with its subcommand."""
+    return {" ".join(call[:2]) if call[0] == "rollout" else call[0] for call in calls}
 
 
 @dataclass
@@ -123,11 +125,11 @@ class Cluster:
     # The kubelet's last Lease renewal, and the API server's identity Lease's: the cluster's now.
     lease_renewed: str | None = "2026-10-31T11:59:50.000000Z"
     control_plane_renewed: str | None = "2026-10-31T11:59:58.000000Z"
-    # The k3s release node n1 runs (the env's, core's), and core's workloads: a sound one in a core layer's namespace
-    # and an unready one outside every layer, which is not core's to judge.
+    # The k3s release node n1 runs (the env's, core's).
     k3s_running: str = field(default_factory=lambda: verify_platform.release({})[0])
-    workloads: list[dict] = field(default_factory=lambda: [_workload("platform-backups"),
-                                                           _workload("kube-system", availableReplicas=0)])
+    # Core's namespaces, as kubectl lists them by layer, each with kubectl rollout status's exit status, stdout and
+    # stderr for its workloads.
+    rollouts: dict[str, tuple[int, str, str]] = field(default_factory=lambda: dict(_ROLLED_OUT))
     # The env's own k3s release, set in its cluster-vars with its checksum; None: core's.
     k3s_pin: str | None = None
     nodes_rc: int = 0
@@ -187,9 +189,12 @@ class Cluster:
             leases = [{"metadata": {"name": "n1"}, "spec": spec}] if self.lease_renewed else []
             return completed(argv, {"items": leases})
         if read == "get namespaces -l jarvis.io/layer in (platform,feature) -o json":
-            return completed(argv, {"items": [{"metadata": {"name": "platform-backups"}}]})
-        if read == "get deployments,statefulsets,daemonsets -A -o json":
-            return completed(argv, {"items": self.workloads})
+            return completed(argv, {"items": [{"metadata": {"name": name}} for name in self.rollouts]})
+        rollout = {f"rollout status deployments,statefulsets,daemonsets -n {name} --timeout=5s": answer
+                   for name, answer in self.rollouts.items()}  # fmt: skip
+        if read in rollout:
+            returncode, stdout, stderr = rollout[read]
+            return completed(argv, stdout, returncode=returncode, stderr=stderr)
         if read == "get pods -A -o json":
             if self.pods_rc:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
@@ -260,7 +265,7 @@ def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypat
     cluster = Cluster()
     assert _run(tmp_path, cluster, monkeypatch) == 0
     assert capsys.readouterr().out == _out()
-    assert {call[0] for call in cluster.calls} == {"get"}
+    assert _verbs(cluster.calls) == {"get", "rollout status"}
     key_names = ["get", "secret", "backups-restic", "-n", "platform-backups", "-o", f"go-template={SECRET_KEYS_TEMPLATE}"]
     assert [call for call in cluster.calls if call[:3] == key_names[:3]] == [key_names] and "$k" in SECRET_KEYS_TEMPLATE
 
@@ -290,7 +295,7 @@ def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypa
           "-no-CAstore", "-verify_return_error"], ""),
         (["openssl", "x509", "-noout", "-issuer"], "CERT\n"),
     ]
-    assert (capsys.readouterr().out, {call[0] for call in cluster.calls}) == (_out(), {"get"})
+    assert (capsys.readouterr().out, _verbs(cluster.calls)) == (_out(), {"get", "rollout status"})
 
 
 # Each case: the fields it changes in a sound env, and verify's whole output.
@@ -335,9 +340,22 @@ _STATES = {
     "env-pins-its-own-k3s": ({"k3s_pin": "v1.99.1+k3s1", "k3s_running": "v1.99.1+k3s1"}, _out()),
     "node-left-on-cores-k3s": ({"k3s_pin": "v1.99.1+k3s1"}, _out(nodes=f"FAIL nodes Ready: n1: runs k3s "
                                f"{verify_platform.release({})[0]}, the env pins v1.99.1+k3s1: run jarvis up --env env-test")),
-    "core-workload-unavailable": ({"workloads": [_workload("platform-backups", availableReplicas=0)]}, _out(workloads="FAIL "
-                                  "core workloads available: Deployment platform-backups/restic: 0 of 1 updated replicas "
-                                  "available")),
+    # kubectl rollout status's exit status is the verdict; its lines, but a rolled-out workload's, say why, each once.
+    "core-workload-not-ready": ({"rollouts": {**_ROLLED_OUT, "platform-backups": (1, _NEVER_READY, _TIMED_OUT)}},
+                                _out(workloads='FAIL core workloads available: platform-backups: Waiting for deployment '
+                                     '"never-ready" rollout to finish: 0 of 1 updated replicas are available...; timed out '
+                                     "waiting for the condition")),
+    "core-workloads-not-ready-each-kind": ({"rollouts": {**_ROLLED_OUT, "platform-backups": (1, _EACH_KIND_NEVER_READY,
+                                            _TIMED_OUT * 3)}}, _out(workloads='FAIL core workloads available: '
+                                           'platform-backups: Waiting for deployment "never-ready" rollout to finish: 0 of 1 '
+                                           "updated replicas are available...; Waiting for 1 pods to be ready...; Waiting for "
+                                           'daemon set "ds-never-ready" rollout to finish: 0 of 1 updated pods are '
+                                           "available...; timed out waiting for the condition")),
+    # kubectl refuses a workload that updates OnDelete, with no line of its own on stdout.
+    "core-workload-on-delete": ({"rollouts": {**_ROLLED_OUT, "platform-backups": (1, 'deployment "restic" successfully '
+                                 'rolled out\n', "rollout status is only available for RollingUpdate strategy type\n")}},
+                                _out(workloads="FAIL core workloads available: platform-backups: rollout status is only "
+                                     "available for RollingUpdate strategy type")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
     # A pod's spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: app/web: CrashLoopBackOff")),
@@ -400,7 +418,7 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     cluster = Cluster(**knobs)
     assert _run(tmp_path, cluster, monkeypatch) == int("FAIL " in out)
     assert capsys.readouterr().out == out
-    assert {call[0] for call in cluster.calls} == {"get"}
+    assert _verbs(cluster.calls) == {"get", "rollout status"}
 
 
 # NOW is Saturday 12:00Z. One interval is 12h for the etcd copy and 7d for the weekly check.
@@ -535,67 +553,3 @@ def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert done.returncode == 0 and done.stdout.startswith("usage: jarvis verify "), done
-
-
-_ON_DELETE = {"type": "OnDelete"}
-
-
-@pytest.mark.parametrize(
-    ("workload", "waits"),
-    [
-        pytest.param(_workload("kyverno"), None, id="deployment-there"),
-        pytest.param(_workload("kyverno", wanted=0), None, id="deployment-scaled-to-zero"),
-        pytest.param(_workload("kyverno", generation=2), "its controller has not seen its current spec", id="spec-unseen"),
-        pytest.param(_workload("kyverno", observedGeneration=0), "its controller has not seen its current spec",
-                     id="never-observed"),
-        pytest.param(_workload("kyverno", wanted=2, updatedReplicas=1), "1 of 2 replicas updated", id="deployment-rolling"),
-        pytest.param(_workload("kyverno", replicas=2), "1 old replicas still terminating", id="old-replicas"),
-        pytest.param(_workload("kyverno", availableReplicas=0), "0 of 1 updated replicas available",
-                     id="deployment-unavailable"),
-        pytest.param(_workload("kyverno", replicas=2, conditions=[{"type": "Progressing", "status": "False", "reason":
-                     "ProgressDeadlineExceeded", "message": 'ReplicaSet "restic-7c9" has timed out progressing.'}]),
-                     'exceeded its progress deadline: ReplicaSet "restic-7c9" has timed out progressing.',
-                     id="progress-deadline"),
-        pytest.param(_workload("kyverno", "StatefulSet", wanted=3), None, id="statefulset-there"),
-        pytest.param(_workload("kyverno", "StatefulSet", wanted=3, readyReplicas=2), "2 of 3 pods ready",
-                     id="statefulset-unready"),
-        pytest.param(_workload("kyverno", "StatefulSet", updateRevision="restic-2"), "rolling out revision restic-2",
-                     id="statefulset-rolling"),
-        pytest.param(_workload("kyverno", "StatefulSet", wanted=3, strategy={"type": "RollingUpdate", "rollingUpdate":
-                     {"partition": 1}}, updatedReplicas=2, updateRevision="restic-2"), None, id="partition-rolled-out"),
-        pytest.param(_workload("kyverno", "StatefulSet", wanted=3, strategy={"type": "RollingUpdate", "rollingUpdate":
-                     {"partition": 1}}, updatedReplicas=1, updateRevision="restic-2"), "1 of 2 pods updated (partition 1)",
-                     id="partition-rolling"),
-        pytest.param(_workload("kyverno", "StatefulSet", strategy=_ON_DELETE, updateRevision="restic-2"), None,
-                     id="statefulset-on-delete"),
-        pytest.param(_workload("kyverno", "DaemonSet", wanted=2), None, id="daemonset-there"),
-        pytest.param(_workload("kyverno", "DaemonSet", wanted=0), None, id="daemonset-on-no-node"),
-        pytest.param(_workload("kyverno", "DaemonSet", wanted=2, updatedNumberScheduled=1), "1 of 2 pods updated",
-                     id="daemonset-rolling"),
-        pytest.param(_workload("kyverno", "DaemonSet", wanted=2, numberAvailable=1), "1 of 2 pods available",
-                     id="daemonset-unavailable"),
-        pytest.param(_workload("kyverno", "DaemonSet", wanted=2, strategy=_ON_DELETE, updatedNumberScheduled=0), None,
-                     id="daemonset-on-delete"),
-        pytest.param(_workload("kyverno", "DaemonSet", wanted=2, strategy=_ON_DELETE, numberAvailable=1),
-                     "1 of 2 pods available", id="daemonset-on-delete-unavailable"),
-    ],
-)  # fmt: skip
-def test_core_workloads_are_at_their_spec_with_every_replica_available(workload: dict, waits: str | None) -> None:
-    """Rule: each Deployment, StatefulSet and DaemonSet in a core layer's namespace passes once its controller has seen
-    its current spec and its rollout is done, by kubectl rollout status's rules (a partition's pods updated; nothing
-    to roll out OnDelete), with every pod it wants ready; the same workload outside core's layers is not judged."""
-    outside = {**workload, "metadata": {**workload["metadata"], "namespace": "app-shop"}}
-
-    def kubectl(args: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
-        read = " ".join(args)
-        if read == "get namespaces -l jarvis.io/layer in (platform,feature) -o json":
-            return completed(args, {"items": [{"metadata": {"name": "kyverno"}}]})
-        assert read == "get deployments,statefulsets,daemonsets -A -o json", read
-        return completed(args, {"items": [workload, outside]})
-
-    if waits is None:
-        verify_platform.check_workloads(kubectl)
-        return
-    with pytest.raises(verify_platform.CheckError) as raised:
-        verify_platform.check_workloads(kubectl)
-    assert str(raised.value) == f"{workload['kind']} kyverno/restic: {waits}"
