@@ -17,6 +17,9 @@ the upgrade.
   need not be declared in the env's tree (Flux reports a missing account as not Ready, which
   `verify` reads); and a Kustomization's path may declare an account (`app-tenant` refuses a
   tenant's ServiceAccounts and RBAC at admission).
+- `jarvis encrypt --app` refuses a manifest that names another namespace with
+  `metadata.namespace must be platform-backups`, where it said
+  `metadata.namespace must match --namespace`.
 
 ### Removed
 
