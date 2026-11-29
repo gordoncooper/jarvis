@@ -4,7 +4,7 @@
 
 Run `bash ci/run-checks` and the tests near your change before pushing. CI at the head SHA is the test record.
 
-CI picks the tests by the files a pull request changes (`ci/select-tests`): a docs-only PR runs the rule checks and no pytest; a Renovate PR (`renovate/*`) runs `make deps`, which downloads and checksums every pinned CLI, the rule checks, and only the tests that name its changed files, or every test when it cannot place one; any other PR, and every push to `main`, runs the whole suite.
+CI picks the tests by the files a pull request changes (`ci/select-tests`): a docs-only PR runs the rule checks and no pytest; a Renovate PR (`renovate/*`) runs `make deps`, which downloads and checksums every pinned CLI, the rule checks, and only the tests that name its changed files (for a manifest under `core/` or `addons/`, a path in its folder too), or every test when it cannot place one; any other PR, and every push to `main`, runs the whole suite.
 
 CI runs the suite in two jobs side by side: `suite (checks)` (the rule checks, lint, and every test but the Ansible role proofs) and `suite (roles)` (the role proofs, `-m roles`: the files in `ROLE_PROOFS`, `ci/tests/conftest.py`, over half the suite's time). The `ci` job passes only when both do, and it is the check a merge waits on. Locally, `pytest -m roles` and `pytest -m "not roles"` run either half. pytest runs on every CPU (`pytest-xdist`, `-n auto` in `pytest.ini`). Each test gets its own `tmp_path`, so tests must not share a fixed path. `-n 0` runs serially, for a debugger or a single slow test.
 
