@@ -7,6 +7,8 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.5
+
 ### Changed
 
 - Core's OCI charts (cert-manager, Kyverno, the Flux Operator, App DNS's k8s-gateway) are pinned
@@ -95,33 +97,46 @@ the upgrade.
 
 ### Upgrading
 
-- An instance with more than one env: the first core PR to this release still comes from the old
-  preset, which moves every env, the CI caller and the preset in one PR. To move the envs apart,
-  first merge a PR that moves only `renovate.json`'s `#<tag>` to this release. Renovate then
-  reads this preset, closes its grouped PR and opens one per env, each changing only its env's
-  folder, and one for the CI caller.
-- An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
-  `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
-- A script that runs `python -m jarvis.env.validate --only flux-identity` runs `--only policies`
-  instead; `--only addons` goes with its rules.
-- `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
-- Run `jarvis doctor` in each clone: it replaces the pre-commit hook an older release installed.
-- A `dns_suffix` of one label or under `.local` fails validate: pick a new zone, then rebuild
-  the env (its CA is constrained to the old one). A `core_git_repo_url` ending in `/` fails
-  validate: drop the slash.
-- An env that v0.8.4's `jarvis env add` made shares the first env's keys, and its cluster's
-  `sops-age` holds the first env's working key. To split it: copy the shared key file to
-  `~/.config/sops/age/<env>.txt` and point the env's `age_key_file` at it, run
-  `jarvis secrets --env <env> --rotate age`, replace the recovery key on its rule in `.sops.yaml`
-  with a new one's public key (`age-keygen`, kept offline), and run
-  `jarvis secrets --env <env> --update-recipients`. Delete the shared identity's lines from the
-  new file, and apply the new working key to the cluster as `docs/secrets.md` says after
-  `--rotate age`. Then rotate the first env's working key the same way, since the second env's
-  cluster and its backups held it, and delete the shared key file from any controller that runs
-  only the second env. The second env's old values stay readable in git history with the first
-  env's keys.
-- A script that reads `jarvis age-key-check`'s output reads its exit status, or the first word:
-  a `FAIL` line now carries its cause.
+In this order, in the instance repository. The move is the env's core PR
+([releasing.md](docs/releasing.md#move-an-env-to-a-release)).
+
+1. **An instance with more than one env, first:** the first core PR to this release still comes
+   from the old preset, which moves every env, the CI caller and the preset in one PR. To move
+   the envs apart, first merge a PR that moves only `renovate.json`'s `#<tag>` to this release.
+   Renovate then reads this preset, closes its grouped PR and opens one per env, each changing
+   only its env's folder, and one for the CI caller, which may merge before or after any env's:
+   the instance workflow checks each env with the core that env pins.
+2. **Before the env moves, its values:**
+   - A `dns_suffix` of one label or under `.local` fails validate, so the env's core PR stays
+     red: pick a new zone, then rebuild the env (its CA is constrained to the old one).
+   - A `core_git_repo_url` ending in `/` fails validate: drop the slash, in the core PR or
+     before it.
+   - An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
+     `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
+3. **The move:** merge the env's core PR, then wait until `jarvis verify` passes on this release.
+   No role changes, so the `jarvis up` after it changes nothing on the nodes.
+4. **Each clone of the instance repository:** run `jarvis --env <env> doctor`, naming an env that
+   pins this release. It replaces the pre-commit hook an older release installed with this
+   release's, which also checks a commit that touches no env. `doctor` for an env on an older
+   release leaves either hook as it is.
+5. **An env that v0.8.4's `jarvis env add` made,** once `verify` passes: it shares the first
+   env's keys, and its cluster's `sops-age` holds the first env's working key. To split it: copy
+   the shared key file to `~/.config/sops/age/<env>.txt`, point the env's `age_key_file` at it
+   (and unset an exported `SOPS_AGE_KEY_FILE`, which overrides every env's), run
+   `jarvis secrets --env <env> --rotate age`, replace the recovery key on its rule in
+   `.sops.yaml` with a new one's public key (`age-keygen`, kept offline), and run
+   `jarvis secrets --env <env> --update-recipients`. Delete the shared identity's lines from the
+   new file, and apply the new working key to the cluster as `docs/secrets.md` says after
+   `--rotate age`. Then rotate the first env's working key the same way, since the second env's
+   cluster and its backups held it, and delete the shared key file from any controller that runs
+   only the second env. The second env's old values stay readable in git history with the first
+   env's keys.
+6. **Your own scripts and runbooks,** at any time:
+   - `python -m jarvis.env.validate --only flux-identity` is `--only policies`; `--only addons`
+     goes with its rules.
+   - `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
+   - A script that reads `jarvis age-key-check`'s output reads its exit status, or the first
+     word: a `FAIL` line now carries its cause.
 
 ## v0.8.4
 
