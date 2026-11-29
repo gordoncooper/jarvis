@@ -14,7 +14,7 @@ import yaml
 from jarvis import paths as _paths
 from jarvis.env import flux_state
 from jarvis.env.k3s import release
-from jarvis.env.runtime import json_object, reason, tool_env
+from jarvis.env.runtime import EnvError, json_object, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.verify.common import CheckError, Context, Fetch, Issuer, Kubectl, items
 from jarvis.verify.registry import Check, register
@@ -242,7 +242,7 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
     problems: list[str] = []
     try:
         unreported = _unreported(kubectl, names)
-    except CheckError as exc:
+    except (CheckError, EnvError) as exc:
         problems.append(str(exc))
         unreported = {}
     for name, item in zip(names, listed, strict=True):

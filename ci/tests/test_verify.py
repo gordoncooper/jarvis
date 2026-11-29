@@ -131,6 +131,7 @@ class Cluster:
     # The env's own k3s release, set in its cluster-vars with its checksum; None: core's.
     k3s_pin: str | None = None
     nodes_rc: int = 0
+    leases_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
@@ -177,6 +178,8 @@ class Cluster:
             body = {"items": [{"metadata": {"name": "n1", "labels": labels}, "status": status}]}
             return completed(argv, body, returncode=self.nodes_rc, stderr="forbidden" if self.nodes_rc else "")
         if read == "get leases -n kube-system -o json":
+            if self.leases_rc:
+                return completed(argv, "", returncode=self.leases_rc, stderr="forbidden")
             spec = {"leaseDurationSeconds": 3600, "renewTime": self.control_plane_renewed}
             return completed(argv, {"items": [{"metadata": {"name": "apiserver-a1"}, "spec": spec}]})
         if read == "get leases -n kube-node-lease -o json":
@@ -320,6 +323,9 @@ _STATES = {
                          _out(nodes="FAIL nodes Ready: no Lease in kube-system to read the cluster's time from")),
     "no-cluster-clock-and-not-ready": ({"control_plane_renewed": None, "node_ready": False}, _out(nodes="FAIL nodes "
                                        "Ready: no Lease in kube-system to read the cluster's time from; n1: not Ready")),
+    # A Lease kubectl can't read hides nothing else the check finds.
+    "leases-error-and-not-ready": ({"leases_rc": 1, "node_ready": False}, _out(nodes="FAIL nodes Ready: list kube-system "
+                                   "Leases: forbidden; n1: not Ready")),
     "cluster-clock-behind": ({"lease_renewed": "2026-10-30T11:59:50Z", "control_plane_renewed": "2026-10-30T12:00:00Z"},
                              _out()),
     # A node left on another k3s release, as after a core move nobody followed with jarvis up.
