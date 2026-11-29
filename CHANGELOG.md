@@ -80,6 +80,19 @@ the upgrade.
     the forge gives no answer in 60 s;
   - a missing tool is named: `<tool> is not on PATH (run jarvis doctor)`.
 
+- `jarvis verify` judges whether core runs, not only whether Flux applied it:
+  - a new check, `core workloads available`, fails until every Deployment, StatefulSet and
+    DaemonSet in a namespace labelled `jarvis.io/layer` is at its current spec with every
+    replica updated and available, as `kubectl rollout status` reads them, and names each one
+    that waits;
+  - `nodes Ready` fails a node whose kubelet has not renewed its Lease within the Lease's
+    duration, naming since when, and a node that runs another k3s release than the env pins,
+    naming `jarvis up --env <env>`. The boot gate goes: verify no longer prints
+    `FAIL too freshly started to judge` and skips every check, and its `kubelets reporting`
+    line goes, its failures now under `nodes Ready`;
+  - `node roles and enablelb` names a role label whose value is not `"true"`, where it printed
+    two equal lists.
+
 ### Removed
 
 - The add-on machinery, written ahead of any add-on: validate's `addons` check, slots, the

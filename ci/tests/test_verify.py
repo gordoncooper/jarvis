@@ -55,6 +55,22 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None) -> dict:
     return {"kind": kind, "metadata": metadata, "spec": spec, "status": status}
 
 
+def _workload(namespace: str, kind: str = "Deployment", *, wanted: int = 1, generation: int = 1, observed: int = 1,
+              updated: int | None = None, available: int | None = None, **status: object) -> dict:
+    """A Deployment, StatefulSet or DaemonSet named restic as its controller reports it: at its generation, every
+    replica it wants updated and available, unless the arguments say otherwise."""
+    updated, available = wanted if updated is None else updated, wanted if available is None else available
+    meta = {"namespace": namespace, "name": "restic", "generation": generation}
+    if kind == "DaemonSet":
+        counts = {"desiredNumberScheduled": wanted, "updatedNumberScheduled": updated, "numberAvailable": available}
+        return {"kind": kind, "metadata": meta, "spec": {}, "status": {"observedGeneration": observed, **counts, **status}}
+    counts = {"replicas": wanted, "updatedReplicas": updated, "availableReplicas": available}
+    if kind == "StatefulSet":
+        counts |= {"currentRevision": "restic-1", "updateRevision": "restic-1"}
+    return {"kind": kind, "metadata": meta, "spec": {"replicas": wanted},
+            "status": {"observedGeneration": observed, **counts, **status}}
+
+
 def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str | None = None) -> dict:
     metadata = {"namespace": "app", "name": "web", **({"creationTimestamp": created} if created else {})}
     status: dict = {"phase": phase}
@@ -106,6 +122,10 @@ class Cluster:
     # The kubelet's last Lease renewal, and the API server's identity Lease's: the cluster's now.
     lease_renewed: str | None = "2026-10-31T11:59:50.000000Z"
     control_plane_renewed: str | None = "2026-10-31T11:59:58.000000Z"
+    # The k3s release node n1 runs (the env's, core's), and core's workloads: a sound one in a core layer's namespace
+    # and an unready one outside every layer, which is not core's to judge.
+    k3s_running: str = field(default_factory=lambda: verify_platform.release({})[0])
+    workloads: list[dict] = field(default_factory=lambda: [_workload("platform-backups"), _workload("kube-system", available=0)])
     nodes_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
@@ -149,7 +169,8 @@ class Cluster:
             if self.enablelb:
                 labels[ENABLELB] = "true"
             ready = {"type": "Ready", "status": "True" if self.node_ready else "False"}
-            body = {"items": [{"metadata": {"name": "n1", "labels": labels}, "status": {"conditions": [ready]}}]}
+            status = {"conditions": [ready], "nodeInfo": {"kubeletVersion": self.k3s_running}}
+            body = {"items": [{"metadata": {"name": "n1", "labels": labels}, "status": status}]}
             return completed(argv, body, returncode=self.nodes_rc, stderr="forbidden" if self.nodes_rc else "")
         if read == "get leases -n kube-system -o json":
             spec = {"leaseDurationSeconds": 3600, "renewTime": self.control_plane_renewed}
@@ -158,6 +179,10 @@ class Cluster:
             spec = {"holderIdentity": "n1", "leaseDurationSeconds": 40, "renewTime": self.lease_renewed}
             leases = [{"metadata": {"name": "n1"}, "spec": spec}] if self.lease_renewed else []
             return completed(argv, {"items": leases})
+        if read == f"get namespaces -l {verify_platform.LAYER_LABEL} -o json":
+            return completed(argv, {"items": [{"metadata": {"name": "platform-backups"}}]})
+        if read == f"get {verify_platform.WORKLOADS} -A -o json":
+            return completed(argv, {"items": self.workloads})
         if read == "get pods -A -o json":
             if self.pods_rc:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
@@ -208,8 +233,8 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
 
 # The line each check prints for a sound env, in verify's order; None: a check such an env does not run.
 _LINES = {
-    "kubelets": None, "flux": "PASS Flux Ready", "secret": "PASS backups-restic present",
-    "roles": "PASS node roles and enablelb", "nodes": "PASS nodes Ready", "pods": "PASS pod health",
+    "flux": "PASS Flux Ready", "secret": "PASS backups-restic present", "roles": "PASS node roles and enablelb",
+    "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "pods": "PASS pod health",
     "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
     "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=issuer=CN = fixture-ca",
 }
@@ -258,10 +283,6 @@ def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypa
     assert (capsys.readouterr().out, {call[0] for call in cluster.calls}) == (_out(), {"get"})
 
 
-_TOO_FRESH = ("FAIL too freshly started to judge: n1: {}. Run verify again once every kubelet reports; if this "
-              "persists, check that node's clock against the control plane's\n")
-
-
 # Each case: the fields it changes in a sound env, and verify's whole output.
 _STATES = {
     "no-flux-objects": ({"flux_empty": True},
@@ -277,20 +298,26 @@ _STATES = {
     "role-labels": ({"node_roles": {"control_plane"}}, _out(roles="FAIL node roles and enablelb: n1: role labels "
                     "['control_plane'] != node_roles ['control_plane', 'edge']")),
     "no-enablelb": ({"enablelb": False}, _out(roles="FAIL node roles and enablelb: enablelb nodes [] != edge nodes ['n1']")),
+    # A role label that is not "true" is named, not shown as two equal lists.
     "role-label-not-true": ({"labels": {"node-role.jarvis.io/gpu": "false"}}, _out(roles="FAIL node roles and enablelb: n1: "
-                            "role labels ['control_plane', 'edge'] != node_roles ['control_plane', 'edge']")),
+                            'role label node-role.jarvis.io/gpu=false, where a role\'s label is "true"')),
     "node-not-ready": ({"node_ready": False}, _out(nodes="FAIL nodes Ready: n1: not Ready")),
-    "nodes-error": ({"nodes_rc": 1}, _out(kubelets="FAIL kubelets reporting: list nodes: forbidden",
-                    roles="FAIL node roles and enablelb: list nodes: forbidden", nodes="FAIL nodes Ready: list nodes: forbidden")),
-    # Right after a boot the kubelet has not renewed its Lease, so no check runs on older status. The Lease is judged
-    # by the cluster's clock, kube-system's newest Lease: with none verify fails; in the last case it is a day behind.
-    "kubelet-not-reported": ({"lease_renewed": "2026-10-31T11:59:00Z"}, _TOO_FRESH.format(
-                             "its kubelet last reported at 2026-10-31T11:59:00Z, 58 s before the control plane")),
-    "no-node-lease": ({"lease_renewed": None}, _TOO_FRESH.format("its kubelet has not reported")),
+    "nodes-error": ({"nodes_rc": 1}, _out(roles="FAIL node roles and enablelb: list nodes: forbidden",
+                    nodes="FAIL nodes Ready: list nodes: forbidden")),
+    # A kubelet that has not renewed its Lease within its duration fails its node, judged by the cluster's clock,
+    # kube-system's newest Lease: with none the check fails; in the last case it is a day behind, and passes.
+    "kubelet-not-reported": ({"lease_renewed": "2026-10-31T11:59:00Z"}, _out(nodes="FAIL nodes Ready: n1: kubelet not "
+                             "reporting since 2026-10-31T11:59:00Z, 58 s before the control plane")),
+    "no-node-lease": ({"lease_renewed": None}, _out(nodes="FAIL nodes Ready: n1: kubelet has not reported")),
     "no-cluster-clock": ({"control_plane_renewed": None},
-                         _out(kubelets="FAIL kubelets reporting: no Lease in kube-system to read the cluster's time from")),
+                         _out(nodes="FAIL nodes Ready: no Lease in kube-system to read the cluster's time from")),
     "cluster-clock-behind": ({"lease_renewed": "2026-10-30T11:59:50Z", "control_plane_renewed": "2026-10-30T12:00:00Z"},
                              _out()),
+    # A node left on another k3s release, as after a core move nobody followed with jarvis up.
+    "node-on-another-k3s": ({"k3s_running": "v1.35.9+k3s1"}, _out(nodes="FAIL nodes Ready: n1: runs k3s v1.35.9+k3s1, the "
+                            f"env pins {verify_platform.release({})[0]}: run jarvis up --env env-test")),
+    "core-workload-unavailable": ({"workloads": [_workload("platform-backups", available=0)]}, _out(workloads="FAIL core "
+                                  "workloads available: Deployment platform-backups/restic: 0 of 1 available")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
     # A pod's spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: app/web: CrashLoopBackOff")),
@@ -488,3 +515,40 @@ def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert done.returncode == 0 and done.stdout.startswith("usage: jarvis verify "), done
+
+
+@pytest.mark.parametrize(
+    ("workload", "waits"),
+    [
+        pytest.param(_workload("kyverno"), None, id="deployment-there"),
+        pytest.param(_workload("kyverno", generation=2), "its controller has not seen its current spec", id="spec-unseen"),
+        pytest.param(_workload("kyverno", wanted=2, updated=1), "1 of 2 updated", id="deployment-rolling"),
+        pytest.param(_workload("kyverno", available=0), "0 of 1 available", id="deployment-unavailable"),
+        pytest.param(_workload("kyverno", replicas=2), "1 old replicas still terminating", id="old-replicas"),
+        pytest.param(_workload("kyverno", "StatefulSet", wanted=3), None, id="statefulset-there"),
+        pytest.param(_workload("kyverno", "StatefulSet", updateRevision="restic-2"), "rolling out revision restic-2",
+                     id="statefulset-rolling"),
+        pytest.param(_workload("kyverno", "StatefulSet", wanted=3, available=2), "2 of 3 available",
+                     id="statefulset-unavailable"),
+        pytest.param(_workload("kyverno", "DaemonSet", wanted=2), None, id="daemonset-there"),
+        pytest.param(_workload("kyverno", "DaemonSet", wanted=2, updated=1), "1 of 2 updated", id="daemonset-rolling"),
+        pytest.param(_workload("kyverno", "DaemonSet", wanted=2, available=1), "1 of 2 available", id="daemonset-unavailable"),
+    ],
+)  # fmt: skip
+def test_core_workloads_are_at_their_spec_with_every_replica_available(workload: dict, waits: str | None) -> None:
+    """Rule: each Deployment, StatefulSet and DaemonSet in a core layer's namespace passes once its controller has seen
+    its current spec and every replica it wants is updated and available, as kubectl rollout status reads them; the
+    same workload outside every layer's namespace is not judged."""
+    outside = {**workload, "metadata": {**workload["metadata"], "namespace": "app-shop"}}
+
+    def kubectl(args: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
+        if list(args)[:2] == ["get", "namespaces"]:
+            return completed(args, {"items": [{"metadata": {"name": "kyverno"}}]})
+        return completed(args, {"items": [workload, outside]})
+
+    if waits is None:
+        verify_platform.check_workloads(kubectl)
+        return
+    with pytest.raises(verify_platform.CheckError) as raised:
+        verify_platform.check_workloads(kubectl)
+    assert str(raised.value) == f"{workload['kind']} kyverno/restic: {waits}"
