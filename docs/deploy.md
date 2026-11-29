@@ -8,7 +8,7 @@ The [Quickstart](quickstart.md) is the same path in seven steps; this page is th
 - Internet on the nodes and the controller (Linux or macOS, amd64 or arm64) with [mise](https://mise.jdx.dev/getting-started.html).
 - Inventory hostnames resolve from the controller and every node.
 - An empty private instance repository. Flux reads it over `ssh://` with a read-only deploy key, or `https://` with no credential (`flux_git_repo_url`), and reads core over `https://` (`core_git_repo_url`).
-- The age private key on the controller (`age_key_file`, which `jarvis init` writes; `SOPS_AGE_KEY_FILE` overrides) for any `jarvis site` that touches k3s, mode `0600` and yours. A label-only run (`--tags labels`) needs none. Keep it offline otherwise.
+- The age private key on the controller (`age_key_file`, one per env, which `jarvis init` and `jarvis env add` write; `SOPS_AGE_KEY_FILE` overrides) for any `jarvis site` that touches k3s, mode `0600` and yours. A label-only run (`--tags labels`) needs none. Keep it offline otherwise.
 - k3s: core's release (`infra/ansible/group_vars/all.yml`) unless the env sets both `k3s_version` and `k3s_sha256` (the `k3s` line of `https://github.com/k3s-io/k3s/releases/download/<k3s_version>/sha256sum-amd64.txt`, `+` as `%2B`), `k3s_sha256` after `k3s_version`: Renovate's k3s PR moves both.
 - With App DNS, the router or LAN DNS forwards `dns_suffix` to an edge node ([app-dns](../core/feature/app-dns/CONTRACT.md)).
 
@@ -47,7 +47,7 @@ Everything under `flux/` is render output, replaced whole by `jarvis render`; a 
 
 ### Renovate and CI
 
-`renovate.json` extends core's instance preset at the env's core tag: one PR per pin and env (the core tag, k3s, each app's `version` in `values/apps.yaml`), so each env moves on its own, and one for the instance workflow and the preset together; none merges on its own. `.github/workflows/ci.yml` calls core's instance workflow, which validates each env with its pinned core and, on a Renovate PR, renders and pushes the result. For that push, create a GitHub App once: no webhook, Contents read and write, installed on the instance repository only. Set repository variable `RENDER_CLIENT_ID` to its client ID and secret `RENDER_PRIVATE_KEY` to a private key it generates. Without it, the check names the stale files and the render command.
+`renovate.json` extends core's instance preset at a core tag (`#<tag>`): one PR per pin and env (the core tag, k3s, each app's `version` in `values/apps.yaml`), so each env moves on its own, and one for the instance workflow and the preset together; none merges on its own. `.github/workflows/ci.yml` calls core's instance workflow, which validates each env with its pinned core and, on a Renovate PR, renders and pushes the result. For that push, create a GitHub App once: no webhook, Contents read and write, installed on the instance repository only. Set repository variable `RENDER_CLIENT_ID` to its client ID and secret `RENDER_PRIVATE_KEY` to a private key it generates. Without it, the check names the stale files and the render command.
 
 ### Deploy key
 

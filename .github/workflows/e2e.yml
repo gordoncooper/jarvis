@@ -200,7 +200,7 @@ jobs:
           for name in ${layers}; do
             kubectl -n flux-system wait --for=condition=Ready "kustomization/${name}" --timeout=20m
           done
-          # Every Kustomization (add-on and app wiring included) and every HelmRelease, once the layers are up.
+          # Every Kustomization (app wiring included) and every HelmRelease, once the layers are up.
           kubectl wait --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io --all -A --timeout=10m
           kubectl wait --for=condition=Ready helmreleases.helm.toolkit.fluxcd.io --all -A --timeout=10m
 
