@@ -82,9 +82,10 @@ the upgrade.
 
 - `jarvis verify` judges whether core runs, not only whether Flux applied it:
   - a new check, `core workloads available`, fails until every Deployment, StatefulSet and
-    DaemonSet in a namespace labelled `jarvis.io/layer` is at its current spec with every
-    replica updated and available, as `kubectl rollout status` reads them, and names each one
-    that waits;
+    DaemonSet in a namespace labelled `jarvis.io/layer` `platform` or `feature` is at its
+    current spec, its rollout done and every pod it wants available, by `kubectl rollout
+    status`'s rules (one that updates `OnDelete` is judged by its pods alone), and names each
+    one that waits, as it does a Deployment past its progress deadline;
   - `nodes Ready` fails a node whose kubelet has not renewed its Lease within the Lease's
     duration, naming since when, and a node that runs another k3s release than the env pins,
     naming `jarvis up --env <env>`. The boot gate goes: verify no longer prints
