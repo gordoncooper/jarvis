@@ -12,19 +12,24 @@ the upgrade.
 - `jarvis verify` judges each backup by the status VolSync and Kubernetes publish, and runs no cron
   parser of its own:
   - a ReplicationSource is stale once now is past its `nextSyncTime` by more than the gap from
-    its last sync to it, VolSync's own deadline; verify no longer reads `time_zone`. A stale or
-    failed source names its latest mover's result and the last line of its log;
+    that sync's start, which on an even schedule is VolSync's own deadline; verify no longer
+    reads `time_zone`. A stale or failed source names its latest mover's result and the last
+    line of its log;
   - a paused source fails at once, synced or not, and one its claim's `backup: paused` pauses
-    names the `kubectl annotate` that lifts it, where it passed until stale; a first sync that
-    failed fails at once, where it waited one interval;
+    names the `kubectl annotate` that lifts it, where it passed until stale. A first sync fails at
+    once when its mover failed or VolSync reports an error (a missing `restic-<pvc>`, say), and
+    after a day still running, where it failed after one interval;
   - `etcd-snapshots`, `restic-check` and `restic-offsite` fail once their latest scheduled run
     ends without success, naming its Job's logs, where they failed up to an interval (12 hours
     for the weekly check) later; a run in progress passes, and a suspended CronJob fails with its
-    resume. A schedule that never fires (30 February) passes with a note, where it failed.
+    resume. A schedule that never fires (30 February), or one Kubernetes stops starting after a
+    success, passes, where it failed one interval on; nothing in a CronJob's status says when its
+    next run is due.
+  - each next step it prints runs kubectl on the env's kubeconfig.
 - A state that needs nothing yet passes with a note in brackets, where it warned: a source's
   first sync pending or running, a backup CronJob's first run due (its schedule named) or
-  running, and a hosted app's volume its app file declares `backup: false`. Verify's `WARN` is
-  now only what a hosted app the env no longer lists left behind.
+  running, and a hosted app's volume its app file declares `backup: false`. A standing check
+  now warns only of what a hosted app the env no longer lists left behind.
 - `jarvis verify` reads the rebuild hold first, and its line, like the drill's refusal, says to
   run `jarvis restore --all --env <env>`.
 - `jarvis restore` runs no pod of its own to bind an unbound PVC: its ReplicationDestination
@@ -41,8 +46,9 @@ the upgrade.
   app hosting's Component: an edit to core's changes both, and there is one rest-server pin.
 - `jarvis restore`'s pause wait names what it still waits on (no source, an unpaused one, its
   mover, a pod that mounts the claim, or no `restic-<pvc>`), and a destination that does not
-  finish prints its conditions and latest mover. The drill's timeouts print what their pod or
-  source showed, before cleanup deletes it.
+  finish prints its conditions and latest mover. The drill's waits on its writer, reader and
+  etcd pods and on its fresh backup print what they showed when they time out, before cleanup
+  deletes them.
 - `jarvis restore` always runs kubectl, and prints its undo plan, with the env's kubeconfig.
 - `etcd-snapshots` reads its repository's config without a lock, so a manual run started while
   the schedule prunes no longer exits 11.
