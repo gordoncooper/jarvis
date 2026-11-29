@@ -282,18 +282,18 @@ def test_core_admission_wants_each_copy_refused_for_its_own_reason(tmp_path: Pat
     assert cluster.dry_runs == [_copy("platform-testapp"), unpinned, unpinned, privileged]
 
 
-def test_an_add_on_brings_its_own_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: an add-on's probes, registered with register_smoke, run under its name; a component with none adds
+def test_a_component_brings_its_own_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a component's probes, registered with register_smoke, run under its name; a component with none adds
     nothing."""
     # A copy of the registry's probes, so this test's registration goes with it.
     monkeypatch.setattr(registry, "SMOKE", dict(registry.SMOKE))
     ran: list[str] = []
 
-    @register_smoke("fixture-addon")
+    @register_smoke("extra")
     def _probes(ctx: Context):
         return [(50, "smoke: fixture", lambda: ran.append(ctx.env))]
 
-    probes = collect(["fixture-addon", "backups"], _ctx(tmp_path, Cluster()), smoke=True)
+    probes = collect(["extra", "backups"], _ctx(tmp_path, Cluster()), smoke=True)
     assert [label for label, _ in probes] == ["smoke: fixture"]
     probes[0][1]()
     assert ran == ["env-test"]

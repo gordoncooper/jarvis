@@ -47,7 +47,7 @@ What an env turns on, by name only. jarvis validate also checks each add-on name
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `addons` | no | array |  | Add-ons this env turns on, by folder name under core's addons/. At most one per slot. |
+| `addons` | no | array |  | Add-ons this env turns on, by folder name under core's addons/. |
 | `features` | no | array |  | Core features this env turns on, by name: a folder under core/feature/. Off until listed. |
 
 ## `values/apps.yaml: each app, under its name`

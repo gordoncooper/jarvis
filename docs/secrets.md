@@ -80,7 +80,6 @@ The restic passwords, the CA and the k3s tokens live in running systems too, so 
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Do not delete sealed files or run `jarvis secrets`.
 3. **The cluster is up and every key is gone:** make a new age key, put its public key on the env's rule, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
    - `secrets/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --force <file>`.
-   - `secrets/<namespace>/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --namespace <namespace> --force <file>` (only `--namespace` picks the folder, and must match `metadata.namespace`).
    - `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`: `jarvis encrypt --env <env> --app app-<name> --force <file>`.
 
    Never print a value. Prove the new key with `jarvis age-key-check` before replacing `flux-system/sops-age`. Do not run `jarvis secrets`.

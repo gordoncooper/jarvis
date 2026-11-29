@@ -18,7 +18,7 @@
       }
     },
     "addons": {
-      "description": "Add-ons this env turns on, by folder name under core's addons/. At most one per slot.",
+      "description": "Add-ons this env turns on, by folder name under core's addons/.",
       "type": [
         "array",
         "null"

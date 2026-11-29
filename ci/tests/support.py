@@ -28,16 +28,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def instance_apps_repo_for_checks(instance_root: Path) -> Path:
-    """The fixture apps repository beside a tmp instance, tagged at the sample's pins."""
-    import sample
-
-    dest = instance_root / "example-apps"
-    if not dest.is_dir():
-        sample.apps_repo(dest)
-    return dest
-
-
 def _kustomize_build(rel_path: str, *, root: Path | None = None) -> str:
     """Chart defaults the values don't set pass unchecked."""
     repo = REPO_ROOT if root is None else root
@@ -147,24 +137,24 @@ class ExampleCopy:
 
 
 def bootstrap_example_copy(
-    tmp_path: Path, *, features: Iterable[str] = (), addons: bool = False, hosts_text: str | None = None
+    tmp_path: Path, *, features: Iterable[str] = (), hosts_text: str | None = None
 ) -> ExampleCopy:
     """A sample instance in tmp_path/repo holding one env, env-copy (ci/tests/sample.py): written by
     jarvis init's code with features on (none: core only), edited as an owner would, sealed to a
-    throwaway key, and rendered. addons lists the fixture add-on; hosts_text replaces its inventory."""
+    throwaway key, and rendered. hosts_text replaces its inventory."""
     import sample
 
     root = (tmp_path / "repo").resolve()
     repo = REPO_ROOT.resolve()
     if (root == repo or repo in root.parents) and not _git_ignored(repo, root):
         raise RuntimeError("refusing to write the example copy at a tracked path in the repo")
-    sample.build(root, "env-copy", features=features, with_addons=addons, hosts_text=hosts_text or sample.HOSTS)
+    sample.build(root, "env-copy", features=features, hosts_text=hosts_text or sample.HOSTS)
     return ExampleCopy(root, "env-copy")
 
 
 def sample_root(*features: str) -> Path:
-    """A pristine sample instance holding env-00 with features on (none: core only) and no add-on,
-    built once per feature set per test process. Read it; to change it, copy it (copy_sample) first."""
+    """A pristine sample instance holding env-00 with features on (none: core only), built once
+    per feature set per test process. Read it; to change it, copy it (copy_sample) first."""
     return _sample_root(tuple(sorted(set(features))))
 
 
@@ -176,7 +166,6 @@ def _sample_root(features: tuple[str, ...]) -> Path:
 
     base = Path(tempfile.mkdtemp(prefix="jarvis-sample-"))
     atexit.register(shutil.rmtree, base, True)
-    # No add-on, so a copy of one env builds in any tree; example_copy lists the fixture add-on.
     return sample.build(base / "instance", features=features)
 
 
@@ -188,8 +177,8 @@ def copy_sample(dest: Path, *features: str) -> Path:
 
 @contextlib.contextmanager
 def core_at(core: Path) -> Iterator[Path]:
-    """Read env trees against core (a folder holding core/ and/or addons/) instead of the test
-    core, for a test that ships its own core trees."""
+    """Read env trees against core (a folder holding core/ and/or addons/) instead of this
+    checkout, for a test that ships its own core trees."""
     from jarvis import paths
 
     previous = paths.core_root
@@ -200,8 +189,8 @@ def core_at(core: Path) -> Iterator[Path]:
         paths.core_root = previous
 
 
-# A jarvis module run in a child process against the test core: [*RUN_MODULE, "jarvis.env.validate", ...].
-RUN_MODULE = (sys.executable, str(Path(__file__).resolve().parent / "run_module.py"))
+# A jarvis module run in a child process, from the repo root: [*RUN_MODULE, "jarvis.env.validate", ...].
+RUN_MODULE = (sys.executable, "-m")
 
 
 def checks_without_charts() -> list[str]:

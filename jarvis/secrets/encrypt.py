@@ -30,13 +30,10 @@ def seal(
     namespace: str | None = None,
     folder: str | None = None,
 ) -> Path:
-    """Write name.sops.yaml under envs/<env>/secrets/, or under secrets/<namespace>/ for an
-    add-on's Secret, or under secrets/<folder>/ when the two differ. Fails if present unless force."""
-    if folder is None:
-        in_app = namespace is not None and _app_backups.APP_NAMESPACE.fullmatch(namespace)
-        if in_app or _app_backups.is_secret_name(name):
-            raise SystemExit(f"refusing {name}: seal an app's backup credential with --app")
-        folder = namespace
+    """Write name.sops.yaml under envs/<env>/secrets/, or under secrets/<folder>/ for an app's
+    credential, its Secret in namespace. Fails if present unless force."""
+    if folder is None and _app_backups.is_secret_name(name):
+        raise SystemExit(f"refusing {name}: seal an app's backup credential with --app")
     out = _sops.secret_path(_repo_root(), env, name, folder)
     doc = yaml.safe_load(plaintext)
     if not isinstance(doc, dict) or doc.get("kind") != "Secret":
@@ -45,7 +42,7 @@ def seal(
     if meta.get("name") and meta.get("name") != name:
         raise SystemExit("metadata.name must match --name")
     if namespace is not None and meta.get("namespace") not in (None, namespace):
-        raise SystemExit("metadata.namespace must match --namespace")
+        raise SystemExit(f"metadata.namespace must be {namespace}")
     meta["name"] = name
     if namespace is not None:
         meta["namespace"] = namespace
@@ -93,12 +90,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--name", help="Secret name (<component>-<purpose>)")
     parser.add_argument(
-        "--namespace",
-        help="An add-on's namespace: seal under envs/<env>/secrets/<namespace>/",
-    )
-    parser.add_argument(
         "--app",
-        help="A hosted app's namespace, app-<name>: seal its backup credential. Takes no --name or --namespace",
+        help="A hosted app's namespace, app-<name>: seal its backup credential. Takes no --name",
     )
     parser.add_argument(
         "--force",
@@ -107,8 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("file", nargs="?", help="Plaintext Secret YAML (default: stdin)")
     args = parser.parse_args(argv)
-    if args.app and (args.name or args.namespace):
-        parser.error("--app takes no --name or --namespace")
+    if args.app and args.name:
+        parser.error("--app takes no --name")
     if not args.app and not args.name:
         parser.error("--name or --app is required")
 
@@ -122,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.app:
         path = seal_app_credential(args.env, args.app, plaintext, force=args.force)
     else:
-        path = seal(args.env, args.name, plaintext, force=args.force, namespace=args.namespace)
+        path = seal(args.env, args.name, plaintext, force=args.force)
     print(path.relative_to(_repo_root()))
     return 0
 

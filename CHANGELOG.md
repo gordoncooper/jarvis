@@ -34,6 +34,24 @@ the upgrade.
 - The jarvis package builds with uv's own backend (`uv_build`), so installing it at core's uv
   fetches nothing outside `uv.lock`. Its package version is always `0`: `jarvis --version` names
   the release, from the install record, and `uv tool list` shows `0`.
+- `jarvis validate`'s Flux identity rules are ValidatingPolicy `flux-identity`, beside `flux-prune`
+  in `jarvis/checks/git-rules.yaml`, and report under `policies`: validate prints six lines, not
+  eight. They now read every object the env applies, its charts' included: a chart that binds
+  `system:authenticated`, or an account it puts in `flux-system`, cluster-wide fails validate.
+  Three rules go: a health check may name another namespace, as Flux allows; an object's account
+  need not be declared in the env's tree (Flux reports a missing account as not Ready, which
+  `verify` reads); and a Kustomization's path may declare an account (`app-tenant` refuses a
+  tenant's ServiceAccounts and RBAC at admission).
+- `jarvis encrypt --app` refuses a manifest that names another namespace with
+  `metadata.namespace must be platform-backups`, where it said
+  `metadata.namespace must match --namespace`.
+
+### Removed
+
+- The add-on machinery, written ahead of any add-on: validate's `addons` check, slots, the
+  add-on rules in env-schema, `addons/<name>/verify.py` and `jarvis encrypt --namespace`, with
+  `docs/add-an-addon.md`. The add-on stage stays: the `services` Kustomization and the `addons:`
+  switch, which still refuses a name core doesn't hold. The contract comes with the first add-on.
 
 ### Upgrading
 
@@ -44,6 +62,9 @@ the upgrade.
   folder, and one for the CI caller.
 - An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
   `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
+- A script that runs `python -m jarvis.env.validate --only flux-identity` runs `--only policies`
+  instead; `--only addons` goes with its rules.
+- `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
 
 ## v0.8.4
 

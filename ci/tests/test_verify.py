@@ -109,7 +109,6 @@ class Cluster:
     nodes_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
-    hello: bool = False
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
     canary: tuple[int, str] = (0, "testapp\n")
     issued: tuple[int, str] = (0, "issuer=CN = fixture-ca")
@@ -187,10 +186,6 @@ class Cluster:
             return completed(argv, job)
         if read == "get cronjob restic-offsite -n platform-backups -o json":
             return completed(argv, _cronjob("2026-01-01T00:00:00Z", "0 4 * * *", "Etc/UTC", self.offsite_sync))
-        if self.hello and argv[:4] == ["get", "deployments", "-n", "hello"]:
-            return completed(argv, {"items": [{"metadata": {"name": "hello"}, "status": {"readyReplicas": 1}}]})
-        if self.hello and argv[:3] == ["get", "secret", "hello-greeting"] and "go-template" in read:
-            return completed(argv, "greeting\n")
         if read == f"get configmap {HOLD_NAME} -n kube-system -o json":
             if self.hold:
                 return completed(argv, {"data": {"repos": "ns-app/pvc-data\n"}})
@@ -215,7 +210,7 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
 _LINES = {
     "kubelets": None, "flux": "PASS Flux Ready", "secret": "PASS backups-restic present",
     "roles": "PASS node roles and enablelb", "nodes": "PASS nodes Ready", "pods": "PASS pod health",
-    "freshness": "PASS backup freshness", "hello": None, "check": "PASS repository integrity check",
+    "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
     "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=issuer=CN = fixture-ca",
 }
 
@@ -474,16 +469,11 @@ def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: p
         pytest.param({}, None, _out(), id="core-only"),
         pytest.param({}, ("platform",), _out(), id="platform-listed"),
         pytest.param({}, ("extra",), _out(extra="PASS extra check"), id="extra-enabled"),
-        pytest.param({"switches": "addons: [hello]\n"}, None, _out(hello="FAIL add-on hello Ready: list hello deployments: "
-                     "unexpected ['get', 'deployments', '-n', 'hello', '-o', 'json']"), id="addon-missing"),
-        pytest.param({"switches": "addons: [hello]\n", "hello": True}, None, _out(hello="PASS add-on hello Ready"),
-                     id="addon-ready"),
     ],
 )
 def test_core_checks_always_run_and_others_only_when_enabled(tmp_path, monkeypatch, capsys, knobs: dict, enabled,
                                                              out: str) -> None:
-    """Rule: core's components always run, an explicit list included; another runs only when enabled: an add-on the
-    env lists (the test core holds the fixture add-on) or a component named."""
+    """Rule: core's components always run, an explicit list included; another runs only when it is named."""
     monkeypatch.setitem(registry.COMPONENTS, "extra", lambda _ctx: [(99, "extra check", lambda: None)])
     assert _run(tmp_path, Cluster(**knobs), monkeypatch, enabled=enabled) == int("FAIL " in out)
     assert capsys.readouterr().out == out
