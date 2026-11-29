@@ -39,12 +39,10 @@ def _is_doc(path: str) -> bool:
 
 
 def _naming_tests(path: str) -> set[str]:
-    """Test files whose source names the changed file, or its folder for a manifest. A folder of
-    one name (addons) is a word too, so only a path in it counts."""
+    """Test files whose source names the changed file, or its folder for a manifest."""
     needles = {path}
     if path.startswith(("core/", "addons/")):
-        folder = str(Path(path).parent)
-        needles.add(folder if "/" in folder else f"{folder}/")
+        needles.add(str(Path(path).parent))
     return {
         test.name
         for test in sorted(TESTS.glob("test_*.py"))
