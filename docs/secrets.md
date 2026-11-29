@@ -32,7 +32,7 @@ Prove each copy as the owner, never as a coding-agent user:
 jarvis age-key-check --env <env> --key-file <path-to-that-copy>
 ```
 
-It test-decrypts one secret and prints `PASS` or `FAIL`, nothing else. A key that opens nothing, an env with no secrets and a file that is not mode `0600` and yours all print `FAIL`.
+It test-decrypts one secret and prints `PASS`, or `FAIL` and why: the file is missing, not yours, not mode `0600`, the env has no secret to open, or the key does not open it. It prints nothing of the secret, nor sops's own words.
 
 ### Keep-safe list
 

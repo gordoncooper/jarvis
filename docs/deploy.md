@@ -115,7 +115,7 @@ The `alerts` feature posts every failed Kustomization or HelmRelease reconcile t
 jarvis age-key-check --env <env> --key-file <path>
 ```
 
-Prints `PASS` or `FAIL` only, for the working key and the offline recovery key alike. A file that is not mode `0600` and yours fails too. Lost a copy: [secrets.md](secrets.md#recovery).
+Prints `PASS`, or `FAIL` and why, for the working key and the offline recovery key alike, and never the secret. A file that is not mode `0600` and yours fails too. Lost a copy: [secrets.md](secrets.md#recovery).
 
 ## Dependency updates
 

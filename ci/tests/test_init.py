@@ -13,9 +13,10 @@ import yaml
 
 from jarvis.cli import core as cli_core
 from jarvis.cli import init
+from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
 from jarvis.secrets import age
-from support import REPO_ROOT, checks_without_charts, git
+from support import REPO_ROOT, checks_without_charts, git, marker_sops
 
 CORE = ("https://github.com/example-owner/example-core", "v0.5.0")
 _DNS_SUFFIX_PATTERN = json.loads((REPO_ROOT / "schema" / "cluster-vars.schema.json").read_text())["properties"]["dns_suffix"]["pattern"]
@@ -105,6 +106,22 @@ def test_init_writes_nothing_when_a_tool_is_missing(tmp_path: Path, controller: 
     assert (code, capsys.readouterr().out) == (4, "FAIL init: not on PATH: git, age-keygen, sops, ssh-keygen (run jarvis doctor)\n")
     assert not dest.exists()
     assert not (controller / ".config").exists()
+
+
+def test_a_failed_sops_run_stops_init_with_one_fail_line(tmp_path: Path, controller: Path, monkeypatch, capsys) -> None:
+    """Rule: when sops fails, jarvis init prints one FAIL line naming the file and sops's reason and exits 4, with no
+    traceback."""
+    bin_dir, marker = marker_sops(tmp_path)
+    # The fake sops stays first on PATH: the CLI would put the pinned CLIs before it.
+    monkeypatch.setattr(cli, "activate_toolchain", lambda _core: None)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(cli_core.UNPINNED_VAR, "")
+    code = cli.main(
+        ["--core", str(REPO_ROOT), "init", str(tmp_path / "lab"), "--env", "home", "--domain", "home.lan", "--repo-url",
+         "ssh://git@github.com/me/lab", "--node", "node1.home.lan", "--ssh-user", "ops", "--core-url", CORE[0], "--core-ref", CORE[1]],
+    )  # fmt: skip
+    assert (code, capsys.readouterr().err, marker.exists()) == (
+        4, "FAIL init: sops could not encrypt envs/home/secrets/k3s-token.sops.yaml: exit status 99\n", True)
 
 
 def test_a_given_recovery_recipient_is_used_and_nothing_is_printed(tmp_path: Path, controller: Path, capsys) -> None:

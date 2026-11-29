@@ -17,6 +17,7 @@ from cryptography import x509
 
 import support
 from jarvis.secrets import mint
+from jarvis.secrets.sops import SopsError
 
 ENV = "env-test"
 SUFFIX = "app.example"
@@ -134,6 +135,23 @@ def test_missing_root_is_recovered_from_tls_crt_only(root: Path, tmp_path: Path,
     assert _tree(root) == before
 
 
+def test_a_root_that_cannot_be_restored_names_sops_reason(root: Path, tmp_path: Path, monkeypatch) -> None:
+    """Rule: when the sealed CA does not open, restoring ca.crt stops with one error naming the file and sops's whole
+    reason, in its wording, and writes nothing."""
+    mint.bootstrap(ENV)
+    (root / CA_ROOT).unlink()
+    before = _tree(root)
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(tmp_path / "no-such-key.txt"))
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))  # nor sops's default key file
+    done = subprocess.run(["sops", "decrypt", "--extract", '["stringData"]["tls.crt"]', CA], cwd=root, capture_output=True, text=True)
+    assert done.returncode != 0
+    reason = " ".join(line.strip() for line in done.stderr.splitlines() if line.strip())
+    with pytest.raises(SopsError) as failed:
+        mint.bootstrap(ENV)
+    assert str(failed.value) == f"sops could not decrypt the CA certificate in cert-manager-ca.sops.yaml to restore ca.crt: {reason}"
+    assert _tree(root) == before
+
+
 @pytest.mark.parametrize(
     "pem",
     [
@@ -164,12 +182,12 @@ def test_secret_manifest_shape(root: Path) -> None:
 
 
 def test_sops_failure_leaves_no_target_file(root: Path, tmp_path: Path) -> None:
-    """Rule: when sops fails, bootstrap stops and writes no file."""
+    """Rule: when sops fails, bootstrap stops at the first file, names it and sops's reason, and writes no file."""
     bin_dir, marker = support.marker_sops(tmp_path)
     before = _tree(root)
-    with pytest.raises(subprocess.CalledProcessError) as failed:
+    with pytest.raises(SopsError) as failed:
         mint.bootstrap(ENV, sops_bin=str(bin_dir / "sops"))
-    assert failed.value.returncode == 99 and marker.exists()
+    assert (str(failed.value), marker.exists()) == (f"sops could not encrypt {K3S}: exit status 99", True)
     assert _tree(root) == before
 
 

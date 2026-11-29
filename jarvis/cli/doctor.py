@@ -25,6 +25,10 @@ TOOLS = (
 )  # fmt: skip
 
 
+# How long the remote check waits on the forge before it calls it unreachable.
+REMOTE_SECONDS = 60
+
+
 def _values(env_dir: Path) -> dict:
     try:
         data = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
@@ -81,10 +85,17 @@ def check_age_key(env_dir: Path) -> list[tuple[str, str]]:
 def check_remote(env_dir: Path) -> list[tuple[str, str]]:
     """This controller reads the repository Flux reads the env from, as jarvis up must."""
     url = str(_values(env_dir).get("flux_git_repo_url") or "")
-    command = ["git", "ls-remote", "--exit-code", url, "HEAD"]
-    if url and subprocess.run(command, capture_output=True, text=True, check=False, timeout=60).returncode == 0:
+    if not url:
+        return [("FAIL", "flux_git_repo_url is unset")]
+    try:
+        proc = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], capture_output=True, text=True, check=False,
+                              timeout=REMOTE_SECONDS)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return [("FAIL", f"cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in {REMOTE_SECONDS} s")]
+    if proc.returncode == 0:
         return [("PASS", f"flux_git_repo_url {url} is readable")]
-    return [("FAIL", f"cannot read flux_git_repo_url {url or '(unset)'} from here (git ls-remote)")]
+    reason = " ".join(line.strip() for line in proc.stderr.splitlines() if line.strip())
+    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: " + (reason or f"git ls-remote exit {proc.returncode}"))]
 
 
 def check_hosts(env_dir: Path) -> list[tuple[str, str]]:

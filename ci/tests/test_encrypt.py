@@ -13,6 +13,7 @@ from conftest import require_cli
 import support
 from jarvis.apps import backups
 from jarvis.secrets import encrypt
+from jarvis.secrets.sops import SopsError
 
 CREDENTIAL = "backups-restic-app-demo"
 SEGMENTS = "refusing env, namespace or name: only [a-z0-9-] segments are allowed"
@@ -130,18 +131,49 @@ def test_seal_refuses_before_sops(
 
 
 def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a call past every refusal runs sops (the refusals' marker would show), and a failed encrypt writes no
-    file."""
+    """Rule: a call past every refusal runs sops (the refusals' marker would show); a failed encrypt names the file and
+    sops's reason (the fake prints none, so its exit status) and writes no file."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, _marker = support.marker_sops(tmp_path)
     before = _paths(tmp_path)
 
-    with pytest.raises(subprocess.CalledProcessError) as failed:
+    with pytest.raises(SopsError) as failed:
         encrypt.seal("env-test", "sample-secret", _secret("sample-secret"), sops_bin=str(bin_dir / "sops"))
 
-    assert failed.value.returncode == 99
+    assert str(failed.value) == "sops could not encrypt envs/env-test/secrets/sample-secret.sops.yaml: exit status 99"
     assert _paths(tmp_path) == before | {"sops-ran"}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        pytest.param(None, "cannot read {plain}: No such file or directory", id="missing-file"),
+        pytest.param(b"kind: Secret\nstringData: {token: \xff}\n", "cannot read {plain}: it is not UTF-8 text", id="not-utf-8"),
+        pytest.param("kind: Secret\nstringData:\n  token: PLAINTEXT-MARKER\n bad: [\n", "the manifest is not YAML at line 4, column 2",
+                     id="not-yaml"),
+        # The parser's own problem here would quote the value.
+        pytest.param("kind: Secret\nstringData:\n  token: *PLAINTEXT-MARKER\n", "the manifest is not YAML at line 3, column 10",
+                     id="undefined-alias"),
+    ],
+)  # fmt: skip
+def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd,
+                                                       text: str | bytes | None, message: str) -> None:
+    """Rule: a manifest jarvis encrypt cannot read or parse is refused with one line, which quotes none of its text
+    (only where the parser stopped), before sops runs, and nothing else is printed."""
+    monkeypatch.setenv("INSTANCE", str(tmp_path))
+    (tmp_path / "envs" / "env-test").mkdir(parents=True)
+    bin_dir, marker = support.marker_sops(tmp_path)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    plain = tmp_path / "plain.yaml"
+    if text is not None:
+        plain.write_bytes(text if isinstance(text, bytes) else text.encode())
+
+    with pytest.raises(SystemExit) as refused:
+        encrypt.main(["--env", "env-test", "--name", "sample-secret", str(plain)])
+
+    # capfd reads the process fds, so a parser message printed on the way out fails here too.
+    assert (refused.value.code, marker.exists(), capfd.readouterr()) == (message.format(plain=plain), False, ("", ""))
 
 
 @pytest.mark.parametrize(

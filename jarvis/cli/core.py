@@ -32,11 +32,16 @@ class CoreError(Exception):
     """The pinned core cannot be checked out or set up (exit 4)."""
 
 
-def _run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+def _run(command: list[str], what: str, *, hint: str = "", cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+    """One step of setting up a core checkout. A failure names the step (what) and keeps the tool's
+    own reason: from its first error line on (uv's `error:` or mise's `ERROR`, before mise's closing
+    `[deps] ERROR task failed`), else all it printed, as git's reason spans lines."""
     proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
     if proc.returncode:
-        detail = (proc.stderr or proc.stdout).strip().splitlines()
-        raise CoreError(f"{' '.join(command[:3])} failed: {detail[-1] if detail else 'no output'}")
+        lines = [line.strip() for line in (proc.stderr or proc.stdout).splitlines() if line.strip()]
+        first = next((i for i, line in enumerate(lines) if "ERROR" in line or line.startswith("error:")), 0)
+        detail = " ".join(lines[first:]) or "no output"
+        raise CoreError(f"{what}: {detail}" + (f"; {hint}" if hint else ""))
 
 
 def core_url(env_dir: Path) -> str:
@@ -82,10 +87,13 @@ def checkout_tag(url: str, tag: str) -> Path:
             shutil.rmtree(partial, ignore_errors=True)
             partial.parent.mkdir(parents=True, exist_ok=True)
             # The tag itself: `git clone --branch` takes a branch of the same name first.
-            _run(["git", "init", "--quiet", str(partial)])
-            _run(["git", "-C", str(partial), "remote", "add", "origin", url])
-            _run(["git", "-C", str(partial), "fetch", "--quiet", "--depth", "1", "--no-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}"])
-            _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", f"refs/tags/{tag}"])
+            made = f"core {tag}: cannot make its checkout at {partial}"
+            _run(["git", "init", "--quiet", str(partial)], made)
+            _run(["git", "-C", str(partial), "remote", "add", "origin", url], made)
+            _run(["git", "-C", str(partial), "fetch", "--quiet", "--depth", "1", "--no-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
+                 f"core {tag}: cannot fetch refs/tags/{tag} from {url}", hint="check core_git_ref and core_git_repo_url")
+            _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", f"refs/tags/{tag}"],
+                 f"core {tag}: cannot check out refs/tags/{tag}")
             partial.rename(dest)
         setup(dest)
     return dest
@@ -134,9 +142,10 @@ def setup(core: Path) -> None:
         raise CoreError("mise is not installed: https://mise.jdx.dev/getting-started.html")
     if not (core / "jarvis" / "cli").is_dir():
         raise CoreError(f"{core} predates the jarvis CLI (v0.5.0); pin core_git_ref to v0.5.0 or later")
-    _run(["mise", "trust", "--quiet", str(core / "mise.toml")])
+    _run(["mise", "trust", "--quiet", str(core / "mise.toml")], f"{core}: mise cannot trust its mise.toml")
     # The venv belongs in the checkout whatever the caller's environment says: hand_off runs it.
-    _run(["mise", "-C", str(core), "run", "deps"], env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(core / ".venv")})
+    _run(["mise", "-C", str(core), "run", "deps"], f"{core}: its pinned CLIs and packages did not install (mise run deps)",
+         env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(core / ".venv")})
     (core / _READY).write_text("ok\n", encoding="utf-8")
 
 
