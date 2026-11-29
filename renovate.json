@@ -117,11 +117,6 @@
       "allowedVersions": "<2.23"
     },
     {
-      "description": "uv (mise.toml) and the uv_build backend that builds the jarvis package (pyproject.toml) move in one PR, so the pinned uv builds jarvis with its own backend and downloads nothing to do it.",
-      "groupName": "uv",
-      "matchDepNames": ["uv", "uv_build"]
-    },
-    {
       "description": "The devcontainer's base image is pinned by tag; Renovate adds and moves its digest.",
       "matchManagers": ["devcontainer"],
       "pinDigests": true
@@ -132,7 +127,7 @@
       "enabled": false
     },
     {
-      "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so those don't wait). Majors stay manual, and so do k3s and the Helm CLI, which wait for approval in the dependency dashboard.",
+      "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so charts and images there don't wait). Majors stay manual, and so do k3s and the Helm CLI, which wait for approval in the dependency dashboard.",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
       "matchPackageNames": ["!k3s-io/k3s", "!helm/helm"],
       "automerge": true,
@@ -153,6 +148,22 @@
       "rebaseWhen": "conflicted",
       "schedule": ["at any time"],
       "updateNotScheduled": true
+    },
+    {
+      "description": "VolSync's chart and the Kyverno CLI have a release time and the rest of their groups none, so they don't wait either: each group moves in one PR.",
+      "matchDepNames": ["volsync", "kyverno"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Every PyPI update waits three days, a major or a 0.x minor too: uv.lock takes no package younger (exclude-newer in pyproject.toml), so a sooner one could not lock.",
+      "matchDatasources": ["pypi"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "uv (mise.toml) and the uv_build range that builds the jarvis package (pyproject.toml) move in one PR at a uv minor, so the pinned uv builds jarvis with its own backend and downloads nothing. Both wait three days, as uv_build does.",
+      "groupName": "uv",
+      "matchDepNames": ["uv", "uv_build"],
+      "minimumReleaseAge": "3 days"
     }
   ],
   "customManagers": [

@@ -23,10 +23,12 @@ the upgrade.
 - Renovate writes `k3s_sha256` with `k3s_version`, in core's k3s PR and in an env's, from the
   release's `sha256sum-amd64.txt`. The pin is named `k3s_version` in Renovate's PRs and in the
   dependency dashboard, where it was `k3s-io/k3s`.
-- Core's Renovate merges an update on its own only once its release is three days old, where the
-  datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org
-  give none). `uv.lock` takes only packages released three days ago or more (uv's
-  `exclude-newer`), so a lock refresh waits too.
+- What core's Renovate merges on its own waits until its release is three days old, where the
+  datasource gives a release time (PyPI, GitHub, Docker Hub). Charts and images on ghcr.io,
+  quay.io and codeberg.org have none and don't wait, and nor do VolSync's chart and the Kyverno
+  CLI, so their groups still move in one PR. `uv.lock` takes no package released in the last
+  three days (uv's `exclude-newer`), so a lock refresh waits too, and so does every PyPI update,
+  a major or a 0.x minor included, since a sooner one could not lock.
 - App DNS's chart and image move in one Renovate PR, as do VolSync's chart and images.
 - The jarvis package builds with uv's own backend (`uv_build`), so installing it at core's uv
   fetches nothing outside `uv.lock`. Its package version is always `0`: `jarvis --version` names
@@ -35,10 +37,10 @@ the upgrade.
 ### Upgrading
 
 - An instance with more than one env: the first core PR to this release still comes from the old
-  preset, which moves every env in one PR. To move one env first, move that env's
-  `core_git_ref`, the CI caller's `@<tag>` and `renovate.json`'s `#<tag>` in one PR of your own,
-  and run `jarvis render`. Once it merges, Renovate reads this release's preset and opens one PR
-  for each other env.
+  preset, which moves every env, the CI caller and the preset in one PR. To move the envs apart,
+  first merge a PR that moves only `renovate.json`'s `#<tag>` to this release. Renovate then
+  reads this preset and replaces that PR with one per env, each changing only its env's folder,
+  and one for the CI caller.
 - An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
   `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
 

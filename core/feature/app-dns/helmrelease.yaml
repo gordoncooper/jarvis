@@ -1,4 +1,5 @@
-# image.tag is pinned by digest, and moves with the chart in one Renovate PR (group k8s-gateway).
+# image.tag is pinned by digest. It moves with the chart in one Renovate PR (group k8s-gateway) when
+# both have a release; upstream tags images ahead of charts, so it may run ahead of the chart's appVersion.
 # k8s_gateway answers each HTTPRoute hostname with its Gateway's status.addresses, which
 # Traefik copies from its LoadBalancer Service, where k3s ServiceLB writes the edge node
 # addresses, and each LoadBalancer Service's coredns.io/hostname (a hosted app's granted port:

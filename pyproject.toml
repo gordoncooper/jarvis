@@ -2,10 +2,10 @@
 # is not published; `make deps` installs it editable into the repo's .venv with uv (uv.lock pins
 # every package with hashes; Renovate updates pyproject.toml and uv.lock together). A core release
 # is its git tag (CHANGELOG.md), which `jarvis --version` reads from the install record; the
-# package version stays 0, so nothing here moves at a release. uv builds it with its own backend,
-# at the uv mise.toml pins, so building it fetches nothing.
+# package version stays 0, so nothing here moves at a release. uv builds it with its own backend
+# at any uv of the minor mise.toml pins, so building it fetches nothing.
 [build-system]
-requires = ["uv_build==0.13.10"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 [project]
