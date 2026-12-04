@@ -301,6 +301,7 @@ def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatc
     cluster_vars = yaml.safe_load((root / "envs/env-00/values/cluster-vars.yaml").read_text(encoding="utf-8"))
     assert json.loads((tmp_path / "ap.log.vars").read_text(encoding="utf-8")) == {
         **DEFAULTS, **cluster_vars, "jarvis_instance_root": str(root),
+        "controller_kubeconfig_path": str(Path.home() / ".kube" / "jarvis-env-00.yaml"),
         "sops_age_key_file": str(age.key_path(cluster_vars["age_key_file"])),
         "sops_age_recipients": [age.public_key(root / ".age" / "keys.txt")],
     }  # fmt: skip
