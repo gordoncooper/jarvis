@@ -615,7 +615,7 @@ def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings,
 def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: a Ready root is not a Ready cluster: each expected Kustomization must exist, be Ready for its
     generation and, if it reads the root source, have applied the pushed commit (an older Ready is not). up says what
-    it waits on whenever that changes, and asks Flux once per artifact to apply one it would apply at its interval."""
+    it waits on whenever that changes, and asks Flux once per archive to apply one it would apply at its interval."""
     old = "f" * 40
     current = (("flux-system", True, 2, _SHA), ("services", True, 2, _SHA), ("app-x", True, 2, _SHA))
     calls: list[str] = []
@@ -624,16 +624,18 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
         _listing(("flux-system", True, 2, old)),
         _listing(("flux-system", True, 2, _SHA), ("services", True, 1, _SHA), ("app-x", True, 2, _SHA)),
         _listing(("flux-system", True, 2, _SHA), ("services", False, 2, _SHA), ("app-x", True, 2, _SHA)),
-        # A new core tag: the root source's new artifact keeps its revision, so each still reads Ready, twice.
+        # A new core tag: the root source's new artifact keeps its revision, so each still reads Ready, twice; then the
+        # root archives again, as when core's ref moves back, maybe to the same content (and digest).
         _listing(*current, archived="2026-11-19T08:45:00Z"),
         _listing(*current, archived="2026-11-19T08:45:00Z"),
+        _listing(*current, archived="2026-11-19T08:48:00Z"),
         _listing(*current),
         calls=calls,
     )  # fmt: skip
     assert code == 0
     request = ("annotate --field-manager=flux-client-side-apply --overwrite -n flux-system kustomizations.kustomize.toolkit"
                ".fluxcd.io/{} reconcile.fluxcd.io/requestedAt=2026-11-19T08:50:00+00:00")
-    assert calls == [request.format(name) for name in ("app-x", "flux-system", "services")]
+    assert calls == [request.format(name) for name in ("app-x", "flux-system", "services")] * 2
     assert capsys.readouterr().out == (
         "up: waiting on app-x, flux-system, services\n"
         "up: waiting on services\n"

@@ -53,7 +53,7 @@ def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], 
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
     """Each expected Kustomization that is not yet done, with why: not created, not current
     (jarvis/env/flux_state.py), or (reading the root source) not yet at the pushed commit; and,
-    for those Flux would apply only at their next interval, the artifact they wait to apply."""
+    for those Flux would apply only at their next interval, when the artifact they wait for was archived."""
     listed = {str(item["metadata"]["name"]): item for item in items}
     index = flux_state.source_index(sources)
     waiting, due = {}, {}
@@ -65,8 +65,8 @@ def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], 
             waiting[name] = f"not yet at {revision[:12]}"
         elif why := flux_state.lag(item, index):
             waiting[name] = why
-            if artifact := flux_state.due(item, index):
-                due[name] = artifact
+            if archived := flux_state.due(item, index):
+                due[name] = archived
     return waiting, due
 
 
@@ -90,7 +90,8 @@ def wait_for_flux(instance: Path, env: str) -> int:
     its source's latest artifact) and, if it reads the root source, has applied the pushed commit.
     The tree says what to wait for, so a layer that applies its children only once it is Ready is
     waited for like any other. A Kustomization that is Ready but has not applied its source's newest
-    artifact (a new core tag) is asked to reconcile once, rather than waited for until its interval.
+    artifact (a new core tag) is asked to reconcile once per archive, rather than waited for until
+    its interval.
     It prints what it waits on whenever that changes, and stops once kubectl fails several times
     in a row."""
     expected, error = expected_kustomizations(instance, env)
@@ -125,9 +126,9 @@ def wait_for_flux(instance: Path, env: str) -> int:
             if set(waiting) != shown:
                 shown = set(waiting)
                 print(f"up: waiting on {', '.join(sorted(waiting))}", flush=True)
-            for name, artifact in due.items():
-                if (name, artifact) not in requested:
-                    requested.add((name, artifact))
+            for name, archived in due.items():
+                if (name, archived) not in requested:
+                    requested.add((name, archived))
                     _request(env, name)
         _sleep(POLL_SECONDS)
     detail = "; ".join(f"{name}: {why}" for name, why in sorted(waiting.items()))

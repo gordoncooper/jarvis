@@ -115,10 +115,9 @@ def lag(item: dict, sources: dict[tuple[str, str, str], dict] | None = None) -> 
 
 def due(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
     """For a Kustomization current but for an artifact its source archived since it last
-    reconciled, which Flux applies at its next interval or at once when asked: that artifact's
-    digest. None otherwise."""
+    reconciled, which Flux applies at its next interval or at once when asked: when that artifact
+    was archived (a new archive of the same content has the same digest). None otherwise."""
     if item.get("kind") != "Kustomization" or _behind(item, sources) or not _unapplied(item, sources):
         return None
     _named, source = _source(item, sources)
-    artifact = ((source or {}).get("status") or {}).get("artifact") or {}
-    return str(artifact.get("digest") or artifact.get("lastUpdateTime"))
+    return str((((source or {}).get("status") or {}).get("artifact") or {}).get("lastUpdateTime"))

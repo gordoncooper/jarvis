@@ -83,7 +83,8 @@ the upgrade.
   content: `GitRepository flux-system/flux-system: has not included core's artifact <revision>
   yet`, and each Kustomization that reads it says its source is not current.
 - `jarvis up` asks Flux to reconcile a Kustomization that is Ready but hasn't applied its source's
-  newest artifact, once per artifact, rather than waiting up to its 10-minute interval. Its wait
+  newest artifact, once each time the source archives one, rather than waiting up to its 10-minute
+  interval. Its wait
   prints `up: waiting on <names>` whenever that set changes, stops after three failed kubectl reads
   in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
   a row: <kubectl's reason>`), and its timeout line ends with kubectl's last error when its last
