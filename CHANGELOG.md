@@ -89,9 +89,8 @@ the upgrade.
   stops after three failed kubectl reads in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
   a row: <kubectl's reason>`), and its timeout line ends with kubectl's last error when its last
   read failed.
-- `platform-controllers` and `platform-configs` set `wait: true`, so each is Ready only once
-  everything it applies is, the Flux Operator's and App DNS's HelmReleases included;
-  `platform-controllers`' list of three health checks goes.
+- `platform-controllers` sets `wait: true` in place of its list of three health checks, so it is
+  Ready only once everything it applies is, the Flux Operator's HelmRelease included.
 - k3s moves up one minor at a time and never back a minor; a patch moves either way. `site.yml`'s
   opening play refuses a pin more than one minor above a node's k3s, or below its minor, before
   any change and in check mode too, naming the release to pin first or the new runbook
