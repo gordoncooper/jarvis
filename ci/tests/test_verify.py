@@ -64,7 +64,7 @@ def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str 
 
 
 # Core's workloads and the one outside its layers, each with kubectl rollout status's exit status, stdout and stderr
-# for it, as kubectl 1.36 answered on env-02: a Deployment and a StatefulSet (its own words) rolled out, and k3s's
+# for it, as kubectl 1.36 answered on a k3s cluster: a Deployment and a StatefulSet (its own words) rolled out, and k3s's
 # DaemonSet, which kubectl would fail, outside every layer.
 _WORKLOADS = {
     "kyverno-admission-controller": ("Deployment", "kyverno",
