@@ -9,13 +9,13 @@
   become: true
   gather_facts: false
   tasks:
-    # A new node may still be running apt-daily or unattended-upgrades after boot: wait up to 600 s,
-    # as the roles' apt_lock_timeout does.
+    # A new node may still be running apt-daily or unattended-upgrades after boot: wait for apt's
+    # locks as long as the roles do.
     - name: Install python3 if it is missing
       ansible.builtin.raw: >-
         command -v python3 >/dev/null || { export DEBIAN_FRONTEND=noninteractive;
-        timeout 600 sh -c 'until apt-get update; do sleep 10; done' &&
-        apt-get -o DPkg::Lock::Timeout=600 install -y python3 && echo installed python3; }
+        timeout {{ apt_lock_timeout }} sh -c 'until apt-get update; do sleep 10; done' &&
+        apt-get -o DPkg::Lock::Timeout={{ apt_lock_timeout }} install -y python3 && echo installed python3; }
       register: prep_python
       changed_when: "'installed python3' in prep_python.stdout"
 

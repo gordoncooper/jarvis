@@ -1,7 +1,8 @@
 ---
 # jarvis node update drains a node when there is somewhere to drain to. A PodDisruptionBudget can
-# refuse an eviction for good, so the drain is tried again until update_drain_timeout, then the run
-# stops, naming each budget that allows no disruption, with the node left cordoned.
+# refuse an eviction for good, so the drain is tried again until update_drain_timeout; a pod still
+# terminating then fails it too (k8s_drain only warns). The run stops, naming each budget that
+# allows no disruption.
 - name: Drain this node
   block:
     - name: Evict this node's pods
@@ -14,6 +15,7 @@
           wait_timeout: "{{ update_drain_timeout }}"
       delegate_to: "{{ groups['control_plane'] | first }}"
       register: update_drain
+      failed_when: update_drain.failed | default(false) or update_drain.warnings | default([]) | select('search', 'timeout reached') | list | length > 0
       until: update_drain is succeeded
       retries: "{{ update_drain_timeout // 10 }}"
       delay: 10
@@ -29,8 +31,9 @@
     - name: Stop when this node does not drain
       ansible.builtin.fail:
         msg: >-
-          {{ inventory_hostname }} did not drain in {{ update_drain_timeout }} s, so it stays cordoned
-          and no later host was changed: {{ ansible_failed_result.msg | default('') }}
+          {{ inventory_hostname }} did not drain in {{ update_drain_timeout }} s, and no later host was
+          changed: {{ ansible_failed_result.msg | default(ansible_failed_result.warnings | default([]) | join(' ')) }}
           PodDisruptionBudgets that allow no disruption:
           {% for budget in update_budgets.resources | default([]) if budget.status.disruptionsAllowed | default(0) == 0 %}{{ budget.metadata.namespace }}/{{ budget.metadata.name }} {% else %}none{% endfor %}.
-          Once the budget allows one, run jarvis node update again; or kubectl uncordon {{ inventory_hostname }}.
+          Once the budget allows one, run jarvis node update again; until then the node may stay cordoned
+          (kubectl uncordon {{ inventory_hostname }}).

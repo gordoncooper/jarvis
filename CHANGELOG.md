@@ -113,10 +113,12 @@ the upgrade.
   reboots a node with a pending reboot, or restarts k3s where `k3s certificate check` shows a
   certificate inside its renewal window, which renews it. It goes one node at a time, agents
   first, and stops at the first failure. With more than one node, it drains each first; a drain
-  that hasn't finished in 5 minutes stops, naming each PodDisruptionBudget that allows no
-  disruption, and leaves the node cordoned. Each node must be Ready from its new boot, and
-  `jarvis verify` must pass within 10 minutes, before the next. It then copies the kubeconfig
-  again. `--check` lists each node's pending updates and whether it needs a reboot. It refuses a
+  that hasn't finished in 5 minutes, refused by a PodDisruptionBudget or with a pod still
+  terminating, stops the run, naming each budget that allows no disruption. Each node must be Ready from its new boot, and
+  `jarvis verify` must pass within 10 minutes, before the next. A single node that is also the
+  controller can't wait for its own reboot: it reboots a minute after the run, which ends there,
+  and you run `jarvis verify` once it is back; among other nodes, the controller's own node is
+  refused. It then copies the kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot. It refuses a
   checkout that differs from what Flux reads, as `site` does.
 - `jarvis verify` warns before its checks once the kubeconfig's client certificate has under 30
   days left: `WARN kubeconfig: its client certificate expires on <date>: run jarvis node update

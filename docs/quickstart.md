@@ -91,7 +91,7 @@ jarvis verify --smoke
 ## Next
 
 - **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, then steps 4 to 6 with `--env lab`. Each cluster has its own keys: env add prints lab's own recovery key once, so store it offline as in step 3.
-- **Monthly:** `jarvis node update` installs the node's pending OS updates and reboots it if one needs it, then waits for `jarvis verify` to pass ([infra/ansible/README.md](../infra/ansible/README.md#patching-and-reboots)).
+- **Monthly:** `jarvis node update` installs the node's pending OS updates and reboots it if one needs it, then waits for `jarvis verify` to pass; a node that is also your controller reboots a minute after the run instead, and you run `jarvis verify` once it is back ([infra/ansible/README.md](../infra/ansible/README.md#patching-and-reboots)).
 - **Day 2:** Renovate opens a pull request for each new core, k3s or app release. CI renders it and checks it, so you review and merge. Then `git pull` and `jarvis up`, which applies what changed on the nodes and waits for the cluster to apply the rest.
 - **A hosted app, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [secrets.md](secrets.md).
 - **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`). It installs the same tools in a container and mounts your age keys, kubeconfigs and SSH keys. It needs the repository, so it cannot run `jarvis init` itself.
