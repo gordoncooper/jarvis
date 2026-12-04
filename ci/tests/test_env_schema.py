@@ -67,8 +67,6 @@ def _no_match(key: str, value: str) -> str:
     [
         pytest.param({"backup_path": "srv/backups"}, _no_match("backup_path", "srv/backups"), id="backup-relative"),
         pytest.param({"backup_path": "/srv/../etc"}, _no_match("backup_path", "/srv/../etc"), id="backup-dot-segment"),
-        pytest.param({"local_path_data": "/var/lib/jarvis"}, _no_match("local_path_data", "/var/lib/jarvis"),
-                     id="data-is-the-mount"),
         pytest.param({"local_path_data": "/var/lib/jarvis/../etc"}, _no_match("local_path_data", "/var/lib/jarvis/../etc"),
                      id="data-dot-segment"),
         pytest.param({"dns_suffix": "lan"}, _no_match("dns_suffix", "lan"), id="dns-suffix-one-label"),

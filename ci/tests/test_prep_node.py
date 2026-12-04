@@ -1,4 +1,4 @@
-"""prep-node env edits, DNS fail-fast, address report, and age keys."""
+"""prep-node env edits, DNS fail-fast, host keys, and age keys."""
 
 from __future__ import annotations
 
@@ -165,59 +165,50 @@ def test_a_host_that_does_not_resolve_or_is_not_listed_exits_before_any_change(h
     assert _host_state() == before
 
 
-def test_dhcp_warns_and_static_does_not_and_nothing_is_written(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """DHCP warns that the address must stay stable. Static does not. No netplan or sudo write."""
+def _host_keys(tmp_path: Path, count: int) -> list[str]:
+    """count new ed25519 host key lines for node.example, as ssh-keyscan prints them."""
+    lines = []
+    for index in range(count):
+        key = tmp_path / f"host-key-{index}"
+        subprocess.run([require_cli("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        lines.append("node.example " + " ".join(key.with_suffix(".pub").read_text(encoding="utf-8").split()[:2]))
+    return lines
+
+
+@pytest.mark.parametrize(
+    ("recorded", "offered", "answer", "kept", "refusal"),
+    [
+        pytest.param([], [0, 1], True, [0, 1], None, id="first-meeting-accepted"),
+        pytest.param([], [0, 1], False, [], "host key was not accepted", id="first-meeting-refused"),
+        # A node offers more than one key type, and ssh recorded the one it logged in with.
+        pytest.param([1], [0, 1, 2], None, [1], None, id="recorded-and-still-offered"),
+        pytest.param([0, 1], [0, 1], None, [0, 1], None, id="recorded-all"),
+        pytest.param([0], [1], True, [1], None, id="no-longer-offered-replaced"),
+        pytest.param([0], [1], False, [0], "host key was not replaced", id="no-longer-offered-kept"),
+    ],
+)
+def test_host_key_is_asked_only_when_new_or_no_longer_offered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded,
+                                                              offered, answer, kept, refusal) -> None:
+    """Rule: prep asks before recording a node's first host keys, keeps recorded keys the node still offers without asking,
+    and asks before replacing a recorded key it no longer offers; a no stops prep and changes nothing."""
     module = _load()
-    calls: list[tuple[str, str]] = []
-
-    class _Session:
-        def __init__(self, text: str) -> None:
-            self._text = text
-
-        def bash(self, script: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-            calls.append(("bash", script))
-            assert args == []
-            assert "netplan" not in script
-            assert "sudo" not in script
-            return subprocess.CompletedProcess([], 0, self._text, "")
-
-        def sudo_bash(self, script: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-            raise AssertionError(f"sudo write issued: {script}")
-
-    address = "192.0.2.10/24"
-    module.report_address(
-        _Session(f"iface=eth0\naddress={address}\ndhcp=yes\n")
-    )
-    dhcp_out = capsys.readouterr().out
-    assert address in dhcp_out
-    assert "DHCP" in dhcp_out
-    assert "stable" in dhcp_out
-    assert "k3s" in dhcp_out
-
-    module.report_address(
-        _Session(f"iface=eth0\naddress={address}\ndhcp=no\n")
-    )
-    static_out = capsys.readouterr().out
-    assert address in static_out
-    assert "static" in static_out
-    assert "Warning" not in static_out
-    assert "DHCP" not in static_out
-    assert calls
-    assert all(kind == "bash" for kind, _script in calls)
-
-
-def test_missing_primary_address_fails() -> None:
-    module = _load()
-
-    class _Session:
-        def bash(self, script: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-            assert script == module._DETECT_NET
-            return subprocess.CompletedProcess([], 0, "iface=eth0\naddress=\ndhcp=yes\n", "")
-
-    with pytest.raises(module.PrepError, match="primary address"):
-        module.report_address(_Session())
+    keys = _host_keys(tmp_path, 3)
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    if recorded:
+        module.known_hosts_path().parent.mkdir(parents=True)
+        module.known_hosts_path().write_text("".join(f"{keys[i]}\n" for i in recorded), encoding="utf-8")
+    monkeypatch.setattr(module, "scan_host_keys", lambda host: [keys[i] for i in offered])
+    asked: list[str] = []
+    monkeypatch.setattr(module, "confirm", lambda question, **_: asked.append(question) or answer)
+    if refusal:
+        with pytest.raises(module.PrepError, match=refusal):
+            module.ensure_host_key("node.example")
+    else:
+        module.ensure_host_key("node.example")
+    held = module.known_hosts_path().read_text(encoding="utf-8").splitlines() if module.known_hosts_path().exists() else []
+    expected = [] if answer is None else ["Add this host key to known_hosts?" if not recorded else "Replace the recorded host key?"]
+    assert (asked, sorted(held)) == (expected, sorted(keys[i] for i in kept))
 
 
 def test_sshd_dropin_turns_off_password_login_only() -> None:
@@ -399,7 +390,7 @@ def _block_host_calls(module: object, monkeypatch: pytest.MonkeyPatch) -> list[s
 
     def guarded_run(argv: object, *args: object, **kwargs: object) -> object:
         command = argv[0] if argv else ""
-        if command in {"ssh", "ssh-keyscan"}:
+        if command in {"ssh", "ssh-keyscan", "ssh-copy-id", "ansible-playbook"}:
             host_calls.append(str(command))
             raise AssertionError(f"{command} called")
         return real_run(argv, *args, **kwargs)
@@ -408,8 +399,8 @@ def _block_host_calls(module: object, monkeypatch: pytest.MonkeyPatch) -> list[s
     monkeypatch.setattr(module, "ensure_public_key", record("ensure_public_key"))
     monkeypatch.setattr(module, "ensure_host_key", record("ensure_host_key"))
     monkeypatch.setattr(module, "scan_host_keys", record("scan_host_keys"))
-    monkeypatch.setattr(module, "open_session", record("open_session"))
-    monkeypatch.setattr(module, "ssh", record("ssh"))
+    monkeypatch.setattr(module, "copy_login_key", record("copy_login_key"))
+    monkeypatch.setattr(module, "run_prep_play", record("run_prep_play"))
     monkeypatch.setattr(module, "batch_ssh", record("batch_ssh"))
     monkeypatch.setattr(module.subprocess, "run", guarded_run)
     return host_calls
@@ -420,10 +411,6 @@ def _stub_host_steps(
 ) -> list[str]:
     """Replace every host-touching run() step. Returns the names that were called."""
     called: list[str] = []
-
-    class _Session:
-        def close(self) -> None:
-            called.append("close")
 
     def track(name: str, ret: object = None):
         def _fn(*_args: object, **_kwargs: object) -> object:
@@ -444,13 +431,9 @@ def _stub_host_steps(
     monkeypatch.setattr(module, "ensure_public_key", track("ensure_public_key", Path("/tmp/id.pub")))
     monkeypatch.setattr(module, "public_key_text", track("public_key_text", "ssh-ed25519 AAAA"))
     monkeypatch.setattr(module, "ensure_host_key", track("ensure_host_key"))
-    monkeypatch.setattr(module, "open_session", track("open_session", _Session()))
-    monkeypatch.setattr(module, "install_login_key", track("install_login_key"))
-    monkeypatch.setattr(module, "ensure_sudo", track("ensure_sudo"))
-    monkeypatch.setattr(module, "configure_hostname", track("configure_hostname", hostname))
-    monkeypatch.setattr(module, "ensure_ansible_user", track("ensure_ansible_user"))
-    monkeypatch.setattr(module, "install_minimum", track("install_minimum"))
-    monkeypatch.setattr(module, "report_address", track("report_address"))
+    monkeypatch.setattr(module, "copy_login_key", track("copy_login_key"))
+    monkeypatch.setattr(module, "choose_hostname", track("choose_hostname", (hostname, None)))
+    monkeypatch.setattr(module, "run_prep_play", track("run_prep_play"))
     monkeypatch.setattr(module, "proof", track("proof"))
     monkeypatch.setattr(module, "offer_ssh_passwords_off", track("offer_ssh_passwords_off"))
     monkeypatch.setattr(module, "check_clock", track("check_clock"))

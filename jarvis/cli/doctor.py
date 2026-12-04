@@ -21,7 +21,7 @@ import yaml
 # system's git and ssh.
 TOOLS = (
     "sops", "age", "age-keygen", "kubectl", "flux", "kustomize", "helm", "kubeconform", "kyverno",
-    "gitleaks", "restic", "ansible-playbook", "git", "ssh", "ssh-keygen",
+    "gitleaks", "restic", "ansible-playbook", "git", "ssh", "ssh-keygen", "ssh-keyscan", "ssh-copy-id",
 )  # fmt: skip
 
 

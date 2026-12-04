@@ -20,6 +20,8 @@ Commands:
   age-key-check --key-file <file>
                          Prove an age key copy decrypts one of the env's secrets
   node prep <host>       Prepare a new node: key login, passwordless sudo, its hostname
+  node update [--limit] [--check]
+                         OS updates and reboots, one node at a time, each verified
   site [--tags] [--limit] [--check]
                          Apply the env's hosts with core's Ansible playbook
   up                     doctor, validate, secrets, site, wait for Flux, verify
@@ -141,8 +143,12 @@ def _plain(module: str, run: Callable[[Path, str], int]) -> Command:
 
 
 def _node(instance: Path, env: str, args: list[str]) -> int:
+    if args[:1] == ["update"]:
+        from jarvis.node import site
+
+        return site.update_main(["--env", env, *args[1:]])
     if len(args) < 2 or args[0] != "prep" or args[1].startswith("-"):
-        raise UsageError("usage: jarvis node prep <host> [--login-user <user>]")
+        raise UsageError("usage: jarvis node prep <host> [--login-user <user>], or jarvis node update [--limit <hosts>] [--check]")
     from jarvis.node import prep
 
     return prep.main(["--env", env, *args[1:]])

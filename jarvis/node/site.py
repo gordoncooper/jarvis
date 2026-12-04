@@ -1,6 +1,7 @@
 """Apply an env's hosts with core's Ansible playbook (infra/ansible/site.yml).
 
   jarvis site [--tags <tags>] [--limit <hosts>] [--check]
+  jarvis node update [--limit <hosts>] [--check]   (infra/ansible/update.yml: OS updates and reboots)
 
 The env schema runs first and refuses before Ansible on any error. So does a checkout whose
 envs/<env> or .sops.yaml differs from what Flux reads, ahead or behind, since a host gets only what
@@ -44,12 +45,13 @@ def write_vars(instance: Path, env: str, path: Path) -> None:
     path.write_text(json.dumps(site_vars(instance, env, validate_one_env(instance, env))), encoding="utf-8")
 
 
-def playbook_command(instance: Path, env: str, vars_file: Path, *, tags: str | None, limit: str | None, check: bool) -> list[str]:
+def playbook_command(instance: Path, env: str, vars_file: Path, *, tags: str | None, limit: str | None, check: bool,
+                     playbook: str = "site.yml") -> list[str]:
     """The ansible-playbook command line, run from infra/ansible."""
     env_dir = instance / "envs" / env
     command = [
         "ansible-playbook",
-        "site.yml",
+        playbook,
         "-i",
         str(env_dir / "inventory" / "hosts.yml"),
         "-i",
@@ -66,6 +68,28 @@ def playbook_command(instance: Path, env: str, vars_file: Path, *, tags: str | N
     return command
 
 
+def run(env: str, *, name: str, playbook: str, tags: str | None, limit: str | None, check: bool) -> int:
+    """playbook on the env's hosts, after its validation and, unless check, the checkout's refusal."""
+    instance = instance_root(PRODUCT_ROOT)
+    with tempfile.TemporaryDirectory() as work:
+        vars_file = Path(work) / "site-vars.json"
+        try:
+            write_vars(instance, env, vars_file)
+        except ValidationError as exc:
+            print(f"REFUSE {name}: {env} fails validation", flush=True)
+            print(exc, flush=True)
+            return 3
+        problem = None if check else checkout.refusal(instance, env)
+        if problem:
+            print(f"REFUSE {name}: {problem}", flush=True)
+            return 3
+        if shutil.which("ansible-playbook") is None:
+            print(f"FAIL {name}: ansible-playbook is not on PATH (run jarvis doctor)", flush=True)
+            return 4
+        command = playbook_command(instance, env, vars_file, tags=tags, limit=limit, check=check, playbook=playbook)
+        return subprocess.run(command, cwd=PRODUCT_ROOT / "infra" / "ansible", check=False).returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis site", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
@@ -73,24 +97,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", help="Run only on these hosts")
     parser.add_argument("--check", action="store_true", help="Dry run: show what would change")
     args = parser.parse_args(argv)
-    instance = instance_root(PRODUCT_ROOT)
-    with tempfile.TemporaryDirectory() as work:
-        vars_file = Path(work) / "site-vars.json"
-        try:
-            write_vars(instance, args.env, vars_file)
-        except ValidationError as exc:
-            print(f"REFUSE site: {args.env} fails validation", flush=True)
-            print(exc, flush=True)
-            return 3
-        problem = None if args.check else checkout.refusal(instance, args.env)
-        if problem:
-            print(f"REFUSE site: {problem}", flush=True)
-            return 3
-        if shutil.which("ansible-playbook") is None:
-            print("FAIL site: ansible-playbook is not on PATH (run jarvis doctor)", flush=True)
-            return 4
-        command = playbook_command(instance, args.env, vars_file, tags=args.tags, limit=args.limit, check=args.check)
-        return subprocess.run(command, cwd=PRODUCT_ROOT / "infra" / "ansible", check=False).returncode
+    return run(args.env, name="site", playbook="site.yml", tags=args.tags, limit=args.limit, check=args.check)
+
+
+def update_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="jarvis node update",
+        description="Install each node's pending OS updates and reboot it where one is pending, or restart k3s where a "
+        "certificate is due for renewal: one node at a time, agents first, each Ready and jarvis verify passing before the "
+        "next (infra/ansible/update.yml).",
+    )  # fmt: skip
+    parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("--limit", help="Run only on these hosts")
+    parser.add_argument("--check", action="store_true", help="List the pending updates and what each node needs; change nothing")
+    args = parser.parse_args(argv)
+    return run(args.env, name="node update", playbook="update.yml", tags=None, limit=args.limit, check=args.check)
 
 
 if __name__ == "__main__":

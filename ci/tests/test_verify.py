@@ -7,7 +7,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -720,6 +720,48 @@ def test_core_checks_always_run_and_others_only_when_enabled(tmp_path, monkeypat
     monkeypatch.setitem(registry.COMPONENTS, "extra", lambda _ctx: [(99, "extra check", lambda: None)])
     assert _run(tmp_path, Cluster(**knobs), monkeypatch, enabled=enabled) == int("FAIL " in out)
     assert capsys.readouterr().out == out
+
+
+def _kubeconfig(path: Path, expires: datetime | None) -> None:
+    """A kubeconfig at path whose user holds a client certificate expiring at expires, or a token when None."""
+    import base64
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    user: dict = {"token": "fixture"}
+    if expires is not None:
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "system:admin")])
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(1).not_valid_before(expires - timedelta(days=365)).not_valid_after(expires).sign(key, hashes.SHA256()))
+        user = {"client-certificate-data": base64.b64encode(cert.public_bytes(serialization.Encoding.PEM)).decode()}
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump({"users": [{"name": "default", "user": user}]}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("days", "out"),
+    [
+        pytest.param(29, "WARN kubeconfig: its client certificate expires on {date}: run jarvis node update --env env-test,"
+                     " which renews it and copies {path} again\n", id="under-a-month"),
+        pytest.param(31, "", id="over-a-month"),
+        pytest.param(None, "", id="no-client-certificate"),
+    ],
+)
+def test_verify_warns_a_month_before_the_kubeconfig_expires(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
+                                                            days: int | None, out: str) -> None:
+    """Rule: verify warns, before its checks, once the env's kubeconfig's client certificate has under 30 days left,
+    naming jarvis node update, which renews it; with more left, or no certificate, it says nothing of it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".kube" / "jarvis-env-test.yaml"
+    expires = None if days is None else (datetime.now(UTC) + timedelta(days=days)).replace(microsecond=0)
+    _kubeconfig(path, expires)
+    monkeypatch.setattr(verify_tool, "run", lambda *args, **kwargs: print("PASS checks") or 0)
+    assert verify_tool.main(["--env", "env-test"]) == 0
+    expected = out.format(date=f"{expires:%Y-%m-%d}" if expires else "", path=path)
+    assert capsys.readouterr().out == f"{expected}PASS checks\n"
 
 
 def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:

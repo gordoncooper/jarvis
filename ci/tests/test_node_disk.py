@@ -34,7 +34,7 @@ _COMPLAINTS = ("findmnt:", "disk command invoked")
 _MISSING = ("Refuse a missing data path", "data path {root}/data does not exist or is not a directory.")
 _ROOT_FS = ("Refuse a data path on the root filesystem", "{root}/data is not its own filesystem; it is part of /.")
 _FOREIGN = "Refuse entries that are not Jarvis data"
-_OUTSIDE = "Refuse a backup_path outside the data mount"
+_OUTSIDE = "Refuse a data path that is not under the data mount"
 _EMPTY = ("Refuse an empty data path when k3s has already run", "{root}/data has no Jarvis data, but {root}/k3s-data already"
           " holds k3s server or agent state, so existing data is missing or hidden under the mount.")
 
@@ -91,10 +91,17 @@ def _node_disk(tmp_path: Path, root: Path, mounts: dict[str, tuple[str, str]], *
                      " .notes."), id="hidden-foreign-entry"),
         pytest.param({"data/lost+found": None, "k3s-data/agent/db": None}, _OWN, {}, (), _EMPTY, id="empty-after-the-agent-ran"),
         pytest.param({"data/lost+found": None, "k3s-data/server/db": None}, _OWN, {}, (), _EMPTY, id="empty-after-the-server-ran"),
-        pytest.param({"data": None}, _OWN, {"backup_path": "elsewhere"}, (), (_OUTSIDE, "backup_path ({root}/elsewhere) is outside"
-                     " {root}/data."), id="backup-path-outside"),
+        pytest.param({"data": None}, _OWN, {"backup_path": "elsewhere"}, (), (_OUTSIDE, "backup_path ({root}/elsewhere) is not a"
+                     " folder under {root}/data."), id="backup-path-outside"),
         pytest.param({"data": None}, _OWN, {"backup_path": "data-backup"}, (), (_OUTSIDE, "backup_path ({root}/data-backup) is"
-                     " outside {root}/data."), id="backup-path-beside-the-mount"),
+                     " not a folder under {root}/data."), id="backup-path-beside-the-mount"),
+        # Backups would write their folders at the mount's top level, which then holds entries that aren't Jarvis data.
+        pytest.param({"data": None}, _OWN, {"backup_path": "data"}, (), (_OUTSIDE, "backup_path ({root}/data) is not a folder"
+                     " under {root}/data."), id="backup-path-is-the-mount"),
+        pytest.param({"data": None}, _OWN, {"local_path_data": "data"}, (), (_OUTSIDE, "local_path_data ({root}/data) is not a"
+                     " folder under {root}/data."), id="local-path-is-the-mount"),
+        pytest.param({"data": None}, _OWN, {"local_path_data": "elsewhere/local-path"}, (), (_OUTSIDE, "local_path_data"
+                     " ({root}/elsewhere/local-path) is not a folder under {root}/data."), id="local-path-outside"),
         pytest.param({"data/local-path": None}, {**_OWN, "data/local-path": ("data/local-path", "9:2")}, {}, (),
                      ("Refuse local_path_data on another mount", "local_path_data ({root}/data/local-path) is outside {root}/data"
                       " (mounted at {root}/data/local-path)."), id="local-path-data-on-its-own-mount"),

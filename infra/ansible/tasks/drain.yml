@@ -1,0 +1,36 @@
+---
+# jarvis node update drains a node when there is somewhere to drain to. A PodDisruptionBudget can
+# refuse an eviction for good, so the drain is tried again until update_drain_timeout, then the run
+# stops, naming each budget that allows no disruption, with the node left cordoned.
+- name: Drain this node
+  block:
+    - name: Evict this node's pods
+      kubernetes.core.k8s_drain:
+        name: "{{ inventory_hostname }}"
+        kubeconfig: "{{ k3s_kubeconfig_path }}"
+        delete_options:
+          ignore_daemonsets: true
+          delete_emptydir_data: true
+          wait_timeout: "{{ update_drain_timeout }}"
+      delegate_to: "{{ groups['control_plane'] | first }}"
+      register: update_drain
+      until: update_drain is succeeded
+      retries: "{{ update_drain_timeout // 10 }}"
+      delay: 10
+  rescue:
+    - name: List the budgets that allow no disruption
+      kubernetes.core.k8s_info:
+        api_version: policy/v1
+        kind: PodDisruptionBudget
+        kubeconfig: "{{ k3s_kubeconfig_path }}"
+      delegate_to: "{{ groups['control_plane'] | first }}"
+      register: update_budgets
+
+    - name: Stop when this node does not drain
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} did not drain in {{ update_drain_timeout }} s, so it stays cordoned
+          and no later host was changed: {{ ansible_failed_result.msg | default('') }}
+          PodDisruptionBudgets that allow no disruption:
+          {% for budget in update_budgets.resources | default([]) if budget.status.disruptionsAllowed | default(0) == 0 %}{{ budget.metadata.namespace }}/{{ budget.metadata.name }} {% else %}none{% endfor %}.
+          Once the budget allows one, run jarvis node update again; or kubectl uncordon {{ inventory_hostname }}.

@@ -15,7 +15,7 @@ Before a run, every inventory hostname resolves on the controller and every node
 jarvis node prep <hostname> --env <env> --login-user <user>
 ```
 
-The host name must be an inventory key and resolve with `getent hosts`. It settles the Ansible user first (a recorded one is kept; a different one is refused), confirms the host key, installs your public key, and asks before renaming the host. It installs only `openssh-server`, `python3` and `sudo` if missing, grants passwordless sudo, checks key login, and can turn off password login. It prints the node's address and warns when it came from DHCP: keep it stable, since k3s breaks when it changes. It warns on an unsynced clock, can create a missing age key, adds a missing `.sops.yaml` rule (never changes a mismatched one), shows `git diff` and commits nothing.
+The host name must be an inventory key and resolve on the controller. It settles the Ansible user first (a recorded one is kept; a different one is refused) and checks the env's age key. It asks before recording a node's first host keys, keeps recorded ones the node still offers, and asks before replacing one it no longer offers. `ssh-copy-id` gives the login user your public key, and asks for its password while key login doesn't work yet. It asks before renaming the host. Then `prep.yml` runs as the login user, with `BECOME password:` asked only when it needs one: `python3` if missing, the hostname, the Ansible user with your key and passwordless sudo, and the node's address, with a warning when it came from DHCP: keep it stable, since k3s breaks when it changes. prep then checks key login, can turn off password login, warns on an unsynced clock, shows `git diff` and commits nothing.
 
 ## Operator tags
 
@@ -34,7 +34,7 @@ The host name must be an inventory key and resolve with `getent hosts`. It settl
 
 The opening play checks every host, so a narrow run while a node is down needs `--limit` with the control plane or the target hosts.
 
-**node-disk** (only on `data_disk: true` hosts): `/var/lib/jarvis` is a mount of its own filesystem whose top-level entries are empty or only the first directories of `local_path_data` and `backup_path` (and `lost+found`). An empty mount is refused once k3s has state, since data would be missing. `local_path_data` is under the mount and `backup_path` on it.
+**node-disk** (only on `data_disk: true` hosts): `/var/lib/jarvis` is a mount of its own filesystem whose top-level entries are empty or only the first directories of `local_path_data` and `backup_path` (and `lost+found`). An empty mount is refused once k3s has state, since data would be missing. `local_path_data` and `backup_path` are each a folder under the mount, not the mount itself (the mount is `node_disk_mount` in the role's vars, the one place it is set).
 
 **k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700` on every host, with a `RequiresMountsFor=` drop-in on its unit. It restarts k3s only when it was already running and its config, binary or unit changed. The server gets `token` and `agent-token` from the sealed file, agents the agent token only. A server whose token differs from the sealed one stops before its config changes, printing neither value.
 
@@ -44,14 +44,13 @@ A `#` comment in a host template reaches the node, so rewording it restarts the 
 
 ## Patching and reboots
 
-Nodes install updates from their distro's `-security` origin only, remove nothing but unused kernels, and never reboot on their own. Each `jarvis site` run prints `REBOOT PENDING on <host>` for a host with `/var/run/reboot-required`. One node at a time, workers before the control plane:
+Nodes install updates from their distro's `-security` origin only, remove nothing but unused kernels, and never reboot on their own. Each `jarvis site` run prints `REBOOT PENDING on <host>` for a host with `/var/run/reboot-required`. Monthly, `jarvis node update --env <env>` (`update.yml`), one node at a time, agents before the control plane, stopping at the first failure:
 
-1. `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`
-2. `sudo reboot` on that node.
-3. Once it is `Ready`, `kubectl uncordon <node>`.
-4. `jarvis verify --env <env>` before the next node.
+1. the release's pending updates (`apt upgrade: safe`, from its security and updates pockets; nothing is removed);
+2. where a reboot is pending, a drain (with more than one node; it stops after `update_drain_timeout`, naming each PodDisruptionBudget that allows no disruption, and leaves the node cordoned), the reboot, a wait for the node to be `Ready` from its new boot, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate inside k3s's renewal window, which renews it;
+3. `jarvis verify` until it passes (`update_verify_timeout`), before the next node.
 
-The single control plane's reboot is an API outage.
+Then it copies `~/.kube/jarvis-<env>.yaml` again, so it carries any certificate k3s renewed; `jarvis verify` warns once that file's certificate has under 30 days left. `--check` lists each node's pending updates and whether it needs a reboot, and changes nothing. It refuses a checkout that differs from what Flux reads, as `site` does. The single control plane's reboot is an API outage.
 
 ## Recovery
 

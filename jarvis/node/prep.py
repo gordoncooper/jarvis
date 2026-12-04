@@ -2,23 +2,25 @@
 
 Usage: jarvis node prep <hostname> [--login-user <user>]
 
-Stops at the first failure. Does not commit, does not run site.yml, does not
-write or rename netplan, does not write the node address into the repo, and
-does not touch disks or print an age private key. The env's age key must already be here and be
-one of its recipients (jarvis init makes both).
+The login user gets this controller's key with ssh-copy-id, then infra/ansible/prep.yml sets the
+hostname, makes the Ansible user with that key and passwordless sudo, installs python3 if it is
+missing, and reports the node's address; Ansible asks for the sudo password only when the login
+user needs one. Stops at the first failure. Does not commit, does not run site.yml, does not
+write or rename netplan, does not write the node address into the repo, and does not touch disks
+or print an age private key. The env's age key must already be here and be one of its recipients
+(jarvis init makes both).
 """
 
 from __future__ import annotations
 
 import argparse
-import getpass
+import json
 import shlex
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -34,9 +36,9 @@ from jarvis.secrets import age as _age
 
 REPO_ROOT = PRODUCT_ROOT
 
-_TOOLS = ("ssh", "ssh-keygen", "git", "age-keygen")
-_SUDOERS = "/etc/sudoers.d/jarvis-ansible"
+_TOOLS = ("ssh", "ssh-keygen", "ssh-keyscan", "ssh-copy-id", "ansible-playbook", "git", "age-keygen")
 _STRICT = ("-o", "StrictHostKeyChecking=yes")
+PREP_PLAY = PRODUCT_ROOT / "infra" / "ansible" / "prep.yml"
 
 
 class PrepError(Exception):
@@ -77,12 +79,6 @@ def require_token(value: str, label: str) -> None:
         or any(char.isspace() for char in value)
     ):
         raise PrepError(f"invalid {label}")
-
-
-def _redact(text: str, secret: str | None) -> str:
-    if not secret:
-        return text
-    return text.replace(secret, "***")
 
 
 def assert_host_resolves(host: str, *, unchanged: bool) -> None:
@@ -227,9 +223,11 @@ def _append_keys(lines: list[str]) -> None:
 
 
 def ensure_host_key(host: str) -> None:
+    """Record host's keys on a first meeting, after a yes; keep the recorded ones while the node still
+    offers each of them; ask before replacing one it no longer offers."""
     scanned = scan_host_keys(host)
     existing = recorded_keys(host)
-    if _materials(existing) == _materials(scanned):
+    if existing and _materials(existing) <= _materials(scanned):
         print(f"Host key for {host} already recorded.")
         return
     if not existing:
@@ -256,136 +254,18 @@ def ensure_host_key(host: str) -> None:
     print(f"Host key for {host} replaced.")
 
 
-def _opt(*items: str) -> list[str]:
-    out: list[str] = []
-    for item in items:
-        out.extend(("-o", item))
-    return out
+def batch_ssh(user: str, host: str, remote: str, *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    """ssh as Ansible will log in: keys only, with whatever ssh offers (the agent, ~/.ssh/config)."""
+    options = ("BatchMode=yes", "PreferredAuthentications=publickey", "PasswordAuthentication=no",
+               "KbdInteractiveAuthentication=no", "PubkeyAuthentication=yes")  # fmt: skip
+    command = ["ssh", *_STRICT, *(arg for option in options for arg in ("-o", option)), f"{user}@{host}", remote]
+    return subprocess.run(command, input=stdin, text=True, capture_output=True, check=False)
 
 
-_BATCH = _opt(
-    "BatchMode=yes",
-    "PreferredAuthentications=publickey",
-    "PasswordAuthentication=no",
-    "KbdInteractiveAuthentication=no",
-    "PubkeyAuthentication=yes",
-)
-_PASSWORD = _opt(
-    "PasswordAuthentication=yes",
-    "KbdInteractiveAuthentication=yes",
-    "PubkeyAuthentication=yes",
-    "PreferredAuthentications=publickey,password,keyboard-interactive",
-)
-
-
-def ssh(
-    dest: str,
-    remote: str,
-    *,
-    control: Path | None = None,
-    batch: bool = False,
-    stdin: str | None = None,
-) -> subprocess.CompletedProcess[str]:
-    cmd = ["ssh", *_STRICT, *(_BATCH if batch else _PASSWORD)]
-    if control is not None:
-        cmd += _opt("ControlMaster=auto", "ControlPersist=300", f"ControlPath={control}")
-    cmd += [dest, remote]
-    return subprocess.run(cmd, input=stdin, text=True, capture_output=True, check=False)
-
-
-@dataclass
-class Session:
-    host: str
-    login: str
-    control: Path
-    password: str | None = None
-
-    @property
-    def dest(self) -> str:
-        return f"{self.login}@{self.host}"
-
-    def close(self) -> None:
-        self.password = None
-        subprocess.run(
-            ["ssh", *_STRICT, "-o", f"ControlPath={self.control}", "-O", "exit", self.dest],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        shutil.rmtree(self.control.parent, ignore_errors=True)
-
-    def run(self, remote: str, *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-        result = ssh(self.dest, remote, control=self.control, stdin=stdin)
-        if result.returncode != 0:
-            detail = _redact((result.stderr or result.stdout).strip(), self.password)
-            raise PrepError(detail or f"ssh failed ({result.returncode})")
-        return result
-
-    def bash(self, script: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-        remote = "bash -s -- " + " ".join(shlex.quote(arg) for arg in args)
-        return self.run(remote, stdin=script)
-
-    def sudo_bash(self, script: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-        quoted = " ".join(shlex.quote(arg) for arg in args)
-        if self.password is None:
-            return self.run(f"sudo -n -- bash -s -- {quoted}", stdin=script)
-        result = ssh(
-            self.dest,
-            f"sudo -S -p '' -- bash -s -- {quoted}",
-            control=self.control,
-            stdin=self.password + "\n" + script,
-        )
-        if result.returncode != 0:
-            detail = _redact((result.stderr or result.stdout).strip(), self.password)
-            raise PrepError(detail or f"sudo failed ({result.returncode})")
-        return result
-
-
-def open_session(login: str, host: str) -> Session:
-    directory = Path(tempfile.mkdtemp(prefix="pn"))
-    session = Session(host=host, login=login, control=directory / "c.sock")
-    try:
-        session.run("true")
-    except Exception:
-        session.close()
-        raise
-    return session
-
-
-def install_login_key(session: Session, pubkey: str) -> None:
-    session.bash(
-        """\
-set -euo pipefail
-key=$1
-umask 077
-mkdir -p "$HOME/.ssh"
-touch "$HOME/.ssh/authorized_keys"
-chmod 700 "$HOME/.ssh"
-chmod 600 "$HOME/.ssh/authorized_keys"
-grep -qxF -- "$key" "$HOME/.ssh/authorized_keys" || printf '%s\\n' "$key" >> "$HOME/.ssh/authorized_keys"
-""",
-        [pubkey],
-    )
-    print(f"Public key is installed for {session.login}.")
-
-
-def ensure_sudo(session: Session) -> None:
-    if ssh(session.dest, "sudo -n true", control=session.control).returncode == 0:
-        print("Passwordless sudo already works.")
-        return
-    try:
-        session.password = getpass.getpass("sudo password: ")
-    except EOFError as exc:
-        raise PrepError("input closed") from exc
-    result = ssh(
-        session.dest,
-        "sudo -S -p '' -- true",
-        control=session.control,
-        stdin=session.password + "\n",
-    )
-    if result.returncode != 0:
-        session.password = None
-        raise PrepError("sudo authentication failed")
+def copy_login_key(login: str, host: str, public: Path) -> None:
+    """The login user gets the key with ssh-copy-id, which asks for that user's password while key login does not work."""
+    if subprocess.run(["ssh-copy-id", *_STRICT, "-i", str(public), f"{login}@{host}"], check=False).returncode:
+        raise PrepError(f"ssh-copy-id could not give {login}@{host} the key {public}")
 
 
 def inventory_name(connected: str, new_short: str) -> str:
@@ -395,45 +275,9 @@ def inventory_name(connected: str, new_short: str) -> str:
     return f"{new_short}.{connected.split('.', 1)[1]}"
 
 
-def hosts_line(hostname: str, fqdn: str) -> str:
-    if fqdn and fqdn != hostname:
-        return f"127.0.1.1 {fqdn} {hostname}"
-    return f"127.0.1.1 {hostname}"
-
-
-def apply_hostname(session: Session, hostname: str, fqdn: str) -> None:
-    session.sudo_bash(
-        """\
-set -euo pipefail
-short=$1
-line=$2
-if [ "$(hostnamectl --static)" != "$short" ]; then
-  hostnamectl set-hostname --static -- "$short"
-fi
-if grep -qxF -- "$line" /etc/hosts; then
-  exit 0
-fi
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-LINE="$line" awk '
-  BEGIN { line = ENVIRON["LINE"]; done = 0 }
-  /^127\\.0\\.1\\.1[[:space:]]/ {
-    if (done == 0) print line
-    done = 1
-    next
-  }
-  { print }
-  END { if (done == 0) print line }
-' /etc/hosts > "$tmp"
-cat "$tmp" > /etc/hosts
-""",
-        [hostname, hosts_line(hostname, fqdn)],
-    )
-    print(f"Hostname is {hostname}.")
-
-
-def configure_hostname(session: Session, connected: str) -> str:
-    current = session.run("hostnamectl --static").stdout.strip()
+def choose_hostname(login: str, connected: str) -> tuple[str, str | None]:
+    """The node's inventory name, and its new short hostname (None to keep it), asked of the operator."""
+    current = batch_ssh(login, connected, "hostnamectl --static").stdout.strip()
     if not current:
         raise PrepError("the node did not report a hostname")
     print(f"Current hostname: {current}")
@@ -442,14 +286,13 @@ def configure_hostname(session: Session, connected: str) -> str:
     require_token(new_short, "hostname")
     if new_short == current:
         print("Hostname unchanged.")
-        return connected
+        return connected, None
     new_name = inventory_name(connected, new_short)
     require_token(new_name, "host")
     assert_host_resolves(new_name, unchanged=False)
     if new_name != connected:
         ensure_host_key(new_name)
-    apply_hostname(session, new_short, new_name)
-    return new_name
+    return new_name, new_short
 
 
 def _cluster_vars(path: Path) -> dict:
@@ -528,120 +371,16 @@ def settle_ansible_user(repo: Path, env: str, login: str, host: str) -> str:
     return recorded
 
 
-def ensure_ansible_user(session: Session, user: str, pubkey: str) -> None:
-    session.sudo_bash(
-        """\
-set -euo pipefail
-user=$1
-key=$2
-if ! id -u -- "$user" >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash -- "$user"
-  passwd -l -- "$user"
-fi
-home=$(getent passwd -- "$user" | awk -F: '{print $6}')
-group=$(id -gn -- "$user")
-install -d -m 700 -o "$user" -g "$group" -- "$home/.ssh"
-auth="$home/.ssh/authorized_keys"
-touch -- "$auth"
-chown -- "$user:$group" "$auth"
-chmod 600 -- "$auth"
-grep -qxF -- "$key" "$auth" || printf '%s\\n' "$key" >> "$auth"
-""",
-        [user, pubkey],
-    )
-    print(f"Ansible user is {user}.")
-
-
-def install_minimum(session: Session, user: str) -> None:
-    session.sudo_bash(
-        """\
-set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive
-missing=()
-for pkg in openssh-server python3 sudo; do
-  status=$(dpkg-query -W -f '${Status}' "$pkg" 2>/dev/null || true)
-  if [ "$status" != "install ok installed" ]; then
-    missing+=("$pkg")
-  fi
-done
-if [ "${#missing[@]}" -eq 0 ]; then
-  exit 0
-fi
-# A new node may still be running apt-daily or unattended-upgrades after boot: wait up to 600 s,
-# as Ansible's apt_lock_timeout does. DPkg::Lock::Timeout covers install's dpkg lock only, so
-# update, which takes the lists lock, retries.
-timeout 600 sh -c 'until apt-get update; do sleep 10; done'
-apt-get -o DPkg::Lock::Timeout=600 install -y -- "${missing[@]}"
-""",
-        [],
-    )
-    session.sudo_bash(
-        f"""\
-set -euo pipefail
-user=$1
-file={shlex.quote(_SUDOERS)}
-line="$user ALL=(ALL) NOPASSWD:ALL"
-if [ -f "$file" ] && [ "$(cat "$file")" = "$line" ]; then
-  exit 0
-fi
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-printf '%s\\n' "$line" > "$tmp"
-chmod 0440 "$tmp"
-visudo -cf "$tmp"
-mv "$tmp" "$file"
-trap - EXIT
-chmod 0440 "$file"
-""",
-        [user],
-    )
-    print("Minimum packages and passwordless sudo are in place.")
-
-
-def parse_network(text: str) -> dict[str, str]:
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        found[key] = value.strip()
-    return found
-
-
-_DETECT_NET = """\
-set -euo pipefail
-route=$(ip -4 route show default | awk 'NR==1 {print; exit}')
-iface=$(printf '%s\\n' "$route" | awk '{for (i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}')
-addr=$(ip -4 -o addr show dev "$iface" | awk '{print $4; exit}')
-dhcp=no
-case "$route" in
-  *"proto dhcp"*) dhcp=yes ;;
-esac
-printf 'iface=%s\\naddress=%s\\ndhcp=%s\\n' "$iface" "$addr" "$dhcp"
-"""
-
-
-def report_address(session: Session) -> None:
-    """Print the primary address. Warn when DHCP can change it. Write nothing."""
-    info = parse_network(session.bash(_DETECT_NET, []).stdout)
-    address = info.get("address", "")
-    iface = info.get("iface", "")
-    if not address:
-        raise PrepError("the node did not report a primary address")
-    where = f" on {iface}" if iface else ""
-    if info.get("dhcp") == "yes":
-        print(f"Primary address {address}{where} came from DHCP.")
-        print(
-            "Warning: this address must stay stable (for example, a router DHCP reservation). "
-            "k3s breaks when the address changes."
-        )
-        return
-    print(f"Primary address {address}{where} is static.")
-
-
-def batch_ssh(user: str, host: str, remote: str, *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    """ssh as Ansible will log in: keys only, with whatever ssh offers (the agent, ~/.ssh/config)."""
-    return ssh(f"{user}@{host}", remote, batch=True, stdin=stdin)
+def run_prep_play(login: str, host: str, *, user: str, pubkey: str, hostname: str | None, fqdn: str) -> None:
+    """infra/ansible/prep.yml on the node, logged in as login; Ansible asks for its sudo password only when it needs one."""
+    asks = ["--ask-become-pass"] if batch_ssh(login, host, "sudo -n true").returncode else []
+    values = {"ansible_user": login, "prep_user": user, "prep_key": pubkey, "prep_hostname": hostname or "", "prep_fqdn": fqdn}
+    with tempfile.TemporaryDirectory() as work:
+        extra = Path(work) / "prep-vars.json"
+        extra.write_text(json.dumps(values), encoding="utf-8")
+        command = ["ansible-playbook", PREP_PLAY.name, "-i", f"{host},", "-e", f"@{extra}", *asks]
+        if subprocess.run(command, cwd=PREP_PLAY.parent, check=False).returncode:
+            raise PrepError(f"{PREP_PLAY.name} failed on {host}")
 
 
 def proof(user: str, host: str) -> None:
@@ -855,16 +594,9 @@ def run(argv: list[str] | None = None) -> None:
     public = ensure_public_key(ansible_user, host)
     pubkey = public_key_text(public)
     ensure_host_key(host)
-    session = open_session(login, host)
-    try:
-        install_login_key(session, pubkey)
-        ensure_sudo(session)
-        inventory_host = configure_hostname(session, host)
-        ensure_ansible_user(session, ansible_user, pubkey)
-        install_minimum(session, ansible_user)
-        report_address(session)
-    finally:
-        session.close()
+    copy_login_key(login, host, public)
+    inventory_host, hostname = choose_hostname(login, host)
+    run_prep_play(login, host, user=ansible_user, pubkey=pubkey, hostname=hostname, fqdn=inventory_host)
 
     proof(ansible_user, inventory_host)
     offer_ssh_passwords_off(ansible_user, inventory_host)

@@ -1,0 +1,83 @@
+---
+# jarvis node prep's host steps (jarvis/node/prep.py), after ssh-copy-id gave the login user this
+# controller's key: python3 for Ansible, the hostname, the Ansible user with that key and
+# passwordless sudo, and the node's address. It changes the host only as far as jarvis site needs
+# to log in. prep.py passes the login user, prep_user, prep_key, and prep_hostname (empty to keep
+# the hostname) with prep_fqdn, its inventory name.
+- name: Prepare a node for jarvis site
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    # A new node may still be running apt-daily or unattended-upgrades after boot: wait up to 600 s,
+    # as the roles' apt_lock_timeout does.
+    - name: Install python3 if it is missing
+      ansible.builtin.raw: >-
+        command -v python3 >/dev/null || { export DEBIAN_FRONTEND=noninteractive;
+        timeout 600 sh -c 'until apt-get update; do sleep 10; done' &&
+        apt-get -o DPkg::Lock::Timeout=600 install -y python3 && echo installed python3; }
+      register: prep_python
+      changed_when: "'installed python3' in prep_python.stdout"
+
+    - name: Set the hostname
+      when: prep_hostname | length > 0
+      ansible.builtin.hostname:
+        name: "{{ prep_hostname }}"
+        use: systemd
+
+    - name: Name the host on its 127.0.1.1 line
+      when: prep_hostname | length > 0
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1 {{ prep_fqdn ~ ' ' if prep_fqdn != prep_hostname else '' }}{{ prep_hostname }}"
+
+    - name: Look up the Ansible user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ prep_user }}"
+        fail_key: false
+
+    - name: Make the Ansible user, its password locked
+      when: ansible_facts.getent_passwd[prep_user] is none
+      ansible.builtin.user:
+        name: "{{ prep_user }}"
+        shell: /bin/bash
+        create_home: true
+        password: "!"
+
+    - name: Give the Ansible user the controller's key
+      ansible.posix.authorized_key:
+        user: "{{ prep_user }}"
+        key: "{{ prep_key }}"
+
+    - name: Give the Ansible user passwordless sudo
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/jarvis-ansible
+        content: "{{ prep_user }} ALL=(ALL) NOPASSWD:ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: visudo -cf %s
+
+    - name: Collect the node's default route
+      ansible.builtin.setup:
+        gather_subset: ["!all", "!min", network]
+        filter: [ansible_default_ipv4]
+
+    - name: Read whether DHCP set the default route
+      ansible.builtin.command:
+        argv: [ip, -4, route, show, default]
+      register: prep_route
+      changed_when: false
+      check_mode: false
+
+    - name: Report the node's address
+      ansible.builtin.assert:
+        that: ansible_facts.default_ipv4.address is defined
+        fail_msg: the node did not report a primary address.
+        success_msg: >-
+          Primary address {{ ansible_facts.default_ipv4.address }}/{{ ansible_facts.default_ipv4.prefix }}
+          on {{ ansible_facts.default_ipv4.interface }}
+          {{ 'came from DHCP. Warning: this address must stay stable (for example, a router DHCP reservation).'
+             ' k3s breaks when the address changes.' if 'proto dhcp' in prep_route.stdout else 'is static.' }}
