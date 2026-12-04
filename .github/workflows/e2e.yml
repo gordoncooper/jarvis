@@ -328,6 +328,10 @@ jobs:
             [ "${attempt}" -lt 60 ] || { echo "::error::no ReplicationSource app-notes/data"; exit 1; }
             sleep 10
           done
+          for attempt in $(seq 1 60); do
+            [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
+            sleep 10
+          done
           echo "probe: before delete"; kubectl -n app-notes get replicationsource data -o jsonpath='{.status}{"\n"}' || true
           kubectl -n app-notes get pods,jobs -o wide || true
           kubectl -n app-notes delete replicationsource data --wait
