@@ -74,8 +74,8 @@
       WARN {{ inventory_hostname }} runs k3s {{ k3s_installed_version }}, and the env pins {{ k3s_version }}, which
       {{ 'skips a minor: Kubernetes supports moving up one minor at a time, so the cluster may not start on it'
       if _pinned > _installed else 'goes back a minor: Kubernetes supports no move back a minor, so the older'
-      ' release may not start on what the newer one wrote to etcd' }}. Going on: the server takes an etcd snapshot
-      before k3s changes release, and Roll back k3s in docs/backups.md restores it.
+      ' release may not start on what the newer one wrote to etcd' }}. Going on: a running server takes an etcd
+      snapshot before k3s changes release, and Roll back k3s in docs/backups.md restores it.
   vars:
     _installed: "{{ k3s_installed_version | regex_search('^v(\\d+)\\.(\\d+)\\.', '\\1', '\\2') | map('int') | list }}"
     _pinned: "{{ k3s_version | regex_search('^v(\\d+)\\.(\\d+)\\.', '\\1', '\\2') | map('int') | list }}"

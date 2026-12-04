@@ -60,8 +60,8 @@
         that: groups['all'] | length == 1
         fail_msg: >-
           {{ inventory_hostname }} is this controller and needs a reboot, which would end this run
-          while other nodes wait. Nothing was changed on it: run jarvis node update from a machine that
-          is not one of the env's nodes.
+          while other nodes wait. Its updates are installed, but it was neither drained nor rebooted: run
+          jarvis node update from a machine that is not one of the env's nodes.
         quiet: true
 
     # With one node there is nowhere to drain to.

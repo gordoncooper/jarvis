@@ -484,16 +484,21 @@ def _forge_gone(clone: Path) -> None:
     ],
 )
 def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path: Path, change, unread: str) -> None:
-    """Rule: up waits for the tip of flux_git_ref at flux_git_repo_url, read from the forge, not for this checkout's
-    commit, which is the user's; when it can't read the tip it says why, in git's words."""
+    """Rule: up waits for the tip of flux_git_ref at flux_git_repo_url and the env tree it holds, read from the forge,
+    whatever this checkout holds, which is the user's; when it can't read the tip it says why, in git's words."""
     clone = _pushed_instance(tmp_path)
     change(clone)
-    tip = git(tmp_path / "origin.git", "rev-parse", "main")
-    gone = tmp_path / "gone.git"
-    why = subprocess.run(["git", "-C", str(clone), "ls-remote", str(gone), "refs/heads/main"], capture_output=True,
-                         text=True, check=False).stderr.splitlines()[0]  # fmt: skip
-    expected = ("", unread.format(gone=gone, why=why)) if unread else (tip, "")
-    assert up.pushed_revision(clone, "home") == expected
+    origin, gone, tip = tmp_path / "origin.git", tmp_path / "gone.git", tmp_path / "tip"
+    (tmp_path / "oracle").mkdir()
+    git(tmp_path / "oracle", "init", "-q")
+    why = subprocess.run(["git", "-C", str(tmp_path / "oracle"), "fetch", "-q", "--depth", "1", str(gone), "refs/heads/main"],
+                         capture_output=True, text=True, check=False).stderr.splitlines()[0]  # fmt: skip
+    pushed = [Path(path).name for path in git(origin, "ls-tree", "--name-only", "main", "envs/home/values/").splitlines()]
+    expected = (("", unread.format(gone=gone, why=why)), None) if unread else ((git(origin, "rev-parse", "main"), ""), pushed)
+    tip.mkdir()
+    read = up.read_tip(clone, "home", tip)
+    values = tip / "envs" / "home" / "values"
+    assert (read, sorted(path.name for path in values.iterdir()) if values.is_dir() else None) == expected
 
 
 def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -579,7 +584,7 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
 def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None) -> int:
     """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps."""
     monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: (expected, None))
-    monkeypatch.setattr(up, "pushed_revision", lambda instance, env: (_SHA, ""))
+    monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls))
     monkeypatch.setattr(up, "_now", lambda: datetime(2026, 11, 19, 8, 50, tzinfo=UTC))
     monkeypatch.setenv("HOME", "/home/op")
@@ -621,17 +626,25 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
     )
 
 
-def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+_REFUSED = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
+_POLLS = up.FLUX_READY_TIMEOUT_SECONDS // up.POLL_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("polls", "last"),
+    [
+        pytest.param([*[_listing(("flux-system", True, 2, "f" * 40))] * (_POLLS - 1), _REFUSED],
+                     "; kubectl's last error: The connection to the server cp-1:6443 was refused", id="last-read-failed"),
+        pytest.param([_REFUSED, *[_listing(("flux-system", True, 2, "f" * 40))] * (_POLLS - 1)], "", id="a-failed-read-before"),
+    ],
+)
+def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.MonkeyPatch, capsys, polls: list, last: str) -> None:
     """Rule: when the wait runs out, up fails and names each Kustomization still waited for, with why, and kubectl's
-    last error when its last read failed."""
-    refused = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
-    listing = _listing(("flux-system", True, 2, "f" * 40))
-    polls = [listing] * (up.FLUX_READY_TIMEOUT_SECONDS // up.POLL_SECONDS - 1)
-    assert _wait(monkeypatch, {"flux-system": True, "services": True}, *polls, refused) == 1
+    last error only when its last read failed."""
+    assert _wait(monkeypatch, {"flux-system": True, "services": True}, *polls) == 1
     assert capsys.readouterr().out == (
         "up: waiting on flux-system, services\n"
-        "FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; services: not created yet;"
-        " kubectl's last error: The connection to the server cp-1:6443 was refused\n"
+        f"FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; services: not created yet{last}\n"
     )
 
 
@@ -653,10 +666,30 @@ def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.Mo
     assert (code, capsys.readouterr().out) == (int(in_a_row), out)
 
 
+def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Rule: up's wait takes what to wait for from the env tree of the commit Flux reads, so a local commit that breaks
+    this checkout's tree doesn't stop it before it reads Flux's objects."""
+    origin, clone = tmp_path / "origin.git", tmp_path / "clone"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(clone))
+    values = copy_sample(clone) / "envs" / "env-00" / "values" / "cluster-vars.yaml"
+    pinned = {**yaml.safe_load(values.read_text()), "flux_git_repo_url": str(origin), "flux_git_ref": "refs/heads/main"}
+    values.write_text(yaml.safe_dump(pinned), encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "env-00"), ("push", "-q", "origin", "HEAD:main"),
+                 ("rm", "-q", "envs/env-00/flux/sync.yaml"), ("commit", "-q", "-m", "a local commit that breaks the tree")):
+        git(clone, *args)
+    monkeypatch.setattr(up, "kubectl", _polls(_REFUSED, _REFUSED, _REFUSED))
+    monkeypatch.setattr(up, "_sleep", lambda seconds: None)
+    monkeypatch.setenv("HOME", "/home/op")
+    assert up.wait_for_flux(clone, "env-00") == 1
+    assert capsys.readouterr().out == ("FAIL up: kubectl with /home/op/.kube/jarvis-env-00.yaml cannot read Flux's objects at"
+                                       " https://cp-1:6443, 3 times in a row: The connection to the server cp-1:6443 was refused\n")
+
+
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: an env tree Flux cannot build fails up before it waits, with the build's error."""
     monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: ({}, "flux build services failed: boom"))
-    monkeypatch.setattr(up, "pushed_revision", lambda instance, env: (_SHA, ""))
+    monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     assert up.wait_for_flux(Path("."), "home") == 1
     assert capsys.readouterr().out == "FAIL up: flux build services failed: boom\n"
 
