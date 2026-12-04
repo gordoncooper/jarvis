@@ -52,14 +52,18 @@ def _set(task: dict) -> set[str]:
 
 
 def test_refusals_show_their_messages_which_name_nothing_hidden() -> None:
-    """Rule: every assert and fail shows its own message (no no_log, its own or a block's), and no message names a
-    variable a no_log task sets."""
+    """Rule: every assert and fail shows its own message (no no_log, its own, a block's or an import's), and no
+    message names a variable a no_log task sets."""
     tasks = list(_all_tasks())
     hidden = set().union(*(_set(task) for _, task, covered in tasks if covered))
     refusals = [(path, task, covered) for path, task, covered in tasks if any(module in task for module in _REFUSALS)]
     # A rename can't empty the check: the age key's refusals and the k3s token's are among them.
     assert {"flux_sops_age_key_content", "k3s_server_token"} <= hidden and len(refusals) > 20
     assert [f"{path}: {task['name']}" for path, task, covered in refusals if covered] == []
+    # An import's no_log, like a block's, would cover the refusals in the file it brings in.
+    imports = ("ansible.builtin.import_tasks", "ansible.builtin.include_tasks", "ansible.builtin.import_role",
+               "ansible.builtin.include_role")
+    assert [f"{path}: {task['name']}" for path, task, covered in tasks if covered and any(key in task for key in imports)] == []
     named = [
         (f"{path}: {task['name']}", variable)
         for path, task, _ in refusals

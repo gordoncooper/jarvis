@@ -27,7 +27,6 @@
 
 - name: Resolve and stat the SOPS key file
   ansible.builtin.import_tasks: ../../flux-operator/tasks/sops_age_key_file.yml
-  no_log: true
 
 - name: Require the age private key on the controller
   ansible.builtin.assert:

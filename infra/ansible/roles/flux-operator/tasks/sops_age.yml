@@ -27,7 +27,6 @@
 
 - name: Stat the SOPS key file
   ansible.builtin.import_tasks: sops_age_key_file.yml
-  no_log: true
 
 - name: Require an age private key when the sops-age secret is absent
   ansible.builtin.assert:

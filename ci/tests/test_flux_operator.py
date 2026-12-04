@@ -71,7 +71,9 @@ def test_sops_age_tasks_use_no_log() -> None:
     tasks = [(task, yaml.safe_dump(task, sort_keys=False).lower()) for task in _task_documents()]
     # Each needle still names a task, so a rename can't empty the check.
     assert [needle for needle in needles if not any(needle in text for _, text in tasks)] == []
-    touching = [task for task, text in tasks if any(needle in text for needle in needles) and "ansible.builtin.assert" not in task]
+    # An assert shows its message, which names no key; an import's own tasks are checked in their file.
+    shown = ("ansible.builtin.assert", "ansible.builtin.import_tasks", "ansible.builtin.include_tasks")
+    touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)]
     assert [task["name"] for task in touching if task.get("no_log") is not True] == []
     stat = next(task for task, _ in tasks if task["name"] == "Stat the age private key file")
     assert {key: stat.get(key) for key in ("delegate_to", "become", "run_once")} == {
@@ -647,5 +649,5 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
     calls = [f"upgrade --install flux-operator {_chart()} --kubeconfig {config} --namespace flux-system --create-namespace"
-             " --force-conflicts --wait --timeout 5m"] if reachable else None
+             " --server-side=true --force-conflicts --wait --timeout 5m"] if reachable else None
     assert (helm_log.read_text(encoding="utf-8").splitlines() if helm_log.exists() else None) == calls

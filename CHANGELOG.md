@@ -137,7 +137,10 @@ the upgrade.
 - A new cluster's Flux Operator chart is installed from the controller, with the Helm `mise.toml`
   pins, on the env's kubeconfig, and pulled by the digest core's `oci-repository.yaml` pins, as the
   Git HelmRelease reconciles it. The node no longer downloads its own Helm: `helm_version`, its
-  sha256 and the Helm CLI's approval in the dependency dashboard go.
+  sha256 and the Helm CLI's approval in the dependency dashboard go. The install takes the fields
+  helm-controller holds, so [Recovery](infra/ansible/README.md#recovery)'s step for an unusable
+  operator Deployment (delete it, then `jarvis site --tags flux-operator`) works; under Helm 4 it
+  failed on a conflict with helm-controller. `--tags flux-operator` writes the kubeconfig first.
 - `flux-system/sops-age` holds the env's working key alone (its rule's first recipient), never the
   recovery key, wherever the key file holds it. A key file without the working key, the recovery
   key alone included, is refused, naming the key and `jarvis secrets --rotate age`; an existing

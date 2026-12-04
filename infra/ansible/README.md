@@ -25,7 +25,7 @@ The host name must be an inventory key and resolve on the controller. It settles
 | `node-disk` | Check a declared data disk. Never partitions, formats, wipes or mounts | `jarvis site --env <env> --tags node-disk` |
 | `k3s` | k3s server, agents, node role labels, the dedicated taint | `jarvis site --env <env> --tags k3s` |
 | `labels` | Only the node role labels and the taint; reads no sealed token | `jarvis site --env <env> --tags labels` |
-| `flux-operator` | Flux Operator, `sops-age` (the working key alone), the deploy key, FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` on every run | `jarvis site --env <env> --tags flux-operator` |
+| `flux-operator` | The kubeconfig, then Flux Operator, `sops-age` (the working key alone), the deploy key, FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` on every run | `jarvis site --env <env> --tags flux-operator` |
 | `kubeconfig` | Write `~/.kube/jarvis-<jarvis_env>.yaml` (mode `0600`) for the runner; `~/.kube/config` is never touched | `jarvis site --env <env> --tags kubeconfig` |
 | `time` | Chrony and timezone (after `base-os`) | `jarvis site --env <env> --tags time` |
 | `apt-policy` | Apt refresh, upgrade timers, security-only unattended-upgrades | `jarvis site --env <env> --tags apt-policy` |
