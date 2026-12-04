@@ -647,5 +647,5 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
     calls = [f"upgrade --install flux-operator {_chart()} --kubeconfig {config} --namespace flux-system --create-namespace"
-             " --wait --timeout 5m"] if reachable else None
+             " --force-conflicts --wait --timeout 5m"] if reachable else None
     assert (helm_log.read_text(encoding="utf-8").splitlines() if helm_log.exists() else None) == calls

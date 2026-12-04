@@ -9,7 +9,9 @@
   check_mode: false
 
 # From the controller, with its own pinned Helm (mise.toml), on the kubeconfig the kubeconfig play
-# copied there.
+# copied there. Where helm-controller already owns the release (its Deployment deleted, README
+# Recovery), Helm's server-side apply takes the fields it holds, and helm-controller upgrades the
+# release again at its next reconcile.
 - name: Install the Flux Operator chart once, as the Git HelmRelease pins it
   ansible.builtin.command:
     argv:
@@ -23,6 +25,7 @@
       - --namespace
       - "{{ flux_system_namespace }}"
       - --create-namespace
+      - --force-conflicts
       - --wait
       - --timeout
       - "{{ flux_operator_helm_timeout }}"
