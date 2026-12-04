@@ -30,13 +30,12 @@
          | rejectattr('Status', 'equalto', 'OK') | map(attribute='Filename') | unique | list }}
 
 - name: Say what this node gets
+  vars:
+    _updates: "{{ update_apt.stdout_lines | default([]) | select('match', '^Inst ') | map('split') | map(attribute=1) | join(', ') }}"
+    _applied: "{{ (_updates or 'no updates') if ansible_check_mode else ('updated' if update_apt is changed else 'no updates') }}"
+    _then: "{{ 'a reboot' if update_reboot else ('a k3s restart, which renews ' ~ (update_renew | join(', '))) if update_renew else 'no reboot' }}"
   ansible.builtin.debug:
-    msg: >-
-      {{ inventory_hostname }}:
-      {{ (update_apt.stdout_lines | default([]) | select('match', '^Inst ') | map('split') | map(attribute=1) | list | join(', '))
-         if ansible_check_mode else ('updated' if update_apt is changed else 'no updates') }};
-      {{ 'a reboot' if update_reboot else ('a k3s restart, which renews ' ~ (update_renew | join(', '))) if update_renew
-         else 'no reboot' }}
+    msg: "{{ inventory_hostname }}: {{ _applied }}; {{ _then }}"
 
 - name: Reboot or restart k3s, and wait for this node
   when: (update_reboot or update_renew | length > 0) and not ansible_check_mode
