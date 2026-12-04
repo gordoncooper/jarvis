@@ -105,6 +105,11 @@ the upgrade.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
   a wait for `jarvis verify`.
+- `jarvis validate`'s secret scan warns where it failed, and scans what is there: a folder git
+  cannot read as its files (`WARN secret-scan: only the files in <folder> were scanned, not its
+  history or what is staged, since git cannot read it: <git's line>`), and a shallow clone as the
+  history it holds (`WARN secret-scan: <folder> is a shallow clone, so its history before its
+  oldest commit was not scanned; git fetch --unshallow scans it`). A secret it finds still fails.
 
 ### Upgrading
 

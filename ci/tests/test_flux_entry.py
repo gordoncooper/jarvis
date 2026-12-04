@@ -67,41 +67,68 @@ def test_secret_scan_reads_what_is_staged(tmp_path: Path, monkeypatch: pytest.Mo
     assert "File:        key.txt" in found and found[-1].split(" ", 1)[1].startswith("WRN leaks found: "), found
 
 
-def _shallow(tmp_path: Path) -> Path:
-    """A clone of a two-commit repository that holds its last commit only."""
+def _age_key(path: Path) -> None:
+    subprocess.run(["age-keygen", "-o", str(path)], check=True, capture_output=True)
+
+
+def _plain(tmp_path: Path, key: bool) -> Path:
+    """A folder in no git repository, holding key.txt, an age key, if key."""
+    path = tmp_path / "plain"
+    path.mkdir()
+    (path / "notes.txt").write_text("nothing to hide\n", encoding="utf-8")
+    if key:
+        _age_key(path / "key.txt")
+    return path
+
+
+def _shallow(tmp_path: Path, key: str | None) -> Path:
+    """A clone that holds only the last of three commits. key.txt, an age key, is committed in the last ("last"), or
+    committed in the first and removed in the second ("before")."""
     source = tmp_path / "source"
-    git(source.parent, "init", "-q", str(source))
-    for message in ("one", "two"):
-        git(source, "commit", "-q", "--allow-empty", "-m", message)
+    git(tmp_path, "init", "-q", str(source))
+    for step in ("one", "two", "three"):
+        if (key, step) in {("before", "one"), ("last", "three")}:
+            _age_key(source / "key.txt")
+            git(source, "add", "key.txt")
+        if (key, step) == ("before", "two"):
+            git(source, "rm", "-q", "key.txt")
+        git(source, "commit", "-q", "--allow-empty", "-m", step)
     git(tmp_path, "clone", "-q", "--depth", "1", f"file://{source}", str(tmp_path / "shallow"))
     return tmp_path / "shallow"
 
 
-def _no_git(tmp_path: Path) -> Path:
-    (tmp_path / "plain").mkdir()
-    return tmp_path / "plain"
+_UNREAD = ("WARN secret-scan: only the files in {path} were scanned, not its history or what is staged, since git cannot"
+           " read it: {why}\n")
+_SHALLOW = ("WARN secret-scan: {path} is a shallow clone, so its history before its oldest commit was not scanned; git fetch"
+            " --unshallow scans it\n")
 
 
 @pytest.mark.parametrize(
-    ("folder", "lines"),
+    ("folder", "warned", "leak"),
     [
-        # git's own refusal, in its wording, from git on the same folder.
-        pytest.param(_no_git, lambda path: [f"git cannot read {path}'s history, so there is nothing to scan:",
-                                            *subprocess.run(["git", "-C", str(path), "rev-parse", "--is-shallow-repository"],
-                                                            capture_output=True, text=True).stderr.strip().splitlines()],
-                     id="no-git"),
-        pytest.param(_shallow, lambda path: [f"{path} is a shallow clone, so its history cannot be scanned whole; run git fetch --unshallow"],
-                     id="shallow-clone"),
+        pytest.param(lambda tmp: _plain(tmp, key=False), _UNREAD, False, id="no-git"),
+        pytest.param(lambda tmp: _plain(tmp, key=True), _UNREAD, True, id="no-git-holding-a-key"),
+        pytest.param(lambda tmp: _shallow(tmp, None), _SHALLOW, False, id="shallow-clone"),
+        pytest.param(lambda tmp: _shallow(tmp, "last"), _SHALLOW, True, id="shallow-clone-holding-a-key"),
+        # What the WARN names: history before the clone's oldest commit goes unread.
+        pytest.param(lambda tmp: _shallow(tmp, "before"), _SHALLOW, False, id="a-key-before-the-oldest-commit"),
     ],
-)  # fmt: skip
-def test_secret_scan_fails_a_history_it_cannot_read_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder,
-                                                           lines) -> None:
-    """Rule: the secret scan fails a folder git cannot read, and a shallow clone, where gitleaks would pass having
-    scanned nothing or part of the history."""
+)
+def test_secret_scan_warns_what_it_cannot_read_and_scans_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
+                                                                   folder, warned: str, leak: bool) -> None:
+    """Rule: the secret scan reads a folder git cannot read as its files, and a shallow clone as the history it holds,
+    each with a WARN naming what it did not scan; a key in what it scanned still fails it."""
+    monkeypatch.setenv("NO_COLOR", "1")
     # git looks no higher than tmp_path, so a run whose temporary folder sits in a checkout finds no repository above.
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     path = folder(tmp_path)
-    assert CHECKS["secret-scan"](path) == lines(path)
+    # git's own refusal, in its wording, from git on the same folder.
+    why = (subprocess.run(["git", "-C", str(path), "rev-parse", "--is-shallow-repository"], capture_output=True,
+                          text=True).stderr.strip().splitlines() or [""])[0]  # fmt: skip
+    found = CHECKS["secret-scan"](path)
+    assert capsys.readouterr().out == warned.format(path=path, why=why)
+    # gitleaks's lines start with the time; its last counts the leaks.
+    assert found[-1].split(" ", 1)[1].startswith("WRN leaks found: ") if leak else found == [], found
 
 
 def test_no_object_is_applied_by_two_flux_paths(example_copy: ExampleCopy) -> None:
