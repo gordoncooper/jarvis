@@ -9,6 +9,27 @@ the upgrade.
 
 ### Changed
 
+- `jarvis verify` judges whether core runs, not only whether Flux applied it:
+  - a new check, `core workloads available`, runs `kubectl rollout status` on each Deployment,
+    StatefulSet and DaemonSet in a namespace labelled `jarvis.io/layer` `platform` or
+    `feature`, giving each one not rolled out 5 s. Where kubectl fails, the check fails, naming
+    the workload with kubectl's own lines (`Waiting for deployment "<name>" rollout to finish:
+    …; error: timed out waiting for the condition`): a workload whose current spec hasn't
+    rolled out, with fewer available pods than it wants (ready ones, for a StatefulSet), or
+    past its progress deadline. kubectl refuses one that updates `OnDelete`, so that fails too;
+  - `nodes Ready` fails a node whose kubelet has not renewed its Lease within the Lease's
+    duration, naming since when, and a node that runs another k3s release than the env pins,
+    naming `jarvis up --env <env>`. The boot gate goes: verify no longer prints
+    `FAIL too freshly started to judge` and skips every check, and its `kubelets reporting`
+    line goes, its failures now under `nodes Ready`;
+  - `node roles and enablelb` names a role label whose value is not `"true"`, where it printed
+    two equal lists.
+
+
+## v0.8.5
+
+### Changed
+
 - Core's OCI charts (cert-manager, Kyverno, the Flux Operator, App DNS's k8s-gateway) are pinned
   by digest beside their tag. Flux pulls the digest, so a tag pushed again at its registry
   changes no env until a core PR moves both, and Renovate moves both in one PR. `jarvis validate`
@@ -80,22 +101,6 @@ the upgrade.
     the forge gives no answer in 60 s;
   - a missing tool is named: `<tool> is not on PATH (run jarvis doctor)`.
 
-- `jarvis verify` judges whether core runs, not only whether Flux applied it:
-  - a new check, `core workloads available`, runs `kubectl rollout status` on each Deployment,
-    StatefulSet and DaemonSet in a namespace labelled `jarvis.io/layer` `platform` or
-    `feature`, giving each one not rolled out 5 s. Where kubectl fails, the check fails, naming
-    the workload with kubectl's own lines (`Waiting for deployment "<name>" rollout to finish:
-    …; error: timed out waiting for the condition`): a workload whose current spec hasn't
-    rolled out, with fewer available pods than it wants (ready ones, for a StatefulSet), or
-    past its progress deadline. kubectl refuses one that updates `OnDelete`, so that fails too;
-  - `nodes Ready` fails a node whose kubelet has not renewed its Lease within the Lease's
-    duration, naming since when, and a node that runs another k3s release than the env pins,
-    naming `jarvis up --env <env>`. The boot gate goes: verify no longer prints
-    `FAIL too freshly started to judge` and skips every check, and its `kubelets reporting`
-    line goes, its failures now under `nodes Ready`;
-  - `node roles and enablelb` names a role label whose value is not `"true"`, where it printed
-    two equal lists.
-
 ### Removed
 
 - The add-on machinery, written ahead of any add-on: validate's `addons` check, slots, the
@@ -103,35 +108,62 @@ the upgrade.
   `docs/add-an-addon.md`. The add-on stage stays: the `services` Kustomization and the `addons:`
   switch, which still refuses a name core doesn't hold. The contract comes with the first add-on.
 
+### Fixed
+
+- `docs/backups.md`'s restic password rotation seals the new password with
+  `SOPS_AGE_KEY_FILE=<age_key_file> sops set`: a bare `sops set` looks for sops's default key
+  file, which an env with its own key doesn't use.
+
 ### Upgrading
 
-- An instance with more than one env: the first core PR to this release still comes from the old
-  preset, which moves every env, the CI caller and the preset in one PR. To move the envs apart,
-  first merge a PR that moves only `renovate.json`'s `#<tag>` to this release. Renovate then
-  reads this preset, closes its grouped PR and opens one per env, each changing only its env's
-  folder, and one for the CI caller.
-- An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
-  `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
-- A script that runs `python -m jarvis.env.validate --only flux-identity` runs `--only policies`
-  instead; `--only addons` goes with its rules.
-- `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
-- Run `jarvis doctor` in each clone: it replaces the pre-commit hook an older release installed.
-- A `dns_suffix` of one label or under `.local` fails validate: pick a new zone, then rebuild
-  the env (its CA is constrained to the old one). A `core_git_repo_url` ending in `/` fails
-  validate: drop the slash.
-- An env that v0.8.4's `jarvis env add` made shares the first env's keys, and its cluster's
-  `sops-age` holds the first env's working key. To split it: copy the shared key file to
-  `~/.config/sops/age/<env>.txt` and point the env's `age_key_file` at it, run
-  `jarvis secrets --env <env> --rotate age`, replace the recovery key on its rule in `.sops.yaml`
-  with a new one's public key (`age-keygen`, kept offline), and run
-  `jarvis secrets --env <env> --update-recipients`. Delete the shared identity's lines from the
-  new file, and apply the new working key to the cluster as `docs/secrets.md` says after
-  `--rotate age`. Then rotate the first env's working key the same way, since the second env's
-  cluster and its backups held it, and delete the shared key file from any controller that runs
-  only the second env. The second env's old values stay readable in git history with the first
-  env's keys.
-- A script that reads `jarvis age-key-check`'s output reads its exit status, or the first word:
-  a `FAIL` line now carries its cause.
+In this order, in the instance repository. The move is the env's core PR (`docs/releasing.md`,
+"Move an env to a release").
+
+1. **Before the preset moves:**
+   - An instance Renovate rule that names k3s with `matchDepNames: ["k3s-io/k3s"]` switches to
+     `matchPackageNames`, which works under both presets: this one names the dep `k3s_version`.
+   - An instance with more than one env: the first core PR to this release still comes from the
+     old preset, which moves every env, the CI caller and the preset in one PR. To move the envs
+     apart, leave it unmerged and first merge a PR that moves only `renovate.json`'s `#<tag>` to
+     this release. Renovate then reads this preset, closes its grouped PR and opens one per env,
+     each changing only its env's folder, and one for the CI caller, which may merge before or
+     after any env's: the instance workflow checks each env with the core that env pins. A hold
+     rule the old preset suggested (`enabled: false` on `envs/<env>/**`) can go: that env's PR
+     waits unmerged instead.
+2. **Before the env moves:**
+   - A `dns_suffix` of one label or under `.local` fails validate, so the env's core PR stays
+     red: pick a new zone, then rebuild the env (its CA is constrained to the old one).
+   - A `core_git_repo_url` ending in `/` fails validate, and Renovate reads no core pin from
+     it, so no core PR opens for the env: drop the slash first, then run `jarvis render`.
+   - An env that sets its own `k3s_version`: keep `k3s_sha256` after it in
+     `values/cluster-vars.yaml`, or Renovate's k3s PR fails to update the file.
+   - A job or clone that runs `jarvis validate` fetches the whole history (`fetch-depth: 0`):
+     once the env pins this release, its validate (in CI, `jarvis up` or the pre-commit hook)
+     fails a shallow clone. Core's instance workflow already does.
+3. **The move:** merge the env's core PR, then wait until `jarvis verify` passes on this release.
+   No role changes, so the `jarvis up` after it changes nothing on the nodes.
+4. **Each clone of the instance repository:** run `jarvis --env <env> doctor`, naming an env that
+   pins this release (`jarvis up` runs it in its own clone). It replaces the pre-commit hook an
+   older release installed, edited or not, with this release's, which also checks a commit that
+   touches no env. `doctor` for an env on an older release leaves either hook as it is.
+5. **An env that `jarvis env add` made before this release,** once `verify` passes: it shares the
+   first env's keys, and its cluster's `sops-age` holds the first env's working key. To split it:
+   copy the shared key file to `~/.config/sops/age/<env>.txt`, point the env's `age_key_file` at
+   it (and unset an exported `SOPS_AGE_KEY_FILE`, which overrides every env's), run
+   `jarvis secrets --env <env> --rotate age`, replace the recovery key on its rule in `.sops.yaml`
+   with a new one's public key (`age-keygen`, kept offline), and run
+   `jarvis secrets --env <env> --update-recipients`. Then take `docs/secrets.md`'s steps after
+   `--rotate age`: commit and push, apply the new working key to the cluster, and once Flux is
+   Ready delete the shared identity's lines from the new file. Then rotate the first env's working
+   key the same way, since the second env's cluster and its backups held it, and delete the shared
+   key file from any controller that runs only the second env. The second env's old values stay
+   readable in git history with the first env's keys.
+6. **Your own scripts and runbooks,** at any time:
+   - `python -m jarvis.env.validate --only flux-identity` is `--only policies`; `--only addons`
+     goes with its rules.
+   - `jarvis encrypt --namespace` is gone: it sealed only into an add-on's folder.
+   - A script that reads `jarvis age-key-check`'s output reads its exit status, or the first
+     word: a `FAIL` line now carries its cause.
 
 ## v0.8.4
 
