@@ -41,14 +41,39 @@
 - name: Reboot or restart k3s, and wait for this node
   when: (update_reboot or update_renew | length > 0) and not ansible_check_mode
   block:
+    # A node that is also this controller can't wait for its own reboot: it reboots a minute after,
+    # once the run has ended (it is the control plane, the last node, on one node), and the operator
+    # runs jarvis verify once it is back.
+    - name: Read this node's boot, to tell whether it is this controller
+      ansible.builtin.slurp:
+        src: /proc/sys/kernel/random/boot_id
+      register: update_boot_before
+
+    - name: Record whether this node is this controller
+      ansible.builtin.set_fact:
+        update_self: "{{ (update_boot_before.content | b64decode | trim) == (lookup('ansible.builtin.file', '/proc/sys/kernel/random/boot_id') | trim) }}"
+
     # With one node there is nowhere to drain to.
     - name: Drain this node
       when: groups['all'] | length > 1
       ansible.builtin.import_tasks: drain.yml
 
     - name: Reboot this node
-      when: update_reboot
+      when: update_reboot and not update_self
       ansible.builtin.reboot:
+
+    - name: Reboot this controller's own node a minute from now
+      when: update_reboot and update_self
+      ansible.builtin.command:
+        argv: [shutdown, -r, +1, jarvis node update]
+      changed_when: true
+
+    - name: Say this controller reboots
+      when: update_reboot and update_self
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is this controller, so it reboots a minute after this run, which then ends.
+          Once it is back, run jarvis verify --env {{ jarvis_env }}.
 
     - name: Restart k3s, which renews its certificates
       when: not update_reboot
@@ -57,11 +82,13 @@
         state: restarted
 
     - name: Read this boot's id
+      when: not (update_reboot and update_self)
       ansible.builtin.slurp:
         src: /proc/sys/kernel/random/boot_id
       register: update_boot_id
 
     - name: Wait for this node to be Ready from this boot
+      when: not (update_reboot and update_self)
       ansible.builtin.import_role:
         name: k3s
         tasks_from: ready.yml
@@ -69,7 +96,7 @@
         k3s_ready_boot_id: "{{ update_boot_id.content | b64decode | trim }}"
 
     - name: Uncordon this node
-      when: groups['all'] | length > 1
+      when: groups['all'] | length > 1 and not (update_reboot and update_self)
       kubernetes.core.k8s_drain:
         name: "{{ inventory_hostname }}"
         state: uncordon
@@ -79,6 +106,7 @@
     # jarvis verify, as this controller runs it: from the release jarvis node update runs, on the env's
     # kubeconfig. Right after a boot core's workloads are still starting, so it is asked again.
     - name: Run jarvis verify before the next node
+      when: not (update_reboot and update_self)
       ansible.builtin.command:
         argv: ["{{ ansible_playbook_python }}", -m, jarvis.verify.run, --env, "{{ jarvis_env }}"]
       delegate_to: localhost
@@ -90,5 +118,6 @@
       changed_when: false
 
     - name: Show jarvis verify
+      when: not (update_reboot and update_self)
       ansible.builtin.debug:
         msg: "{{ update_verify.stdout_lines }}"

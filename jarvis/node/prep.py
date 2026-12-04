@@ -264,6 +264,7 @@ def batch_ssh(user: str, host: str, remote: str, *, stdin: str | None = None) ->
 
 def copy_login_key(login: str, host: str, public: Path) -> None:
     """The login user gets the key with ssh-copy-id, which asks for that user's password while key login does not work."""
+    sys.stdout.flush()
     if subprocess.run(["ssh-copy-id", *_STRICT, "-i", str(public), f"{login}@{host}"], check=False).returncode:
         raise PrepError(f"ssh-copy-id could not give {login}@{host} the key {public}")
 
@@ -379,6 +380,7 @@ def run_prep_play(login: str, host: str, *, user: str, pubkey: str, hostname: st
         extra = Path(work) / "prep-vars.json"
         extra.write_text(json.dumps(values), encoding="utf-8")
         command = ["ansible-playbook", PREP_PLAY.name, "-i", f"{host},", "-e", f"@{extra}", *asks]
+        sys.stdout.flush()
         if subprocess.run(command, cwd=PREP_PLAY.parent, check=False).returncode:
             raise PrepError(f"{PREP_PLAY.name} failed on {host}")
 
