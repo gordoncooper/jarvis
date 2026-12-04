@@ -9,8 +9,6 @@ spec:
   # The root Kustomization in the env's sync.yaml sets ${jarvis_env}.
   path: ./envs/${jarvis_env}/flux/platform-configs
   prune: true
-  # Ready only once everything it applies is, App DNS's HelmRelease included.
-  wait: true
   serviceAccountName: flux-platform
   sourceRef:
     kind: GitRepository
