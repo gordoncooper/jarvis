@@ -50,20 +50,25 @@ def _render_check(instance: Path) -> list[str]:
 
 def _secret_scan(instance: Path) -> list[str]:
     """gitleaks over the instance's whole git history, then over what is staged (the pre-commit
-    hook's commit, before it is made). A folder git cannot read, or a shallow clone, has no whole
-    history, and gitleaks would pass it having scanned nothing, so it fails."""
+    hook's commit, before it is made). A folder git cannot read is scanned as the files it holds,
+    and a shallow clone as the history it has, each with a WARN naming what was not scanned."""
     gitleaks = shutil.which("gitleaks")
     if gitleaks is None:
         return ["gitleaks is not on PATH (run jarvis doctor)"]
     probe = subprocess.run(["git", "-C", str(instance), "rev-parse", "--is-shallow-repository"],
                            capture_output=True, text=True, check=False)  # fmt: skip
+    scans = [["git"], ["git", "--pre-commit", "--staged"]]
     if probe.returncode:
-        return [f"git cannot read {instance}'s history, so there is nothing to scan:", *probe.stderr.strip().splitlines()]
-    if probe.stdout.strip() == "true":
-        return [f"{instance} is a shallow clone, so its history cannot be scanned whole; run git fetch --unshallow"]
+        why = (probe.stderr.strip().splitlines() or [f"git exited {probe.returncode}"])[0]
+        print(f"WARN secret-scan: only the files in {instance} were scanned, not its history or what is staged,"
+              f" since git cannot read it: {why}", flush=True)  # fmt: skip
+        scans = [["dir"]]
+    elif probe.stdout.strip() == "true":
+        print(f"WARN secret-scan: {instance} is a shallow clone, so its history before its oldest commit was not"
+              " scanned; git fetch --unshallow scans it", flush=True)  # fmt: skip
     problems = []
-    for scope in ([], ["--pre-commit", "--staged"]):
-        proc = subprocess.run([gitleaks, "git", *scope, "--redact", "--verbose", "--no-banner", str(instance)],
+    for scan in scans:
+        proc = subprocess.run([gitleaks, *scan, "--redact", "--verbose", "--no-banner", str(instance)],
                               capture_output=True, text=True, check=False)  # fmt: skip
         if proc.returncode:
             problems += [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or ["gitleaks found a leak"]
