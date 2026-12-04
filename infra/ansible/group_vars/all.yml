@@ -3,6 +3,8 @@
 # k3s_data_dir: k3s and node-disk.
 # jarvis_instance_root (on the controller): the instance repository that holds envs/<env> and
 # .sops.yaml. jarvis site passes it; it has no default, because core holds no env.
+# controller_kubeconfig_path (on the controller): the env's kubeconfig, which the kubeconfig role
+# writes and flux-operator's chart install reads. jarvis site passes it too.
 # jarvis_env_dir, flux_instance_file, flux_sync_file: preflight, k3s, and flux-operator.
 k3s_binary_path: /usr/local/bin/k3s
 k3s_kubeconfig_path: /etc/rancher/k3s/k3s.yaml

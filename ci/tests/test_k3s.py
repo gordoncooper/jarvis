@@ -369,9 +369,9 @@ _KEY_NAMES = ("Require the sealed token file and its key names",
         pytest.param(lambda token, key: key.unlink(), ("Require the age private key on the controller",
                      "Every k3s run, check mode included, decrypts the sealed k3s tokens. Set SOPS_AGE_KEY_FILE or age_key_file"
                      " to the age private key on the controller."), id="no-key"),
-        # no_log censors a refusal's JSON result, msg included.
-        pytest.param(lambda token, key: key.chmod(0o644), ("Refuse an age private key that is not mode 0600 and owned by the runner", ""),
-                     id="key-mode"),
+        pytest.param(lambda token, key: key.chmod(0o644), ("Refuse an age private key that is not mode 0600 and owned by the runner",
+                     "The age private key file {key} must be mode 0600 and owned by the user running this play: chmod 600 {key},"
+                     " and chown it to that user."), id="key-mode"),
         pytest.param(lambda token, key: token.unlink(), _KEY_NAMES, id="missing"),
         pytest.param(lambda token, key: token.write_text("stringData:\n  token: ENC[fixture]\n", encoding="utf-8"), _KEY_NAMES, id="key-names"),
         pytest.param(lambda token, key: token.write_text("stringData:\n  server_token: ENC[fixture]\n", encoding="utf-8"), _KEY_NAMES, id="no-agent-token"),
@@ -384,7 +384,7 @@ def test_token_read_stops_visibly_before_any_decrypt(tmp_path: Path, broken, ref
     tokens = _tokens(tmp_path)
     broken(Path(tokens["k3s_token_file"]), Path(tokens["sops_age_key_file"]))
     run = _read_tokens(tmp_path, tokens)
-    assert run.returncode != 0 and failed_task(run) == refusal, run.output
+    assert run.returncode != 0 and failed_task(run) == (refusal[0], refusal[1].format(key=tokens["sops_age_key_file"])), run.output
     assert ran(run, "Read the sealed k3s tokens") == {} and not (tmp_path / "facts.json").exists()
 
 

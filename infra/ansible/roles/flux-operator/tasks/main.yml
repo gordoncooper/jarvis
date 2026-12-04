@@ -7,7 +7,7 @@
     that:
       - jarvis_env is defined
       - jarvis_env | length > 0
-      - flux_operator_chart_version | length > 0
+      - flux_operator_chart | length > 0
       - flux_git_repo_url is defined
       - flux_git_repo_url | length > 0
       - >-

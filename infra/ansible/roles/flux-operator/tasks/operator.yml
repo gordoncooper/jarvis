@@ -8,18 +8,29 @@
   register: flux_operator_deploy_lookup
   check_mode: false
 
-- name: Bootstrap Flux Operator when absent
-  when: flux_operator_deploy_lookup.resources | length == 0
-  block:
-    - name: Ensure Helm CLI for chart bootstrap
-      ansible.builtin.import_tasks: helm_cli.yml
-
-    - name: Install Flux Operator chart once (matches Git HelmRelease pin)
-      ansible.builtin.command:
-        cmd: "{{ lookup('template', 'helm-upgrade.cmd.j2') | trim }}"
-      environment:
-        KUBECONFIG: "{{ k3s_kubeconfig_path }}"
-      when: not ansible_check_mode
+# From the controller, with its own pinned Helm (mise.toml), on the kubeconfig the kubeconfig play
+# copied there.
+- name: Install the Flux Operator chart once, as the Git HelmRelease pins it
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - "{{ flux_operator_deployment_name }}"
+      - "{{ flux_operator_chart }}"
+      - --kubeconfig
+      - "{{ controller_kubeconfig_path }}"
+      - --namespace
+      - "{{ flux_system_namespace }}"
+      - --create-namespace
+      - --wait
+      - --timeout
+      - "{{ flux_operator_helm_timeout }}"
+  delegate_to: localhost
+  become: false
+  when:
+    - flux_operator_deploy_lookup.resources | length == 0
+    - not ansible_check_mode
 
 # Every run, so a run cut short after the install still waits before the FluxInstance.
 - name: Wait for FluxInstance CRD to be established
