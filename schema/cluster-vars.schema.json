@@ -161,7 +161,7 @@
       "pattern": "^[a-f0-9]{64}$"
     },
     "k3s_version": {
-      "description": "A k3s release in place of core's (v<major>.<minor>.<patch>+k3s<n>). Set with k3s_sha256, or neither. The host binary changes only by a pull request.",
+      "description": "A k3s release in place of core's (v<major>.<minor>.<patch>+k3s<n>). Set with k3s_sha256, or neither.",
       "x-required": "with k3s_sha256",
       "type": "string",
       "pattern": "^v\\d+\\.\\d+\\.\\d+\\+k3s\\d+$"
