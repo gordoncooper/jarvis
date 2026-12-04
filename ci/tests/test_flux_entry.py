@@ -106,16 +106,17 @@ _SHALLOW = ("WARN secret-scan: {path} is a shallow clone, so its history before 
 @pytest.mark.parametrize(
     ("folder", "warned", "leak"),
     [
-        pytest.param(lambda tmp: _plain(tmp, key=False), _UNREAD, False, id="no-git"),
-        pytest.param(lambda tmp: _plain(tmp, key=True), _UNREAD, True, id="no-git-holding-a-key"),
-        pytest.param(lambda tmp: _shallow(tmp, None), _SHALLOW, False, id="shallow-clone"),
-        pytest.param(lambda tmp: _shallow(tmp, "last"), _SHALLOW, True, id="shallow-clone-holding-a-key"),
+        pytest.param(lambda tmp: _plain(tmp, key=False), _UNREAD, None, id="no-git"),
+        # gitleaks names a file it read from disk by its path, and one from git by its path in the repository.
+        pytest.param(lambda tmp: _plain(tmp, key=True), _UNREAD, "{path}/key.txt", id="no-git-holding-a-key"),
+        pytest.param(lambda tmp: _shallow(tmp, None), _SHALLOW, None, id="shallow-clone"),
+        pytest.param(lambda tmp: _shallow(tmp, "last"), _SHALLOW, "key.txt", id="shallow-clone-holding-a-key"),
         # What the WARN names: history before the clone's oldest commit goes unread.
-        pytest.param(lambda tmp: _shallow(tmp, "before"), _SHALLOW, False, id="a-key-before-the-oldest-commit"),
+        pytest.param(lambda tmp: _shallow(tmp, "before"), _SHALLOW, None, id="a-key-before-the-oldest-commit"),
     ],
 )
 def test_secret_scan_warns_what_it_cannot_read_and_scans_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
-                                                                   folder, warned: str, leak: bool) -> None:
+                                                                   folder, warned: str, leak: str | None) -> None:
     """Rule: the secret scan reads a folder git cannot read as its files, and a shallow clone as the history it holds,
     each with a WARN naming what it did not scan; a key in what it scanned still fails it."""
     monkeypatch.setenv("NO_COLOR", "1")
@@ -127,6 +128,7 @@ def test_secret_scan_warns_what_it_cannot_read_and_scans_the_rest(tmp_path: Path
                           text=True).stderr.strip().splitlines() or [""])[0]  # fmt: skip
     found = CHECKS["secret-scan"](path)
     assert capsys.readouterr().out == warned.format(path=path, why=why)
+    assert {line for line in found if line.startswith("File:")} == ({f"File:        {leak.format(path=path)}"} if leak else set())
     # gitleaks's lines start with the time; its last counts the leaks.
     assert found[-1].split(" ", 1)[1].startswith("WRN leaks found: ") if leak else found == [], found
 

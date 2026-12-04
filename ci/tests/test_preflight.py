@@ -145,8 +145,8 @@ def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: d
 
 
 _SKEW = "Warn of a k3s pin that skips a minor or goes back one"
-_WARNED = ("WARN {host} runs k3s v1.36.5+k3s1, and the env pins {pinned}, which {why}. Going on: the server takes an etcd"
-           " snapshot before k3s changes release, and Roll back k3s in docs/backups.md restores it.")
+_WARNED = ("WARN {host} runs k3s v1.36.5+k3s1, and the env pins {pinned}, which {why}. Going on: a running server takes an"
+           " etcd snapshot before k3s changes release, and Roll back k3s in docs/backups.md restores it.")
 
 
 def _said(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:

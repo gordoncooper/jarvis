@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -62,15 +63,16 @@ def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], 
     return expected, None
 
 
-def pushed_revision(instance: Path, env: str) -> tuple[str, str]:
-    """(the commit Flux reads for the env: the tip of its flux_git_ref at its flux_git_repo_url, ""), or
-    ("", why it can't be read). Only the forge is read; what this checkout holds is the user's."""
+def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
+    """Fetch what Flux reads for the env, the tip of its flux_git_ref at its flux_git_repo_url, into
+    dest, an empty folder, and check it out there: (its commit, ""), or ("", why it can't be read).
+    This checkout is the user's, and is left as it is."""
     url, ref = flux_source(instance, env)
-    proc = _git(instance, "ls-remote", url, ref)
-    line = proc.stdout.split("\n", 1)[0].split()
-    if proc.returncode == 0 and line:
-        return line[0], ""
-    return "", f"cannot read {ref} from {url}: {(proc.stderr.strip().splitlines() or ['no such ref'])[0]}"
+    for args in (("init", "-q"), ("fetch", "-q", "--depth", "1", url, ref), ("checkout", "-q", "FETCH_HEAD")):
+        proc = _git(dest, *args)
+        if proc.returncode:
+            return "", f"cannot read {ref} from {url}: {(proc.stderr.strip().splitlines() or [f'git exited {proc.returncode}'])[0]}"
+    return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -111,16 +113,17 @@ def _server(env: str) -> str:
 def wait_for_flux(instance: Path, env: str) -> int:
     """Until every Kustomization the env's tree applies exists, is current (Ready for its spec, at
     its source's latest artifact) and, if it reads the root source, has applied the pushed commit.
-    The tree says what to wait for, so a layer that applies its children only once it is Ready is
-    waited for like any other. A Kustomization that is Ready but has not applied its source's newest
+    The tree is the pushed commit's, what Flux reads, whatever this checkout holds; it says what to
+    wait for, so a layer that applies its children only once it is Ready is waited for like any other. A Kustomization that is Ready but has not applied its source's newest
     artifact (a new core tag) is asked to reconcile once per archive, rather than waited for until
     its interval.
     It prints what it waits on whenever that changes, and stops once kubectl fails several times
     in a row."""
-    expected, error = expected_kustomizations(instance, env)
-    revision, unread = pushed_revision(instance, env) if not error else ("", "")
-    if error or unread:
-        print(f"FAIL up: {error or unread}", flush=True)
+    with tempfile.TemporaryDirectory() as tip:
+        revision, unread = read_tip(instance, env, Path(tip))
+        expected, error = expected_kustomizations(Path(tip), env) if not unread else ({}, None)
+    if unread or error:
+        print(f"FAIL up: {unread or error}", flush=True)
         return 1
     deadline = _clock() + FLUX_READY_TIMEOUT_SECONDS
     waiting = {name: "not created yet" for name in expected}

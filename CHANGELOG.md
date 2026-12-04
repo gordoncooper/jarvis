@@ -71,8 +71,9 @@ the upgrade.
 - `jarvis up` runs what the checkout holds, and assumes a difference from Git is intended: its
   `pushed` step goes, so a checkout with commits or changes that `flux_git_ref` lacks no longer
   stops it (`REFUSE up: …`), and `PASS up: Flux reads what this checkout holds` goes with it. Its
-  wait still reads the commit Flux reads from `flux_git_repo_url`; when it can't, it names git's
-  reason: `FAIL up: cannot read <ref> from <url>: <git's first line>`.
+  wait fetches what Flux reads, the tip of `flux_git_ref` at `flux_git_repo_url`, into a folder of
+  its own, and waits for the Kustomizations that commit applies, not this checkout's; when it
+  can't, it names git's reason: `FAIL up: cannot read <ref> from <url>: <git's first line>`.
 - `jarvis verify` and `up`'s wait read the root source as current only once it holds what each
   source it includes has now, so right after a core move they no longer pass on the old core's
   content: `GitRepository flux-system/flux-system: has not included core's artifact <revision>
@@ -90,7 +91,7 @@ the upgrade.
   [Roll back k3s](docs/backups.md#roll-back-k3s), and the run goes on: `WARN <node> runs k3s
   <release>, and the env pins <release>, which skips a minor: …`. The next minor, or a patch
   either way, says nothing.
-- Before k3s moves to another release, the server takes an etcd snapshot,
+- Before k3s moves to another release, a running server takes an etcd snapshot,
   `pre-<release>-<node>-<time>`, on the release it leaves. After a restart, each node waits up to 5
   minutes for its Node to be Ready before the run goes on, the agents one at a time.
 - The server takes the first snapshot of a cluster whenever the run started k3s, not only when
