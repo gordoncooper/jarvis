@@ -126,7 +126,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
             if set(waiting) != shown:
                 shown = set(waiting)
                 print(f"up: waiting on {', '.join(sorted(waiting))}", flush=True)
-            for name, archived in due.items():
+            for name, archived in sorted(due.items(), key=lambda item: item[0] != ROOT_SOURCE):
                 if (name, archived) not in requested:
                     requested.add((name, archived))
                     _request(env, name)

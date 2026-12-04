@@ -479,6 +479,8 @@ _FIRST = "Take the first etcd snapshot of a cluster this run started"
         pytest.param(True, "v0.0.0+k3s1", "changed", {}, id="config-change"),
         pytest.param(True, "v0.0.1+k3s1", "changed", {_PRE_UPGRADE: ["etcd-snapshot", "save", "--name", "pre-v0.0.1-k3s1"]},
                      id="another-release"),
+        # k3s stopped: no snapshot can be taken before the move, and the run that starts it takes the first.
+        pytest.param(False, "v0.0.1+k3s1", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="another-release-stopped"),
     ],
 )
 def test_restarts_and_snapshots_follow_what_this_run_changes(tmp_path: Path, running: bool, pinned: str, restart: str,
@@ -489,6 +491,7 @@ def test_restarts_and_snapshots_follow_what_this_run_changes(tmp_path: Path, run
     run, log = _server_role(tmp_path, running=running, pinned=pinned)
     assert run.returncode == 0, run.output
     assert (ran(run, "Install k3s server config"), ran(run, "Restart k3s")) == ({"localhost": "changed"}, {"localhost": restart})
+    assert ran(run, "Write jarvis env marker") == {"localhost": "ok"}
     where = ["--etcd-snapshot-dir", f"{tmp_path / 'backup'}/etcd-snapshots"]
     assert {task: _would_run(run, task) for task in (_PRE_UPGRADE, _FIRST)} == {
         task: [str(tmp_path / "k3s-binary"), *snapshots[task], *where] if task in snapshots else None for task in (_PRE_UPGRADE, _FIRST)

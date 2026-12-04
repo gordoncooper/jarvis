@@ -635,7 +635,7 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
     assert code == 0
     request = ("annotate --field-manager=flux-client-side-apply --overwrite -n flux-system kustomizations.kustomize.toolkit"
                ".fluxcd.io/{} reconcile.fluxcd.io/requestedAt=2026-11-19T08:50:00+00:00")
-    assert calls == [request.format(name) for name in ("app-x", "flux-system", "services")] * 2
+    assert calls == [request.format(name) for name in ("flux-system", "app-x", "services")] * 2
     assert capsys.readouterr().out == (
         "up: waiting on app-x, flux-system, services\n"
         "up: waiting on services\n"
@@ -659,19 +659,21 @@ def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize(
-    ("failures", "out"),
+    ("in_a_row", "out"),
     [
-        pytest.param(2, "PASS up: every Flux Kustomization is Ready at 0123456789ab (1)\n", id="two-then-a-read"),
-        pytest.param(3, "FAIL up: kubectl with /home/op/.kube/jarvis-home.yaml cannot read Flux's objects at https://cp-1:6443,"
+        pytest.param(False, "up: waiting on flux-system\nPASS up: every Flux Kustomization is Ready at 0123456789ab (1)\n",
+                     id="a-read-between"),
+        pytest.param(True, "FAIL up: kubectl with /home/op/.kube/jarvis-home.yaml cannot read Flux's objects at https://cp-1:6443,"
                      " 3 times in a row: The connection to the server cp-1:6443 was refused\n", id="three-in-a-row"),
     ],
 )
-def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.MonkeyPatch, capsys, failures: int, out: str) -> None:
+def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.MonkeyPatch, capsys, in_a_row: bool, out: str) -> None:
     """Rule: up's wait stops once kubectl fails three reads in a row, naming the kubeconfig, its server and kubectl's
-    reason, rather than waiting 20 minutes; fewer failures and then a read go on."""
+    reason, rather than waiting 20 minutes; three failures with a read between them go on."""
     refused = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
-    code = _wait(monkeypatch, {"flux-system": True}, *[refused] * failures, _listing(("flux-system", True, 2, _SHA)))
-    assert (code, capsys.readouterr().out) == (int(failures == 3), out)
+    between = [refused] if in_a_row else [_listing(("flux-system", True, 2, "f" * 40))]
+    code = _wait(monkeypatch, {"flux-system": True}, refused, *between, refused, refused, _listing(("flux-system", True, 2, _SHA)))
+    assert (code, capsys.readouterr().out) == (int(in_a_row), out)
 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:

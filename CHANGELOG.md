@@ -77,16 +77,16 @@ the upgrade.
 - `jarvis verify` fails before any check when `envs/<env>` or `.sops.yaml` here differs from the
   commit Flux applied, since it picks its checks from them: `FAIL checkout: Flux applied <commit>,
   and this checkout (<commit>) is behind it: git pull`, and the like for a checkout ahead, apart
-  or with uncommitted changes. It fetches the applied commit first when this checkout lacks it.
+  or with uncommitted changes. When this checkout lacks the applied commit, it fetches
+  `flux_git_ref` first.
 - `jarvis verify` and `up`'s wait read the root source as current only once it holds what each
   source it includes has now, so right after a core move they no longer pass on the old core's
   content: `GitRepository flux-system/flux-system: has not included core's artifact <revision>
   yet`, and each Kustomization that reads it says its source is not current.
 - `jarvis up` asks Flux to reconcile a Kustomization that is Ready but hasn't applied its source's
-  newest artifact, once each time the source archives one, rather than waiting up to its 10-minute
-  interval. Its wait
-  prints `up: waiting on <names>` whenever that set changes, stops after three failed kubectl reads
-  in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
+  newest artifact, once each time the source archives one, the root first, rather than waiting up
+  to its 10-minute interval. Its wait prints `up: waiting on <names>` whenever that set changes,
+  stops after three failed kubectl reads in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
   a row: <kubectl's reason>`), and its timeout line ends with kubectl's last error when its last
   read failed.
 - `platform-controllers` and `platform-configs` set `wait: true`, so each is Ready only once
