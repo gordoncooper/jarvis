@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -491,7 +492,8 @@ def test_restarts_and_snapshots_follow_what_this_run_changes(tmp_path: Path, run
     run, log = _server_role(tmp_path, running=running, pinned=pinned)
     assert run.returncode == 0, run.output
     assert (ran(run, "Install k3s server config"), ran(run, "Restart k3s")) == ({"localhost": "changed"}, {"localhost": restart})
-    assert ran(run, "Write jarvis env marker") == {"localhost": "ok"}
+    # The marker is reached after the token refusals. As root its file already matches; otherwise its owner would change.
+    assert ran(run, "Write jarvis env marker") == {"localhost": "ok" if os.geteuid() == 0 else "changed"}
     where = ["--etcd-snapshot-dir", f"{tmp_path / 'backup'}/etcd-snapshots"]
     assert {task: _would_run(run, task) for task in (_PRE_UPGRADE, _FIRST)} == {
         task: [str(tmp_path / "k3s-binary"), *snapshots[task], *where] if task in snapshots else None for task in (_PRE_UPGRADE, _FIRST)
