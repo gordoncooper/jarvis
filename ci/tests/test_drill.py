@@ -87,6 +87,7 @@ class Cluster:
     probe_log: str = "ABSENT\n"
     writer_sum: str = SUM
     synced: bool | None = True  # None: Kyverno hasn't made the drill's ReplicationSource again
+    pending: str | None = None  # the name of a pod that stays Pending, its container not ready
     restore_fails: str | None = None  # jarvis restore exits 1, saying this on stderr ("": nothing)
     reader_sum: str = SUM
     etcd_log: str = f"ETCD {SUM} {SUM} etcd-snapshot-fixture\n"  # the etcd pod fails without its ETCD line
@@ -104,7 +105,11 @@ class Cluster:
                    for doc in (self.cronjob, self.deployment) if doc}
         objects[("configmap", "flux-system", "cluster-vars")] = {"data": {"jarvis_env": self.marker}}
         if self.synced is not None:
-            synced = {"lastSyncTime": "2026-10-31T00:00:00Z"} if self.synced else {}
+            # As VolSync shows a source whose mover keeps failing.
+            failing = {"conditions": [{"type": "Synchronizing", "status": "True", "reason": "SyncInProgress",
+                                       "message": "Synchronization in-progress"}],
+                       "latestMoverStatus": {"result": "Failed", "logs": "open repository\nFatal: unable to open config file\n"}}
+            synced = {"lastSyncTime": "2026-10-31T00:00:00Z"} if self.synced else failing
             objects[("replicationsource", "platform-drill", "drill")] = {"status": synced}
         if self.hold:
             objects[("configmap", "kube-system", drill_tool.HOLD_NAME)] = {"data": {"repos": "ns-demo/pvc-data\n"}}
@@ -113,8 +118,12 @@ class Cluster:
         for namespace, name in self.pods:
             failed = (name == "jarvis-drill-repo-cleanup" and self.cleanup_fails) or (
                 name == "drill-etcd-restore" and not self.etcd_log.startswith("ETCD "))
-            objects[("pod", namespace, name)] = {"spec": {"nodeName": "node-a"},
-                                                 "status": {"phase": "Failed" if failed else "Succeeded"}}
+            status = {"phase": "Failed" if failed else "Succeeded"}
+            if name == self.pending:
+                status = {"phase": "Pending", "conditions": [{"type": "PodScheduled", "status": "True"}, {
+                    "type": "Ready", "status": "False", "reason": "ContainersNotReady",
+                    "message": "containers with unready status: [drill]"}]}
+            objects[("pod", namespace, name)] = {"spec": {"nodeName": "node-a"}, "status": status}
         return objects
 
     def kubectl(self, args: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
@@ -301,10 +310,15 @@ def test_drill_pods_run_cores_image_placed_as_the_live_templates(
     [
         pytest.param({"writer_sum": OTHER}, 1, ["FAIL drill: writer checksum mismatch"], [*_TO_WRITER, *_CLEANUP],
                      id="writer-checksum-mismatch"),
-        pytest.param({"synced": False}, 1, [_RESTORING[0], "FAIL drill: fresh volume backup: timed out"],
-                     [*_TO_SYNC, *_CLEANUP], id="no-fresh-backup"),
-        pytest.param({"synced": None}, 1, [_RESTORING[0], "FAIL drill: fresh volume backup: timed out"],
-                     [*_TO_SYNC, *_CLEANUP], id="source-not-made-again"),
+        # A wait that times out says what its object showed, read before cleanup deletes it.
+        pytest.param({"pending": "drill-writer"}, 1, ["FAIL drill: writer pod: timed out; pod platform-drill/drill-writer "
+                     "Pending; Ready: containers with unready status: [drill]"], [*_TO_WRITER, *_CLEANUP],
+                     id="writer-never-runs"),
+        pytest.param({"synced": False}, 1, [_RESTORING[0], "FAIL drill: fresh volume backup: timed out; ReplicationSource "
+                     "platform-drill/drill: Synchronizing True: Synchronization in-progress; latest mover Failed: Fatal: "
+                     "unable to open config file"], [*_TO_SYNC, *_CLEANUP], id="no-fresh-backup"),
+        pytest.param({"synced": None}, 1, [_RESTORING[0], "FAIL drill: fresh volume backup: timed out; ReplicationSource "
+                     "platform-drill/drill: it does not exist"], [*_TO_SYNC, *_CLEANUP], id="source-not-made-again"),
         pytest.param({"restore_fails": ""}, 1, [*_RESTORED, "FAIL drill: jarvis restore failed"],
                      [*_TO_RESTORE, *_CLEANUP], id="restore-fails"),
         pytest.param({"reader_sum": OTHER}, 1, [*_RESTORED, "FAIL drill: restored volume checksum mismatch"],
@@ -398,7 +412,8 @@ _NO_CRONJOB = 'read etcd-snapshots CronJob: Error from server (NotFound): cronjo
 @pytest.mark.parametrize(
     ("knobs", "flags", "message", "changes"),
     [
-        pytest.param({"hold": True}, {}, "backup rebuild hold is present", [], id="hold"),
+        pytest.param({"hold": True}, {}, "backup rebuild hold is present: run jarvis restore --all --env env-test first", [],
+                     id="hold"),
         pytest.param({"forbidden": drill_tool.HOLD_NAME}, {}, f"read backup rebuild hold: {_FORBIDDEN}", [],
                      id="hold-unreadable"),
         pytest.param({"namespace": True}, {}, _LEFTOVER, [], id="leftover-namespace"),

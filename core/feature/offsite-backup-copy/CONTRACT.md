@@ -19,7 +19,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | Check | Pass |
 | --- | --- |
-| `restic-offsite` | last success within one interval plus 12 hours; before the first success, a warning while the first run is due |
+| `restic-offsite` | not suspended, and the latest scheduled run succeeded or one is running; before the first run, a pass with a note |
 
 ## Limits
 

@@ -25,7 +25,6 @@ import pytest
 import yaml
 
 from jarvis.apps.app_file import check_folder, stand_in_crd, userinfo
-from jarvis.backups.restore import _binder_body
 from jarvis.checks.rendered import policies
 from support import (
     BOTH_FAIL,
@@ -113,8 +112,6 @@ def test_pod_baseline_refuses_risky_items_without_a_grant(tmp_path: Path) -> Non
     privileged = [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]
     cases = [
         (app_pod("restricted", "web-demo"), PASS),
-        # jarvis restore's binder pod, at the class of the app workload that mounts its claim.
-        (_binder_body("app-web-demo", "data", "registry.example/x@sha256:" + "0" * 64, {"priorityClassName": "hosted-app"}), PASS),
         (app_pod("privileged", "web-demo", containers=[_container(privileged=True)]), BOTH_FAIL),
         (app_pod("root", "web-demo", securityContext={"seccompProfile": {"type": "RuntimeDefault"}}), BOTH_FAIL),
         (app_pod("uid-zero", "web-demo", securityContext={**_POD_SECURITY, "runAsUser": 0}), BOTH_FAIL),

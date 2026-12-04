@@ -21,6 +21,24 @@ resources:
   - lan-name.yaml
   - grant-revoke.yaml
   - certificate.yaml
+# Hosted apps' backups are core's, with each app's own credential and server: pvc-backup-app and
+# the apps rest-server copy from core's pvc-backup and rest-server what they share, so one edit
+# changes both (backups/).
+replacements:
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.matchConditions.[name=enrolled].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.matchConditions.[name=enrolled].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.matchConditions.[name=not-a-mover].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.matchConditions.[name=not-a-mover].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=hold].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=hold].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=secret].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=secret].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=source].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=source].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=generated].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=generated].expression"]}]}
+  - {source: {kind: Deployment, name: restic, namespace: platform-backups, fieldPath: "spec.template.spec.containers.[name=rest-server].image"},
+     targets: [{select: {kind: Deployment, name: restic-apps}, fieldPaths: ["spec.template.spec.containers.[name=rest-server].image"]}]}
 patches:
   # A hosted app's repositories open only with that app's own password, which its registration
   # mounts in restic-check (jarvis/apps/backups.py); core's never reaches them.

@@ -94,7 +94,7 @@ It validates the env first. It installs k3s and node labels, writes `~/.kube/jar
 jarvis verify --env <env> [--smoke]
 ```
 
-Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. `WARN` is a scheduled job or a restored volume's backup whose first run is still due. Right after a boot, until every node's kubelet reports again, verify prints `FAIL too freshly started to judge` and runs no check, since the cluster still holds status from before the boot. `--smoke` adds one short-lived probe per enabled capability in namespace `platform-smoke`: a Certificate from the internal CA, a new App DNS name for a route the core door accepted (asked on port 53 from the controller), and a hosted app's pod admitted and the same pod with an ungranted risk refused.
+Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. A `PASS` with a note in brackets is a state that needs nothing yet: a backup or a scheduled job whose first run is still due or running, or a volume its app file declares not backed up. `WARN` is something to tidy, such as what a hosted app the env no longer lists left behind. A backup `FAIL` names its next step. Right after a boot, until every node's kubelet reports again, verify prints `FAIL too freshly started to judge` and runs no check, since the cluster still holds status from before the boot. `--smoke` adds one short-lived probe per enabled capability in namespace `platform-smoke`: a Certificate from the internal CA, a new App DNS name for a route the core door accepted (asked on port 53 from the controller), and a hosted app's pod admitted and the same pod with an ungranted risk refused.
 
 ## Alerts
 

@@ -356,8 +356,8 @@ jobs:
           back "deleted"
           # Lose the volume: its claim deleted and made again, unbound, with notes stopped and its
           # wiring suspended. The API server defaults what it defaulted before, so Flux's manifest
-          # still owns the claim. jarvis restore binds it with a pod that admission holds to notes'
-          # own PriorityClass, then restores into it.
+          # still owns the claim. jarvis restore's mover is its first consumer, so the claim binds
+          # where that mover runs, and the restore fills it.
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":true}}'
           kubectl -n app-notes scale deployment notes --replicas=0
           kubectl -n app-notes get pvc data -o json | jq '{apiVersion, kind,

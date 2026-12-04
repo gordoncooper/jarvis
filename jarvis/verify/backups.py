@@ -1,29 +1,27 @@
-"""Backup standing checks. Freshness is the extension point for later checks."""
+"""Backup standing checks. Each ReplicationSource and each backup CronJob is judged by its own
+status, as VolSync and Kubernetes publish it. A check that passes may return a note: a state that
+needs nothing yet, such as a first run not due."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import re
+from datetime import datetime, timedelta
 
-from jarvis.env.runtime import json_object, not_found, reason
+from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, kubectl_command, mover_result, volsync_status
+from jarvis.env.runtime import json_object, kubeconfig_for, not_found, reason
 from jarvis.schema.env import offsite_copy_listed
-from jarvis.verify.common import (
-    CheckError,
-    CheckWarning,
-    Context,
-    Kubectl,
-    items,
-    no_success_yet,
-    pending_first_run,
-    recent,
-    scheduled_instants,
-)
+from jarvis.verify.common import CheckError, Context, Kubectl, items
 from jarvis.verify.registry import Check, register
 
-HOLD_NAMESPACE = "kube-system"
-HOLD_NAME = "backup-rebuild-hold"
+BACKUP_NAMESPACE = "platform-backups"
 SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
-# Covers the check Job's 6h activeDeadlineSeconds (retries included) with room for a late start.
-CHECK_GRACE = timedelta(hours=12)
+# A first sync not done a day after it began, or after its source was made if it never began, is
+# stuck: neither a mover Job whose pods are never admitted or placed nor a sync that never starts
+# fails. A day is the default schedule's interval.
+FIRST_SYNC_LIMIT = timedelta(days=1)
+# lastSyncDuration is a Go duration, as VolSync writes it (1h2m3.5s).
+_GO_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)")
+_SECONDS = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
 
 
 def check_secret(kubectl: Kubectl) -> None:
@@ -33,7 +31,7 @@ def check_secret(kubectl: Kubectl) -> None:
             "secret",
             "backups-restic",
             "-n",
-            "platform-backups",
+            BACKUP_NAMESPACE,
             "-o",
             f"go-template={SECRET_KEYS_TEMPLATE}",
         ]
@@ -55,7 +53,98 @@ def backed_up(pvcs: list[dict]) -> list[dict]:
     ]
 
 
-def check_backups(kubectl: Kubectl, *, zone_name: str, now: datetime) -> None:
+def _when(stamp: object, what: str) -> datetime:
+    """A Kubernetes timestamp, which always carries its zone."""
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise CheckError(f"{what}: invalid timestamp {stamp!r}") from exc
+
+
+def _source(pvc: dict, source: dict, now: datetime, kubectl_line: str) -> str | None:
+    """VolSync starts a new source's first sync at once, then sets nextSyncTime from its own
+    schedule after each success. A synced source is stale once now is past nextSyncTime by more
+    than the gap from that sync's start: VolSync's own deadline, two scheduled starts after the
+    last sync, on an even schedule. A paused source fails, and so does a first sync VolSync
+    reports an error for, whose mover failed, or that is not done FIRST_SYNC_LIMIT after it began,
+    or after its source was made if it never began."""
+    meta = pvc.get("metadata") or {}
+    namespace, name = meta.get("namespace"), meta.get("name")
+    where = f"{namespace}/{name}"
+    status = source.get("status") or {}
+    if (source.get("spec") or {}).get("paused") is True:
+        if (meta.get("annotations") or {}).get("backup") == "paused":
+            raise CheckError(f"{where}: backups paused by its claim's annotation backup: paused, which jarvis restore"
+                             f" sets while it runs; once no restore runs, {kubectl_line} annotate pvc {name} -n {namespace}"
+                             " backup-")
+        raise CheckError(f"{where}: backups paused")
+    last = status.get("lastSyncTime")
+    if not last:
+        syncing = next((item for item in status.get("conditions") or []
+                        if isinstance(item, dict) and item.get("type") == "Synchronizing"), {})
+        started, made = status.get("lastSyncStartTime"), (source.get("metadata") or {}).get("creationTimestamp")
+        if (status.get("latestMoverStatus") or {}).get("result") == "Failed" or syncing.get("reason") == "Error" or (
+                now - _when(started or made, where) > FIRST_SYNC_LIMIT):
+            state = f"running since {started}" if started else f"not started, source made at {made}"
+            raise CheckError(f"{where}: first sync {state}; {volsync_status(source)}")
+        return f"{where} first sync {'in progress' if started else 'pending'}"
+    if not status.get("nextSyncTime"):
+        raise CheckError(f"{where}: synced at {last}, and VolSync has no next sync scheduled")
+    synced, due = _when(last, where), _when(status["nextSyncTime"], where)
+    took = timedelta(seconds=sum(float(count) * _SECONDS[unit]
+                                 for count, unit in _GO_DURATION.findall(str(status.get("lastSyncDuration") or ""))))
+    if now > due + (due - synced + took):
+        raise CheckError(f"{where}: last sync {last} is stale; {mover_result(status)}")
+    return None
+
+
+def _cronjob(kubectl: Kubectl, name: str) -> dict:
+    return json_object(
+        kubectl(["get", "cronjob", name, "-n", BACKUP_NAMESPACE, "-o", "json"]),
+        f"read {name} CronJob",
+    )
+
+
+def _latest_job(kubectl: Kubectl, cronjob: str, kubectl_line: str) -> str:
+    """The newest Job the CronJob owns; Kubernetes keeps the last failed one."""
+    owned = [
+        job for job in items(kubectl(["get", "jobs", "-n", BACKUP_NAMESPACE, "-o", "json"]), f"list {BACKUP_NAMESPACE} Jobs")
+        if any(ref.get("kind") == "CronJob" and ref.get("name") == cronjob
+               for ref in (job.get("metadata") or {}).get("ownerReferences") or [])
+    ]
+    if not owned:
+        return f"no Job of {cronjob} is left to read; its next run's logs will say"
+    newest = max(owned, key=lambda job: str((job.get("metadata") or {}).get("creationTimestamp")))
+    return f"read its logs: {kubectl_line} logs job/{newest['metadata']['name']} -n {BACKUP_NAMESPACE}"
+
+
+def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str) -> str | None:
+    """A backup CronJob's status: its latest scheduled run succeeded, or one is running. Before
+    its first run it passes with a note, and a run that ended without success fails at once."""
+    cronjob = _cronjob(kubectl, name)
+    spec, status = cronjob.get("spec") or {}, cronjob.get("status") or {}
+    if spec.get("suspend") is True:
+        raise CheckError(f"{what}: CronJob {name} is suspended; resume it: {kubectl_line} patch cronjob {name}"
+                         f" -n {BACKUP_NAMESPACE} --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'")
+    last, scheduled = status.get("lastSuccessfulTime"), status.get("lastScheduleTime")
+    if status.get("active"):
+        return None if last else f"{what} first run in progress"
+    if last and (not scheduled or _when(last, what) >= _when(scheduled, what)):
+        return None
+    if not last and not scheduled:
+        return f"{what} first run due at {spec.get('schedule')} ({spec.get('timeZone')})"
+    raise CheckError(f"{what}: its latest run failed; {_latest_job(kubectl, name, kubectl_line)}")
+
+
+def check_backups(kubectl: Kubectl, *, env: str, now: datetime) -> str | None:
+    """Every backed-up volume's source and the etcd copy's CronJob, once no rebuild hold pauses
+    them; the next steps it prints run kubectl on the env's kubeconfig."""
+    kubectl_line = kubectl_command(kubeconfig_for(env))
+    hold = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
+    if hold.returncode == 0:
+        raise CheckError(f"backup rebuild hold is present, so every source is paused: run jarvis restore --all --env {env}")
+    if not not_found(hold):
+        raise CheckError(f"read backup rebuild hold: {reason(hold)}")
     pvcs = items(kubectl(["get", "pvc", "-A", "-o", "json"]), "list PVCs")
     sources = items(
         kubectl(["get", "replicationsource", "-A", "-o", "json"]),
@@ -68,8 +157,7 @@ def check_backups(kubectl: Kubectl, *, zone_name: str, now: datetime) -> None:
         ): item
         for item in sources
     }
-    # First runs WARN once every FAIL below has had its say: a hold or a stale copy still fails.
-    pending: list[str] = []
+    notes: list[str | None] = []
     for pvc in backed_up(pvcs):
         meta = pvc.get("metadata") or {}
         namespace, name = meta.get("namespace"), meta.get("name")
@@ -81,80 +169,18 @@ def check_backups(kubectl: Kubectl, *, zone_name: str, now: datetime) -> None:
             continue
         if source is None:
             raise CheckError(f"{namespace}/{name}: no ReplicationSource")
-        status = source.get("status") or {}
-        schedule = (((source.get("spec") or {}).get("trigger") or {}).get("schedule"))
-        if not isinstance(schedule, str):
-            raise CheckError(f"{namespace}/{name}: no completed scheduled sync")
-        if not isinstance(status.get("lastSyncTime"), str):
-            # A source made inside its first interval, as on a restored volume, has not synced yet.
-            created = (source.get("metadata") or {}).get("creationTimestamp")
-            if isinstance(created, str) and pending_first_run(created, schedule, zone_name, now):
-                pending.append(f"{namespace}/{name} pending first scheduled sync")
-                continue
-            raise CheckError(f"{namespace}/{name}: no completed scheduled sync")
-        if not recent(status["lastSyncTime"], schedule, zone_name, now):
-            raise CheckError(f"{namespace}/{name}: last successful sync is stale")
-    cronjob = _cronjob(kubectl)
-    spec, status = cronjob.get("spec") or {}, cronjob.get("status") or {}
-    cron_zone = spec.get("timeZone")
-    schedule = spec.get("schedule")
-    last = status.get("lastSuccessfulTime")
-    if not isinstance(schedule, str) or not isinstance(cron_zone, str):
-        raise CheckError("etcd snapshot copy has no successful scheduled run")
-    if not isinstance(last, str):
-        try:
-            no_success_yet(cronjob, schedule, cron_zone, now, "etcd snapshot copy")
-        except CheckWarning as exc:
-            pending.append(str(exc))
-    elif not recent(last, schedule, cron_zone, now):
-        raise CheckError("etcd snapshot copy is stale")
-
-    hold = kubectl(
-        ["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"]
-    )
-    if hold.returncode == 0:
-        raise CheckError("backup rebuild hold is present")
-    if not not_found(hold):
-        raise CheckError(f"read backup rebuild hold: {reason(hold)}")
-    if pending:
-        raise CheckWarning("; ".join(pending))
+        notes.append(_source(pvc, source, now, kubectl_line))
+    notes.append(_scheduled(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line))
+    return "; ".join(note for note in notes if note) or None
 
 
-def _cronjob(kubectl: Kubectl, name: str = "etcd-snapshots") -> dict:
-    return json_object(
-        kubectl(["get", "cronjob", name, "-n", "platform-backups", "-o", "json"]),
-        f"read {name} CronJob",
-    )
+def check_repository_integrity(kubectl: Kubectl, *, env: str) -> str | None:
+    return _scheduled(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)))
 
 
-def _last_success_fresh(kubectl: Kubectl, name: str, what: str, now: datetime) -> None:
-    """CronJob name's last success is at most one interval plus CHECK_GRACE old."""
-    cronjob = _cronjob(kubectl, name)
-    spec, status = cronjob.get("spec") or {}, cronjob.get("status") or {}
-    schedule, zone = spec.get("schedule"), spec.get("timeZone")
-    last = status.get("lastSuccessfulTime")
-    if not isinstance(schedule, str) or not isinstance(zone, str):
-        raise CheckError(f"{what} has no schedule or time zone")
-    if not isinstance(last, str):
-        no_success_yet(cronjob, schedule, zone, now, what, CHECK_GRACE)
-    try:
-        completed = datetime.fromisoformat(last.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise CheckError(f"invalid {what} timestamp") from exc
-    if completed.tzinfo is None:
-        raise CheckError(f"{what} timestamp has no timezone")
-    previous = scheduled_instants(schedule, zone, now, 2)
-    if now.astimezone(UTC) - completed > previous[0] - previous[1] + CHECK_GRACE:
-        raise CheckError(f"{what} is stale; read the {name} Job logs")
-
-
-def check_repository_integrity(kubectl: Kubectl, *, now: datetime) -> None:
-    _last_success_fresh(kubectl, "restic-check", "repository check", now)
-
-
-def check_offsite_copy(kubectl: Kubectl, *, now: datetime) -> None:
+def check_offsite_copy(kubectl: Kubectl, *, env: str) -> str | None:
     """Only for an env whose platform-configs list includes the off-host copy."""
-    _last_success_fresh(kubectl, "restic-offsite", "off-host copy", now)
+    return _scheduled(kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(env)))
 
 
 @register("backups")
@@ -162,13 +188,9 @@ def backups_checks(ctx: Context) -> list[Check]:
     env_dir = ctx.repo_root / "envs" / ctx.env
     checks: list[Check] = [
         (20, "backups-restic present", lambda: check_secret(ctx.kubectl)),
-        (
-            60,
-            "backup freshness",
-            lambda: check_backups(ctx.kubectl, zone_name=str(ctx.values["time_zone"]), now=ctx.now),
-        ),
-        (65, "repository integrity check", lambda: check_repository_integrity(ctx.kubectl, now=ctx.now)),
+        (60, "backup freshness", lambda: check_backups(ctx.kubectl, env=ctx.env, now=ctx.now)),
+        (65, "repository integrity check", lambda: check_repository_integrity(ctx.kubectl, env=ctx.env)),
     ]
     if offsite_copy_listed(env_dir):
-        checks.append((66, "off-host copy", lambda: check_offsite_copy(ctx.kubectl, now=ctx.now)))
+        checks.append((66, "off-host copy", lambda: check_offsite_copy(ctx.kubectl, env=ctx.env)))
     return checks

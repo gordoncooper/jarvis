@@ -76,9 +76,9 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
         )
 
 
-def check_declared_unbacked(kubectl: Kubectl) -> None:
-    """An app PVC annotated backup: none is one its App declares backup: false, and is reported
-    as declared. Any other app PVC with that annotation fails."""
+def check_declared_unbacked(kubectl: Kubectl) -> str | None:
+    """An app PVC annotated backup: none is one its App declares backup: false, and passes with a
+    note that names it. Any other app PVC with that annotation fails."""
     declared = {
         (_key(app)[0], volume.get("name"))
         for app in _list(kubectl, "apps.hosting.jarvis.io", "list Apps")
@@ -97,8 +97,7 @@ def check_declared_unbacked(kubectl: Kubectl) -> None:
         (reported if ok else problems).append(f"{namespace}/{name}")
     if problems:
         raise CheckError(f"{', '.join(problems)}: annotated backup: none, and the app file does not declare them backup: false")
-    if reported:
-        raise CheckWarning(f"declared not backed up by the app file: {', '.join(reported)}")
+    return f"declared not backed up by the app file: {', '.join(reported)}" if reported else None
 
 
 def check_app_backups(kubectl: Kubectl, *, on: list[str]) -> None:
