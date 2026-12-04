@@ -53,6 +53,21 @@ the upgrade.
 - `jarvis restore` always runs kubectl, and prints its undo plan, with the env's kubeconfig.
 - `etcd-snapshots` reads its repository's config without a lock, so a manual run started while
   the schedule prunes no longer exits 11.
+- `jarvis verify` judges whether core runs, not only whether Flux applied it:
+  - a new check, `core workloads available`, runs `kubectl rollout status` on each Deployment,
+    StatefulSet and DaemonSet in a namespace labelled `jarvis.io/layer` `platform` or
+    `feature`, giving each one not rolled out 5 s. Where kubectl fails, the check fails, naming
+    the workload with kubectl's own lines (`Waiting for deployment "<name>" rollout to finish:
+    …; error: timed out waiting for the condition`): a workload whose current spec hasn't
+    rolled out, with fewer available pods than it wants (ready ones, for a StatefulSet), or
+    past its progress deadline. kubectl refuses one that updates `OnDelete`, so that fails too;
+  - `nodes Ready` fails a node whose kubelet has not renewed its Lease within the Lease's
+    duration, naming since when, and a node that runs another k3s release than the env pins,
+    naming `jarvis up --env <env>`. The boot gate goes: verify no longer prints
+    `FAIL too freshly started to judge` and skips every check, and its `kubelets reporting`
+    line goes, its failures now under `nodes Ready`;
+  - `node roles and enablelb` names a role label whose value is not `"true"`, where it printed
+    two equal lists.
 
 ### Upgrading
 

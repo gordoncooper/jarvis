@@ -1,4 +1,4 @@
-"""Always-on platform standing checks: Flux, nodes, pods, and LAN HTTPS."""
+"""Always-on platform standing checks: Flux, nodes, core's workloads, pods, and LAN HTTPS."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ import yaml
 
 from jarvis import paths as _paths
 from jarvis.env import flux_state
-from jarvis.env.runtime import json_object, reason, tool_env
+from jarvis.env.k3s import release
+from jarvis.env.runtime import EnvError, json_object, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.verify.common import CheckError, Context, Fetch, Issuer, Kubectl, items
 from jarvis.verify.registry import Check, register
@@ -30,6 +31,12 @@ HTTP_TIMEOUT_SECONDS = 30
 TRAEFIK_NAMESPACE = "kube-system"
 TRAEFIK_SERVICE = "traefik"
 PENDING_GRACE_SECONDS = 300
+# Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
+CORE_LAYERS = "jarvis.io/layer in (platform,feature)"
+WORKLOADS = "deployments,statefulsets,daemonsets"
+# How long kubectl rollout status waits on a workload that isn't there yet. Verify judges the
+# state now, so only long enough for a busy API server to answer; one there passes at once.
+ROLLOUT_TIMEOUT = "5s"
 
 
 def role_label_prefix() -> str:
@@ -161,13 +168,11 @@ def check_nodes(kubectl: Kubectl, roles: dict[str, set[str]]) -> None:
     prefix = role_label_prefix()
     for name, expected in sorted(roles.items()):
         labels = nodes[name]
-        got = {
-            key.removeprefix(prefix)
-            for key, value in labels.items()
-            if key.startswith(prefix) and value == "true"
-        }
-        prefixed = {key for key in labels if key.startswith(prefix)}
-        if got != expected or len(prefixed) != len(got):
+        stray = sorted(f"{key}={value}" for key, value in labels.items() if key.startswith(prefix) and value != "true")
+        if stray:
+            raise CheckError(f"{name}: role label {', '.join(stray)}, where a role's label is \"true\"")
+        got = {key.removeprefix(prefix) for key in labels if key.startswith(prefix)}
+        if got != expected:
             raise CheckError(
                 f"{name}: role labels {sorted(got)} != node_roles {sorted(expected)}"
             )
@@ -204,43 +209,77 @@ def _leases(kubectl: Kubectl, namespace: str) -> dict[str, dict]:
     return {str((lease.get("metadata") or {}).get("name")): lease.get("spec") or {} for lease in listed}
 
 
-def unreported_nodes(kubectl: Kubectl) -> list[str]:
-    """Nodes whose kubelet has not renewed its Lease within the Lease's own duration, the node
-    controller's rule. Right after a boot the API server still holds such a node's status, and
-    its pods', from before, and the node controller is still in its own start-up grace.
-    Now is the cluster's: the newest renewal among kube-system's Leases, which the API server
-    (its identity Lease) and any leader-elected controller renew every few seconds, so the
-    clock of the machine running verify plays no part."""
+def _unreported(kubectl: Kubectl, names: list[str]) -> dict[str, str]:
+    """Each named node whose kubelet has not renewed its Lease within the Lease's own duration
+    (the node controller's rule), with since when. In the minute after a control-plane restart,
+    the node controller still shows such a node Ready. Now is the cluster's: the newest renewal
+    among kube-system's Leases, which the API server (its identity Lease) and any leader-elected
+    controller renew every few seconds, so the clock of the machine running verify plays no part.
+    A kubelet's renewTime is its node's clock: a node whose clock is off by more than the Lease's
+    duration reads as fresh."""
     clock = [at for spec in _leases(kubectl, "kube-system").values() if (at := _renewed(spec))]
     if not clock:
         raise CheckError("no Lease in kube-system to read the cluster's time from")
     now = max(clock)
     leases = _leases(kubectl, "kube-node-lease")
-    stale = []
-    for node in items(kubectl(["get", "nodes", "-o", "json"]), "list nodes"):
-        name = str((node.get("metadata") or {}).get("name"))
+    stale = {}
+    for name in names:
         spec = leases.get(name) or {}
         at = _renewed(spec)
         if at is None:
-            stale.append(f"{name}: its kubelet has not reported")
+            stale[name] = "kubelet has not reported"
         elif now - at > timedelta(seconds=int(spec.get("leaseDurationSeconds") or 40)):
-            stale.append(f"{name}: its kubelet last reported at {spec['renewTime']}, {int((now - at).total_seconds())} s before the control plane")
+            stale[name] = (f"kubelet not reporting since {spec['renewTime']}, {int((now - at).total_seconds())} s"
+                           " before the control plane")
     return stale
 
 
-def check_nodes_ready(kubectl: Kubectl) -> None:
-    listed = items(kubectl(["get", "nodes", "-o", "json"]), "list nodes")
-    not_ready: list[str] = []
-    for item in listed:
-        name = (item.get("metadata") or {}).get("name")
-        if not name:
-            raise CheckError("node has no name")
+def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
+    """Every node is Ready, its kubelet reports, and it runs the env's k3s release (core's, or the
+    env's own k3s_version)."""
+    listed = sorted(items(kubectl(["get", "nodes", "-o", "json"]), "list nodes"),
+                    key=lambda node: str((node.get("metadata") or {}).get("name")))  # fmt: skip
+    names = [str((item.get("metadata") or {}).get("name") or "") for item in listed]
+    if not all(names):
+        raise CheckError("node has no name")
+    problems: list[str] = []
+    try:
+        unreported = _unreported(kubectl, names)
+    except (CheckError, EnvError) as exc:
+        problems.append(str(exc))
+        unreported = {}
+    for name, item in zip(names, listed, strict=True):
         if not _node_ready(item):
-            not_ready.append(name)
-    if not_ready:
-        raise CheckError(
-            "; ".join(f"{name}: not Ready" for name in sorted(not_ready))
-        )
+            problems.append(f"{name}: not Ready")
+        if name in unreported:
+            problems.append(f"{name}: {unreported[name]}")
+        running = ((item.get("status") or {}).get("nodeInfo") or {}).get("kubeletVersion")
+        if running != k3s_version:
+            problems.append(f"{name}: runs k3s {running}, the env pins {k3s_version}: run jarvis up --env {env}")
+    if problems:
+        raise CheckError("; ".join(problems))
+
+
+def check_workloads(kubectl: Kubectl) -> None:
+    """Every Deployment, StatefulSet and DaemonSet in core's namespaces (labelled jarvis.io/layer
+    platform or feature) has rolled out, as kubectl rollout status judges it, one call each: its
+    exit status is the verdict, and its own lines say what the workload waits on."""
+    core = {
+        str((item.get("metadata") or {}).get("name"))
+        for item in items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
+    }
+    waiting = []
+    for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
+        meta = item.get("metadata") or {}
+        namespace, name, kind = str(meta.get("namespace")), str(meta.get("name")), str(item.get("kind"))
+        if namespace not in core:
+            continue
+        proc = kubectl(["rollout", "status", f"{kind.lower()}/{name}", "-n", namespace, f"--timeout={ROLLOUT_TIMEOUT}"])
+        if proc.returncode:
+            lines = [line for line in f"{proc.stdout}\n{proc.stderr}".splitlines() if line.strip()]
+            waiting.append(f"{kind} {namespace}/{name}: {'; '.join(lines)}")
+    if waiting:
+        raise CheckError("; ".join(waiting))
 
 
 def _crash_loop(status: dict) -> bool:
@@ -335,6 +374,7 @@ def platform_checks(ctx: Context) -> list[Check]:
             "node roles and enablelb",
             lambda: check_nodes(ctx.kubectl, ctx.roles),
         ),
-        (40, "nodes Ready", lambda: check_nodes_ready(ctx.kubectl)),
+        (40, "nodes Ready", lambda: check_nodes_ready(ctx.kubectl, env=ctx.env, k3s_version=release(ctx.values)[0])),
+        (45, "core workloads available", lambda: check_workloads(ctx.kubectl)),
         (50, "pod health", lambda: check_pods(ctx.kubectl, ctx.now)),
     ]

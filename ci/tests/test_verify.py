@@ -71,6 +71,29 @@ def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str 
     return {"metadata": metadata, "status": status}
 
 
+# Core's workloads and the one outside its layers, each with kubectl rollout status's exit status, stdout and stderr
+# for it, as kubectl 1.36 answered on a k3s cluster: a Deployment and a StatefulSet (its own words) rolled out, and k3s's
+# DaemonSet, which kubectl would fail, outside every layer.
+_WORKLOADS = {
+    "kyverno-admission-controller": ("Deployment", "kyverno",
+                                     (0, 'deployment "kyverno-admission-controller" successfully rolled out\n', "")),
+    "restic": ("Deployment", "platform-backups", (0, 'deployment "restic" successfully rolled out\n', "")),
+    "cache": ("StatefulSet", "platform-backups", (0, "partitioned roll out complete: 1 new pods have been updated...\n", "")),
+    "svclb-traefik": ("DaemonSet", "kube-system", (1, "", "error: timed out waiting for the condition\n")),
+}
+_TIMED_OUT = "error: timed out waiting for the condition\n"
+
+
+def _rollouts(**answers: tuple[int, str, str]) -> dict:
+    """The env's workloads, the named ones answering kubectl rollout status as given."""
+    return {name: (kind, namespace, answers.get(name, answer)) for name, (kind, namespace, answer) in _WORKLOADS.items()}
+
+
+def _verbs(calls: list[list[str]]) -> set[str]:
+    """The kubectl verbs calls ran, rollout's with its subcommand."""
+    return {" ".join(call[:2]) if call[0] == "rollout" else call[0] for call in calls}
+
+
 @dataclass
 class Cluster:
     """A sound env for verify: its own files, kubectl on its cluster and the canary's HTTPS answers. Each field is one
@@ -111,7 +134,15 @@ class Cluster:
     # The kubelet's last Lease renewal, and the API server's identity Lease's: the cluster's now.
     lease_renewed: str | None = "2026-10-31T11:59:50.000000Z"
     control_plane_renewed: str | None = "2026-10-31T11:59:58.000000Z"
+    # The k3s release node n1 runs (the env's, core's).
+    k3s_running: str = field(default_factory=lambda: verify_platform.release({})[0])
+    # Core's namespaces' reads, and each workload by name: its kind, namespace and kubectl rollout status's answer.
+    namespaces_rc: int = 0
+    workloads: dict = field(default_factory=_rollouts)
+    # The env's own k3s release, set in its cluster-vars with its checksum; None: core's.
+    k3s_pin: str | None = None
     nodes_rc: int = 0
+    leases_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
@@ -154,15 +185,29 @@ class Cluster:
             if self.enablelb:
                 labels[ENABLELB] = "true"
             ready = {"type": "Ready", "status": "True" if self.node_ready else "False"}
-            body = {"items": [{"metadata": {"name": "n1", "labels": labels}, "status": {"conditions": [ready]}}]}
+            status = {"conditions": [ready], "nodeInfo": {"kubeletVersion": self.k3s_running}}
+            body = {"items": [{"metadata": {"name": "n1", "labels": labels}, "status": status}]}
             return completed(argv, body, returncode=self.nodes_rc, stderr="forbidden" if self.nodes_rc else "")
         if read == "get leases -n kube-system -o json":
+            if self.leases_rc:
+                return completed(argv, "", returncode=self.leases_rc, stderr="forbidden")
             spec = {"leaseDurationSeconds": 3600, "renewTime": self.control_plane_renewed}
             return completed(argv, {"items": [{"metadata": {"name": "apiserver-a1"}, "spec": spec}]})
         if read == "get leases -n kube-node-lease -o json":
             spec = {"holderIdentity": "n1", "leaseDurationSeconds": 40, "renewTime": self.lease_renewed}
             leases = [{"metadata": {"name": "n1"}, "spec": spec}] if self.lease_renewed else []
             return completed(argv, {"items": leases})
+        if read == "get namespaces -l jarvis.io/layer in (platform,feature) -o json":
+            names = [{"metadata": {"name": name}} for name in ("kyverno", "platform-backups")]
+            return completed(argv, {"items": names}, returncode=self.namespaces_rc, stderr="forbidden")
+        if read == "get deployments,statefulsets,daemonsets -A -o json":
+            return completed(argv, {"items": [{"kind": kind, "metadata": {"namespace": namespace, "name": name}}
+                                              for name, (kind, namespace, _) in self.workloads.items()]})  # fmt: skip
+        rollout = {f"rollout status {kind.lower()}/{name} -n {namespace} --timeout=5s": answer
+                   for name, (kind, namespace, answer) in self.workloads.items()}  # fmt: skip
+        if read in rollout:
+            returncode, stdout, stderr = rollout[read]
+            return completed(argv, stdout, returncode=returncode, stderr=stderr)
         if read == "get pods -A -o json":
             if self.pods_rc:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
@@ -199,6 +244,9 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
     for name, text in (("switches", cluster.switches), ("apps", cluster.apps)):
         if text is not None:
             (env_dir / "values" / f"{name}.yaml").write_text(text, encoding="utf-8")
+    if cluster.k3s_pin:
+        with (env_dir / "values" / "cluster-vars.yaml").open("a", encoding="utf-8") as values:
+            values.write(f"k3s_version: {cluster.k3s_pin}\nk3s_sha256: {'0' * 64}\n")
     monkeypatch.setattr(verify_tool, "_inventory", lambda _root, _env: {"n1": {"control_plane", "edge"}})
     return verify_tool.run(root, "env-test", kubectl or cluster.kubectl, fetch or cluster.fetch, issuer or cluster.issuer,
                            now=NOW, enabled=enabled)
@@ -206,8 +254,8 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
 
 # The line each check prints for a sound env, in verify's order; None: a check such an env does not run.
 _LINES = {
-    "kubelets": None, "flux": "PASS Flux Ready", "secret": "PASS backups-restic present",
-    "roles": "PASS node roles and enablelb", "nodes": "PASS nodes Ready", "pods": "PASS pod health",
+    "flux": "PASS Flux Ready", "secret": "PASS backups-restic present", "roles": "PASS node roles and enablelb",
+    "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "pods": "PASS pod health",
     "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
     "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=issuer=CN = fixture-ca",
 }
@@ -226,7 +274,7 @@ def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypat
     cluster = Cluster()
     assert _run(tmp_path, cluster, monkeypatch) == 0
     assert capsys.readouterr().out == _out()
-    assert {call[0] for call in cluster.calls} == {"get"}
+    assert _verbs(cluster.calls) == {"get", "rollout status"}
     key_names = ["get", "secret", "backups-restic", "-n", "platform-backups", "-o", f"go-template={SECRET_KEYS_TEMPLATE}"]
     assert [call for call in cluster.calls if call[:3] == key_names[:3]] == [key_names] and "$k" in SECRET_KEYS_TEMPLATE
 
@@ -256,11 +304,7 @@ def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypa
           "-no-CAstore", "-verify_return_error"], ""),
         (["openssl", "x509", "-noout", "-issuer"], "CERT\n"),
     ]
-    assert (capsys.readouterr().out, {call[0] for call in cluster.calls}) == (_out(), {"get"})
-
-
-_TOO_FRESH = ("FAIL too freshly started to judge: n1: {}. Run verify again once every kubelet reports; if this "
-              "persists, check that node's clock against the control plane's\n")
+    assert (capsys.readouterr().out, _verbs(cluster.calls)) == (_out(), {"get", "rollout status"})
 
 
 # Each case: the fields it changes in a sound env, and verify's whole output.
@@ -278,20 +322,56 @@ _STATES = {
     "role-labels": ({"node_roles": {"control_plane"}}, _out(roles="FAIL node roles and enablelb: n1: role labels "
                     "['control_plane'] != node_roles ['control_plane', 'edge']")),
     "no-enablelb": ({"enablelb": False}, _out(roles="FAIL node roles and enablelb: enablelb nodes [] != edge nodes ['n1']")),
+    # A role label that is not "true" is named, not shown as two equal lists.
     "role-label-not-true": ({"labels": {"node-role.jarvis.io/gpu": "false"}}, _out(roles="FAIL node roles and enablelb: n1: "
-                            "role labels ['control_plane', 'edge'] != node_roles ['control_plane', 'edge']")),
+                            'role label node-role.jarvis.io/gpu=false, where a role\'s label is "true"')),
     "node-not-ready": ({"node_ready": False}, _out(nodes="FAIL nodes Ready: n1: not Ready")),
-    "nodes-error": ({"nodes_rc": 1}, _out(kubelets="FAIL kubelets reporting: list nodes: forbidden",
-                    roles="FAIL node roles and enablelb: list nodes: forbidden", nodes="FAIL nodes Ready: list nodes: forbidden")),
-    # Right after a boot the kubelet has not renewed its Lease, so no check runs on older status. The Lease is judged
-    # by the cluster's clock, kube-system's newest Lease: with none verify fails; in the last case it is a day behind.
-    "kubelet-not-reported": ({"lease_renewed": "2026-10-31T11:59:00Z"}, _TOO_FRESH.format(
-                             "its kubelet last reported at 2026-10-31T11:59:00Z, 58 s before the control plane")),
-    "no-node-lease": ({"lease_renewed": None}, _TOO_FRESH.format("its kubelet has not reported")),
+    "nodes-error": ({"nodes_rc": 1}, _out(roles="FAIL node roles and enablelb: list nodes: forbidden",
+                    nodes="FAIL nodes Ready: list nodes: forbidden")),
+    # A kubelet that has not renewed its Lease within its duration fails its node, judged by the cluster's clock,
+    # kube-system's newest Lease: with none the check fails; in the last case it is a day behind, and passes.
+    "kubelet-not-reported": ({"lease_renewed": "2026-10-31T11:59:00Z"}, _out(nodes="FAIL nodes Ready: n1: kubelet not "
+                             "reporting since 2026-10-31T11:59:00Z, 58 s before the control plane")),
+    "no-node-lease": ({"lease_renewed": None}, _out(nodes="FAIL nodes Ready: n1: kubelet has not reported")),
     "no-cluster-clock": ({"control_plane_renewed": None},
-                         _out(kubelets="FAIL kubelets reporting: no Lease in kube-system to read the cluster's time from")),
+                         _out(nodes="FAIL nodes Ready: no Lease in kube-system to read the cluster's time from")),
+    "no-cluster-clock-and-not-ready": ({"control_plane_renewed": None, "node_ready": False}, _out(nodes="FAIL nodes "
+                                       "Ready: no Lease in kube-system to read the cluster's time from; n1: not Ready")),
+    # A Lease kubectl can't read hides nothing else the check finds.
+    "leases-error-and-not-ready": ({"leases_rc": 1, "node_ready": False}, _out(nodes="FAIL nodes Ready: list kube-system "
+                                   "Leases: forbidden; n1: not Ready")),
     "cluster-clock-behind": ({"lease_renewed": "2026-10-30T11:59:50Z", "control_plane_renewed": "2026-10-30T12:00:00Z"},
                              _out()),
+    # A node left on another k3s release, as after a core move nobody followed with jarvis up.
+    "node-on-another-k3s": ({"k3s_running": "v1.35.9+k3s1"}, _out(nodes="FAIL nodes Ready: n1: runs k3s v1.35.9+k3s1, the "
+                            f"env pins {verify_platform.release({})[0]}: run jarvis up --env env-test")),
+    # An env that pins its own k3s release is judged by it.
+    "env-pins-its-own-k3s": ({"k3s_pin": "v1.99.1+k3s1", "k3s_running": "v1.99.1+k3s1"}, _out()),
+    "node-left-on-cores-k3s": ({"k3s_pin": "v1.99.1+k3s1"}, _out(nodes=f"FAIL nodes Ready: n1: runs k3s "
+                               f"{verify_platform.release({})[0]}, the env pins v1.99.1+k3s1: run jarvis up --env env-test")),
+    # kubectl rollout status's exit status is the verdict, and its lines say why; a workload outside core's layers is
+    # not judged, and every core namespace's is.
+    "core-workload-not-ready": ({"workloads": _rollouts(restic=(1, 'Waiting for deployment "restic" rollout to finish: 0 '
+                                "of 1 updated replicas are available...\n", _TIMED_OUT))}, _out(workloads="FAIL core "
+                                'workloads available: Deployment platform-backups/restic: Waiting for deployment "restic" '
+                                "rollout to finish: 0 of 1 updated replicas are available...; error: timed out waiting for "
+                                "the condition")),
+    "core-workloads-not-ready-in-two-namespaces": ({"workloads": _rollouts(**{"kyverno-admission-controller": (1, "Waiting "
+                                                   'for deployment "kyverno-admission-controller" rollout to finish: 0 of 1 '
+                                                   "updated replicas are available...\n", _TIMED_OUT)}, cache=(1, "Waiting "
+                                                   "for 1 pods to be ready...\n", _TIMED_OUT))}, _out(workloads="FAIL core "
+                                                   "workloads available: Deployment kyverno/kyverno-admission-controller: "
+                                                   'Waiting for deployment "kyverno-admission-controller" rollout to finish: '
+                                                   "0 of 1 updated replicas are available...; error: timed out waiting for the "
+                                                   "condition; StatefulSet platform-backups/cache: Waiting for 1 pods to be "
+                                                   "ready...; error: timed out waiting for the condition")),
+    # kubectl refuses a workload that updates OnDelete, on stderr alone.
+    "core-workload-on-delete": ({"workloads": _rollouts(cache=(1, "", "error: rollout status is only available for "
+                                "RollingUpdate strategy type\n"))}, _out(workloads="FAIL core workloads available: "
+                                "StatefulSet platform-backups/cache: error: rollout status is only available for "
+                                "RollingUpdate strategy type")),
+    "core-namespaces-unreadable": ({"namespaces_rc": 1}, _out(workloads="FAIL core workloads available: list core "
+                                   "namespaces: forbidden")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
     # A pod's spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: app/web: CrashLoopBackOff")),
@@ -372,7 +452,7 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     cluster = Cluster(**knobs)
     assert _run(tmp_path, cluster, monkeypatch) == int("FAIL " in out)
     assert capsys.readouterr().out == out
-    assert {call[0] for call in cluster.calls} == {"get"}
+    assert _verbs(cluster.calls) <= {"get", "rollout status"}
 
 
 _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/restic-check-2 -n platform-backups"
