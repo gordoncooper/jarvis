@@ -328,10 +328,14 @@ jobs:
             [ "${attempt}" -lt 60 ] || { echo "::error::no ReplicationSource app-notes/data"; exit 1; }
             sleep 10
           done
+          echo "probe: before delete"; kubectl -n app-notes get replicationsource data -o jsonpath='{.status}{"\n"}' || true
+          kubectl -n app-notes get pods,jobs -o wide || true
           kubectl -n app-notes delete replicationsource data --wait
           for attempt in $(seq 1 60); do
             [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
-            [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
+            [ "${attempt}" -lt 24 ] || { kubectl -n app-notes describe replicationsource data || true;
+              for pod in $(kubectl -n app-notes get pods -o name | grep volsync-src); do echo "== ${pod}"; kubectl -n app-notes logs "${pod}" --tail=40 || true; done;
+              kubectl -n app-notes get events --sort-by=.lastTimestamp || true; exit 1; }
             sleep 10
           done
           # Core's pvc-backup enrolls only core's namespaces: the source is the app's own, on the apps server.
