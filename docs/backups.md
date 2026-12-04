@@ -83,11 +83,11 @@ Core repositories only: skip every `ns-app-*` directory and every PVC in an `app
    RESTIC_PASSWORD_FILE=old-password restic -r <repo> key add --new-password-file new-password
    ```
 
-2. Seal the new password, then commit and push:
+2. Seal the new password with the env's working key (its `age_key_file`), then commit and push:
 
    ```bash
    python3 -c 'import json, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(json.dumps(pathlib.Path(sys.argv[1]).read_text()))' new-password new-password.json
-   sops set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
+   SOPS_AGE_KEY_FILE=<age_key_file> sops set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
    ```
 
 3. Check that `backups-restic` and every `restic-<pvc>` Secret now hold it, comparing hashes only:
