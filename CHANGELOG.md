@@ -85,10 +85,11 @@ the upgrade.
   read failed.
 - `platform-controllers` sets `wait: true` in place of its list of three health checks, so it is
   Ready only once everything it applies is, the Flux Operator's HelmRelease included.
-- k3s moves up one minor at a time and never back a minor; a patch moves either way. `site.yml`'s
-  opening play refuses a pin more than one minor above a node's k3s, or below its minor, before
-  any change and in check mode too, naming the release to pin first or the new runbook
-  [Roll back k3s](docs/backups.md#roll-back-k3s).
+- A k3s pin more than one minor above a node's k3s, or below its minor, gets a `WARN` from
+  `site.yml`'s opening play, in check mode too, that names the risk and the new runbook
+  [Roll back k3s](docs/backups.md#roll-back-k3s), and the run goes on: `WARN <node> runs k3s
+  <release>, and the env pins <release>, which skips a minor: …`. The next minor, or a patch
+  either way, says nothing.
 - Before k3s moves to another release, the server takes an etcd snapshot,
   `pre-<release>-<node>-<time>`, on the release it leaves. After a restart, each node waits up to 5
   minutes for its Node to be Ready before the run goes on, the agents one at a time.
