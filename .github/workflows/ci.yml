@@ -12,16 +12,17 @@ on:
 jobs:
   # Core holds no env: its env checks run on a sample instance (ci/checks/sample-instance), so one
   # leg covers it. Real envs live in instance repos, whose CI runs jarvis validate.
-  # Two groups run side by side: "checks" (the rule checks, lint, every test but the Ansible role
-  # proofs, the app-check Action) and "roles" (the role proofs, over half the suite's time;
-  # ROLE_PROOFS in ci/tests/conftest.py). The ci job below is the one check a merge waits on.
+  # Three groups run side by side: "checks" (the rule checks, lint, every test but the Ansible role
+  # proofs, the app-check Action), and the role proofs, over half the suite's time, in two halves of
+  # about equal time: "roles_k3s" and "roles_others" (ROLE_PROOFS in ci/tests/conftest.py, each
+  # group its pytest marker). The ci job below is the one check a merge waits on.
   suite:
     name: suite (${{ matrix.group }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        group: [checks, roles]
+        group: [checks, roles_k3s, roles_others]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +106,7 @@ jobs:
         if: steps.select.outputs.tests != 'none'
         env:
           TESTS: ${{ steps.select.outputs.tests }}
-          MARK: ${{ matrix.group == 'roles' && 'roles' || 'not roles' }}
+          MARK: ${{ matrix.group == 'checks' && 'not roles' || matrix.group }}
         run: |
           set +e
           if [[ "${TESTS}" == all ]]; then
