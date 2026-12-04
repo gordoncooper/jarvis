@@ -330,6 +330,8 @@ jobs:
           done
           echo "probe: before delete"; kubectl -n app-notes get replicationsource data -o jsonpath='{.status}{"\n"}' || true
           kubectl -n app-notes get pods,jobs -o wide || true
+          kubectl -n app-notes get networkpolicies || true
+          kubectl get updaterequests.kyverno.io -A 2>/dev/null | tail -n 20 || true
           kubectl -n app-notes delete replicationsource data --wait
           for attempt in $(seq 1 60); do
             [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
