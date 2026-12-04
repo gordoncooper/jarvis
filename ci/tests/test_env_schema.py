@@ -272,9 +272,10 @@ def test_cli_requires_env(module, argv: list[str], prog: str, monkeypatch, capsy
     assert (exited.value.code, out, err.splitlines()[-1]) == (2, "", f"{prog}: error: the following arguments are required: --env")
 
 
-def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> tuple[int, list[str]]:
-    """jarvis site on env-00 of the instance at tmp_path/instance, a stub ansible-playbook first on PATH: its exit
-    code and the stub's argv, the extra-vars file as @vars (the stub keeps a copy at <log>.vars)."""
+def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main) -> tuple[int, list[str]]:
+    """jarvis site (or main, as jarvis node update) on env-00 of the instance at tmp_path/instance, a stub
+    ansible-playbook first on PATH: its exit code and the stub's argv, the extra-vars file as @vars (the stub keeps a
+    copy at <log>.vars)."""
     log = tmp_path / "ap.log"
     log.unlink(missing_ok=True)
     stub = tmp_path / "bin" / "ansible-playbook"
@@ -285,7 +286,7 @@ def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> tu
     monkeypatch.setenv("CALL_LOG", str(log))
     monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("INSTANCE", str(tmp_path / "instance"))
-    code = site.main(["--env", "env-00", *args])
+    code = main(["--env", "env-00", *args])
     return code, ["@vars" if arg.startswith("@") else arg for arg in log.read_text().splitlines()] if log.exists() else []
 
 
@@ -305,12 +306,27 @@ def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatc
     assert _run_site(tmp_path, monkeypatch, *flags) == (0, [*command, *flags, "--diff"])
 
 
+def _invalid(root: Path, name: str) -> dict:
+    raise ValidationError(["envs/env-00: broken"])
+
+
 def test_site_refuses_an_invalid_env_before_ansible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: the env schema runs first; an invalid env runs no playbook and exits 3."""
-
-    def invalid(root, name):
-        raise ValidationError(["envs/env-00: broken"])
-
-    monkeypatch.setattr(site, "validate_one_env", invalid)
+    monkeypatch.setattr(site, "validate_one_env", _invalid)
     assert _run_site(tmp_path, monkeypatch) == (3, [])
     assert capsys.readouterr().out == "REFUSE site: env-00 fails validation\nenvs/env-00: broken\n"
+
+
+def test_node_update_runs_update_yml_as_site_runs_site_yml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Rule: jarvis node update runs update.yml on the env's hosts with site's extra-vars, --limit and --check, after the
+    same env schema refusal, under its own name."""
+    root = copy_sample(tmp_path / "instance")
+    _run_site(tmp_path, monkeypatch)
+    site_vars = (tmp_path / "ap.log.vars").read_text(encoding="utf-8")
+    command = ["update.yml", "-i", f"{root}/envs/env-00/inventory/hosts.yml", "-i", "../inventory/roles", "-e", "@vars"]
+    flags = ["--limit", "cp-1", "--check"]
+    assert _run_site(tmp_path, monkeypatch, *flags, main=site.update_main) == (0, [*command, *flags, "--diff"])
+    assert (tmp_path / "ap.log.vars").read_text(encoding="utf-8") == site_vars
+    monkeypatch.setattr(site, "validate_one_env", _invalid)
+    assert _run_site(tmp_path, monkeypatch, main=site.update_main) == (3, [])
+    assert capsys.readouterr().out == "REFUSE node update: env-00 fails validation\nenvs/env-00: broken\n"

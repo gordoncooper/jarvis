@@ -110,7 +110,7 @@ the upgrade.
   first, and stops at the first failure. With more than one node, it drains each first; a drain
   that hasn't finished in 5 minutes, refused by a PodDisruptionBudget or with a pod still
   terminating, stops the run, naming each budget that allows no disruption. Each node must be Ready from its new boot, and
-  `jarvis verify` must pass within 10 minutes, before the next. A single node that is also the
+  `jarvis verify` must pass, asked again every 15 s up to 40 times, before the next. A single node that is also the
   controller can't wait for its own reboot: it reboots a minute after the run, which ends there,
   and you run `jarvis verify` once it is back; among other nodes, the controller's own node is
   refused. It then copies the kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot.
