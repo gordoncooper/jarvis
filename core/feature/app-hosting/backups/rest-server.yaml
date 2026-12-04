@@ -1,5 +1,6 @@
-# rest-server, at the same pin as core/platform/backups/rest-server.yaml. Renovate updates
-# both (renovate.json). Serves hosted apps' repositories only. --private-repos confines user
+# rest-server, at core's pin: app hosting's Component copies the image from
+# core/platform/backups/rest-server.yaml (../kustomization.yaml, replacements). Serves hosted apps'
+# repositories only. --private-repos confines user
 # ns-app-<name> to ns-app-<name>/..., so an app login cannot open a core repository or another
 # app's. Its users are only the app credentials the env registers; core's backups-restic is
 # never mounted here.
@@ -40,7 +41,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: rest-server
-          image: restic/rest-server:0.15.0@sha256:5922067eb6f1ed8a632bc56101677ab4968a3b88a28806423e95ebb5eeecdebb
+          image: core's rest-server
           imagePullPolicy: IfNotPresent
           # Each registered app mounts its htpasswd line at /credentials/<namespace>/htpasswd.
           # The user name is built from that folder name, never read from the line, so a

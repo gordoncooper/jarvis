@@ -1,4 +1,6 @@
-"""Backup enrollment rules: core's PVC GeneratingPolicy and app-hosting's for hosted apps."""
+"""Backup enrollment rules: core's PVC GeneratingPolicy (core/platform/backups/enrollment.yaml) and app-hosting's for
+hosted apps (core/feature/app-hosting/backups/policies.yaml), each as the env's Flux build makes it: app hosting's
+takes what it shares from core's."""
 
 from __future__ import annotations
 
@@ -9,8 +11,7 @@ import sample
 import yaml
 
 from jarvis.env import scaffold
-from support import REPO_ROOT as ROOT
-from support import flux_envsubst, kyverno_generated, yaml_docs
+from support import flux_built, kyverno_generated, sample_root
 
 # The env's backup values, as jarvis init writes them.
 _ENV = {key: str(value) for key, value in yaml.safe_load(scaffold.cluster_vars(sample.spec())).items() if key.startswith("backup_")}
@@ -50,8 +51,9 @@ def _cluster(*extra: dict) -> list[dict]:
 
 
 def _generated(tmp_path: Path, claims: list[dict], cluster: list[dict]) -> dict[tuple[str, str, str], dict]:
-    policies = flux_envsubst([*yaml_docs(ROOT / "core/platform/backups/enrollment.yaml"),
-                              *yaml_docs(ROOT / "core/feature/app-hosting/backups/policies.yaml")], _ENV)
+    policies = [doc for doc in flux_built(sample_root("app-hosting"), "env-00")
+                if doc["kind"] == "GeneratingPolicy" and doc["metadata"]["name"] in ("pvc-backup", "pvc-backup-app")]
+    assert len(policies) == 2
     made = kyverno_generated(tmp_path, policies, claims, cluster)
     return {(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]): doc for doc in made}
 
@@ -72,9 +74,10 @@ def _source(name: str, *, paused: bool = False) -> dict:
             "restic": {"repository": f"restic-{name}", "copyMethod": "Direct", "retain": retain}}
 
 
-def test_enrollment_generates_a_secret_and_source_per_bound_claim(tmp_path: Path) -> None:
-    """Rule: in a core layer and in an app with its credential, a bound claim gets Secret restic-<pvc> (core's or that app's
-    credential) and a source on the env's schedule and retention, paused if backup: paused; any other claim gets nothing."""
+def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_path: Path) -> None:
+    """Rule: in a core layer and in an app with its credential, a claim gets Secret restic-<pvc> (core's or that app's
+    credential), so a restore's mover can bind it, and once bound a source on the env's schedule and retention, paused
+    if backup: paused; any other claim gets nothing."""
     claims = [
         _claim("data", "monitoring"),
         _claim("held", "monitoring", backup="paused"),
@@ -100,6 +103,8 @@ def test_enrollment_generates_a_secret_and_source_per_bound_claim(tmp_path: Path
         ("ReplicationSource", "app-notes", "db"): _source("db"),
         ("Secret", "app-notes", "restic-held"): _values("rest:http://restic-apps:8000/ns-app-notes/pvc-held", "notes"),
         ("ReplicationSource", "app-notes", "held"): _source("held", paused=True),
+        ("Secret", "monitoring", "restic-waiting"): _values("rest:http://restic:8000/ns-monitoring/pvc-waiting", "core"),
+        ("Secret", "app-notes", "restic-waiting"): _values("rest:http://restic-apps:8000/ns-app-notes/pvc-waiting", "notes"),
     }
 
 

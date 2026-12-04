@@ -16,6 +16,7 @@ from subprocess import CompletedProcess
 import yaml
 
 from jarvis.backups.etcd_image import etcd_snapshot_image
+from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, volsync_status
 from jarvis.env.runtime import (
     EnvError,
     instance_root,
@@ -42,7 +43,6 @@ ETCD_POD = "drill-etcd-restore"
 CLEANUP_POD = "jarvis-drill-repo-cleanup"
 PROBE_POD = "jarvis-drill-repo-probe"
 BACKUP_NAMESPACE = "platform-backups"
-HOLD_NAME = "backup-rebuild-hold"
 POLL_SECONDS = 2.0
 WAIT_SECONDS = 20 * 60
 DELETE_TIMEOUT_SECONDS = 60
@@ -124,16 +124,19 @@ def _wait(
     predicate: Callable[[], bool],
     what: str,
     *,
+    status: Callable[[], str] | None = None,
     timeout: float | None = None,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
+    """Poll until predicate holds. On timeout, status says what the object waited on showed, read
+    before cleanup deletes it."""
     deadline = monotonic() + (WAIT_SECONDS if timeout is None else timeout)
     while True:
         if predicate():
             return
         if monotonic() >= deadline:
-            raise DrillError(f"{what}: timed out")
+            raise DrillError(f"{what}: timed out" + (f"; {status()}" if status else ""))
         sleep(min(POLL_SECONDS, max(0.0, deadline - monotonic())))
 
 
@@ -186,6 +189,18 @@ def _pod_node(kubectl: Kubectl, name: str, namespace: str) -> str:
     if not isinstance(node, str) or not node:
         raise DrillError(f"pod {namespace}/{name} has no node")
     return node
+
+
+def _pod_status(kubectl: Kubectl, name: str, namespace: str) -> str:
+    """A pod's phase and its conditions that are not True, for a wait that timed out."""
+    try:
+        pod = _body(kubectl, ["get", "pod", name, "-n", namespace, "-o", "json"], f"read pod {namespace}/{name}")
+    except DrillError as exc:
+        return str(exc)
+    status = pod.get("status") or {}
+    held = [f"{item.get('type')}: {item.get('message') or item.get('reason')}" for item in status.get("conditions") or []
+            if isinstance(item, dict) and item.get("status") != "True"]
+    return "; ".join([f"pod {namespace}/{name} {status.get('phase') or 'has no phase'}", *held])
 
 
 def _logs(kubectl: Kubectl, name: str, namespace: str) -> str:
@@ -536,10 +551,10 @@ def _repo_exists(kubectl: Kubectl, template: dict, env: str) -> bool:
 
 def _preflight(kubectl: Kubectl, env: str, cleanup_template: dict) -> None:
     hold = kubectl(
-        ["get", "configmap", HOLD_NAME, "-n", "kube-system", "-o", "json"]
+        ["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"]
     )
     if hold.returncode == 0:
-        raise DrillError("backup rebuild hold is present")
+        raise DrillError(f"backup rebuild hold is present: run jarvis restore --all --env {env} first")
     if not not_found(hold):
         raise DrillError(f"read backup rebuild hold: {reason(hold)}")
     namespace = kubectl(["get", "namespace", NAMESPACE, "-o", "json"])
@@ -655,7 +670,8 @@ def _run(
             ),
             "create writer pod",
         )
-        _wait(lambda: _pod_succeeded(kubectl, WRITER, NAMESPACE), "writer pod")
+        _wait(lambda: _pod_succeeded(kubectl, WRITER, NAMESPACE), "writer pod",
+              status=lambda: _pod_status(kubectl, WRITER, NAMESPACE))
         # The restored volume is bound on the node the original lived on.
         node = _pod_node(kubectl, WRITER, NAMESPACE)
         original = _checksum_line(_logs(kubectl, WRITER, NAMESPACE), "VOLUME")
@@ -665,21 +681,27 @@ def _run(
 
         _delete(kubectl, "replicationsource", PVC, NAMESPACE)
 
-        def synced() -> bool:
+        def source() -> dict | None:
             proc = kubectl(
                 ["get", "replicationsource", PVC, "-n", NAMESPACE, "-o", "json"]
             )
             if proc.returncode:
                 if not_found(proc):
-                    return False
+                    return None
                 raise DrillError(f"read ReplicationSource: {reason(proc)}")
             try:
-                body = json_object(proc, "read ReplicationSource")
+                return json_object(proc, "read ReplicationSource")
             except EnvError as exc:
                 raise DrillError(str(exc)) from exc
-            return bool((body.get("status") or {}).get("lastSyncTime"))
 
-        _wait(synced, "fresh volume backup")
+        def source_status() -> str:
+            try:
+                return f"ReplicationSource {NAMESPACE}/{PVC}: {volsync_status(source())}"
+            except DrillError as exc:
+                return str(exc)
+
+        _wait(lambda: bool(((source() or {}).get("status") or {}).get("lastSyncTime")), "fresh volume backup",
+              status=source_status)
         _ok(
             kubectl(
                 ["annotate", "pvc", PVC, "-n", NAMESPACE, "backup=paused", "--overwrite"]
@@ -711,7 +733,8 @@ def _run(
             ),
             "create reader pod",
         )
-        _wait(lambda: _pod_succeeded(kubectl, READER, NAMESPACE), "reader pod")
+        _wait(lambda: _pod_succeeded(kubectl, READER, NAMESPACE), "reader pod",
+              status=lambda: _pod_status(kubectl, READER, NAMESPACE))
         after = _checksum_line(_logs(kubectl, READER, NAMESPACE), "VOLUME")
         if after != original:
             raise DrillError("restored volume checksum mismatch")
@@ -722,6 +745,7 @@ def _run(
             _wait(
                 lambda: _pod_succeeded(kubectl, ETCD_POD, BACKUP_NAMESPACE),
                 "etcd restore pod",
+                status=lambda: _pod_status(kubectl, ETCD_POD, BACKUP_NAMESPACE),
             )
         except DrillError:
             _raise_for_etcd_pod(kubectl)

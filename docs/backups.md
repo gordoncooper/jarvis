@@ -10,7 +10,7 @@ Do not merge a change to the `pvc-backup` policies during a restore: Flux recrea
 jarvis restore --env <env> --namespace <namespace> [--as-of <RFC3339>]
 ```
 
-The default `--as-of` is one second before the PVC's `creationTimestamp`, right for a claim that was deleted and recreated; a volume that was not recreated needs `--as-of`. For each PVC, restore suspends its Flux Kustomization, CronJobs and writers, annotates `backup: paused` and waits until nothing mounts it, binds an unbound PVC with a short-lived pod placed like its workload (`--node <node>` to pin), applies a Direct ReplicationDestination, and fails on `No eligible snapshots found` or an empty mover log. On success it undoes every step, except the pause while the rebuild hold exists. On failure it leaves the quiesced state and prints one command per undo step.
+The default `--as-of` is one second before the PVC's `creationTimestamp`, right for a claim that was deleted and recreated; a volume that was not recreated needs `--as-of`. For each PVC, restore suspends its Flux Kustomization, CronJobs and writers, annotates `backup: paused` and waits until nothing mounts it, applies a Direct ReplicationDestination (for an unbound PVC, its mover is placed like the PVC's workload, so the volume is made there; `--node <node>` to pin), and fails on `No eligible snapshots found` or an empty mover log. On success it undoes every step, except the pause while the rebuild hold exists. On failure it leaves the quiesced state and prints one command per undo step.
 
 Done: `PASS restore <namespace>/<pvc> snapshot <id>`, `SUMMARY …`, exit 0.
 

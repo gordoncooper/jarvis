@@ -136,18 +136,19 @@ def run(
 
 
 def _report(checks: Sequence[tuple[str, Callable[[], object]]]) -> int:
-    """Run each check and print its line; returns how many failed."""
+    """Run each check and print its line; returns how many failed. A check that passes may return
+    a note, a state that needs nothing yet, which its PASS line shows in brackets."""
     failed = 0
     for label, check in checks:
         try:
-            check()
+            note = check()
         except CheckWarning as exc:
             _line(f"WARN {label}: {exc}")
         except (CheckError, EnvError, KeyError, TypeError) as exc:
             _line(f"FAIL {label}: {exc}")
             failed += 1
         else:
-            _line(f"PASS {label}")
+            _line(f"PASS {label} ({note})" if isinstance(note, str) and note else f"PASS {label}")
     return failed
 
 
