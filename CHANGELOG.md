@@ -68,11 +68,58 @@ the upgrade.
     line goes, its failures now under `nodes Ready`;
   - `node roles and enablelb` names a role label whose value is not `"true"`, where it printed
     two equal lists.
+- A host gets only what Git holds. `jarvis site` and `jarvis up` refuse a checkout whose
+  `envs/<env>` or `.sops.yaml` differs from the tip of `flux_git_ref` at `flux_git_repo_url`,
+  behind as well as ahead: `REFUSE site: <ref> on <url> has commits to envs/<env> or .sops.yaml
+  that this checkout lacks; git pull first`. Another env's commits don't count, a detached
+  checkout at that tip passes, and `site --check` runs anyway. A fetch that fails names git's own
+  reason. `up`'s `pushed` step goes, since `site` refuses.
+- `jarvis verify` fails before any check when `envs/<env>` or `.sops.yaml` here differs from the
+  commit Flux applied, since it picks its checks from them: `FAIL checkout: Flux applied <commit>,
+  and this checkout (<commit>) is behind it: git pull`, and the like for a checkout ahead, apart
+  or with uncommitted changes. It fetches the applied commit first when this checkout lacks it.
+- `jarvis verify` and `up`'s wait read the root source as current only once it holds what each
+  source it includes has now, so right after a core move they no longer pass on the old core's
+  content: `GitRepository flux-system/flux-system: has not included core's artifact <revision>
+  yet`, and each Kustomization that reads it says its source is not current.
+- `jarvis up` asks Flux to reconcile a Kustomization that is Ready but hasn't applied its source's
+  newest artifact, once per artifact, rather than waiting up to its 10-minute interval. Its wait
+  prints `up: waiting on <names>` whenever that set changes, stops after three failed kubectl reads
+  in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
+  a row: <kubectl's reason>`), and its timeout line ends with kubectl's last error when its last
+  read failed.
+- `platform-controllers` and `platform-configs` set `wait: true`, so each is Ready only once
+  everything it applies is, the Flux Operator's and App DNS's HelmReleases included;
+  `platform-controllers`' list of three health checks goes.
+- k3s moves up one minor at a time and never back a minor; a patch moves either way. `site.yml`'s
+  opening play refuses a pin more than one minor above a node's k3s, or below its minor, before
+  any change and in check mode too, naming the release to pin first or the new runbook
+  [Roll back k3s](docs/backups.md#roll-back-k3s).
+- Before k3s moves to another release, the server takes an etcd snapshot,
+  `pre-<release>-<node>-<time>`, on the release it leaves. After a restart, each node waits up to 5
+  minutes for its Node to be Ready before the run goes on, the agents one at a time.
+- The server takes the first snapshot of a cluster whenever the run started k3s, not only when
+  the snapshot folder is empty, so a cluster rebuilt over an old cluster's snapshots gets one of
+  its own.
+- The k3s role writes `/etc/jarvis/env` after the sealed token's refusals, which say nothing was
+  changed.
+- `site.yml`'s opening play refuses a node that is not Ubuntu on a release core supports
+  (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04).
+- base-os refreshes apt's package lists only when they are older than a day, so an Ubuntu mirror
+  that is down stops no `jarvis site` whose packages are installed.
+- [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
+  then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
+  a wait for `jarvis verify`.
 
 ### Upgrading
 
 - A script that reads `jarvis verify`'s output: a first run's line is `PASS <check> (<note>)`, not
   `WARN`, and a backup `FAIL` line carries its next step after a semicolon.
+- Move each env with the new step: once the move merges, `git pull` on the controller, then
+  `jarvis up --env <env>`.
+- `jarvis site` now fetches `flux_git_ref` from `flux_git_repo_url`, as `up` and `doctor` do, so
+  the controller must reach it; a host change waits until it is pushed.
+- A node that is not on Ubuntu 26.04 is refused: rebuild it onto 26.04 first.
 
 ## v0.8.5
 

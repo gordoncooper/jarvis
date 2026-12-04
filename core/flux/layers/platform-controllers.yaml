@@ -10,23 +10,10 @@ spec:
   path: ./core/platform
   prune: true
   serviceAccountName: flux-platform
-  # HelmRelease stays InProgress until this generation is Ready, so the gate
-  # does not pass on the previous Deployments. Ready includes the admission
-  # webhooks ClusterIssuer and the Kyverno policies call, and the VolSync controller
-  # behind the backup objects on platform-configs.
-  healthChecks:
-    - apiVersion: helm.toolkit.fluxcd.io/v2
-      kind: HelmRelease
-      name: cert-manager
-      namespace: flux-system
-    - apiVersion: helm.toolkit.fluxcd.io/v2
-      kind: HelmRelease
-      name: kyverno
-      namespace: flux-system
-    - apiVersion: helm.toolkit.fluxcd.io/v2
-      kind: HelmRelease
-      name: volsync
-      namespace: flux-system
+  # Ready only once everything it applies is (each HelmRelease at this generation included), so
+  # platform-configs, which dependsOn it, waits for the admission webhooks ClusterIssuer and the
+  # Kyverno policies call, and the VolSync controller behind its backup objects.
+  wait: true
   sourceRef:
     kind: GitRepository
     name: flux-system

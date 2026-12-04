@@ -43,6 +43,16 @@ Owner-run, as root on the server node, never as a drill on the live env. It uses
 
 k3s secrets-encryption is on, so a rebuilt node also needs the original server token (next section).
 
+## Roll back k3s
+
+`jarvis site` moves k3s up one minor at a time and refuses to go back one, since Kubernetes can't. Before it moves the server to another release it takes a snapshot, `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`, on the release it leaves. To go back to that release:
+
+1. In the instance repository, revert the move (the core release, or the env's own `k3s_version` and `k3s_sha256`), and push.
+2. As root on every node, stop k3s (`systemctl stop k3s`, or `k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.
+3. `jarvis up --env <env>` starts k3s on every node and waits for the cluster.
+
+What the cluster wrote after the snapshot is lost; backed-up volumes keep their newer data.
+
 ## Rebuild a dead node
 
 `envs/<env>/secrets/k3s-token.sops.yaml` must hold this cluster's server token: k3s encrypts its datastore and snapshots with it. `jarvis secrets` mints tokens only for a new env. For a cluster that already exists, seal it before any loss: a mode `0600` Secret manifest with `stringData.server_token` (the passphrase after `::server:` in `/var/lib/rancher/k3s/server/token`, not the full `K10…` form, which pins the old CA) and `stringData.agent_token`, then `jarvis encrypt --env <env> --name k3s-token <manifest>`.

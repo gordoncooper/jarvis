@@ -9,11 +9,12 @@
     k3s_service_name: "{{ 'k3s' if k3s_mode == 'server' else 'k3s-agent' }}"
   changed_when: false
 
-- name: Write the jarvis env marker
-  ansible.builtin.import_tasks: guard.yml
-
 - name: Read the sealed tokens and refuse a mismatch
   ansible.builtin.import_tasks: token.yml
+
+# After the token's refusals, which say nothing was changed.
+- name: Write the jarvis env marker
+  ansible.builtin.import_tasks: guard.yml
 
 # A first install starts k3s once. Restart k3s only if it was already running.
 # LSB is-active: 0 active, 3 not active, 4 no such unit. Any other exit is an error.
@@ -60,6 +61,23 @@
   no_log: true
   notify: Restart k3s
 
+# k3s's way back from a release (docs/backups.md, Roll back k3s) restores a snapshot taken on the
+# release it leaves. The opening play's refuse.yml recorded the installed release.
+- name: Take an etcd snapshot before k3s moves to another release
+  when: >-
+    k3s_mode == 'server' and k3s_was_active.stdout == 'active'
+    and (k3s_installed_version | default(k3s_version)) != k3s_version
+  ansible.builtin.command:
+    argv:
+      - "{{ k3s_binary_path }}"
+      - etcd-snapshot
+      - save
+      - --name
+      - "pre-{{ k3s_version | regex_replace('[^0-9a-z.-]', '-') }}"
+      - --etcd-snapshot-dir
+      - "{{ backup_path }}/etcd-snapshots"
+  changed_when: true
+
 - name: Download pinned k3s binary
   ansible.builtin.get_url:
     url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}/k3s"
@@ -88,19 +106,42 @@
     state: started
     daemon_reload: true
 
-# A new cluster has no etcd snapshot until k3s's first scheduled one (k3s_etcd_snapshot_schedule_cron,
-# 00:00 and 12:00 by default), so a drill or restore right after setup would have nothing to use.
-# Take one now; the etcd-snapshots CronJob copies it on its next run. A cluster that already has
-# a snapshot is left alone.
-- name: Find etcd snapshots
-  when: k3s_mode == 'server'
-  ansible.builtin.find:
-    paths: "{{ backup_path }}/etcd-snapshots"
-    file_type: file
-  register: k3s_etcd_snapshot_files
+# A restart this run notified happens now, so each node is Ready before the play goes on: the next
+# agent (serial: 1), or the next play.
+- name: Restart k3s now if this run changed it
+  ansible.builtin.meta: flush_handlers
 
-- name: Take the first etcd snapshot on a new cluster
-  when: k3s_mode == 'server' and k3s_etcd_snapshot_files.matched == 0
+- name: Wait for this node to be Ready
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Node
+    name: "{{ inventory_hostname }}"
+    kubeconfig: "{{ k3s_kubeconfig_path }}"
+    wait: true
+    wait_condition:
+      type: Ready
+      status: "True"
+    wait_timeout: "{{ k3s_ready_timeout }}"
+  delegate_to: "{{ groups['control_plane'] | first }}"
+  register: k3s_node_ready
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Stop when this node is not Ready
+  ansible.builtin.assert:
+    that: k3s_node_ready.resources | default([]) | length == 1
+    fail_msg: >-
+      {{ inventory_hostname }} is not Ready {{ k3s_ready_timeout }} s after k3s started, so no later
+      host was changed. Read journalctl -u {{ k3s_service_name }} on it.
+    quiet: true
+  when: not ansible_check_mode
+
+# A cluster this run started (a new one, or one rebuilt over old snapshots) has no snapshot of its
+# own until k3s's first scheduled one (k3s_etcd_snapshot_schedule_cron, 00:00 and 12:00 by
+# default), so a drill or restore right after setup would have nothing of it. Take one now; the
+# etcd-snapshots CronJob copies it on its next run.
+- name: Take the first etcd snapshot of a cluster this run started
+  when: k3s_mode == 'server' and k3s_was_active.stdout != 'active'
   ansible.builtin.command:
     argv:
       - "{{ k3s_binary_path }}"

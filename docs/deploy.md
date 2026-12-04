@@ -4,7 +4,7 @@ The [Quickstart](quickstart.md) is the same path in seven steps; this page is th
 
 ## Prerequisites
 
-- amd64 Ubuntu Server nodes, exactly one with the `control_plane` role; a `gpu` host has an NVIDIA device. `site.yml`'s opening play checks this before it changes a node.
+- amd64 Ubuntu Server nodes on a release core supports (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04), exactly one with the `control_plane` role; a `gpu` host has an NVIDIA device. `site.yml`'s opening play checks this before it changes a node.
 - Internet on the nodes and the controller (Linux or macOS, amd64 or arm64) with [mise](https://mise.jdx.dev/getting-started.html).
 - Inventory hostnames resolve from the controller and every node.
 - An empty private instance repository. Flux reads it over `ssh://` with a read-only deploy key, or `https://` with no credential (`flux_git_repo_url`), and reads core over `https://` (`core_git_repo_url`).
@@ -78,7 +78,7 @@ It leaves the host with key login and passwordless sudo, and records the host na
 
 ## Secrets, commit, push
 
-`jarvis secrets --env <env>` mints what is missing and changes nothing on a second run. Commit all of `envs/<env>/` and `.sops.yaml`, never the age private key, and push to the branch `flux_git_ref` names before `jarvis site`. What each file is: [secrets.md](secrets.md). A hosted app that keeps data needs its own backup credential first ([backups.md](backups.md#app-credentials)).
+`jarvis secrets --env <env>` mints what is missing and changes nothing on a second run. Commit all of `envs/<env>/` and `.sops.yaml`, never the age private key, and push to the branch `flux_git_ref` names: `jarvis site` and `jarvis up` refuse a checkout whose env differs from it, ahead or behind (`--check` runs anyway). What each file is: [secrets.md](secrets.md). A hosted app that keeps data needs its own backup credential first ([backups.md](backups.md#app-credentials)).
 
 ## Bootstrap the cluster
 
@@ -94,7 +94,7 @@ It validates the env first. It installs k3s and node labels, writes `~/.kube/jar
 jarvis verify --env <env> [--smoke]
 ```
 
-Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. A `PASS` with a note in brackets is a state that needs nothing yet: a backup or a scheduled job whose first run is still due or running, or a volume its app file declares not backed up. `WARN` is something to tidy, such as what a hosted app the env no longer lists left behind. A backup `FAIL` names its next step. `nodes Ready` fails a node whose kubelet has stopped reporting, and one that runs another k3s release than the env pins (`jarvis up` moves it); `core workloads available` fails until `kubectl rollout status` passes for every Deployment, StatefulSet and DaemonSet in core's namespaces, and names each one that doesn't with kubectl's own lines. So right after a boot or a move, verify fails until the cluster is there, and names what it waits on. `--smoke` adds one short-lived probe per enabled capability in namespace `platform-smoke`: a Certificate from the internal CA, a new App DNS name for a route the core door accepted (asked on port 53 from the controller), and a hosted app's pod admitted and the same pod with an ungranted risk refused.
+Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. First, verify fails at once when `envs/<env>` or `.sops.yaml` here differs from the commit Flux applied, naming both, since it picks its checks from them. A `PASS` with a note in brackets is a state that needs nothing yet: a backup or a scheduled job whose first run is still due or running, or a volume its app file declares not backed up. `WARN` is something to tidy, such as what a hosted app the env no longer lists left behind. A backup `FAIL` names its next step. `nodes Ready` fails a node whose kubelet has stopped reporting, and one that runs another k3s release than the env pins (`jarvis up` moves it); `core workloads available` fails until `kubectl rollout status` passes for every Deployment, StatefulSet and DaemonSet in core's namespaces, and names each one that doesn't with kubectl's own lines. So right after a boot or a move, verify fails until the cluster is there, and names what it waits on. `--smoke` adds one short-lived probe per enabled capability in namespace `platform-smoke`: a Certificate from the internal CA, a new App DNS name for a route the core door accepted (asked on port 53 from the controller), and a hosted app's pod admitted and the same pod with an ungranted risk refused.
 
 ## Alerts
 

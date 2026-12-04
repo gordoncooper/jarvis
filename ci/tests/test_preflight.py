@@ -8,7 +8,16 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from ansible_role_proof import changed, fake_systemctl, playbook, plays, ran, roles_inventory_path, site_vars_file
+from ansible_role_proof import (
+    changed,
+    fake_systemctl,
+    fake_tool,
+    playbook,
+    plays,
+    ran,
+    roles_inventory_path,
+    site_vars_file,
+)
 from conftest import require_cli
 
 _BOTH = ("cp-1", "wk-1")
@@ -20,6 +29,9 @@ _FLUX = "Require the env FluxInstance and Flux sources in Git"
 _CONTROL_PLANES = "Assert exactly one control_plane host"
 _COUNTED = ("control_plane has {} hosts; expected exactly one. Pass both inventories with jarvis site --env <env> (hosts file,"
             " then infra/inventory/roles).")
+# A host's facts the opening play reads, as on a node core supports; CI's runner may run another release.
+_UBUNTU = {"architecture": "x86_64", "distribution": "Ubuntu", "distribution_version": "26.04"}
+_RELEASE = "Require an Ubuntu release core supports"
 _UNMARKED = ("Refuse host with foreign or unmarked k3s", "k3s is already present on this host but {tmp}/missing-marker is missing"
              " or does not contain 'env-00'. Wipe the node or fix the marker before re-running this env.")
 
@@ -29,8 +41,9 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
           **values: object) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """site.yml --tags always (the opening play's tasks, no later role) as jarvis site runs it, for cp-1 and wk-1 on this
     machine through core's roles inventory: cp-1 the control plane unless control_plane says otherwise, gpu naming the gpu
-    hosts, host_vars a host's own vars. The sample env's vars with values over them (None drops one); k3s's paths and the
-    data path point at nothing in tmp_path; the fake systemctl's is-active exits 4 (no such unit) unless told otherwise.
+    hosts, host_vars a host's own vars. The sample env's vars with values over them (None drops one); the hosts' facts
+    are _UBUNTU's; k3s's paths and the data path point at nothing in tmp_path; the fake systemctl's is-active exits 4 (no
+    such unit) unless told otherwise.
     Returns the run and its systemctl calls but `--version`, sorted."""
     require_cli("ansible-playbook")
     hosts = {name: {"node_roles": ["control_plane" if name in control_plane else "workers", *(["gpu"] if name in gpu else [])],
@@ -40,7 +53,7 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
     log = fake_systemctl(tmp_path / "bin", running=running, fail=fail, is_active_rc=is_active_rc)
     paths = {"k3s_binary_path": "missing-k3s", "k3s_data_dir": "missing-data", "jarvis_marker_path": "missing-marker",
              "node_disk_mount": "missing-mount"}
-    site = site_vars_file(tmp_path / "vars.json", **{"ansible_connection": "local", "ansible_become": False,
+    site = site_vars_file(tmp_path / "vars.json", **{"ansible_connection": "local", "ansible_become": False, "ansible_facts": _UBUNTU,
                                                      **{key: str(tmp_path / name) for key, name in paths.items()}, **values})
     run = playbook("site.yml", "-i", inventory, "-i", roles_inventory_path(), "-e", f"@{site}", "--tags", "always", *flags,
                    json=True, env={"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
@@ -57,8 +70,12 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
 @pytest.mark.parametrize(
     ("knobs", "refusal", "hosts", "probes"),
     [
-        pytest.param({"ansible_facts": {"architecture": "aarch64"}}, ("Require an amd64 host", "k3s role supports only amd64 hosts."),
+        pytest.param({"ansible_facts": {**_UBUNTU, "architecture": "aarch64"}}, ("Require an amd64 host", "k3s role supports only amd64 hosts."),
                      _BOTH, [], id="not-amd64"),
+        pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, (_RELEASE, "{host} runs Ubuntu 24.04; core"
+                     " supports Ubuntu 26.04. Install one of those on it."), _BOTH, [], id="ubuntu-release-not-supported"),
+        pytest.param({"ansible_facts": {**_UBUNTU, "distribution": "Debian", "distribution_version": "13"}}, (_RELEASE, "{host} runs"
+                     " Debian 13; core supports Ubuntu 26.04. Install one of those on it."), _BOTH, [], id="not-ubuntu"),
         pytest.param({"control_plane": ()}, (_CONTROL_PLANES, _COUNTED.format(0)), _BOTH, [], id="no-control-plane"),
         pytest.param({"control_plane": _BOTH}, (_CONTROL_PLANES, _COUNTED.format(2)), _BOTH, [], id="two-control-planes"),
         pytest.param({"k3s_kubelet_eviction_hard": "memory.available<100MB"}, (_MEMORY, _UNREADABLE), _BOTH, [],
@@ -95,8 +112,9 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
 def test_a_refused_host_stops_every_host_before_any_change(
     tmp_path: Path, knobs: dict[str, object], refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
 ) -> None:
-    """Rule: each refusal of the opening play (arch, control plane count, memory.available, instance, Flux files, GPU, an
-    unmarked k3s, a failed probe, a data disk) stops every host before Base OS, with nothing changed and no marker written."""
+    """Rule: each refusal of the opening play (arch, OS release, control plane count, memory.available, instance, Flux
+    files, GPU, an unmarked k3s, a failed probe, a data disk) stops every host before Base OS, with nothing changed and no
+    marker written."""
     task, message = refusal
     expected = {host: (task, message.format(host=host, tmp=tmp_path)) for host in hosts}
     run, calls = _site(tmp_path, "--check", **knobs)
@@ -124,3 +142,29 @@ def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: d
     assert run.returncode == 0 and changed(run) == dict.fromkeys(_BOTH, 0), run.output
     assert {task: ran(run, task) for task in _PASSED} == dict.fromkeys(_PASSED, dict.fromkeys(_BOTH, "ok"))
     assert calls == _PROBES and not (tmp_path / "missing-marker").exists()
+
+
+_MINOR = "Refuse a skipped or backward k3s minor"
+_ONE_MINOR = "{host} runs k3s v1.36.5+k3s1, and the env pins {pinned}: k3s moves up one minor at a time and never back. Nothing was changed. "
+
+
+@pytest.mark.parametrize(
+    ("pinned", "refusal"),
+    [
+        pytest.param("v1.36.2+k3s1", None, id="a-patch-back"),
+        pytest.param("v1.37.2+k3s1", None, id="the-next-minor"),
+        pytest.param("v1.38.0+k3s1", _ONE_MINOR + "First pin a release of v1.37 (the env's own k3s_version and k3s_sha256, or the"
+                     " core release that moved to it).", id="a-minor-skipped"),
+        pytest.param("v1.35.9+k3s1", _ONE_MINOR + "To go back, follow Roll back k3s in docs/backups.md.", id="a-minor-back"),
+    ],
+)
+def test_k3s_moves_up_one_minor_at_a_time(tmp_path: Path, pinned: str, refusal: str | None) -> None:
+    """Rule: on a host whose k3s release this env marked, the opening play refuses a pin more than one minor above it or
+    below its minor, before any change and in check mode too; a patch moves either way, and the next minor passes."""
+    k3s = fake_tool(tmp_path / "k3s-bin", "k3s", "#!/bin/sh\necho 'k3s version v1.36.5+k3s1 (0123abcd)'\necho 'go version go1.25.4'\n")
+    marker = tmp_path / "marker"
+    marker.write_text("env-00\n", encoding="utf-8")
+    run, calls = _site(tmp_path, "--check", k3s_binary_path=str(k3s), jarvis_marker_path=str(marker), k3s_version=pinned)
+    expected = {} if refusal is None else {host: (_MINOR, refusal.format(host=host, pinned=pinned)) for host in _BOTH}
+    assert (run.returncode != 0) is (refusal is not None) and _failures(run) == expected, run.output
+    assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)

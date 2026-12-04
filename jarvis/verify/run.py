@@ -12,10 +12,12 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 from jarvis.apps import values as _apps
+from jarvis.env import checkout
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import (
     EnvError,
     instance_root,
+    json_object,
     kubeconfig_for,
     repository_values,
     validate_cluster,
@@ -24,6 +26,7 @@ from jarvis.env.runtime import (
     kubectl as run_kubectl,
 )
 from jarvis.paths import PRODUCT_ROOT
+from jarvis.schema.env import ROOT_SOURCE
 from jarvis.verify import apps as _apps_checks  # noqa: F401  (importing it registers its checks)
 from jarvis.verify import backups as _backups  # noqa: F401  (importing it registers its checks)
 from jarvis.verify import platform as _platform
@@ -85,6 +88,11 @@ def run(
     except EnvError as exc:
         _line(f"FAIL environment: {exc}")
         return 1
+    try:
+        check_checkout(repo_root, env, kubectl)
+    except EnvError as exc:
+        _line(f"FAIL checkout: {exc}")
+        return 1
 
     try:
         roles = _inventory(repo_root, env)
@@ -133,6 +141,31 @@ def run(
     if smoke:
         failed += _run_smoke(ctx, (*names, _switches.APP_DNS) if app_dns else names)
     return int(bool(failed))
+
+
+def check_checkout(repo_root: Path, env: str, kubectl: Kubectl) -> None:
+    """envs/<env> and .sops.yaml here are as the commit Flux applied holds them, since verify picks
+    its checks from them (jarvis/env/checkout.py); a commit this checkout lacks is fetched first."""
+    root = json_object(kubectl(["get", "kustomizations.kustomize.toolkit.fluxcd.io", ROOT_SOURCE, "-n", "flux-system",
+                                "-o", "json"]), "read the root Kustomization")  # fmt: skip
+    applied = str((root.get("status") or {}).get("lastAppliedRevision") or "").rpartition(":")[2]
+    if not applied:
+        raise EnvError(f"Flux has applied no commit of envs/{env} yet")
+    state = checkout.compare(repo_root, env, applied)
+    if state == "missing":
+        checkout.fetch(repo_root, env)
+        state = checkout.compare(repo_root, env, applied)
+    if state is None:
+        return
+    here, at = checkout.head(repo_root)[:12], applied[:12]
+    raise EnvError({
+        "uncommitted": f"envs/{env} or .sops.yaml has uncommitted changes, and Flux applied {at}",
+        "missing": f"Flux applied {at}, which this checkout ({here}) lacks: git pull",
+        "behind": f"Flux applied {at}, and this checkout ({here}) is behind it: git pull",
+        "ahead": f"this checkout ({here}) holds changes to envs/{env} that Flux has not applied ({at}): push them, then"
+                 f" jarvis up --env {env}",
+        "apart": f"this checkout ({here}) and the commit Flux applied ({at}) each have commits the other lacks",
+    }[state])  # fmt: skip
 
 
 def _report(checks: Sequence[tuple[str, Callable[[], object]]]) -> int:

@@ -274,9 +274,10 @@ def test_cli_requires_env(module, argv: list[str], prog: str, monkeypatch, capsy
     assert (exited.value.code, out, err.splitlines()[-1]) == (2, "", f"{prog}: error: the following arguments are required: --env")
 
 
-def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> tuple[int, list[str]]:
-    """jarvis site on env-00 of the instance at tmp_path/instance, a stub ansible-playbook first on PATH: its exit
-    code and the stub's argv, the extra-vars file as @vars (the stub keeps a copy at <log>.vars)."""
+def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, refusal: str | None = None) -> tuple[int, list[str]]:
+    """jarvis site on env-00 of the instance at tmp_path/instance, a stub ansible-playbook first on PATH, with refusal
+    as the checkout's against what Flux reads (jarvis/env/checkout.py): its exit code and the stub's argv, the extra-vars
+    file as @vars (the stub keeps a copy at <log>.vars)."""
     log = tmp_path / "ap.log"
     log.unlink(missing_ok=True)
     stub = tmp_path / "bin" / "ansible-playbook"
@@ -287,13 +288,15 @@ def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> tu
     monkeypatch.setenv("CALL_LOG", str(log))
     monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("INSTANCE", str(tmp_path / "instance"))
+    monkeypatch.setattr(site.checkout, "refusal", lambda instance, env: refusal)
     code = site.main(["--env", "env-00", *args])
     return code, ["@vars" if arg.startswith("@") else arg for arg in log.read_text().splitlines()] if log.exists() else []
 
 
 def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: jarvis site runs site.yml on the env's hosts then the role groups, with the env's values (the schema's
-    defaults filled in) and what the plays no longer work out as one extra-vars file; --check adds --diff."""
+    defaults filled in) and what the plays no longer work out as one extra-vars file; --check adds --diff, and runs
+    whatever the checkout holds."""
     root = copy_sample(tmp_path / "instance")
     command = ["site.yml", "-i", f"{root}/envs/env-00/inventory/hosts.yml", "-i", "../inventory/roles", "-e", "@vars"]
     assert _run_site(tmp_path, monkeypatch) == (0, command)
@@ -304,15 +307,29 @@ def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatc
         "sops_age_recipients": [age.public_key(root / ".age" / "keys.txt")],
     }  # fmt: skip
     flags = ["--tags", "base-os,k3s", "--limit", "cp-1", "--check"]
-    assert _run_site(tmp_path, monkeypatch, *flags) == (0, [*command, *flags, "--diff"])
+    # --check changes nothing, so it runs from a checkout that differs from what Flux reads.
+    assert _run_site(tmp_path, monkeypatch, *flags, refusal="behind") == (0, [*command, *flags, "--diff"])
 
 
-def test_site_refuses_an_invalid_env_before_ansible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: the env schema runs first; an invalid env runs no playbook and exits 3."""
+def _invalid(root, name):
+    raise ValidationError(["envs/env-00: broken"])
 
-    def invalid(root, name):
-        raise ValidationError(["envs/env-00: broken"])
 
-    monkeypatch.setattr(site, "validate_one_env", invalid)
-    assert _run_site(tmp_path, monkeypatch) == (3, [])
-    assert capsys.readouterr().out == "REFUSE site: env-00 fails validation\nenvs/env-00: broken\n"
+@pytest.mark.parametrize(
+    ("invalid", "refusal", "out"),
+    [
+        # Validation first: its refusal is the one shown.
+        pytest.param(True, "behind", "REFUSE site: env-00 fails validation\nenvs/env-00: broken\n", id="invalid-env"),
+        pytest.param(False, "this checkout has commits that main lacks", "REFUSE site: this checkout has commits that main"
+                     " lacks\n", id="checkout-differs"),
+    ],
+)
+def test_site_refuses_before_ansible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, invalid: bool,
+                                     refusal: str | None, out: str) -> None:
+    """Rule: the env schema runs first, then the checkout is held to what Flux reads; either refusal runs no playbook
+    and exits 3."""
+    copy_sample(tmp_path / "instance")
+    if invalid:
+        monkeypatch.setattr(site, "validate_one_env", _invalid)
+    assert _run_site(tmp_path, monkeypatch, refusal=refusal) == (3, [])
+    assert capsys.readouterr().out == out

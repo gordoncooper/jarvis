@@ -424,43 +424,76 @@ def test_server_refuses_a_sealed_token_that_differs_from_the_node(
     assert not [value for value in (_NODE_PASSPHRASE, _SERVER_TOKEN, _AGENT_TOKEN, "K10abc123") if value in run.output], run.output
 
 
-def _server_role(tmp_path: Path, *, running: bool, node: str | None = None) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """The whole role as a server in check mode, on tmp paths and the fake systemctl, with k3s active and an older
-    config when running. Returns the run and systemctl's log."""
+def _server_role(tmp_path: Path, *, running: bool, node: str | None = None, installed: str = "v0.0.0+k3s1",
+                 pinned: str = "v0.0.0+k3s1") -> tuple[subprocess.CompletedProcess[str], Path]:
+    """The opening play's guard (refuse.yml), then the whole role, as a server in check mode, on tmp paths and the fake
+    systemctl: k3s installed at installed, the env pinning pinned, and k3s active with an older config when running.
+    Returns the run and systemctl's log."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin", running=running)
     binary = tmp_path / "k3s-binary"
-    binary.write_bytes(b"fixture k3s\n")
+    binary.write_text(f"#!/bin/sh\necho 'k3s version {installed} (fixture)'\n", encoding="utf-8")
+    binary.chmod(0o755)
+    (tmp_path / "env").write_text("fixture\n", encoding="utf-8")
     (tmp_path / "systemd" / "k3s.service.d").mkdir(parents=True)
     if running:
         (tmp_path / "config.yaml").write_text("# an older config\n", encoding="utf-8")
+    inventory = tmp_path / "hosts.yml"
+    inventory.write_text(json.dumps({"all": {"children": {"control_plane": {"hosts": {"localhost": {"ansible_connection": "local"}}}}}}),
+                         encoding="utf-8")
     extra = {**_tokens(tmp_path, node=node), "jarvis_env": "fixture", "jarvis_marker_path": str(tmp_path / "env"),
              "k3s_config_path": str(tmp_path / "config.yaml"), "k3s_unit_dir": str(tmp_path / "systemd"),
-             "k3s_binary_path": str(binary), "k3s_version": "v0.0.0+k3s1", "k3s_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+             "k3s_binary_path": str(binary), "k3s_version": pinned, "k3s_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
              "local_path_data": str(tmp_path / "local"), "backup_path": str(tmp_path / "backup"), "k3s_node_memtotal_mb": 16384}
-    play = local_play(tmp_path, role_tasks("k3s"), bin_dir=tmp_path / "bin", vars={"k3s_mode": "server"})
+    tasks = role_tasks("k3s", "refuse.yml") + role_tasks("k3s")
+    play = local_play(tmp_path, tasks, bin_dir=tmp_path / "bin", vars={"k3s_mode": "server"})
     site = site_vars_file(tmp_path / "vars.json")
-    return playbook(play, *LOCALHOST, "-e", f"@{site}", "-e", json.dumps(extra), "--check", json=True), log
+    return playbook(play, "-i", inventory, "-e", f"@{site}", "-e", json.dumps(extra), "--check", json=True), log
 
 
 def test_a_token_mismatch_stops_the_role_before_its_config(tmp_path: Path) -> None:
-    """Rule: on a running server whose token differs from the sealed one, the role stops before its config task and
-    prints no token."""
+    """Rule: on a running server whose token differs from the sealed one, the role stops before its config task and its
+    env marker, as its message says, and prints no token."""
     run, _log = _server_role(tmp_path, running=True, node=f"K10ab::server:{_NODE_PASSPHRASE}")
     assert run.returncode != 0 and _refused(run, *_DIFFERS), run.output
-    assert ran(run, "Install k3s server config") == {}
+    assert ran(run, "Install k3s server config") == ran(run, "Write jarvis env marker") == {}
     assert not [value for value in (_NODE_PASSPHRASE, _SERVER_TOKEN, _AGENT_TOKEN) if value in run.output], run.output
 
 
+def _would_run(run: subprocess.CompletedProcess[str], task: str) -> list[str] | None:
+    """The argv a command task, named as in its task file, would have run in a check-mode json=True run; None when its
+    condition was false."""
+    [result] = [result for play in run.json["plays"] for each in play["tasks"] for result in each["hosts"].values()
+                if each["task"]["name"].split(" : ", 1)[-1] == task]  # fmt: skip
+    return None if "skip_reason" in result else result["cmd"]
+
+
+_PRE_UPGRADE = "Take an etcd snapshot before k3s moves to another release"
+_FIRST = "Take the first etcd snapshot of a cluster this run started"
+
+
 @pytest.mark.parametrize(
-    ("running", "restart"), [pytest.param(False, "skipped", id="first-install"), pytest.param(True, "changed", id="config-change")]
+    ("running", "pinned", "restart", "snapshots"),
+    [
+        pytest.param(False, "v0.0.0+k3s1", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="first-install"),
+        pytest.param(True, "v0.0.0+k3s1", "changed", {}, id="config-change"),
+        pytest.param(True, "v0.0.1+k3s1", "changed", {_PRE_UPGRADE: ["etcd-snapshot", "save", "--name", "pre-v0.0.1-k3s1"]},
+                     id="another-release"),
+    ],
 )
-def test_first_install_does_not_restart_and_a_config_change_does(tmp_path: Path, running: bool, restart: str) -> None:
-    """Rule: a changed config restarts k3s only if it was running before this run; check mode changes no unit."""
-    run, log = _server_role(tmp_path, running=running)
+def test_restarts_and_snapshots_follow_what_this_run_changes(tmp_path: Path, running: bool, pinned: str, restart: str,
+                                                            snapshots: dict[str, list[str]]) -> None:
+    """Rule: a changed config restarts k3s only if it was running before this run; a server snapshots etcd before k3s
+    moves to another release, on the release it leaves, and once a cluster this run started is up; check mode changes no
+    unit."""
+    run, log = _server_role(tmp_path, running=running, pinned=pinned)
     assert run.returncode == 0, run.output
     assert (ran(run, "Install k3s server config"), ran(run, "Restart k3s")) == ({"localhost": "changed"}, {"localhost": restart})
-    assert _calls(log) == ["is-active k3s"]
+    where = ["--etcd-snapshot-dir", f"{tmp_path / 'backup'}/etcd-snapshots"]
+    assert {task: _would_run(run, task) for task in (_PRE_UPGRADE, _FIRST)} == {
+        task: [str(tmp_path / "k3s-binary"), *snapshots[task], *where] if task in snapshots else None for task in (_PRE_UPGRADE, _FIRST)
+    }  # fmt: skip
+    assert _calls(log) == ["is-active k3s", "is-active k3s"]
 
 
 _RESERVES = "k3s_kubelet_kube_reserved: cpu=100m,memory=128Mi\nk3s_kubelet_system_reserved: 'cpu=100m,memory=128Mi'\n"

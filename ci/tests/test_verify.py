@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,7 +22,7 @@ from jarvis.verify import registry
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
-from support import REPO_ROOT, completed, write_env_marker
+from support import REPO_ROOT, completed, git, write_env_marker
 
 SECRET_VALUE = "SHOULD_NOT_PRINT"
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
@@ -47,10 +47,13 @@ def _job(cronjob: str, name: str, created: str) -> dict:
 
 
 _ROOT_REVISION = "refs/heads/main@sha1:0123456789abcdef0123456789abcdef01234567"
+# The core source's artifact; the root source includes it.
+_CORE = {"revision": "v9.9.9@sha1:89abcdef0123456789abcdef0123456789abcdef", "digest": "sha256:c0de", "lastUpdateTime": "2026-10-31T09:00:00Z"}
+_ROOT_READ = ["get", "kustomizations.kustomize.toolkit.fluxcd.io", "flux-system", "-n", "flux-system", "-o", "json"]
 
 
-def _flux(kind: str, ready: bool, *, artifact: dict | None = None) -> dict:
-    """One Flux object named flux-system at generation 1, as kubectl lists it."""
+def _flux(kind: str, ready: bool, *, artifact: dict | None = None, name: str = "flux-system") -> dict:
+    """One Flux object, named flux-system unless name says otherwise, at generation 1, as kubectl lists it."""
     condition = {"type": "Ready", "status": str(ready), "message": "not Ready"}
     status: dict = {"observedGeneration": 1, "conditions": [condition]}
     spec: dict = {}
@@ -59,7 +62,7 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None) -> dict:
     if kind == "Kustomization":
         spec = {"interval": "10m", "sourceRef": {"kind": "GitRepository", "name": "flux-system"}}
         status |= {"lastAppliedRevision": _ROOT_REVISION, "history": [{"lastReconciled": "2026-10-31T11:00:00Z"}]}
-    metadata = {"name": "flux-system", "namespace": "flux-system", "generation": 1}
+    metadata = {"name": name, "namespace": "flux-system", "generation": 1}
     return {"kind": kind, "metadata": metadata, "spec": spec, "status": status}
 
 
@@ -108,6 +111,12 @@ class Cluster:
     flux_ready: bool = True
     # When the root source last archived an artifact; its Kustomization last reconciled at 11:00.
     artifact_at: str = "2026-10-31T10:00:00Z"
+    # The core artifact the root source's last artifact holds: core's own, unless a case says otherwise.
+    root_holds: dict = field(default_factory=lambda: dict(_CORE))
+    # The core source's generation; it has observed generation 1.
+    core_generation: int = 1
+    # The commit the root Kustomization applied: this checkout's HEAD, which _run fills in, unless a case says otherwise.
+    applied: str = ""
     secret_rc: int = 0
     node_roles: set[str] = field(default_factory=lambda: {"control_plane", "edge"})
     enablelb: bool = True
@@ -167,9 +176,15 @@ class Cluster:
         if read == "get service -n kube-system traefik -o json":
             # An env with no App DNS: verify reaches Traefik's ServiceLB address.
             return completed(argv, {"status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.10"}]}}})
-        if read == f"get {flux_state.SOURCES} -A -o json":
-            artifact = {"revision": _ROOT_REVISION, "lastUpdateTime": self.artifact_at}
-            return completed(argv, {"items": [_flux("GitRepository", self.flux_ready, artifact=artifact)]})
+        if argv == _ROOT_READ:
+            return completed(argv, {"status": {"lastAppliedRevision": f"refs/heads/main@sha1:{self.applied}"}})
+        if read in (f"get {flux_state.SOURCES} -A -o json", "get gitrepositories.source.toolkit.fluxcd.io -A -o json"):
+            root = _flux("GitRepository", self.flux_ready, artifact={"revision": _ROOT_REVISION, "lastUpdateTime": self.artifact_at})
+            root["spec"] = {"include": [{"repository": {"name": "core"}, "fromPath": "core", "toPath": "core"}]}
+            root["status"]["includedArtifacts"] = [self.root_holds]
+            core = _flux("GitRepository", True, artifact=_CORE, name="core")
+            core["metadata"]["generation"] = self.core_generation
+            return completed(argv, {"items": [root, core]})
         if read in {f"get {resource} -A -o json" for resource in FLUX_RESOURCES}:
             kinds = {"kustomizations": "Kustomization", "gitrepositories": "GitRepository"}
             kind = kinds.get(argv[1].split(".")[0], "HelmRelease")
@@ -235,8 +250,9 @@ class Cluster:
 
 
 def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None,
-         enabled: Sequence[str] | None = None) -> int:
-    """jarvis verify of env-test, its files written as the cluster's fields say."""
+         enabled: Sequence[str] | None = None, applied: Callable[[Path], str] | None = None) -> int:
+    """jarvis verify of env-test, its files written as the cluster's fields say and committed in root, at the commit
+    Flux applied: HEAD, or what applied returns once it has changed the checkout."""
     # The kubeconfig a printed next step names is the env's own, under this home.
     monkeypatch.setenv("HOME", "/home/op")
     env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example")
@@ -247,6 +263,10 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
     if cluster.k3s_pin:
         with (env_dir / "values" / "cluster-vars.yaml").open("a", encoding="utf-8") as values:
             values.write(f"k3s_version: {cluster.k3s_pin}\nk3s_sha256: {'0' * 64}\n")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "env-test")
+    cluster.applied = applied(root) if applied else git(root, "rev-parse", "HEAD")
     monkeypatch.setattr(verify_tool, "_inventory", lambda _root, _env: {"n1": {"control_plane", "edge"}})
     return verify_tool.run(root, "env-test", kubectl or cluster.kubectl, fetch or cluster.fetch, issuer or cluster.issuer,
                            now=NOW, enabled=enabled)
@@ -318,6 +338,17 @@ _STATES = {
     "flux-behind-its-artifact": ({"artifact_at": "2026-10-31T11:30:00Z"}, _out(flux="FAIL Flux Ready: Kustomization "
                                  "flux-system/flux-system: has not applied flux-system's artifact of 2026-10-31T11:30:00Z "
                                  "yet (it reconciles every 10m)")),
+    # Right after core moves, the root source's artifact still holds the old core until its next interval.
+    "root-holds-old-core": ({"root_holds": {**_CORE, "revision": "v9.9.8@sha1:0", "digest": "sha256:01d"}},
+                            _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: its source "
+                                 f"GitRepository/flux-system is not current: has not included core's artifact {_CORE['revision']} "
+                                 f"yet; GitRepository flux-system/flux-system: has not included core's artifact {_CORE['revision']} yet")),
+    # The root Kustomization has applied a new core ref, which the core source has not fetched yet.
+    "core-source-behind-its-spec": ({"core_generation": 2}, _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: "
+                                    "its source GitRepository/flux-system is not current: its include core is not current: "
+                                    "Ready for an older spec; reconciling; GitRepository flux-system/flux-system: its include core "
+                                    "is not current: Ready for an older spec; reconciling; GitRepository flux-system/core: Ready "
+                                    "for an older spec; reconciling")),
     "secret-forbidden": ({"secret_rc": 1}, _out(secret="FAIL backups-restic present: read backups-restic: forbidden")),
     "role-labels": ({"node_roles": {"control_plane"}}, _out(roles="FAIL node roles and enablelb: n1: role labels "
                     "['control_plane'] != node_roles ['control_plane', 'edge']")),
@@ -544,18 +575,99 @@ def _yaml_error(text: str) -> str:
         pytest.param({"marker": "wrong"}, [_MARKER_READ],
                      "FAIL environment: refusing cluster whose environment marker is not ENV=env-test\n", id="cluster-marker"),
         # A file verify cannot read never reads as an env that enables nothing.
-        pytest.param({"switches": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: values/switches.yaml: invalid "
+        pytest.param({"switches": _UNREADABLE}, [_MARKER_READ, _ROOT_READ], "FAIL verify components: values/switches.yaml: invalid "
                      f"YAML: {_yaml_error(_UNREADABLE)}\n", id="unreadable-switches"),
-        pytest.param({"apps": _UNREADABLE}, [_MARKER_READ], f"FAIL verify components: values: invalid YAML: "
+        pytest.param({"apps": _UNREADABLE}, [_MARKER_READ, _ROOT_READ], f"FAIL verify components: values: invalid YAML: "
                      f"{_yaml_error(_UNREADABLE)}\n", id="unreadable-apps"),
     ],
 )
 def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: dict, calls: list, out: str) -> None:
-    """Rule: the env's marker, the cluster's, and the env's switches and apps files are read before any standing check;
-    the first that is wrong or unreadable fails verify, and nothing more is read."""
+    """Rule: the env's marker, the cluster's, the commit Flux applied, and the env's switches and apps files are read
+    before any standing check; the first that is wrong or unreadable fails verify, and nothing more is read."""
     cluster = Cluster(**knobs)
     assert _run(tmp_path, cluster, monkeypatch) == 1
     assert (cluster.calls, capsys.readouterr().out) == (calls, out)
+
+
+def _change(root: Path, name: str = "env-test", file: str = "values/switches.yaml") -> str:
+    """Commit a change to envs/<name>/<file> in root; the new commit."""
+    path = root / "envs" / name / file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{path.read_text(encoding='utf-8') if path.exists() else ''}# changed\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", f"change {name}")
+    return git(root, "rev-parse", "HEAD")
+
+
+def _behind(root: Path) -> str:
+    ahead = _change(root)
+    git(root, "checkout", "-q", "HEAD~1")
+    return ahead
+
+
+def _ahead(root: Path) -> str:
+    applied = git(root, "rev-parse", "HEAD")
+    _change(root)
+    return applied
+
+
+def _apart(root: Path) -> str:
+    applied = _change(root)
+    git(root, "checkout", "-q", "HEAD~1")
+    _change(root, file="values/apps.yaml")
+    return applied
+
+
+def _uncommitted(root: Path) -> str:
+    (root / "envs" / "env-test" / "values" / "switches.yaml").write_text("features: []\n", encoding="utf-8")
+    return git(root, "rev-parse", "HEAD")
+
+
+def _detached(root: Path) -> str:
+    git(root, "checkout", "-q", "--detach")
+    return git(root, "rev-parse", "HEAD")
+
+
+def _another_env_on_the_remote(root: Path) -> str:
+    """Flux reads a commit this checkout lacks, which changes only another env: fetched, it matches."""
+    origin = root.parent / "origin.git"
+    with (root / "envs" / "env-test" / "values" / "cluster-vars.yaml").open("a", encoding="utf-8") as values:
+        values.write(f"flux_git_repo_url: {origin}\nflux_git_ref: refs/heads/main\n")
+    _change(root, file="values/cluster-vars.yaml")
+    git(root.parent, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(root, "push", "-q", str(origin), "HEAD:main")
+    git(root.parent, "clone", "-q", str(origin), str(root.parent / "other"))
+    applied = _change(root.parent / "other", name="env-other")
+    git(root.parent / "other", "push", "-q", "origin", "HEAD:main")
+    return applied
+
+
+@pytest.mark.parametrize(
+    ("applied", "line"),
+    [
+        pytest.param(_detached, None, id="detached-at-the-applied-commit"),
+        pytest.param(_another_env_on_the_remote, None, id="another-env-ahead-on-the-remote"),
+        pytest.param(_uncommitted, "envs/env-test or .sops.yaml has uncommitted changes, and Flux applied {at}", id="uncommitted"),
+        pytest.param(_behind, "Flux applied {at}, and this checkout ({here}) is behind it: git pull", id="behind"),
+        pytest.param(_ahead, "this checkout ({here}) holds changes to envs/env-test that Flux has not applied ({at}): push them,"
+                     " then jarvis up --env env-test", id="ahead"),
+        pytest.param(_apart, "this checkout ({here}) and the commit Flux applied ({at}) each have commits the other lacks",
+                     id="apart"),
+        pytest.param(lambda root: "f" * 40, "Flux applied {at}, which this checkout ({here}) lacks: git pull", id="missing"),
+    ],
+)
+def test_verify_fails_a_checkout_that_is_not_what_flux_applied(tmp_path, monkeypatch, capsys, applied, line) -> None:
+    """Rule: verify picks its checks from envs/<env> and .sops.yaml here, so it fails before any check, naming both commits,
+    when they differ from the commit Flux applied, ahead or behind; another env's commits don't count, fetched when this
+    checkout lacks the applied one, and a detached checkout at it passes."""
+    root = tmp_path / "instance"
+    cluster = Cluster()
+    code = _run(root, cluster, monkeypatch, applied=applied)
+    here = git(root, "rev-parse", "HEAD")[:12]
+    expected = _out() if line is None else f"FAIL checkout: {line.format(here=here, at=cluster.applied[:12])}\n"
+    assert (code, capsys.readouterr().out) == (int(line is not None), expected)
+    if line is not None:
+        assert cluster.calls == [_MARKER_READ, _ROOT_READ]
 
 
 def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, tmp_path: Path) -> None:
@@ -576,8 +688,12 @@ def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, 
 def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: a kubectl call past verify's timeout fails as one line, with no traceback."""
 
-    def run(argv: list[str], *, timeout: float | None, **kwargs: object) -> CompletedProcess[str]:
-        # A call without a timeout answers at once, so only a timeout verify passes can expire.
+    real = subprocess.run
+
+    def run(argv: list[str], *, timeout: float | None = None, **kwargs) -> CompletedProcess[str]:
+        # git runs as it is; a kubectl call without a timeout answers at once, so only a timeout verify passes can expire.
+        if argv[0] != "kubectl":
+            return real(argv, timeout=timeout, **kwargs)
         if timeout is None:
             return completed(argv, {})
         raise subprocess.TimeoutExpired(argv, timeout)

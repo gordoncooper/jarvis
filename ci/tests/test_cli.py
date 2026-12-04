@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import types
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ from jarvis.apps import checkout
 from jarvis.cli import core as cli_core
 from jarvis.cli import doctor, up
 from jarvis.cli import main as cli
+from jarvis.env import checkout as env_checkout
 from jarvis.env import scaffold, validate
 from jarvis.env.pin import pin_problem
 from jarvis.node import site
@@ -193,6 +195,8 @@ def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_pat
     monkeypatch.setattr(checkout, "_fetch_for", None)
     monkeypatch.setattr(site, "shutil", types.SimpleNamespace(which=lambda name: name))
     monkeypatch.setattr(site, "playbook_command", lambda *a, **k: ["true"])
+    # This instance is pushed nowhere; the refusal of a checkout Flux doesn't read has its own test.
+    monkeypatch.setattr(site.checkout, "refusal", lambda instance, env: None)
     monkeypatch.chdir(_repo(instance))
     assert cli.main(["--core", str(REPO_ROOT), "site"]) == 0, capsys.readouterr()
 
@@ -461,18 +465,58 @@ def _pushed_instance(tmp_path: Path) -> Path:
     return clone
 
 
-def test_up_refuses_until_flux_reads_what_the_checkout_holds(tmp_path: Path) -> None:
-    """Rule: jarvis up stops before site while the env has uncommitted changes or unpushed commits."""
-    clone = _pushed_instance(tmp_path)
-    assert up.unpushed(clone, "home") is None
-    secret = clone / "envs" / "home" / "secrets" / "k3s-token.sops.yaml"
-    secret.parent.mkdir()
-    secret.write_text("sealed\n", encoding="utf-8")
-    assert up.unpushed(clone, "home") == "envs/home or .sops.yaml has uncommitted changes; commit and push them first"
+def _push_from_another_clone(clone: Path, env: str) -> None:
+    """Another checkout of clone's origin commits a change to envs/<env> and pushes it."""
+    other = clone.parent / f"other-{env}"
+    git(clone.parent, "clone", "-q", str(clone.parent / "origin.git"), str(other))
+    (other / "envs" / env).mkdir(parents=True, exist_ok=True)
+    (other / "envs" / env / "note").write_text("pushed elsewhere\n", encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", env), ("push", "-q", "origin", "HEAD:main")):
+        git(other, *args)
+
+
+def _commit_here(clone: Path) -> None:
+    (clone / "envs" / "home" / "values" / "here.yaml").write_text("{}\n", encoding="utf-8")
     git(clone, "add", "-A")
-    git(clone, "commit", "-q", "-m", "secrets")
-    origin = tmp_path / "origin.git"
-    assert up.unpushed(clone, "home") == f"this checkout has commits that refs/heads/main on {origin} lacks; push them first"
+    git(clone, "commit", "-q", "-m", "here")
+
+
+def _unreachable(clone: Path) -> None:
+    values = clone / "envs" / "home" / "values" / "cluster-vars.yaml"
+    values.write_text(f"flux_git_repo_url: {clone.parent / 'gone.git'}\nflux_git_ref: refs/heads/main\n", encoding="utf-8")
+
+
+_REF = "refs/heads/main on {origin}"
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        pytest.param(lambda clone: None, None, id="pushed"),
+        pytest.param(lambda clone: git(clone, "checkout", "-q", "--detach"), None, id="detached-at-the-tip"),
+        pytest.param(lambda clone: _push_from_another_clone(clone, "lab"), None, id="behind-only-in-another-env"),
+        pytest.param(lambda clone: (clone / ".sops.yaml").write_text("creation_rules: []\n", encoding="utf-8"),
+                     "envs/home or .sops.yaml has uncommitted changes; commit and push them first", id="uncommitted"),
+        pytest.param(_commit_here, f"this checkout has commits that {_REF} lacks; push them first", id="ahead"),
+        pytest.param(lambda clone: _push_from_another_clone(clone, "home"),
+                     f"{_REF} has commits to envs/home or .sops.yaml that this checkout lacks; git pull first", id="behind"),
+        pytest.param(lambda clone: (_push_from_another_clone(clone, "home"), _commit_here(clone)),
+                     f"this checkout and {_REF} each have commits the other lacks; pull, then push", id="apart"),
+        pytest.param(_unreachable, "cannot fetch refs/heads/main from {gone}: {why}", id="unreachable"),
+    ],
+)
+def test_host_changes_refuse_a_checkout_that_is_not_what_flux_reads(tmp_path: Path, change, refusal: str | None) -> None:
+    """Rule: jarvis site and up refuse while envs/<env> or .sops.yaml here differs from the tip of flux_git_ref at
+    flux_git_repo_url, ahead or behind, or can't be compared with it; another env's commits don't count, and a detached
+    checkout at the tip passes."""
+    clone = _pushed_instance(tmp_path)
+    change(clone)
+    gone = tmp_path / "gone.git"
+    # git's own reason, as the refusal shows it: the first line it prints.
+    why = subprocess.run(["git", "-C", str(clone), "fetch", "--quiet", str(gone), "refs/heads/main"], capture_output=True,
+                         text=True, check=False).stderr.splitlines()[0]  # fmt: skip
+    expected = None if refusal is None else refusal.format(origin=tmp_path / "origin.git", gone=gone, why=why)
+    assert env_checkout.refusal(clone, "home") == expected
 
 
 def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -487,12 +531,12 @@ def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(up.doctor, "run", step("doctor"))
     monkeypatch.setattr(up.validate, "run", lambda instance: ran.append(f"validate {os.environ['ENVS']}") or 0)
     monkeypatch.setattr(up.mint, "main", step("secrets"))
-    monkeypatch.setattr(up, "_refuse_unpushed", step("pushed", 3))
-    monkeypatch.setattr(up.site, "main", step("site"))
+    monkeypatch.setattr(up.site, "main", step("site", 3))
+    monkeypatch.setattr(up, "wait_for_flux", step("flux"))
     assert up.run(tmp_path, "home") == 3
-    assert ran == ["doctor", "validate home", "secrets", "pushed"]
-    banners = "".join(f"== up: {name}\n" for name in ("doctor", "validate", "secrets", "pushed"))
-    assert capsys.readouterr().out == banners + "FAIL up: stopped at pushed (exit 3)\n"
+    assert ran == ["doctor", "validate home", "secrets", "site"]
+    banners = "".join(f"== up: {name}\n" for name in ("doctor", "validate", "secrets", "site"))
+    assert capsys.readouterr().out == banners + "FAIL up: stopped at site (exit 3)\n"
 
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -501,7 +545,7 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
 def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:00:00Z"):
     """up's two kubectl lists for one poll: Kustomizations (name, Ready, observed generation,
     applied revision), each at generation 2 and last reconciled at 08:30 from the root source; and
-    that source, whose artifact is at the newest applied revision and was archived at archived."""
+    that source, Ready, whose artifact is at the newest applied revision and was archived at archived."""
 
     def revision(sha: str) -> str:
         return f"refs/heads/main@sha1:{sha}"
@@ -515,24 +559,32 @@ def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:
         for name, ok, observed, sha in items
     ]  # fmt: skip
     newest = revision(_SHA if any(sha == _SHA for *_, sha in items) else items[-1][3])
-    source = {"kind": "GitRepository", "metadata": {"name": "flux-system", "namespace": "flux-system"},
-              "status": {"artifact": {"revision": newest, "lastUpdateTime": archived}}}  # fmt: skip
+    source = {"kind": "GitRepository", "metadata": {"name": "flux-system", "namespace": "flux-system", "generation": 1},
+              "status": {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": "True"}],
+                         "artifact": {"revision": newest, "lastUpdateTime": archived}}}  # fmt: skip
     return [subprocess.CompletedProcess([], 0, json.dumps({"items": listed}), "") for listed in (body, [source])]
 
 
 def _polls(*listings, calls: list[str] | None = None):
-    """A kubectl for up that answers each poll from the next listing, the last one from then on."""
+    """A kubectl for up that answers each poll from the next listing, the last one from then on; a
+    listing that is a CompletedProcess fails that poll's reads. Each annotation is kept in calls."""
     queue = list(listings)
 
     def kubectl(args, **_kwargs):
-        if calls is not None:
-            calls.append(args[1])
-        kustomizations, sources = queue[0]
-        if args[1].startswith("kustomizations"):
-            return kustomizations
-        if len(queue) > 1:
+        if args[0] == "annotate":
+            assert calls is not None
+            calls.append(" ".join(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[0] == "config":
+            return subprocess.CompletedProcess(args, 0, "https://cp-1:6443", "")
+        poll = queue[0]
+        if isinstance(poll, subprocess.CompletedProcess):
+            answer = poll
+        else:
+            answer = poll[0] if args[1].startswith("kustomizations") else poll[1]
+        if not args[1].startswith("kustomizations") and len(queue) > 1:
             queue.pop(0)
-        return sources
+        return answer
 
     return kubectl
 
@@ -547,49 +599,83 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
     assert expected["app-notes"] is False and expected["services"] is True
 
 
+def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None) -> int:
+    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps."""
+    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: (expected, None))
+    monkeypatch.setattr(up.checkout, "fetch", lambda instance, env: (_SHA, ""))
+    monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls))
+    monkeypatch.setattr(up, "_now", lambda: datetime(2026, 11, 19, 8, 50, tzinfo=UTC))
+    monkeypatch.setenv("HOME", "/home/op")
+    now = [0.0]
+    monkeypatch.setattr(up, "_clock", lambda: now[0])
+    monkeypatch.setattr(up, "_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    return up.wait_for_flux(Path("."), "home")
+
+
 def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: a Ready root is not a Ready cluster: each expected Kustomization must exist, be Ready for its
-    generation and, if it reads the root source, have applied the pushed commit (an older Ready is not)."""
-    expected = {"flux-system": True, "services": True, "app-x": False}
-    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: (expected, None))
-    monkeypatch.setattr(up, "pushed_revision", lambda instance, env: _SHA)
+    generation and, if it reads the root source, have applied the pushed commit (an older Ready is not). up says what
+    it waits on whenever that changes, and asks Flux once per artifact to apply one it would apply at its interval."""
     old = "f" * 40
     current = (("flux-system", True, 2, _SHA), ("services", True, 2, _SHA), ("app-x", True, 2, _SHA))
     calls: list[str] = []
-    polls = _polls(
+    code = _wait(
+        monkeypatch, {"flux-system": True, "services": True, "app-x": False},
         _listing(("flux-system", True, 2, old)),
         _listing(("flux-system", True, 2, _SHA), ("services", True, 1, _SHA), ("app-x", True, 2, _SHA)),
         _listing(("flux-system", True, 2, _SHA), ("services", False, 2, _SHA), ("app-x", True, 2, _SHA)),
-        # A new core tag: the root source's new artifact keeps its revision, so each still reads Ready.
+        # A new core tag: the root source's new artifact keeps its revision, so each still reads Ready, twice.
+        _listing(*current, archived="2026-11-19T08:45:00Z"),
         _listing(*current, archived="2026-11-19T08:45:00Z"),
         _listing(*current),
         calls=calls,
+    )  # fmt: skip
+    assert code == 0
+    request = ("annotate --field-manager=flux-client-side-apply --overwrite -n flux-system kustomizations.kustomize.toolkit"
+               ".fluxcd.io/{} reconcile.fluxcd.io/requestedAt=2026-11-19T08:50:00+00:00")
+    assert calls == [request.format(name) for name in ("app-x", "flux-system", "services")]
+    assert capsys.readouterr().out == (
+        "up: waiting on app-x, flux-system, services\n"
+        "up: waiting on services\n"
+        "up: waiting on app-x, flux-system, services\n"
+        "PASS up: every Flux Kustomization is Ready at 0123456789ab (3)\n"
     )
-    monkeypatch.setattr(up, "kubectl", polls)
-    monkeypatch.setattr(up, "_sleep", lambda seconds: None)
-    assert up.wait_for_flux(Path("."), "home") == 0
-    assert len(calls) == 10
-    assert capsys.readouterr().out == "PASS up: every Flux Kustomization is Ready at 0123456789ab (3)\n"
 
 
 def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: when the wait runs out, up fails and names each Kustomization still waited for, with why."""
-    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: ({"flux-system": True, "services": True}, None))
-    monkeypatch.setattr(up, "pushed_revision", lambda instance, env: _SHA)
-    now = [0.0]
-    monkeypatch.setattr(up, "kubectl", _polls(_listing(("flux-system", True, 2, "f" * 40))))
-    monkeypatch.setattr(up, "_clock", lambda: now[0])
-    monkeypatch.setattr(up, "_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
-    assert up.wait_for_flux(Path("."), "home") == 1
+    """Rule: when the wait runs out, up fails and names each Kustomization still waited for, with why, and kubectl's
+    last error when its last read failed."""
+    refused = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
+    listing = _listing(("flux-system", True, 2, "f" * 40))
+    polls = [listing] * (up.FLUX_READY_TIMEOUT_SECONDS // up.POLL_SECONDS - 1)
+    assert _wait(monkeypatch, {"flux-system": True, "services": True}, *polls, refused) == 1
     assert capsys.readouterr().out == (
-        "FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; services: not created yet\n"
+        "up: waiting on flux-system, services\n"
+        "FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; services: not created yet;"
+        " kubectl's last error: The connection to the server cp-1:6443 was refused\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("failures", "out"),
+    [
+        pytest.param(2, "PASS up: every Flux Kustomization is Ready at 0123456789ab (1)\n", id="two-then-a-read"),
+        pytest.param(3, "FAIL up: kubectl with /home/op/.kube/jarvis-home.yaml cannot read Flux's objects at https://cp-1:6443,"
+                     " 3 times in a row: The connection to the server cp-1:6443 was refused\n", id="three-in-a-row"),
+    ],
+)
+def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.MonkeyPatch, capsys, failures: int, out: str) -> None:
+    """Rule: up's wait stops once kubectl fails three reads in a row, naming the kubeconfig, its server and kubectl's
+    reason, rather than waiting 20 minutes; fewer failures and then a read go on."""
+    refused = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
+    code = _wait(monkeypatch, {"flux-system": True}, *[refused] * failures, _listing(("flux-system", True, 2, _SHA)))
+    assert (code, capsys.readouterr().out) == (int(failures == 3), out)
 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: an env tree Flux cannot build fails up before it waits, with the build's error."""
     monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: ({}, "flux build services failed: boom"))
-    monkeypatch.setattr(up, "pushed_revision", lambda instance, env: _SHA)
+    monkeypatch.setattr(up.checkout, "fetch", lambda instance, env: (_SHA, ""))
     assert up.wait_for_flux(Path("."), "home") == 1
     assert capsys.readouterr().out == "FAIL up: flux build services failed: boom\n"
 

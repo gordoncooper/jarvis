@@ -4,7 +4,7 @@ From nothing to a verified cluster on one node. Every command below runs on your
 
 ## You need
 
-- **A node:** a fresh Ubuntu Server machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that your DNS resolves, from the controller and from the node itself.
+- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that your DNS resolves, from the controller and from the node itself.
 - **A controller:** macOS or Linux, with `curl` and `git`.
 - **An empty private repository on GitHub** for your clusters. Flux reads it with a read-only deploy key that `jarvis init` makes.
 
@@ -91,6 +91,6 @@ jarvis verify --smoke
 ## Next
 
 - **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, then steps 4 to 6 with `--env lab`. Each cluster has its own keys: env add prints lab's own recovery key once, so store it offline as in step 3.
-- **Day 2:** Renovate opens a pull request for each new core, k3s or app release. CI renders it and checks it, so you review and merge. When a release's notes say hosts change, run `jarvis site`.
+- **Day 2:** Renovate opens a pull request for each new core, k3s or app release. CI renders it and checks it, so you review and merge. Then `git pull` and `jarvis up`, which applies what changed on the nodes and waits for the cluster to apply the rest.
 - **A hosted app, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [secrets.md](secrets.md).
 - **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`). It installs the same tools in a container and mounts your age keys, kubeconfigs and SSH keys. It needs the repository, so it cannot run `jarvis init` itself.

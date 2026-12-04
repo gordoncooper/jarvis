@@ -2,9 +2,11 @@
 
   jarvis site [--tags <tags>] [--limit <hosts>] [--check]
 
-The env schema runs first and refuses before Ansible on any error. The playbook reads the
-env's inventory from the instance repo (INSTANCE, default this checkout), and what validation
-resolved as one extra-vars file (site_vars).
+The env schema runs first and refuses before Ansible on any error. So does a checkout whose
+envs/<env> or .sops.yaml differs from what Flux reads, ahead or behind, since a host gets only what
+Git holds (--check, which changes nothing, runs anyway). The playbook reads the env's inventory from
+the instance repo (INSTANCE, default this checkout), and what validation resolved as one
+extra-vars file (site_vars).
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from jarvis.env import checkout
 from jarvis.env.runtime import instance_root
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, validate_one_env
@@ -78,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
         except ValidationError as exc:
             print(f"REFUSE site: {args.env} fails validation", flush=True)
             print(exc, flush=True)
+            return 3
+        problem = None if args.check else checkout.refusal(instance, args.env)
+        if problem:
+            print(f"REFUSE site: {problem}", flush=True)
             return 3
         if shutil.which("ansible-playbook") is None:
             print("FAIL site: ansible-playbook is not on PATH (run jarvis doctor)", flush=True)
