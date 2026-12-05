@@ -74,6 +74,12 @@ def ran(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
             for name, host, result in _results(run) if name == task}
 
 
+def said(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
+    """Each host's msg from task, named as in its task file, in a json=True run; "skipped" where it skipped."""
+    return {host: "skipped" if result.get("skipped") else result.get("msg", "") for name, host, result in _results(run)
+            if name == task}
+
+
 def _results(run: subprocess.CompletedProcess[str]) -> Iterator[tuple[str, str, dict]]:
     """(task name, host, result) for each host's result in a json=True run, in order; handlers count as tasks."""
     for play in run.json["plays"]:

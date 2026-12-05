@@ -51,18 +51,18 @@
           - (node_disk_mount_id.stdout | trim) != (node_disk_root_id.stdout | trim)
         fail_msg: "{{ node_disk_mount }} is not its own filesystem; it is part of /."
 
-    # Each is a folder of its own under the mount, whose top-level entries must be Jarvis data: at the
-    # mount itself, backups would write theirs there. Neither has a . or .. segment, by the schema.
-    - name: Refuse a data path that is not under the data mount
+    # Each belongs in a folder of its own under the mount, whose top-level entries are Jarvis data: at
+    # the mount itself, backups write theirs there. Neither has a . or .. segment, by the schema.
+    - name: Warn of a data path that is not under the data mount
       vars:
         _outside: >-
           {{ {'local_path_data': local_path_data, 'backup_path': backup_path} | dict2items
              | rejectattr('value', 'match', '^' ~ (node_disk_mount | regex_escape) ~ '/[^/]') | list }}
       when: _outside | length > 0
-      ansible.builtin.fail:
+      ansible.builtin.debug:
         msg: >-
-          {% for path in _outside %}{{ path.key }} ({{ path.value }}) is not a folder under
-          {{ node_disk_mount }}.{{ ' ' if not loop.last }}{% endfor %}
+          WARN {% for path in _outside %}{{ path.key }} ({{ path.value }}) is not a folder under
+          {{ node_disk_mount }}.{{ ' ' if not loop.last }}{% endfor %} Going on.
 
     - name: Stat local_path_data
       ansible.builtin.stat:
@@ -78,14 +78,12 @@
       changed_when: false
       check_mode: false
 
-    - name: Refuse local_path_data on another mount
-      when: node_disk_local_stat.stat.exists
-      ansible.builtin.assert:
-        that:
-          - (node_disk_local_mount.stdout | trim) == node_disk_mount
-        fail_msg: >-
-          local_path_data ({{ local_path_data }}) is outside {{ node_disk_mount }}
-          (mounted at {{ node_disk_local_mount.stdout | trim }}).
+    - name: Warn of local_path_data on another mount
+      when: node_disk_local_stat.stat.exists and (node_disk_local_mount.stdout | trim) != node_disk_mount
+      ansible.builtin.debug:
+        msg: >-
+          WARN local_path_data ({{ local_path_data }}) is outside {{ node_disk_mount }}
+          (mounted at {{ node_disk_local_mount.stdout | trim }}). Going on.
 
     - name: Stat backup_path
       ansible.builtin.stat:
@@ -101,14 +99,12 @@
       changed_when: false
       check_mode: false
 
-    - name: Refuse backup_path on another mount
-      when: node_disk_backup_stat.stat.exists
-      ansible.builtin.assert:
-        that:
-          - (node_disk_backup_mount.stdout | trim) == node_disk_mount
-        fail_msg: >-
-          backup_path ({{ backup_path }}) is outside {{ node_disk_mount }}
-          (mounted at {{ node_disk_backup_mount.stdout | trim }}).
+    - name: Warn of backup_path on another mount
+      when: node_disk_backup_stat.stat.exists and (node_disk_backup_mount.stdout | trim) != node_disk_mount
+      ansible.builtin.debug:
+        msg: >-
+          WARN backup_path ({{ backup_path }}) is outside {{ node_disk_mount }}
+          (mounted at {{ node_disk_backup_mount.stdout | trim }}). Going on.
 
     - name: List the data path
       ansible.builtin.find:
@@ -132,16 +128,15 @@
           }}
       changed_when: false
 
-    - name: Refuse entries that are not Jarvis data
+    - name: Warn of entries that are not Jarvis data
       vars:
         node_disk_allowed: "{{ (node_disk_jarvis_names + ['lost+found']) | unique }}"
         node_disk_foreign: "{{ node_disk_names | difference(node_disk_allowed) }}"
-      ansible.builtin.assert:
-        that:
-          - node_disk_foreign | length == 0
-        fail_msg: >-
-          {{ node_disk_mount }} holds entries that are not Jarvis data:
-          {{ node_disk_foreign | join(', ') }}.
+      when: node_disk_foreign | length > 0
+      ansible.builtin.debug:
+        msg: >-
+          WARN {{ node_disk_mount }} holds entries that are not Jarvis data:
+          {{ node_disk_foreign | join(', ') }}. Going on: nothing here touches them.
 
     - name: Stat the k3s server data directory
       ansible.builtin.stat:
@@ -180,8 +175,9 @@
           }}
       changed_when: false
 
+    # Only where a data path is under the mount: a mount can hide only what lives under it.
     - name: Refuse an empty data path when k3s has already run
-      when: node_disk_k3s_ran | bool
+      when: node_disk_k3s_ran | bool and node_disk_jarvis_names | length > 0
       vars:
         node_disk_held: "{{ node_disk_names | intersect(node_disk_jarvis_names) }}"
       ansible.builtin.assert:

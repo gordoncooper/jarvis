@@ -16,6 +16,7 @@ from ansible_role_proof import (
     plays,
     ran,
     roles_inventory_path,
+    said,
     site_vars_file,
 )
 from conftest import require_cli
@@ -27,12 +28,16 @@ _MEMORY = "Require a readable eviction-hard memory.available on each host"
 _UNREADABLE = "eviction-hard's memory.available on {host} is not a Kubernetes quantity (such as 100Mi) or a percent (such as 10%)."
 _FLUX_INSTANCE = "Require core's FluxInstance"
 _FLUX_SYNC = "Require the env's Flux sources in Git"
+# The opening play's WARNs, each of which goes on.
+_RELEASE = "Warn of a release core does not support"
+_GPU = "Warn of a declared gpu host without an NVIDIA device"
+_NO_FLUX_INSTANCE = "Warn of a missing FluxInstance on a running cluster"
+_NO_FLUX_SYNC = "Warn of missing Flux sources on a running cluster"
 _CONTROL_PLANES = "Assert exactly one control_plane host"
 _COUNTED = ("control_plane has {} hosts; expected exactly one. Pass both inventories with jarvis site --env <env> (hosts file,"
             " then infra/inventory/roles).")
 # A host's facts the opening play reads, as on a node core supports; CI's runner may run another release.
 _UBUNTU = {"architecture": "x86_64", "distribution": "Ubuntu", "distribution_version": "26.04"}
-_RELEASE = "Require an Ubuntu release core supports"
 _UNMARKED = ("Refuse host with foreign or unmarked k3s", "k3s is already present on this host but {tmp}/missing-marker is missing"
              " or does not contain 'env-00'. Wipe the node or fix the marker before re-running this env.")
 
@@ -73,10 +78,6 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
     [
         pytest.param({"ansible_facts": {**_UBUNTU, "architecture": "aarch64"}}, ("Require an amd64 host", "k3s role supports only amd64 hosts."),
                      _BOTH, [], id="not-amd64"),
-        pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, (_RELEASE, "{host} runs Ubuntu 24.04; core"
-                     " supports Ubuntu 26.04. Install one of those on it."), _BOTH, [], id="ubuntu-release-not-supported"),
-        pytest.param({"ansible_facts": {**_UBUNTU, "distribution": "Debian", "distribution_version": "13"}}, (_RELEASE, "{host} runs"
-                     " Debian 13; core supports Ubuntu 26.04. Install one of those on it."), _BOTH, [], id="not-ubuntu"),
         pytest.param({"control_plane": ()}, (_CONTROL_PLANES, _COUNTED.format(0)), _BOTH, [], id="no-control-plane"),
         pytest.param({"control_plane": _BOTH}, (_CONTROL_PLANES, _COUNTED.format(2)), _BOTH, [], id="two-control-planes"),
         pytest.param({"k3s_kubelet_eviction_hard": "memory.available<100MB"}, (_MEMORY, _UNREADABLE), _BOTH, [],
@@ -91,14 +92,12 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
                      ("wk-1",), [], id="host-memory-in-megabytes"),
         pytest.param({"jarvis_instance_root": None}, ("Require the instance repository", "jarvis_instance_root is not set: run"
                      " jarvis site --env <env> from the instance repository, which passes it."), _BOTH, [], id="no-instance-repository"),
+        # On a new cluster, whose control plane has no k3s yet: its bootstrap applies both.
         pytest.param({"jarvis_env": "env-absent"}, (_FLUX_SYNC, "envs/env-absent/flux/sync.yaml is missing: run jarvis render"
-                     " --env env-absent, then commit and push."), _BOTH, [], id="env-without-its-flux"),
+                     " --env env-absent, then commit and push."), _BOTH, _PROBES, id="env-without-its-flux"),
         pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, (_FLUX_INSTANCE, "/nonexistent/flux-instance.yaml is"
-                     " missing: the core checkout jarvis site runs from has no core/flux/flux-instance.yaml."), _BOTH, [],
+                     " missing: the core checkout jarvis site runs from has no core/flux/flux-instance.yaml."), _BOTH, _PROBES,
                      id="no-core-flux-instance"),
-        pytest.param({"gpu": ("cp-1",), "node_pci_devices_path": "/nonexistent/pci-devices"},
-                     ("A declared gpu host has an NVIDIA device", "gpu host cp-1 has no NVIDIA device."), ("cp-1",), [],
-                     id="gpu-host-without-nvidia"),
         # k3s is on the host when it is active, or its binary or data directory is there (any file, any directory).
         pytest.param({"running": True, "is_active_rc": None}, _UNMARKED, _BOTH, _PROBES, id="unmarked-k3s"),
         pytest.param({"k3s_binary_path": "/bin/sh"}, _UNMARKED, _BOTH, _PROBES, id="unmarked-k3s-binary"),
@@ -112,9 +111,9 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
 def test_a_refused_host_stops_every_host_before_any_change(
     tmp_path: Path, knobs: dict[str, object], refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
 ) -> None:
-    """Rule: each refusal of the opening play (arch, OS release, control plane count, memory.available, instance, Flux
-    files, GPU, an unmarked k3s, a failed probe, a data disk) stops every host before Base OS, with nothing changed and no
-    marker written."""
+    """Rule: each refusal of the opening play (arch, control plane count, memory.available, instance, a new cluster's Flux
+    files, an unmarked k3s, a failed probe, a data disk) stops every host before Base OS, with nothing changed and no marker
+    written."""
     task, message = refusal
     expected = {host: (task, message.format(host=host, tmp=tmp_path)) for host in hosts}
     run, calls = _site(tmp_path, "--check", **knobs)
@@ -123,8 +122,10 @@ def test_a_refused_host_stops_every_host_before_any_change(
     assert not (tmp_path / "missing-marker").exists()
 
 
-# The checks a passing host must have run, not skipped: the memory threshold, the Flux files, the probe and the guard.
+# The checks a passing host must have run, not skipped: the memory threshold, the Flux files, the probe and the guard; and
+# the WARNs it must not print.
 _PASSED = (_MEMORY, _FLUX_INSTANCE, _FLUX_SYNC, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
+_WARNS = (_RELEASE, _GPU, _NO_FLUX_INSTANCE, _NO_FLUX_SYNC)
 
 
 @pytest.mark.parametrize(
@@ -141,19 +142,13 @@ def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: d
     run, calls = _site(tmp_path, *flags, **knobs)
     assert run.returncode == 0 and changed(run) == dict.fromkeys(_BOTH, 0), run.output
     assert {task: ran(run, task) for task in _PASSED} == dict.fromkeys(_PASSED, dict.fromkeys(_BOTH, "ok"))
+    assert {task: ran(run, task) for task in _WARNS} == dict.fromkeys(_WARNS, dict.fromkeys(_BOTH, "skipped"))
     assert calls == _PROBES and not (tmp_path / "missing-marker").exists()
 
 
 _SKEW = "Warn of a k3s pin that skips a minor or goes back one"
 _WARNED = ("WARN {host} runs k3s v1.36.5+k3s1, and the env pins {pinned}, which {why}. Going on: a running server takes an"
            " etcd snapshot before k3s changes release, and Roll back k3s in docs/backups.md restores it.")
-
-
-def _said(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
-    """Each host's msg from task, named as in its task file, in a json=True run; "skipped" where it skipped."""
-    return {host: "skipped" if result.get("skipped") else result.get("msg", "") for play in run.json["plays"]
-            for each in play["tasks"] if each["task"]["name"].split(" : ", 1)[-1] == task
-            for host, result in each["hosts"].items()}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -175,5 +170,45 @@ def test_a_k3s_pin_that_skips_a_minor_or_goes_back_one_warns_and_goes_on(tmp_pat
     marker.write_text("env-00\n", encoding="utf-8")
     run, calls = _site(tmp_path, "--check", k3s_binary_path=str(k3s), jarvis_marker_path=str(marker), k3s_version=pinned)
     expected = {host: "skipped" if why is None else _WARNED.format(host=host, pinned=pinned, why=why) for host in _BOTH}
-    assert (run.returncode, _failures(run), _said(run, _SKEW)) == (0, {}, expected), run.output
+    assert (run.returncode, _failures(run), said(run, _SKEW)) == (0, {}, expected), run.output
+    assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)
+
+
+def _running(tmp_path: Path) -> dict[str, str]:
+    """_site's knobs for hosts whose k3s this env marked: a running cluster."""
+    k3s = fake_tool(tmp_path / "k3s-bin", "k3s", "#!/bin/sh\necho 'k3s version v1.36.5+k3s1 (0123abcd)'\n")
+    marker = tmp_path / "marker"
+    marker.write_text("env-00\n", encoding="utf-8")
+    return {"k3s_binary_path": str(k3s), "jarvis_marker_path": str(marker)}
+
+
+@pytest.mark.parametrize(
+    ("knobs", "running", "task", "said"),
+    [
+        pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, False, _RELEASE,
+                     dict.fromkeys(_BOTH, "WARN {host} runs Ubuntu 24.04; core supports Ubuntu 26.04. Going on."), id="ubuntu-release"),
+        pytest.param({"ansible_facts": {**_UBUNTU, "distribution": "Debian", "distribution_version": "13"}}, False, _RELEASE,
+                     dict.fromkeys(_BOTH, "WARN {host} runs Debian 13; core supports Ubuntu 26.04. Going on."), id="not-ubuntu"),
+        pytest.param({"gpu": ("cp-1",), "node_pci_devices_path": "/nonexistent/pci-devices"}, False, _GPU,
+                     {"cp-1": "WARN gpu host cp-1 has no NVIDIA device. Going on: GPU pods will find none on it.", "wk-1": "skipped"},
+                     id="gpu-host-without-nvidia"),
+        pytest.param({"flux_sync_file": "/nonexistent/sync.yaml"}, True, _NO_FLUX_SYNC,
+                     dict.fromkeys(_BOTH, "WARN envs/env-00/flux/sync.yaml is missing. Going on: a running cluster does not read it,"
+                                   " and jarvis render --env env-00 writes it."), id="running-without-its-flux"),
+        pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, True, _NO_FLUX_INSTANCE,
+                     dict.fromkeys(_BOTH, "WARN /nonexistent/flux-instance.yaml is missing: the core checkout jarvis site runs from"
+                                   " has no core/flux/flux-instance.yaml. Going on: a running cluster does not read it."),
+                     id="running-without-core-flux-instance"),
+    ],
+)
+def test_the_opening_play_warns_of_what_it_can_go_on_with(
+    tmp_path: Path, knobs: dict[str, object], running: bool, task: str, said: dict[str, str]
+) -> None:
+    """Rule: a release core's CI doesn't prove, a gpu host with no NVIDIA device, or a running cluster's missing Flux file
+    gets one WARN per host, naming what it saw, and the play goes on, changing nothing; the other WARNs say nothing."""
+    run, calls = _site(tmp_path, "--check", **knobs, **(_running(tmp_path) if running else {}))
+    assert (run.returncode, _failures(run)) == (0, {}), run.output
+    expected = {each: {host: line.format(host=host) for host, line in said.items()} if each == task
+                else dict.fromkeys(_BOTH, "skipped") for each in _WARNS}
+    assert {each: said(run, each) for each in _WARNS} == expected, run.output
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)

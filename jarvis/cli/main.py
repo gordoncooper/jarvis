@@ -7,7 +7,8 @@ Run it from inside an instance repo (the git repository that holds envs/). --env
 the repo holds more than one env; it may come before or after the command. A command runs at
 the core release its env pins (core_git_ref): this checkout when it is that tag, otherwise a
 checkout of the tag cached under ~/.cache/jarvis/core/, set up from that release's own lockfiles.
---core <path> runs a local core checkout instead, whatever the env pins (core development).
+An env that follows a branch runs the branch's tip the same way, with a warning. --core <path>
+runs a local core checkout instead, whatever the env pins (core development).
 
 Commands:
   init [<dir>]           Start an instance repo with its first env (jarvis init --help)
@@ -51,7 +52,7 @@ from pathlib import Path
 # Only what deciding which core runs needs: an installed CLI that is not the env's pin holds no
 # core trees (schema, manifests), so nothing that reads them may load before it hands off.
 from jarvis.cli import core as _core
-from jarvis.env.pin import PinError, pin_problem
+from jarvis.env.pin import TAG_PREFIX, PinError, core_pin, pin_problem
 from jarvis.paths import PRODUCT_ROOT
 
 USAGE = 2
@@ -88,11 +89,20 @@ def split_globals(argv: list[str]) -> tuple[str | None, str | None, list[str]]:
 
 
 def find_instance(start: Path) -> Path:
-    """The git repository start is in, which holds envs/ when it is an instance repo."""
+    """The git repository start is in, which holds envs/ when it is an instance repo. Where git cannot
+    read start, or it is in no repository, the nearest folder at or above it that holds envs/, with a
+    WARN of what git said."""
     proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
-    if proc.returncode or not (Path(proc.stdout.strip()) / "envs").is_dir():
+    if proc.returncode == 0:
+        found = Path(proc.stdout.strip())
+    else:
+        found = next((folder for folder in (start.resolve(), *start.resolve().parents) if (folder / "envs").is_dir()), None)
+        if found is not None:
+            said = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), "no output")
+            print(f"WARN jarvis: git cannot read {start} ({said}); going on in {found}, which holds envs/", file=sys.stderr)
+    if found is None or not (found / "envs").is_dir():
         raise UsageError("run jarvis from inside an instance repo (a git repository that holds envs/)")
-    return Path(proc.stdout.strip())
+    return found
 
 
 def choose_env(instance: Path, name: str | None) -> str:
@@ -219,9 +229,11 @@ def _version() -> int:
         return 0
     for env_dir in sorted(path for path in (instance / "envs").iterdir() if path.is_dir()):
         try:
-            print(f"{env_dir.name} pins {_core.pinned_tag(env_dir)}")
+            ref, _ = core_pin(env_dir)
         except PinError as exc:
             print(f"{env_dir.name}: {exc}")
+        else:
+            print(f"{env_dir.name} pins {ref.removeprefix(TAG_PREFIX)}" if ref.startswith(TAG_PREFIX) else f"{env_dir.name} follows {ref}")
     return 0
 
 
@@ -329,12 +341,13 @@ def _main(argv: list[str]) -> int:
     instance = find_instance(Path.cwd())
     env = choose_env(instance, env_name)
     env_dir = instance / "envs" / env
-    if not _core.runs_here(instance, env_dir):
+    ref, url = core_pin(env_dir)
+    if not _core.runs_here(instance, env, ref):
         if os.environ.get(_core.DELEGATED_VAR):
-            raise _core.CoreError(f"{PRODUCT_ROOT} is not {env}'s pinned core: {pin_problem(PRODUCT_ROOT, env_dir)}")
-        _core.hand_off(_core.checkout(env_dir), ["--env", env, *rest] if wants_help else argv)
+            raise _core.CoreError(f"{PRODUCT_ROOT} is not {env}'s pinned core: {pin_problem(PRODUCT_ROOT, env, ref)}")
+        _core.hand_off(_core.checkout(env_dir, ref, url), ["--env", env, *rest] if wants_help else argv)
     if os.environ.get(_core.UNPINNED_VAR) and instance != PRODUCT_ROOT:
-        problem = pin_problem(PRODUCT_ROOT, env_dir)
+        problem = pin_problem(PRODUCT_ROOT, env, ref)
         if problem:
             print(f"WARN jarvis: unpinned run with --core: {problem}", file=sys.stderr)
     if wants_help:

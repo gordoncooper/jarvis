@@ -54,15 +54,14 @@
           {{ (update_boot_before.content | b64decode | trim)
              == (lookup('ansible.builtin.file', '/proc/sys/kernel/random/boot_id', errors='ignore') | default('', true) | trim) }}
 
-    - name: Refuse to reboot this controller's own node among others
-      when: update_reboot and update_self
-      ansible.builtin.assert:
-        that: groups['all'] | length == 1
-        fail_msg: >-
-          {{ inventory_hostname }} is this controller and needs a reboot, which would end this run
-          while other nodes wait. Its updates are installed, but it was neither drained nor rebooted: run
-          jarvis node update from a machine that is not one of the env's nodes.
-        quiet: true
+    - name: Warn of a reboot of this controller's own node among others
+      when: update_reboot and update_self and groups['all'] | length > 1
+      ansible.builtin.debug:
+        msg: >-
+          WARN {{ inventory_hostname }} is this controller and needs a reboot among other nodes: it is
+          drained and reboots a minute from now, which ends this run wherever it is. Going on. Once it is
+          back: kubectl --kubeconfig {{ controller_kubeconfig_path }} uncordon {{ inventory_hostname }},
+          then jarvis node update --env {{ jarvis_env }} for the nodes after it.
 
     # With one node there is nowhere to drain to.
     - name: Drain this node
@@ -94,6 +93,10 @@
 
     - name: Wait for this node, then verify
       when: not (update_reboot and update_self)
+      vars:
+        # The checks jarvis verify fails, after this node and before the first (update.yml).
+        _fails: "{{ update_verify.stdout_lines | default([]) | select('match', '^FAIL ') | map('regex_replace', '^FAIL ([^:]*).*$', '\\1') | list }}"
+        _before: "{{ update_verify_before.stdout_lines | default([]) | select('match', '^FAIL ') | map('regex_replace', '^FAIL ([^:]*).*$', '\\1') | list }}"
       block:
         - name: Read this boot's id
           ansible.builtin.slurp:
@@ -116,18 +119,27 @@
           delegate_to: "{{ groups['control_plane'] | first }}"
 
         # jarvis verify, as this controller runs it: from the release jarvis node update runs, on the
-        # env's kubeconfig. Right after a boot core's workloads are still starting, so it is asked again.
+        # env's kubeconfig. Right after a boot core's workloads are still starting, so it is asked again,
+        # until it fails no check it passed before the first node.
         - name: Run jarvis verify before the next node
           ansible.builtin.command:
             argv: ["{{ ansible_playbook_python }}", -m, jarvis.verify.run, --env, "{{ jarvis_env }}"]
           delegate_to: localhost
           become: false
           register: update_verify
-          until: update_verify.rc == 0
+          until: update_verify.rc == 0 or (_fails and _fails | difference(_before) | length == 0)
           retries: "{{ update_verify_timeout // 15 }}"
           delay: 15
           changed_when: false
+          failed_when: not (update_verify.rc == 0 or (_fails and _fails | difference(_before) | length == 0))
 
         - name: Show jarvis verify
           ansible.builtin.debug:
             msg: "{{ update_verify.stdout_lines }}"
+
+        - name: Warn of a jarvis verify FAIL from before this run
+          when: update_verify.rc != 0
+          ansible.builtin.debug:
+            msg: >-
+              WARN jarvis verify still fails {{ _fails | join(', ') }} after {{ inventory_hostname }}, as it did
+              before the first node. Going on: this node's update brought no new FAIL.

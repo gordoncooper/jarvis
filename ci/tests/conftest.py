@@ -37,6 +37,7 @@ ROLE_PROOFS = frozenset(
         "test_k3s.py",
         "test_kubeconfig.py",
         "test_node_disk.py",
+        "test_node_plays.py",
         "test_pci_gpu.py",
         "test_preflight.py",
     }

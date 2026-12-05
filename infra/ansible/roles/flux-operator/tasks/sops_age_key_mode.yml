@@ -10,11 +10,12 @@
   become: false
   run_once: true
 
-- name: Refuse an age private key that is not mode 0600 and owned by the runner
-  ansible.builtin.assert:
-    that:
-      - sops_age_key_stat.stat.mode == '0600'
-      - (sops_age_key_stat.stat.uid | int) == (sops_age_runner_uid.stdout | trim | int)
-    fail_msg: >-
-      The age private key file {{ sops_age_key_file }} must be mode 0600 and owned by the user
-      running this play: chmod 600 {{ sops_age_key_file }}, and chown it to that user.
+- name: Warn of an age private key that is not mode 0600 and owned by the runner
+  ansible.builtin.debug:
+    msg: >-
+      WARN The age private key file {{ sops_age_key_file }} is not mode 0600 and owned by the user
+      running this play: chmod 600 {{ sops_age_key_file }}, and chown it to that user. Going on.
+  when: >-
+    sops_age_key_stat.stat.mode != '0600'
+    or (sops_age_key_stat.stat.uid | int) != (sops_age_runner_uid.stdout | trim | int)
+  run_once: true

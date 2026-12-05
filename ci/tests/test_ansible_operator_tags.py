@@ -29,6 +29,7 @@ ALWAYS = [
     *_names(_load("tasks/preflight.yml")),
     *_names(_load("tasks/assert-gpu.yml")),
     *_names(_load("roles/k3s/tasks/refuse.yml"), "k3s"),
+    *_names(_load("tasks/flux-files.yml")),
     *_names(_load("roles/node-disk/tasks/main.yml"), "node-disk"),
     *_names(FLUX_OPERATOR_PLAY["pre_tasks"]),
 ]
