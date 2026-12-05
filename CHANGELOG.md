@@ -188,8 +188,9 @@ the upgrade.
   stops in that release's CLI, as does a branch whose tip predates them.
 - `jarvis --version` names an env that follows a branch as `<env> follows <ref>`, where it printed
   the refusal.
-- `jarvis --core <checkout>` on a checkout that isn't set up says `run make -C <checkout> deps`,
-  where it said to delete the checkout and run again, which suits only the cache's.
+- `jarvis --core <checkout>` on a checkout that isn't set up says to run its deps task, `mise -C
+  <checkout> run deps`, where it said to delete the checkout and run again, which suits only the
+  cache's.
 - Core's k3s is v1.37.3+k3s1 (Kubernetes 1.37), the next minor from v1.36.5+k3s1, so `jarvis up`
   moves each env that doesn't set its own `k3s_version`, taking the etcd snapshot
   `pre-v1.37.3-k3s1-<node>-<time>` first. v1.37.3 bundles Traefik 3.7.19 (chart 42.4.1), and

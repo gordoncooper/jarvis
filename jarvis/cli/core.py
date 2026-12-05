@@ -153,9 +153,9 @@ def setup(core: Path) -> None:
 
 def hand_off(core: Path, argv: list[str]) -> None:
     """Run the command with that checkout's own CLI, replacing this process. One without its CLI is
-    named with its fix: a cached checkout is made again; --core's is the user's, set up as docs say."""
+    named with its fix: a cached checkout is made again, and --core's is set up with its deps task."""
     program = core / ".venv" / "bin" / "jarvis"
     if not program.is_file():
-        cached = core.is_relative_to(cache_dir() / "core")
-        raise CoreError(f"{program} is missing; " + (f"delete {core} and run again" if cached else f"run make -C {core} deps"))
+        fix = f"delete {core} and run again" if core.is_relative_to(cache_dir() / "core") else f"run mise -C {core} run deps"
+        raise CoreError(f"{program} is missing; {fix}")
     os.execve(program, [str(program), *argv], {**os.environ, DELEGATED_VAR: "1"})

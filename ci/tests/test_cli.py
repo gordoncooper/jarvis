@@ -917,14 +917,14 @@ def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: 
 @pytest.mark.parametrize(
     ("where", "fix"),
     [
-        pytest.param("core", "run make -C {checkout} deps", id="a-core-checkout"),
+        pytest.param("core", "run mise -C {checkout} run deps", id="a-core-checkout"),
         pytest.param("cache", "delete {checkout} and run again", id="a-cached-checkout"),
     ],
 )
 def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                   where: str, fix: str) -> None:
-    """Rule: a core checkout without its CLI stops the run (exit 4), naming its fix: --core's checkout is the user's,
-    set up with make deps, and a cached one is made again."""
+    """Rule: a core checkout without its CLI stops the run (exit 4), naming its fix: --core's checkout is set up with
+    its deps task, which needs only mise, and a cached one is made again."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv(cli_core.DELEGATED_VAR, raising=False)
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
