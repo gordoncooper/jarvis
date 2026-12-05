@@ -9,6 +9,10 @@ the upgrade.
 
 ### Changed
 
+- The rules for agents working on core (`agents/coding-agents.md`, `agents/review.md`) say what the
+  project now does: one batch open at a time, one writer per branch, a named test env for host
+  changes, inform rather than refuse, no vacuous test passes, and a view with alternatives from
+  every session; a review gains questions on needless refusals and on tests that can't fail.
 - `jarvis verify` judges each backup by the status VolSync and Kubernetes publish, and runs no cron
   parser of its own:
   - a ReplicationSource is stale once now is past its `nextSyncTime` by more than the gap from
