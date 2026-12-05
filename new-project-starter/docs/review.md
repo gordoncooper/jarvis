@@ -16,7 +16,7 @@ For a session that didn't build the PR. Read [the charter](charter.md), then [AG
 12. **Deletion.** Could the same result come from deleting something? Name it.
 13. **Leftovers.** Debug output, commented-out code, TODOs, personal or environment-specific values.
 
-**Verdict.** APPROVE only when 2 to 10 and 13 are "no", and 1, 11 and 12 are answered. A "yes" on 8 is fine only in a PR titled `Gate: …`. Otherwise CHANGES, in two parts:
+**Verdict.** APPROVE only when 1 to 10 and 13 are "no", and 11 and 12 are answered. A "yes" on 8 is fine only in a PR titled `Gate: …`. Otherwise CHANGES, in two parts:
 
 - **Changes, smallest first:** what must change before you approve, each with file and line and the fix you'd make.
 - **Notes, not send-backs:** your opinions and alternatives, in the style of [AGENTS.md](../AGENTS.md)'s Have an opinion. They never hold up an APPROVE.
