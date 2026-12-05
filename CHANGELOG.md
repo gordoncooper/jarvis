@@ -42,7 +42,7 @@ the upgrade.
   why. Under `failurePolicy: retry`, which core's HelmChartConfigs keep, a failed upgrade's Job
   completes and the HelmChart doesn't read Failed, so verify passed while k3s retried it every few
   seconds. Its HTTPS line prints openssl's `issuer=` once: `PASS LAN HTTPS and certificate
-  issuer=CN = …`.
+  issuer=…`.
 - `jarvis restore` runs no pod of its own to bind an unbound PVC: its ReplicationDestination
   places VolSync's mover where the PVC's workloads run, or on `--node`, and the mover, the claim's
   first consumer, binds the volume there. A workload's `nodeSelector` becomes a node-affinity term,
