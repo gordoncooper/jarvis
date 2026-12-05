@@ -8,6 +8,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 product=(src)
 tests=(tests)
 
+found=0
+for path in "${product[@]}"; do [ -e "$path" ] && found=1; done
+if [ "$found" -eq 0 ]; then
+  echo "set product=() in ci/net-lines for your layout" >&2
+  exit 1
+fi
+
 git fetch -q origin main
 net() { printf '%-8s %s\n' "$1" "$(shift; git diff --shortstat origin/main...HEAD -- "$@")"; }
 

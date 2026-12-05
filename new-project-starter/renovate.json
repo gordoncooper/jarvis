@@ -4,8 +4,9 @@
   "timezone": "America/Los_Angeles",
   "packageRules": [
     {
-      "description": "Patches, digests and pins merge on their own once every check is green. Renovate merges them itself (GitHub's auto-merge stays off), and only overnight, so main doesn't move under a daytime batch. Minors and majors wait for the owner.",
+      "description": "Patches, digests and pins merge on their own once every check is green and the release is 3 days old, so a bad or hijacked release has time to be pulled first. Renovate merges them itself (GitHub's auto-merge stays off), and only overnight, so main doesn't move under a daytime batch. Minors and majors wait for the owner.",
       "matchUpdateTypes": ["patch", "digest", "pin", "pinDigest"],
+      "minimumReleaseAge": "3 days",
       "automerge": true,
       "platformAutomerge": false,
       "rebaseWhen": "behind-base-branch",

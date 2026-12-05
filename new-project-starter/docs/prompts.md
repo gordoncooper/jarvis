@@ -14,7 +14,11 @@ Three sessions, in this order, once the README's setup steps are done.
 
 > First batch: set the stack. Read the charter and `AGENTS.md`. From a fresh `main`, in one PR: fill in `ci/check` with the stack's format, lint and test commands; install the tools in `.github/workflows/ci.yml`, each pinned (a version plus a lockfile or a checksum); set the paths in `ci/net-lines`; and add one real test that runs real code, such as a `--version` or a health check. Fill in the README's Quickstart with commands that work now. Nothing else. Update Where things stand, and end with **For you** and **Next**.
 
-**3. The first review,** with the standing reviewer prompt below. From then on, it's builder, review, merge, for each step in Next.
+**3. The first review,** with the standing reviewer prompt below. From then on, it's builder, review, fixes if asked, merge, for each step in Next.
+
+**In an existing project,** the advisor starts from the code instead of a blank page, and the first batch changes no behavior:
+
+> You're the advisor on `<project>`, an existing codebase that has just taken this folder's rules. You keep its charter, write the prompt for each session from `docs/prompts.md`, and check each batch against the charter. You don't write code. Read the charter, `AGENTS.md`, `docs/review.md` and `docs/prompts.md`, then the code, its README, its CI and its open issues. Fill in the charter from what's there: What this is, Decided for the choices already made (the stack among them), and Where things stand. Interview me, one question at a time, only for what the code can't tell you, and give your own view on each question. Then write Next: first a batch that makes `ci/check` run the project's existing format, lint and test commands and pass on today's code, changing no behavior, then the steps after it. Write the charter, and end with **For you** and **Next**.
 
 ## Standing prompts
 
@@ -24,7 +28,11 @@ Three sessions, in this order, once the README's setup steps are done.
 
 **Reviewer,** the same every time, so no PR is missed:
 
-> Review every open PR that has no APPROVE at its current head. Skip Renovate PRs whose commits are all Renovate's own, and a PR whose only commits since its APPROVE are clean **Update branch** merges of `main`. Use `docs/review.md`, against the charter. For a PR with an earlier review, check that the changes it asked for are done, then review only the commits since. Post one review comment per PR, then reply with one line per PR: verdict, head commit, merge order.
+> Review every open PR that has no APPROVE at its current head. Skip Renovate PRs whose commits are all Renovate's own, and a PR whose only commits since its APPROVE are clean **Update branch** merges of `main`. Use `docs/review.md`, against the charter. For a PR with an earlier review, check that the changes it asked for are done, then review only the commits since. Seed the breaks yourself (question 7), and put your own view and alternatives under Notes. Post one review comment per PR, then reply with one line per PR: verdict, head commit, merge order.
+
+**Fixes,** after a CHANGES review, from the PR's builder or a new session:
+
+> Answer the review on PR `<number>`. Read the charter, `AGENTS.md`, the PR's body and its latest review in full. Do every item under its Changes. Take a Note only where it's a line or two in a file you already touch; for each Note you leave, say why in a line. If an ask looks wrong, say so with your alternative rather than complying silently. Before you push, check that the branch head is still `<the reviewed commit>`; if someone else has pushed, stop and say so. Seed the break for each new or changed test, and show it fails before the fix and passes after. Refresh the body's net lines, Behavior, and Deleted and set aside. Post one PR comment listing each ask and what you did, with file and line, and wait for CI at your head. End with **For you** and **Next**.
 
 **Renovate sweep,** for a Renovate PR that stays red after one re-run, or a major version:
 
