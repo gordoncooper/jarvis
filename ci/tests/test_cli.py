@@ -157,6 +157,10 @@ def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: P
         assert capsys.readouterr() == ("", warned(plain, plain / "envs"))
         # The checkout it hands off to, with what it inherits.
         assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", ""))
+    # A parent of an older release hands off having said nothing and set nothing, so the checkout says it.
+    monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
+    monkeypatch.delenv(cli.WALKED_VAR)
+    assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", warned(plain, plain / "envs")))
     assert handed == [(tmp_path / "cached", ["render", "--check"]), (tmp_path / "cached", ["--env", "home", "render", "--help"]),
                       (tmp_path / "other-core", ["render", "--check"])]
 
