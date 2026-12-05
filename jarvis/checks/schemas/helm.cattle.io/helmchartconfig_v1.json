@@ -17,10 +17,11 @@
       "properties": {
         "failurePolicy": {
           "default": "reinstall",
-          "description": "Configures handling of failed chart installation or upgrades.\n- `reinstall` will perform a clean uninstall and reinstall of the chart.\n- `abort` will take no action and leave the chart in a failed state so that the administrator can manually resolve the error.",
+          "description": "Configures handling of failed chart installation or upgrades.\n- `abort` will take no action and leave the chart in a failed state so that the administrator can manually resolve the error.\n- `reinstall` will perform a clean uninstall and reinstall of the chart; this is the default behavior.\n- `retry` will attempt to retry the install or upgrade whenever chart configuration changes.",
           "enum": [
             "abort",
-            "reinstall"
+            "reinstall",
+            "retry"
           ],
           "type": "string"
         },

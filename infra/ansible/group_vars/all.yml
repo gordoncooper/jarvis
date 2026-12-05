@@ -25,8 +25,8 @@ update_verify_timeout: 600
 ubuntu_releases: ["26.04"]
 # Core's k3s release: every env runs it unless its cluster-vars sets both keys (amd64; the sha256 is the
 # `k3s` line of the release's sha256sum-amd64.txt, which Renovate writes in the version's PR).
-k3s_version: v1.36.5+k3s1
-k3s_sha256: d73847bcd3c5fccef0115b372e2f9a91f3032dc84bbf71518a4617565294d313
+k3s_version: v1.37.3+k3s1
+k3s_sha256: 08ff1663d3e1aa392785c3d8928a33b296ccb6753037e00b490ce35a9810ec3c
 # The env's values/switches.yaml (empty until it exists), and whether it lists App DNS: only then
 # do edge hosts hand DNS to it (base-os).
 jarvis_switches: "{{ (lookup('file', jarvis_env_dir ~ '/values/switches.yaml', errors='ignore') | default('', true) | from_yaml) or {} }}"
