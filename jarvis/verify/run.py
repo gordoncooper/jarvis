@@ -5,11 +5,15 @@ and delete them again."""
 from __future__ import annotations
 
 import argparse
+import base64
 import sys
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import CompletedProcess
+
+import yaml
+from cryptography import x509
 
 from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
@@ -41,6 +45,9 @@ from jarvis.verify.registry import collect, enabled_components
 REPO_ROOT = PRODUCT_ROOT
 
 REQUEST_TIMEOUT = "30s"
+# k3s renews its certificates, the kubeconfig's admin one too, when it starts within 120 days of
+# their expiry, and jarvis node update copies the kubeconfig again; this warns once a month is left.
+KUBECONFIG_WARN = timedelta(days=30)
 KUBECTL_TIMEOUT = 60.0
 Kubectl = _platform.Kubectl
 Fetch = _platform.Fetch
@@ -173,6 +180,19 @@ def _run_smoke(ctx: Context, names: Sequence[str]) -> int:
     return failed
 
 
+def kubeconfig_expiry(kubeconfig: Path, env: str, now: datetime) -> str | None:
+    """A WARN line when the kubeconfig's client certificate expires within KUBECONFIG_WARN, else None."""
+    users = (yaml.safe_load(kubeconfig.read_text(encoding="utf-8")) or {}).get("users") or []
+    data = next((user["user"]["client-certificate-data"] for user in users if "client-certificate-data" in user.get("user", {})), None)
+    if data is None:
+        return None
+    expires = x509.load_pem_x509_certificate(base64.b64decode(data)).not_valid_after_utc
+    if expires - now > KUBECONFIG_WARN:
+        return None
+    return (f"WARN kubeconfig: its client certificate expires on {expires:%Y-%m-%d}: run jarvis node update --env {env},"
+            f" which renews it and copies {kubeconfig} again")  # fmt: skip
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis verify", description=__doc__)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
@@ -186,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     if not kubeconfig.is_file():
         _line(f"FAIL kubeconfig does not exist: {kubeconfig}")
         return 1
+    if warning := kubeconfig_expiry(kubeconfig, args.env, datetime.now(UTC)):
+        _line(warning)
 
     def bound(args_: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
         return bound_kubectl(

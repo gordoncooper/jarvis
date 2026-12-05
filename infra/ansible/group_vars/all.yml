@@ -14,6 +14,10 @@ jarvis_env_dir: "{{ jarvis_instance_root }}/envs/{{ jarvis_env }}"
 # The FluxInstance is core's (flux/), at the checkout the operator runs from: the env's core tag.
 flux_instance_file: "{{ playbook_dir }}/../../core/flux/flux-instance.yaml"
 flux_sync_file: "{{ jarvis_env_dir }}/flux/sync.yaml"
+# jarvis node update (update.yml): how long a node's drain may take, and how long jarvis verify may
+# take to pass once it is back, before the run stops.
+update_drain_timeout: 300
+update_verify_timeout: 600
 # The Ubuntu releases core supports on a node: the ones CI proves (quickstart's node job). A release
 # joins the list with a job that proves it; moving a node to a new one is a rebuild onto it.
 ubuntu_releases: ["26.04"]

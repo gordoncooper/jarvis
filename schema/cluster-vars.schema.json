@@ -177,9 +177,9 @@
       }
     },
     "local_path_data": {
-      "description": "Where the k3s local-path provisioner keeps volumes: a subdirectory of /var/lib/jarvis, not the mount itself.",
+      "description": "Where the k3s local-path provisioner keeps volumes: an absolute path. On a data_disk host, a subdirectory of the data mount, which node-disk checks.",
       "type": "string",
-      "pattern": "^/var/lib/jarvis(/(?!\\.\\.?(/|$))[^/]+)+/?$"
+      "pattern": "^(/(?!\\.\\.?(/|$))[^/]+)+/?$"
     },
     "node_memory_reserve_percent": {
       "description": "The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible).",

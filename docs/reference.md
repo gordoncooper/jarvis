@@ -33,7 +33,7 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `k3s_sha256` | no; yes with k3s_version | string |  | SHA-256 of that release's amd64 k3s binary, checked on install. |
 | `k3s_version` | no; yes with k3s_sha256 | string |  | A k3s release in place of core's (v&lt;major&gt;.&lt;minor&gt;.&lt;patch&gt;+k3s&lt;n&gt;). Set with k3s_sha256, or neither. |
 | `lan_cidrs` | no; yes when apps.yaml grants lan-all or lan-target | array |  | The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the app wiring render carries it. |
-| `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: a subdirectory of /var/lib/jarvis, not the mount itself. |
+| `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: an absolute path. On a data_disk host, a subdirectory of the data mount, which node-disk checks. |
 | `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible). |
 | `ntp_pools` | yes | array |  | Chrony pool hostnames for the nodes, one pool line each (with nts while chrony_nts is on). |
 | `pod_cidr` | yes | string |  | The pod network, set once per env. |

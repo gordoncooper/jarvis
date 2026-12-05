@@ -1,0 +1,34 @@
+---
+# jarvis node update: on each node, the release's pending updates (apt's safe upgrade, from its
+# security and updates pockets, removing nothing), then a reboot where one is pending, or a k3s
+# restart where a certificate is inside k3s's renewal window, which renews it. One node at a time,
+# the agents first; each node is Ready from this boot, and jarvis verify passes, before the next.
+# The first failure stops the run. Then the controller's kubeconfig is copied again, so it carries
+# any certificate k3s renewed. jarvis node update passes what jarvis site passes; with --check it
+# lists the updates and what each node needs, and changes nothing.
+- name: Update the agents, one at a time
+  hosts: all:!control_plane
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Update this node
+      ansible.builtin.import_tasks: tasks/update-node.yml
+
+- name: Update the control plane
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Update this node
+      ansible.builtin.import_tasks: tasks/update-node.yml
+
+- name: Copy the kubeconfig again
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  roles:
+    - role: kubeconfig
+      when: not ansible_check_mode

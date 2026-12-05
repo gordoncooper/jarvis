@@ -74,7 +74,7 @@ sudo mount /var/lib/jarvis
 jarvis node prep <hostname> --env <env> --login-user <user>
 ```
 
-It leaves the host with key login and passwordless sudo, and records the host name and `ssh_user` in the env; a recorded `ssh_user` is kept. What it changes and refuses: [infra/ansible/README.md](../infra/ansible/README.md).
+It gives the login user your key with `ssh-copy-id`, then runs `infra/ansible/prep.yml`, which leaves the host with key login and passwordless sudo for the Ansible user; it records the host name and `ssh_user` in the env; a recorded `ssh_user` is kept. What it changes and refuses: [infra/ansible/README.md](../infra/ansible/README.md).
 
 ## Secrets, commit, push
 
