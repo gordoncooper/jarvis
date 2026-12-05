@@ -33,7 +33,7 @@
       ansible.builtin.fail:
         msg: >-
           {{ inventory_hostname }} did not drain in {{ update_drain_timeout }} s, and no later host was
-          changed: {{ ansible_failed_result.msg | default(ansible_failed_result.warnings | default([]) | join(' ')) }}
+          changed: {{ (ansible_failed_result.warnings | default([]) | join(' ')) or ansible_failed_result.msg | default('') }}
           PodDisruptionBudgets that allow no disruption:
           {% for budget in update_budgets.resources | default([]) if budget.status.disruptionsAllowed | default(0) == 0 %}{{ budget.metadata.namespace }}/{{ budget.metadata.name }} {% else %}none{% endfor %}.
           Once the budget allows one, run jarvis node update again; until then the node may stay cordoned

@@ -77,7 +77,9 @@ the upgrade.
 - `jarvis verify` and `up`'s wait read the root source as current only once it holds what each
   source it includes has now, so right after a core move they no longer pass on the old core's
   content: `GitRepository flux-system/flux-system: has not included core's artifact <revision>
-  yet`, and each Kustomization that reads it says its source is not current.
+  yet`, and each Kustomization that reads it says its source is not current. Where an include
+  is itself behind, or missing from the cluster, the line says so: `its include core is not
+  current: <why>`, or `its include <name> is not listed`.
 - `jarvis up` asks Flux to reconcile a Kustomization that is Ready but hasn't applied its source's
   newest artifact, once each time the source archives one, the root first, rather than waiting up
   to its 10-minute interval. Its wait prints `up: waiting on <names>` whenever that set changes,
@@ -92,8 +94,10 @@ the upgrade.
   <release>, and the env pins <release>, which skips a minor: …`. The next minor, or a patch
   either way, says nothing.
 - Before k3s moves to another release, a running server takes an etcd snapshot,
-  `pre-<release>-<node>-<time>`, on the release it leaves. After a restart, each node waits up to 5
-  minutes for its Node to be Ready before the run goes on, the agents one at a time.
+  `pre-<release>-<node>-<time>`, on the release it leaves. After a restart, each node, the agents
+  one at a time, waits up to 5 minutes for its Node to be Ready on the pinned release. A node that
+  isn't stops the run, so no later node changes: `<node> is not Ready on k3s <release> 300 s after
+  k3s started, so no later host was changed. Read journalctl -u <unit> on it.`
 - The server takes the first snapshot of a cluster whenever the run started k3s, not only when
   the snapshot folder is empty, so a cluster rebuilt over an old cluster's snapshots gets one of
   its own.
@@ -108,9 +112,12 @@ the upgrade.
   reboots a node with a pending reboot, or restarts k3s where `k3s certificate check` shows a
   certificate inside its renewal window, which renews it. It goes one node at a time, agents
   first, and stops at the first failure. With more than one node, it drains each first; a drain
-  that hasn't finished in 5 minutes, refused by a PodDisruptionBudget or with a pod still
-  terminating, stops the run, naming each budget that allows no disruption. Each node must be Ready from its new boot, and
-  `jarvis verify` must pass, asked again every 15 s up to 40 times, before the next. A single node that is also the
+  refused by a PodDisruptionBudget stops the run after about 2.5 minutes of tries, and one with a
+  pod still terminating after 5 minutes, naming each budget that allows no disruption. Each node
+  must be Ready from its new boot, on whatever k3s release it runs (it installs no k3s), and
+  `jarvis verify` must pass, asked again every 15 s up to 40 times, before the next. After a
+  certificate restart the boot is the same, so its Ready can be from before the restart, and
+  `jarvis verify` alone judges the node. A single node that is also the
   controller can't wait for its own reboot: it reboots a minute after the run, which ends there,
   and you run `jarvis verify` once it is back; among other nodes, the controller's own node is
   refused. It then copies the kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot.
@@ -152,11 +159,13 @@ the upgrade.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
   a wait for `jarvis verify`.
-- `jarvis validate`'s secret scan warns where it failed, and scans what is there: a folder git
-  cannot read as its files (`WARN secret-scan: only the files in <folder> were scanned, not its
-  history or what is staged, since git cannot read it: <git's line>`), and a shallow clone as the
-  history it holds (`WARN secret-scan: <folder> is a shallow clone, so its history before its
-  oldest commit was not scanned; git fetch --unshallow scans it`). A secret it finds still fails.
+- `jarvis validate`'s secret scan warns where it failed, and scans what is there: a shallow clone
+  as the history it holds (`WARN secret-scan: <folder> is a shallow clone, so its history before
+  its oldest commit was not scanned; git fetch --unshallow scans it`). A secret it finds still
+  fails. Core's own `ci/checks/secret-scan` also scans a folder git cannot read as its files
+  (`WARN secret-scan: only the files in <folder> were scanned, not its history or what is staged,
+  since git cannot read it: <git's line>`); `jarvis` never reaches the scan there, since it runs
+  only inside a git repository that holds `envs/`.
 
 ### Upgrading
 
@@ -166,7 +175,8 @@ the upgrade.
   `jarvis up --env <env>`.
 - A node that is not on Ubuntu 26.04 is refused: rebuild it onto 26.04 first.
 - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
-  `/usr/bin` on Ubuntu and on macOS); `jarvis doctor` checks both.
+  `/usr/bin` on Ubuntu and on macOS), and names either one that is missing before it changes
+  anything.
 - An env recovered with its recovery key (Recovery 1 in `docs/secrets.md`) holds that key in
   `flux-system/sops-age` too, and `jarvis site` refuses it: follow Recovery 5 there.
 - The first control-plane node's `/usr/local/bin/helm` is no longer used; `sudo rm

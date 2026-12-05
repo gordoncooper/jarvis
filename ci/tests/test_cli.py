@@ -473,6 +473,12 @@ def _forge_gone(clone: Path) -> None:
     values.write_text(f"flux_git_repo_url: {clone.parent / 'gone.git'}\nflux_git_ref: refs/heads/main\n", encoding="utf-8")
 
 
+def _clone_state(clone: Path) -> tuple[str, str, str, bool]:
+    """What a checkout, commit or fetch in the clone would change: its HEAD, status, refs and FETCH_HEAD."""
+    return (git(clone, "rev-parse", "HEAD"), git(clone, "status", "--porcelain"), git(clone, "for-each-ref"),
+            (clone / ".git" / "FETCH_HEAD").exists())  # fmt: skip
+
+
 @pytest.mark.parametrize(
     ("change", "unread"),
     [
@@ -485,9 +491,11 @@ def _forge_gone(clone: Path) -> None:
 )
 def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path: Path, change, unread: str) -> None:
     """Rule: up waits for the tip of flux_git_ref at flux_git_repo_url and the env tree it holds, read from the forge,
-    whatever this checkout holds, which is the user's; when it can't read the tip it says why, in git's words."""
+    whatever this checkout holds, which is the user's and is left as it is; when it can't read the tip it says why, in
+    git's words."""
     clone = _pushed_instance(tmp_path)
     change(clone)
+    left = _clone_state(clone)
     origin, gone, tip = tmp_path / "origin.git", tmp_path / "gone.git", tmp_path / "tip"
     (tmp_path / "oracle").mkdir()
     git(tmp_path / "oracle", "init", "-q")
@@ -498,7 +506,8 @@ def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path
     tip.mkdir()
     read = up.read_tip(clone, "home", tip)
     values = tip / "envs" / "home" / "values"
-    assert (read, sorted(path.name for path in values.iterdir()) if values.is_dir() else None) == expected
+    files = sorted(path.name for path in values.iterdir()) if values.is_dir() else None
+    assert (read, files, _clone_state(clone)) == (*expected, left)
 
 
 def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
