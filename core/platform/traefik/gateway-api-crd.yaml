@@ -1,0 +1,14 @@
+# k3s's gateway-api-crd chart installs the Gateway API CRDs (from k3s 1.37), taking over the ones its
+# traefik-crd chart installed before. Its HelmChart sets takeOwnership, so helm-controller applies
+# client-side, and forceConflicts, which Helm 4 refuses beside a client-side apply; klipper-helm
+# means to drop it there, but tests `== ^false$` where it means `=~`. So taking over existing CRDs
+# fails, as does every upgrade of the chart, retried every few seconds, each writing a release
+# Secret of about 900 KB. forceConflicts does nothing in a client-side apply, so turning it off
+# changes nothing else. This goes once k3s's klipper-helm drops it.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: gateway-api-crd
+  namespace: kube-system
+spec:
+  forceConflicts: false
