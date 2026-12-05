@@ -184,6 +184,12 @@ the upgrade.
   stops in that release's CLI, as does a branch whose tip predates them.
 - `jarvis --version` names an env that follows a branch as `<env> follows <ref>`, where it printed
   the refusal.
+- Core's k3s is v1.37.3+k3s1 (Kubernetes 1.37), the next minor from v1.36.5+k3s1, so `jarvis up`
+  moves each env that doesn't set its own `k3s_version`, taking the etcd snapshot
+  `pre-v1.37.3-k3s1-<node>-<time>` first. k3s 1.37 bundles Traefik 3.7.19 (chart 42.4.1), and
+  installs the Gateway API CRDs (v1.7.0, standard channel) from its own `gateway-api-crd` chart,
+  which takes over the ones its `traefik-crd` chart installed; core's Traefik settings are
+  unchanged. The kubectl the jarvis CLI runs is 1.37.3, on k3s's minor.
 - A `gpu` host with no NVIDIA device gets a `WARN` from the opening play, and the run goes on.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than

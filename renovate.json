@@ -21,7 +21,7 @@
       "matchPackageNames": ["fluxcd/flux2"]
     },
     {
-      "description": "The k3s host binary (infra/ansible/group_vars/all.yml) changes only by PR, opened after approval in the dependency dashboard; Renovate sets k3s_sha256 in the same PR. A bump has to re-check core/platform/traefik and update the bundled chart and k3s versions in core/platform/traefik/CONTRACT.md.",
+      "description": "The k3s host binary (infra/ansible/group_vars/all.yml) changes only by PR, opened after approval in the dependency dashboard; Renovate sets k3s_sha256 in the same PR. A bump has to re-check core/platform/traefik (its CONTRACT.md and HelmChartConfig) against the Traefik chart and Gateway API CRDs the release bundles.",
       "matchPackageNames": ["k3s-io/k3s"],
       "dependencyDashboardApproval": true,
       "prBodyNotes": [
@@ -82,11 +82,11 @@
       "pinDigests": true
     },
     {
-      "description": "kubectl (mise.toml) and the admission test's kube-apiserver (mise.dev.toml) move together and stay on the k3s minor. Raise this cap in the same PR that moves k3s_version to the next minor. A test fails if they drift apart.",
+      "description": "kubectl (mise.toml) and the admission test's kube-apiserver (mise.dev.toml) move together and stay on the k3s minor. Raise this cap in the same PR that moves k3s_version to the next minor.",
       "groupName": "kubernetes",
       "matchManagers": ["mise"],
       "matchDepNames": ["kubectl", "aqua:kubernetes/kubernetes/kube-apiserver"],
-      "allowedVersions": "<1.37"
+      "allowedVersions": "<1.38"
     },
     {
       "description": "Renovate reads aqua:kubernetes/kubernetes/kube-apiserver as the repository kubernetes/kubernetes/kube-apiserver, which does not exist; its releases are kubernetes/kubernetes's.",
@@ -96,9 +96,9 @@
       "extractVersion": "^v(?<version>.+)$"
     },
     {
-      "description": "The admission test's loopback etcd is the one kubeadm pairs with kubectl's minor (1.36: etcd 3.6). Raise this cap in the PR that moves kubectl to a minor kubeadm pairs with etcd 3.7.",
+      "description": "The admission test's loopback etcd is the one kubeadm pairs with kubectl's minor (1.37: etcd 3.7). Raise this cap in the PR that moves kubectl to a minor kubeadm pairs with etcd 3.8.",
       "matchDepNames": ["etcd"],
-      "allowedVersions": "<3.7",
+      "allowedVersions": "<3.8",
       "matchManagers": ["mise"]
     },
     {

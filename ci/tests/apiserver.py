@@ -99,13 +99,16 @@ def serve(tokens: dict[str, str]) -> Iterator[tuple[int, Path]]:
     client, peer, secure = free_port(), free_port(), free_port()
     log = (work / "server.log").open("wb")
     env = {key: os.environ[key] for key in ("PATH",) if key in os.environ}
+    # No endpoint reconciler: since 1.37, kube-apiserver refuses to start when its reconciler would
+    # write a loopback --advertise-address into the kubernetes Endpoints.
     servers = [
         subprocess.Popen([found["etcd"], "--data-dir", str(work / "etcd"), "--unsafe-no-fsync",
                           "--listen-client-urls", f"http://127.0.0.1:{client}", "--advertise-client-urls", f"http://127.0.0.1:{client}",
                           "--listen-peer-urls", f"http://127.0.0.1:{peer}", "--initial-advertise-peer-urls", f"http://127.0.0.1:{peer}",
                           "--initial-cluster", f"default=http://127.0.0.1:{peer}"], stdout=log, stderr=subprocess.STDOUT, env=env),
         subprocess.Popen([found["kube-apiserver"], "--etcd-servers", f"http://127.0.0.1:{client}",
-                          "--bind-address", "127.0.0.1", "--advertise-address", "127.0.0.1", "--secure-port", str(secure),
+                          "--bind-address", "127.0.0.1", "--advertise-address", "127.0.0.1", "--endpoint-reconciler-type", "none",
+                          "--secure-port", str(secure),
                           "--cert-dir", str(work / "certs"), "--token-auth-file", str(work / "tokens.csv"),
                           "--authorization-mode", "RBAC", "--anonymous-auth=false", "--allow-privileged=true",
                           "--service-cluster-ip-range", "10.0.0.0/24", "--disable-admission-plugins", "ServiceAccount",

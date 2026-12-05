@@ -1,6 +1,6 @@
 # k3s ships the Traefik HelmChart. This is the only Git object in kube-system.
 # Chart v40 reads the Service type from service.spec.type.
-# Routes are Gateway API only: k3s's traefik-crd chart installs the Gateway API CRDs, this
+# Routes are Gateway API only: k3s's gateway-api-crd chart installs the Gateway API CRDs, this
 # chart makes GatewayClass traefik, and core's Gateway (gateway/) holds the listeners. Without
 # the Ingress and CRD providers, an Ingress or a Traefik IngressRoute routes nothing.
 # The chart copies its LoadBalancer Service's address to each Gateway's status.addresses,

@@ -17,7 +17,7 @@ A component is reachable at `<svc>.<dns_suffix>` by adding one HTTPRoute on the 
 
 | What | From |
 | --- | --- |
-| Gateway API CRDs (standard channel) | k3s's `traefik-crd` chart |
+| Gateway API CRDs (standard channel) | k3s's `gateway-api-crd` chart |
 | `dns_suffix` | `values/cluster-vars.yaml` |
 | ClusterIssuer `internal-ca` | [cert-manager](../cert-manager/CONTRACT.md) |
 | Exposed workloads set probes, set a memory request and limit and a CPU request without a limit | `policies` (`jarvis validate`) |
