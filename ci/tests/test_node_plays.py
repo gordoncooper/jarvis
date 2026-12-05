@@ -95,7 +95,7 @@ def test_the_gate_between_nodes_stops_only_for_a_fail_this_run_brought(
         (package / "__init__.py").write_text("", encoding="utf-8")
     (fake / "run.py").write_text(_FAKE_VERIFY, encoding="utf-8")
     (script := tmp_path / "verify.json").write_text(json.dumps([before, after]), encoding="utf-8")
-    [first] = _load("update.yml")[:1]
+    first = _named(_load("update.yml"), "Read jarvis verify before the first node")
     gate = [_named(_WAIT["block"], name) for name in (_GATE, "Show jarvis verify", _STILL)]
     plays = [{**first, "hosts": "localhost"},
              {"hosts": "localhost", "gather_facts": False, "tasks": [{"name": "Verify", "vars": _WAIT["vars"], "block": gate}]}]

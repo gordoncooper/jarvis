@@ -183,7 +183,7 @@ def _running(tmp_path: Path) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("knobs", "running", "task", "said"),
+    ("knobs", "running", "task", "warned"),
     [
         pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, False, _RELEASE,
                      dict.fromkeys(_BOTH, "WARN {host} runs Ubuntu 24.04; core supports Ubuntu 26.04. Going on."), id="ubuntu-release"),
@@ -202,13 +202,13 @@ def _running(tmp_path: Path) -> dict[str, str]:
     ],
 )
 def test_the_opening_play_warns_of_what_it_can_go_on_with(
-    tmp_path: Path, knobs: dict[str, object], running: bool, task: str, said: dict[str, str]
+    tmp_path: Path, knobs: dict[str, object], running: bool, task: str, warned: dict[str, str]
 ) -> None:
     """Rule: a release core's CI doesn't prove, a gpu host with no NVIDIA device, or a running cluster's missing Flux file
     gets one WARN per host, naming what it saw, and the play goes on, changing nothing; the other WARNs say nothing."""
     run, calls = _site(tmp_path, "--check", **knobs, **(_running(tmp_path) if running else {}))
     assert (run.returncode, _failures(run)) == (0, {}), run.output
-    expected = {each: {host: line.format(host=host) for host, line in said.items()} if each == task
+    expected = {each: {host: line.format(host=host) for host, line in warned.items()} if each == task
                 else dict.fromkeys(_BOTH, "skipped") for each in _WARNS}
     assert {each: said(run, each) for each in _WARNS} == expected, run.output
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)

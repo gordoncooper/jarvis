@@ -94,9 +94,11 @@
     - name: Wait for this node, then verify
       when: not (update_reboot and update_self)
       vars:
-        # The checks jarvis verify fails, after this node and before the first (update.yml).
+        # The checks jarvis verify fails after this node, and before the first (update.yml). It passes
+        # the node when it fails none it passed then; a run that fails with no FAIL line passes none.
         _fails: "{{ update_verify.stdout_lines | default([]) | select('match', '^FAIL ') | map('regex_replace', '^FAIL ([^:]*).*$', '\\1') | list }}"
         _before: "{{ update_verify_before.stdout_lines | default([]) | select('match', '^FAIL ') | map('regex_replace', '^FAIL ([^:]*).*$', '\\1') | list }}"
+        _passes: "{{ update_verify.rc == 0 or (_fails | length > 0 and _fails | difference(_before) | length == 0) }}"
       block:
         - name: Read this boot's id
           ansible.builtin.slurp:
@@ -127,11 +129,11 @@
           delegate_to: localhost
           become: false
           register: update_verify
-          until: update_verify.rc == 0 or (_fails and _fails | difference(_before) | length == 0)
+          until: _passes | bool
           retries: "{{ update_verify_timeout // 15 }}"
           delay: 15
           changed_when: false
-          failed_when: not (update_verify.rc == 0 or (_fails and _fails | difference(_before) | length == 0))
+          failed_when: not (_passes | bool)
 
         - name: Show jarvis verify
           ansible.builtin.debug:

@@ -56,15 +56,15 @@ def runs_here(instance: Path, env: str, ref: str) -> bool:
 def checkout(env_dir: Path, ref: str, url: str | None) -> Path:
     """The cached checkout of the core the env pins (ref, from url), cloned and set up on first use:
     its tag, or the tip of the branch it follows, which a WARN names, as --core names its checkout."""
-    tag = ref.removeprefix(TAG_PREFIX)
+    tag = ref.removeprefix(TAG_PREFIX) if ref.startswith(TAG_PREFIX) else None
     if url is None:
         # Nothing to fetch from: only a tag's checkout already in the cache runs.
         unset = f"{env_dir / 'values' / 'cluster-vars.yaml'}: core_git_repo_url is not set"
-        if tag == ref or not (cache_dir() / "core" / tag / _READY).is_file():
+        if tag is None or not (cache_dir() / "core" / tag / _READY).is_file():
             raise PinError(unset)
         print(f"WARN jarvis: {unset}; core {tag} runs from its cached checkout", file=sys.stderr)
         return cache_dir() / "core" / tag
-    if tag != ref:
+    if tag is not None:
         return checkout_tag(url, tag)
     listed = _run(["git", "ls-remote", "--exit-code", url, ref], f"core {ref}: cannot read it from {url}",
                   hint="check core_git_ref and core_git_repo_url")
