@@ -59,6 +59,9 @@ USAGE = 2
 REFUSED = 3
 ENVIRONMENT = 4
 INSTANCE_VAR = "INSTANCE"
+# The folder find_instance walked up to, once it has said so: a checkout a command hands off to,
+# whatever its release, inherits it and says it no more.
+WALKED_VAR = "JARVIS_WALKED_UP"
 
 
 class UsageError(Exception):
@@ -90,16 +93,17 @@ def split_globals(argv: list[str]) -> tuple[str | None, str | None, list[str]]:
 
 def find_instance(start: Path) -> Path:
     """The git repository start is in, which holds envs/ when it is an instance repo. Where git cannot
-    read start, or it is in no repository, the nearest folder at or above it that holds envs/, with a
-    WARN of what git said; a command handed off to a pinned checkout says it once, before."""
+    read start, or it is in no repository, the nearest folder at or above it that holds envs/, with
+    one WARN of what git said."""
     proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
     if proc.returncode == 0:
         found = Path(proc.stdout.strip())
     else:
         found = next((folder for folder in (start.resolve(), *start.resolve().parents) if (folder / "envs").is_dir()), None)
-        if found is not None and not os.environ.get(_core.DELEGATED_VAR):
+        if found is not None and os.environ.get(WALKED_VAR) != str(found):
             said = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), "no output")
             print(f"WARN jarvis: git cannot read {start} ({said}); going on in {found}, which holds envs/", file=sys.stderr)
+            os.environ[WALKED_VAR] = str(found)
     if found is None or not (found / "envs").is_dir():
         raise UsageError("run jarvis from inside an instance repo (a git repository that holds envs/)")
     return found

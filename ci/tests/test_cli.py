@@ -55,6 +55,9 @@ def cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """The variables a run of the CLI sets in place, registered so they are restored after the test."""
     for name in ("PATH", "INSTANCE", cli_core.UNPINNED_VAR):
         monkeypatch.setenv(name, os.environ.get(name, ""))
+    # Set, then unset, so what a run sets in place is undone too.
+    monkeypatch.setenv(cli.WALKED_VAR, "")
+    monkeypatch.delenv(cli.WALKED_VAR)
 
 
 @pytest.fixture
@@ -129,8 +132,8 @@ def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path, capsys)
 @pytest.mark.usefixtures("cli_env")
 def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: Path, monkeypatch, capsys, handed) -> None:
     """Rule: where git cannot read the folder a command runs in, or it is in no repository, the nearest folder at or above
-    it that holds envs/ is the instance, with one WARN of what git said, help included, and the command goes on; the
-    checkout it hands off to says nothing more."""
+    it that holds envs/ is the instance, with one WARN a run of what git said, help and --core included, and the command
+    goes on; the checkout it hands off to inherits that it was said, and says nothing more."""
     plain = tmp_path / "plain"
     _env(plain, "home", "refs/tags/v9.9.9", "https://github.com/example/jarvis")
     broken = _env(tmp_path / "broken", "home")
@@ -141,18 +144,21 @@ def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: P
         said = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True).stderr
         return f"WARN jarvis: git cannot read {start} ({said.splitlines()[0]}); going on in {instance}, which holds envs/\n"
 
+    # Each run is a process of its own, which starts with nothing said.
     for instance, start in ((plain, plain / "envs" / "home"), (broken.parent.parent, broken / "values")):
+        monkeypatch.delenv(cli.WALKED_VAR, raising=False)
         assert cli.find_instance(start) == instance
         assert capsys.readouterr() == ("", warned(instance, start))
     monkeypatch.chdir(plain / "envs")
     for argv in (["render", "--check"], ["render", "--help"], ["--core", str(tmp_path / "other-core"), "render", "--check"]):
+        monkeypatch.delenv(cli.WALKED_VAR, raising=False)
         with pytest.raises(SystemExit):
             cli.main(argv)
         assert capsys.readouterr() == ("", warned(plain, plain / "envs"))
+        # The checkout it hands off to, with what it inherits.
+        assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", ""))
     assert handed == [(tmp_path / "cached", ["render", "--check"]), (tmp_path / "cached", ["--env", "home", "render", "--help"]),
                       (tmp_path / "other-core", ["render", "--check"])]
-    monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
-    assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", ""))
 
 
 def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
