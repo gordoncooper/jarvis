@@ -1,22 +1,25 @@
 """jarvis up: bring an env from its committed files to verify PASS.
 
-doctor, validate (render --check included), secrets (mints only what is missing), site (which
-refuses while the env's files differ from what Flux reads), a wait for every Flux Kustomization to
-be Ready, then verify. Each step must pass before the next starts; the first failure stops it with
-that step's exit code.
+doctor, validate (render --check included), secrets (mints only what is missing), site, a wait
+for every Flux Kustomization to be Ready, then verify. Each step must pass before the next starts;
+the first failure stops it with that step's exit code.
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+import yaml
+
 from jarvis.checks.flux_build import env_tree
 from jarvis.cli import doctor
-from jarvis.env import checkout, flux_state, validate
+from jarvis.env import flux_state, validate
 from jarvis.env.runtime import kubeconfig_for, kubectl, reason
 from jarvis.node import site
 from jarvis.paths import PRODUCT_ROOT
@@ -36,6 +39,16 @@ _clock: Callable[[], float] = time.monotonic
 _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
+def _git(instance: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False)
+
+
+def flux_source(instance: Path, env: str) -> tuple[str, str]:
+    """(flux_git_repo_url, flux_git_ref): the repository and ref Flux reads the env from."""
+    data = yaml.safe_load((instance / "envs" / env / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")) or {}
+    return str(data.get("flux_git_repo_url") or ""), str(data.get("flux_git_ref") or "")
+
+
 def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], str | None]:
     """Every Flux Kustomization the env applies, from Flux's build of its tree (the root, core's
     layers, add-ons, each app's wiring and its own Kustomizations), each with whether it reads the
@@ -48,6 +61,18 @@ def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], 
         source = (path.kustomization.get("spec") or {}).get("sourceRef") or {}
         expected[str((path.kustomization.get("metadata") or {}).get("name"))] = source.get("name") == ROOT_SOURCE
     return expected, None
+
+
+def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
+    """Fetch what Flux reads for the env, the tip of its flux_git_ref at its flux_git_repo_url, into
+    dest, an empty folder, and check it out there: (its commit, ""), or ("", why it can't be read).
+    This checkout is the user's, and is left as it is."""
+    url, ref = flux_source(instance, env)
+    for args in (("init", "-q"), ("fetch", "-q", "--depth", "1", url, ref), ("checkout", "-q", "FETCH_HEAD")):
+        proc = _git(dest, *args)
+        if proc.returncode:
+            return "", f"cannot read {ref} from {url}: {(proc.stderr.strip().splitlines() or [f'git exited {proc.returncode}'])[0]}"
+    return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -88,16 +113,17 @@ def _server(env: str) -> str:
 def wait_for_flux(instance: Path, env: str) -> int:
     """Until every Kustomization the env's tree applies exists, is current (Ready for its spec, at
     its source's latest artifact) and, if it reads the root source, has applied the pushed commit.
-    The tree says what to wait for, so a layer that applies its children only once it is Ready is
-    waited for like any other. A Kustomization that is Ready but has not applied its source's newest
+    The tree is the pushed commit's, what Flux reads, whatever this checkout holds; it says what to
+    wait for, so a layer that applies its children only once it is Ready is waited for like any other. A Kustomization that is Ready but has not applied its source's newest
     artifact (a new core tag) is asked to reconcile once per archive, rather than waited for until
     its interval.
     It prints what it waits on whenever that changes, and stops once kubectl fails several times
     in a row."""
-    expected, error = expected_kustomizations(instance, env)
-    revision, fetch_error = checkout.fetch(instance, env) if not error else ("", "")
-    if error or fetch_error:
-        print(f"FAIL up: {error or fetch_error}", flush=True)
+    with tempfile.TemporaryDirectory() as tip:
+        revision, unread = read_tip(instance, env, Path(tip))
+        expected, error = expected_kustomizations(Path(tip), env) if not unread else ({}, None)
+    if unread or error:
+        print(f"FAIL up: {unread or error}", flush=True)
         return 1
     deadline = _clock() + FLUX_READY_TIMEOUT_SECONDS
     waiting = {name: "not created yet" for name in expected}

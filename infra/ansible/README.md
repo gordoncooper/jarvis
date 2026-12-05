@@ -42,17 +42,17 @@ The opening play checks every host, so a narrow run while a node is down needs `
 
 A `#` comment in a host template reaches the node, so rewording it restarts the service; explain in a Jinja `{# #}` comment.
 
-`no_log` hides a task's result, but `jarvis site` still prints a failed task's message. So no assert or `fail` sets `no_log`, and none names a variable a `no_log` task sets (`ci/tests/test_ansible_refusals.py`).
+`no_log` hides a task's result, but `jarvis site` still prints a failed task's message. So no assert or `fail` sets `no_log`, and none names a variable a `no_log` task sets.
 
 ## Patching and reboots
 
 Nodes install updates from their distro's `-security` origin only, remove nothing but unused kernels, and never reboot on their own. Each `jarvis site` run prints `REBOOT PENDING on <host>` for a host with `/var/run/reboot-required`. Monthly, `jarvis node update --env <env>` (`update.yml`), one node at a time, agents before the control plane, stopping at the first failure:
 
 1. the release's pending updates (`apt upgrade: safe`, from its security and updates pockets; nothing is removed);
-2. where a reboot is pending, a drain (with more than one node; after `update_drain_timeout`, refused by a PodDisruptionBudget or with a pod still terminating, it stops, naming each budget that allows no disruption), the reboot, a wait for the node to be `Ready` from its new boot, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate inside k3s's renewal window, which renews it;
-3. `jarvis verify` until it passes (`update_verify_timeout`), before the next node.
+2. where a reboot is pending, a drain (with more than one node; it stops, naming each budget that allows no disruption, after about half of `update_drain_timeout` of a PodDisruptionBudget's refusals, or all of it with a pod still terminating), the reboot, a wait for the node to be `Ready` from its new boot on whatever k3s release it runs, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate inside k3s's renewal window, which renews it (the boot is the same, so step 3 judges the node);
+3. `jarvis verify` until it passes, asked again every 15 s up to `update_verify_timeout` / 15 times, before the next node.
 
-A node that is also the controller (`/proc/sys/kernel/random/boot_id` the same on both) can't wait for its own reboot: on a single node it reboots a minute after the run, which ends there, and you run `jarvis verify` once it is back; among other nodes it is refused, so run the update from a machine that isn't a node. Then it copies `~/.kube/jarvis-<env>.yaml` again, so it carries any certificate k3s renewed; `jarvis verify` warns once that file's certificate has under 30 days left. `--check` lists each node's pending updates and whether it needs a reboot, and changes nothing. It refuses a checkout that differs from what Flux reads, as `site` does. The single control plane's reboot is an API outage.
+A node that is also the controller (`/proc/sys/kernel/random/boot_id` the same on both) can't wait for its own reboot: on a single node it reboots a minute after the run, which ends there, and you run `jarvis verify` once it is back; among other nodes it is refused, so run the update from a machine that isn't a node. Then it copies `~/.kube/jarvis-<env>.yaml` again, so it carries any certificate k3s renewed; `jarvis verify` warns once that file's certificate has under 30 days left. `--check` lists each node's pending updates and whether it needs a reboot, and changes nothing. The single control plane's reboot is an API outage.
 
 ## Recovery
 

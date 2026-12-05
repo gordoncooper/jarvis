@@ -144,27 +144,36 @@ def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: d
     assert calls == _PROBES and not (tmp_path / "missing-marker").exists()
 
 
-_MINOR = "Refuse a skipped or backward k3s minor"
-_ONE_MINOR = "{host} runs k3s v1.36.5+k3s1, and the env pins {pinned}: k3s moves up one minor at a time and never back. Nothing was changed. "
+_SKEW = "Warn of a k3s pin that skips a minor or goes back one"
+_WARNED = ("WARN {host} runs k3s v1.36.5+k3s1, and the env pins {pinned}, which {why}. Going on: a running server takes an"
+           " etcd snapshot before k3s changes release, and Roll back k3s in docs/backups.md restores it.")
+
+
+def _said(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
+    """Each host's msg from task, named as in its task file, in a json=True run; "skipped" where it skipped."""
+    return {host: "skipped" if result.get("skipped") else result.get("msg", "") for play in run.json["plays"]
+            for each in play["tasks"] if each["task"]["name"].split(" : ", 1)[-1] == task
+            for host, result in each["hosts"].items()}  # fmt: skip
 
 
 @pytest.mark.parametrize(
-    ("pinned", "refusal"),
+    ("pinned", "why"),
     [
         pytest.param("v1.36.2+k3s1", None, id="a-patch-back"),
         pytest.param("v1.37.2+k3s1", None, id="the-next-minor"),
-        pytest.param("v1.38.0+k3s1", _ONE_MINOR + "First pin a release of v1.37 (the env's own k3s_version and k3s_sha256, or the"
-                     " core release that moved to it).", id="a-minor-skipped"),
-        pytest.param("v1.35.9+k3s1", _ONE_MINOR + "To go back, follow Roll back k3s in docs/backups.md.", id="a-minor-back"),
+        pytest.param("v1.38.0+k3s1", "skips a minor: Kubernetes supports moving up one minor at a time, so the cluster may"
+                     " not start on it", id="a-minor-skipped"),
+        pytest.param("v1.35.9+k3s1", "goes back a minor: Kubernetes supports no move back a minor, so the older release may"
+                     " not start on what the newer one wrote to etcd", id="a-minor-back"),
     ],
 )
-def test_k3s_moves_up_one_minor_at_a_time(tmp_path: Path, pinned: str, refusal: str | None) -> None:
-    """Rule: on a host whose k3s release this env marked, the opening play refuses a pin more than one minor above it or
-    below its minor, before any change and in check mode too; a patch moves either way, and the next minor passes."""
+def test_a_k3s_pin_that_skips_a_minor_or_goes_back_one_warns_and_goes_on(tmp_path: Path, pinned: str, why: str | None) -> None:
+    """Rule: on a host whose k3s release this env marked, the opening play warns of a pin more than one minor above it or
+    below its minor, naming the risk and the runbook, and goes on; a patch either way, or the next minor, says nothing."""
     k3s = fake_tool(tmp_path / "k3s-bin", "k3s", "#!/bin/sh\necho 'k3s version v1.36.5+k3s1 (0123abcd)'\necho 'go version go1.25.4'\n")
     marker = tmp_path / "marker"
     marker.write_text("env-00\n", encoding="utf-8")
     run, calls = _site(tmp_path, "--check", k3s_binary_path=str(k3s), jarvis_marker_path=str(marker), k3s_version=pinned)
-    expected = {} if refusal is None else {host: (_MINOR, refusal.format(host=host, pinned=pinned)) for host in _BOTH}
-    assert (run.returncode != 0) is (refusal is not None) and _failures(run) == expected, run.output
+    expected = {host: "skipped" if why is None else _WARNED.format(host=host, pinned=pinned, why=why) for host in _BOTH}
+    assert (run.returncode, _failures(run), _said(run, _SKEW)) == (0, {}, expected), run.output
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)

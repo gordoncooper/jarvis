@@ -51,8 +51,10 @@
       k3s is already present on this host but {{ jarvis_marker_path }} is missing or does not
       contain '{{ jarvis_env }}'. Wipe the node or fix the marker before re-running this env.
 
-# k3s and Kubernetes move one minor at a time, and never back a minor; a patch moves either way. A
-# host with no k3s binary has nothing to compare. main.yml reads the release this records.
+# Kubernetes supports moving up one minor at a time, and never back a minor; a patch moves either
+# way. A pin outside that is the user's: it warns, and the run goes on, with the k3s role's etcd
+# snapshot before the release changes. A host with no k3s binary has nothing to compare. main.yml
+# reads the release this records.
 - name: Read the installed k3s release
   ansible.builtin.command:
     argv: ["{{ k3s_binary_path }}", --version]
@@ -66,17 +68,15 @@
     k3s_installed_version: "{{ k3s_guard_version.stdout | regex_search('^k3s version (v\\S+)', '\\1', multiline=True) | first }}"
   when: k3s_guard_binary.stat.exists
 
-- name: Refuse a skipped or backward k3s minor
-  ansible.builtin.assert:
-    that: _pinned == _installed or _pinned == [_installed[0], _installed[1] + 1]
-    fail_msg: >-
-      {{ inventory_hostname }} runs k3s {{ k3s_installed_version }}, and the env pins {{ k3s_version }}:
-      k3s moves up one minor at a time and never back. Nothing was changed.
-      {{ ("First pin a release of v%d.%d (the env's own k3s_version and k3s_sha256, or the core release that"
-          " moved to it)." | format(_installed[0], _installed[1] + 1)) if _pinned > _installed
-         else "To go back, follow Roll back k3s in docs/backups.md." }}
-    quiet: true
+- name: Warn of a k3s pin that skips a minor or goes back one
+  ansible.builtin.debug:
+    msg: >-
+      WARN {{ inventory_hostname }} runs k3s {{ k3s_installed_version }}, and the env pins {{ k3s_version }}, which
+      {{ 'skips a minor: Kubernetes supports moving up one minor at a time, so the cluster may not start on it'
+      if _pinned > _installed else 'goes back a minor: Kubernetes supports no move back a minor, so the older'
+      ' release may not start on what the newer one wrote to etcd' }}. Going on: a running server takes an etcd
+      snapshot before k3s changes release, and Roll back k3s in docs/backups.md restores it.
   vars:
     _installed: "{{ k3s_installed_version | regex_search('^v(\\d+)\\.(\\d+)\\.', '\\1', '\\2') | map('int') | list }}"
     _pinned: "{{ k3s_version | regex_search('^v(\\d+)\\.(\\d+)\\.', '\\1', '\\2') | map('int') | list }}"
-  when: k3s_guard_binary.stat.exists
+  when: k3s_guard_binary.stat.exists and _pinned != _installed and _pinned != [_installed[0], _installed[1] + 1]

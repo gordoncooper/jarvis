@@ -45,7 +45,7 @@ k3s secrets-encryption is on, so a rebuilt node also needs the original server t
 
 ## Roll back k3s
 
-`jarvis site` moves k3s up one minor at a time and refuses to go back one, since Kubernetes can't. Before it moves the server to another release it takes a snapshot, `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`, on the release it leaves. To go back to that release:
+Kubernetes supports moving up one minor at a time and no move back a minor, so `jarvis site` warns of a k3s pin that skips a minor or goes back one, then goes on. Before it moves a running server to another release it takes a snapshot, `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`, on the release it leaves; with k3s stopped, the newest scheduled snapshot there is the way back. To go back to that release:
 
 1. In the instance repository, revert the move (the core release, or the env's own `k3s_version` and `k3s_sha256`), and push.
 2. As root on every node, stop k3s (`systemctl stop k3s`, or `k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.

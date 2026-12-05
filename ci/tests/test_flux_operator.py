@@ -215,6 +215,11 @@ def _version(api: apiserver.Api, path: str) -> int:
     return int(doc["metadata"]["resourceVersion"])
 
 
+def _controller_config(tmp_path: Path) -> Path:
+    """The controller's kubeconfig for the env, as jarvis site passes it: _role's copy of the API's."""
+    return tmp_path / "controller.kubeconfig"
+
+
 def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tuple[str, ...] = (),
           env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> subprocess.CompletedProcess[str]:
     """The flux-operator role, or only its tasks_from files in order, on localhost with the venv's Python, which holds
@@ -227,9 +232,12 @@ def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tu
     reach = {"K8S_AUTH_KUBECONFIG": config, "KUBECONFIG": config, "SOPS_AGE_KEY_FILE": None,
              **{key: None for key in os.environ if key.lower() in ("https_proxy", "http_proxy", "all_proxy")},
              **(env or {})}
-    # jarvis site passes the controller's kubeconfig for the env; here it is kubeconfig too.
+    # jarvis site passes the controller's kubeconfig for the env: here a copy of kubeconfig, so a task that reads the
+    # node's (k3s_kubeconfig_path) names another file than one that reads the controller's.
+    if kubeconfig:
+        _controller_config(tmp_path).write_bytes(kubeconfig.read_bytes())
     argv = (local_play(tmp_path, tasks), *LOCALHOST, "-e", f"ansible_python_interpreter={sys.executable}",
-            "-e", f"controller_kubeconfig_path={config}", *args)
+            "-e", f"controller_kubeconfig_path={_controller_config(tmp_path)}", *args)
     run = playbook(*argv, env=reach, json=json)
     if shown:
         # A refusal changes nothing, so this run meets the same state, and prints as jarvis site's does.
@@ -341,7 +349,8 @@ def _key_file(tmp_path: Path, *identities: _Identity) -> Path:
 @pytest.mark.parametrize(
     "keys",
     [
-        # As the key file stands after a recovery: jarvis secrets --rotate age put the new working key before the recovery key.
+        # The working key last, behind another key and the recovery key: it is chosen as the rule's first recipient,
+        # wherever it stands in the file.
         pytest.param(("other", "recovery", "working"), id="recovery-key-too"),
         pytest.param(("other", "working"), id="working-key-only"),
     ],
@@ -392,7 +401,7 @@ def test_existing_sops_age_passes_untouched_only_when_it_holds_the_working_ident
     keyfile = _key_file(tmp_path, ids["working"])
     version = _seal_sops_age(api, existing.format(keyfile=keyfile.read_text(encoding="utf-8"), **ids))
     run = _sops_age(api.config, tmp_path, keyfile, ids["working"].public, ids["recovery"].public, shown=shown)
-    refusal = refusal and (refusal[0], refusal[1].format(kubeconfig=api.config))
+    refusal = refusal and (refusal[0], refusal[1].format(kubeconfig=_controller_config(tmp_path)))
     assert (run.returncode != 0) is (refusal is not None) and failed_task(run) == refusal, run.output
     assert changed(run) == {"localhost": 0} and _version(api, _secret_path("sops-age")) == version
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
@@ -591,18 +600,19 @@ def test_deploy_key_secret_is_made_once_and_its_known_hosts_kept_current(api: ap
     )
     sealed = instance / "envs" / _SOPS_ENV / "secrets" / "flux-deploy-key.sops.yaml"
     rotated = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRotatedFixtureKeyForTheTestOnly"
-    versions, data = [], []
-    # Human output: the key is multi-line, and JSON would print it escaped. Only the first run has the age key, so a
-    # second create would fail to decrypt.
+    versions, data, counts = [], [], []
+    # The key is multi-line: JSON prints it escaped, and a Secret's data comes back in base64, so all three forms are
+    # checked. Only the first run has the age key, so a second create would fail to decrypt.
     for keyfile, known_hosts in ((_key_file(tmp_path, identity), _GITHUB_KEY), (tmp_path / "missing-age-key", _GITHUB_KEY),
                                  (tmp_path / "missing-age-key", rotated)):
         deploy_key = ["-e", json.dumps({"flux_deploy_key_file": str(sealed), "flux_known_hosts": known_hosts})]
-        run = _role(tmp_path, api.config, *deploy_key, *_key_vars(keyfile), tasks_from=("sops_age_key_file.yml", "deploy_key.yml"),
-                    json=False)
-        assert run.returncode == 0 and private not in run.output, run.output
+        run = _role(tmp_path, api.config, *deploy_key, *_key_vars(keyfile), tasks_from=("sops_age_key_file.yml", "deploy_key.yml"))
+        forms = (private, json.dumps(private)[1:-1], base64.b64encode(private.encode()).decode())
+        assert run.returncode == 0 and [form for form in forms if form in run.output] == [], run.output
         versions.append(_version(api, _secret_path("flux-deploy-key")))
         data.append(_secret_data(api, "flux-deploy-key"))
-    assert (versions[0] == versions[1] < versions[2]), versions
+        counts.append(changed(run))
+    assert (versions[0] == versions[1] < versions[2], counts) == (True, [{"localhost": 1}, {"localhost": 0}, {"localhost": 1}]), versions
     assert data == [{"identity": private, "known_hosts": _GITHUB_KEY}] * 2 + [{"identity": private, "known_hosts": rotated}]
     secret = _get(api, _secret_path("flux-deploy-key"))
     assert secret["metadata"]["annotations"] == {"kustomize.toolkit.fluxcd.io/reconcile": "disabled"}
@@ -648,6 +658,7 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
                 env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"})
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
-    calls = [f"upgrade --install flux-operator {_chart()} --kubeconfig {config} --namespace flux-system --create-namespace"
+    calls = [f"upgrade --install flux-operator {_chart()} --kubeconfig {_controller_config(tmp_path)} --namespace flux-system"
+             " --create-namespace"
              " --server-side=true --force-conflicts --wait --timeout 5m"] if reachable else None
     assert (helm_log.read_text(encoding="utf-8").splitlines() if helm_log.exists() else None) == calls
