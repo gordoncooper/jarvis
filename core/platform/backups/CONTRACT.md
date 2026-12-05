@@ -23,7 +23,7 @@ Every PVC is backed up by VolSync's restic mover to a rest-server on the backup-
 | `envs/<env>/secrets/backups-restic.sops.yaml`, decrypted with `flux-system/sops-age` | `jarvis secrets` |
 | `backup_path`, `backup_schedule`, `backup_check_schedule`, `backup_retention_*`, `time_zone` | `values/cluster-vars.yaml` |
 | A node labelled `node-role.jarvis.io/backup=true` (rest-server, `restic-check`) and one `control_plane` (`etcd-snapshots`). Each tolerates `node-role.jarvis.io/dedicated=true:NoSchedule`. | inventory |
-| HelmRelease `flux-system/volsync` Ready before the policies apply. Its chart comes from Helm repository `backube`, which has no digest, so it is pinned by its exact version. | `platform-controllers` health check |
+| HelmRelease `flux-system/volsync` Ready before the policies apply. Its chart comes from Helm repository `backube`, which has no digest, so it is pinned by its exact version. | `platform-controllers`, which waits for what it applies |
 | Kyverno's background controller may list ConfigMaps (the hold) and Secrets in `platform-backups` | [kyverno](../kyverno/CONTRACT.md) |
 | Namespaces with enrolled PVCs set `volsync.backube/privileged-movers: "true"` (local-path ignores `fsGroup`) | the namespace's own manifest |
 | `jarvis drill` runs the `restic/restic` image `etcd-snapshots.yaml` names in the env's pinned core, and finds CronJob `etcd-snapshots` | this component |

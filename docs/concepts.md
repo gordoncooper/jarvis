@@ -34,7 +34,7 @@ Every `jarvis` command runs the core release the env pins. When the installed CL
 ## Checks run in three places
 
 1. **On commit:** the pre-commit hook `jarvis init` installs runs `jarvis validate`, render check included.
-2. **Before any change to a cluster:** `jarvis up` and `jarvis site` refuse an env that fails validation or whose render is stale, whatever CI said.
+2. **Before any change to a cluster:** `jarvis up` refuses an env that fails validation, its render check included, and `jarvis site` one that fails the env schema, whatever CI said. A k3s pin that skips a minor or goes back one gets a `WARN`, and the run goes on.
 3. **In the cluster:** a bad commit fails Flux's build, and Flux keeps the last good state applied.
 
 CI runs the same `jarvis validate`, so it is a convenience, never the only safety.

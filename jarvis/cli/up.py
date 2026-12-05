@@ -1,17 +1,18 @@
 """jarvis up: bring an env from its committed files to verify PASS.
 
-doctor, validate (render --check included), secrets (mints only what is missing), a refusal while the
-env's files differ from what Flux reads, site, a wait for every Flux Kustomization to be
-Ready, then verify. Each step must pass before the next starts; the first failure stops it with
-that step's exit code.
+doctor, validate (render --check included), secrets (mints only what is missing), site, a wait
+for every Flux Kustomization to be Ready, then verify. Each step must pass before the next starts;
+the first failure stops it with that step's exit code.
 """
 
 from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -19,7 +20,7 @@ import yaml
 from jarvis.checks.flux_build import env_tree
 from jarvis.cli import doctor
 from jarvis.env import flux_state, validate
-from jarvis.env.runtime import kubeconfig_for, kubectl
+from jarvis.env.runtime import kubeconfig_for, kubectl, reason
 from jarvis.node import site
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ROOT_SOURCE
@@ -27,6 +28,15 @@ from jarvis.secrets import mint
 from jarvis.verify import run as verify
 
 FLUX_READY_TIMEOUT_SECONDS = 20 * 60
+POLL_SECONDS = 10
+# How long one kubectl read may take, and how many failed reads in a row stop the wait: a
+# controller that can't reach the API server says so in about a minute, not after 20.
+REQUEST_TIMEOUT = "20s"
+KUBECTL_FAILURES = 3
+# Kept as module names so the tests can replace them.
+_sleep: Callable[[float], None] = time.sleep
+_clock: Callable[[], float] = time.monotonic
+_now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
 def _git(instance: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -37,27 +47,6 @@ def flux_source(instance: Path, env: str) -> tuple[str, str]:
     """(flux_git_repo_url, flux_git_ref): the repository and ref Flux reads the env from."""
     data = yaml.safe_load((instance / "envs" / env / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")) or {}
     return str(data.get("flux_git_repo_url") or ""), str(data.get("flux_git_ref") or "")
-
-
-def unpushed(instance: Path, env: str) -> str | None:
-    """Why Flux would not read what this checkout holds for the env, or None when it would."""
-    env_rel = f"envs/{env}"
-    if _git(instance, "status", "--porcelain", "--", env_rel, ".sops.yaml").stdout.strip():
-        return f"{env_rel} or .sops.yaml has uncommitted changes; commit and push them first"
-    url, ref = flux_source(instance, env)
-    if not url or not ref:
-        return f"{env_rel}/values/cluster-vars.yaml sets no flux_git_repo_url or flux_git_ref"
-    if _git(instance, "fetch", "--quiet", url, ref).returncode:
-        return f"cannot fetch {ref} from {url}"
-    if _git(instance, "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD").returncode:
-        return f"this checkout has commits that {ref} on {url} lacks; push them first"
-    return None
-
-
-POLL_SECONDS = 10
-# Kept as module names so the tests can replace them.
-_sleep: Callable[[float], None] = time.sleep
-_clock: Callable[[], float] = time.monotonic
 
 
 def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], str | None]:
@@ -74,20 +63,25 @@ def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], 
     return expected, None
 
 
-def pushed_revision(instance: Path, env: str) -> str | None:
-    """The commit Flux reads for the env: the tip of its flux_git_ref at its flux_git_repo_url."""
+def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
+    """Fetch what Flux reads for the env, the tip of its flux_git_ref at its flux_git_repo_url, into
+    dest, an empty folder, and check it out there: (its commit, ""), or ("", why it can't be read).
+    This checkout is the user's, and is left as it is."""
     url, ref = flux_source(instance, env)
-    proc = _git(instance, "ls-remote", url, ref)
-    line = proc.stdout.split("\n", 1)[0].split() if proc.returncode == 0 else []
-    return line[0] if line else None
+    for args in (("init", "-q"), ("fetch", "-q", "--depth", "1", url, ref), ("checkout", "-q", "FETCH_HEAD")):
+        proc = _git(dest, *args)
+        if proc.returncode:
+            return "", f"cannot read {ref} from {url}: {(proc.stderr.strip().splitlines() or [f'git exited {proc.returncode}'])[0]}"
+    return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
-def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> dict[str, str]:
+def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
     """Each expected Kustomization that is not yet done, with why: not created, not current
-    (jarvis/env/flux_state.py), or (reading the root source) not yet at the pushed commit."""
+    (jarvis/env/flux_state.py), or (reading the root source) not yet at the pushed commit; and,
+    for those Flux would apply only at their next interval, when the artifact they wait for was archived."""
     listed = {str(item["metadata"]["name"]): item for item in items}
     index = flux_state.source_index(sources)
-    waiting = {}
+    waiting, due = {}, {}
     for name, root_source in sorted(expected.items()):
         item = listed.get(name)
         if item is None:
@@ -96,36 +90,76 @@ def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], 
             waiting[name] = f"not yet at {revision[:12]}"
         elif why := flux_state.lag(item, index):
             waiting[name] = why
-    return waiting
+            if archived := flux_state.due(item, index):
+                due[name] = archived
+    return waiting, due
+
+
+def _request(env: str, name: str) -> None:
+    """Ask Flux to reconcile Kustomization name now, as the flux CLI asks, without waiting for it."""
+    stamp = _now().isoformat()
+    kubectl(["annotate", "--field-manager=flux-client-side-apply", "--overwrite", "-n", "flux-system",
+             f"kustomizations.kustomize.toolkit.fluxcd.io/{name}", f"{flux_state.REQUESTED_AT}={stamp}"],
+            repo_root=PRODUCT_ROOT, kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip
+
+
+def _server(env: str) -> str:
+    """The API server the env's kubeconfig names, as kubectl reads it."""
+    proc = kubectl(["config", "view", "-o", "jsonpath={.clusters[0].cluster.server}"], repo_root=PRODUCT_ROOT,
+                   kubeconfig=kubeconfig_for(env))  # fmt: skip
+    return proc.stdout.strip() or "no server"
 
 
 def wait_for_flux(instance: Path, env: str) -> int:
     """Until every Kustomization the env's tree applies exists, is current (Ready for its spec, at
     its source's latest artifact) and, if it reads the root source, has applied the pushed commit.
-    The tree says what to wait for, so a layer that applies its children only once it is Ready is
-    waited for like any other."""
-    expected, error = expected_kustomizations(instance, env)
-    revision = pushed_revision(instance, env)
-    if error or revision is None:
-        print(f"FAIL up: {error or 'cannot read the pushed commit of flux_git_ref at flux_git_repo_url'}", flush=True)
+    The tree is the pushed commit's, what Flux reads, whatever this checkout holds; it says what to
+    wait for, so a layer that applies its children only once it is Ready is waited for like any other. A Kustomization that is Ready but has not applied its source's newest
+    artifact (a new core tag) is asked to reconcile once per archive, rather than waited for until
+    its interval.
+    It prints what it waits on whenever that changes, and stops once kubectl fails several times
+    in a row."""
+    with tempfile.TemporaryDirectory() as tip:
+        revision, unread = read_tip(instance, env, Path(tip))
+        expected, error = expected_kustomizations(Path(tip), env) if not unread else ({}, None)
+    if unread or error:
+        print(f"FAIL up: {unread or error}", flush=True)
         return 1
     deadline = _clock() + FLUX_READY_TIMEOUT_SECONDS
     waiting = {name: "not created yet" for name in expected}
+    shown: set[str] | None = None
+    requested: set[tuple[str, str]] = set()
+    failures, failure = 0, ""
     while _clock() < deadline:
         listed = [
             kubectl(["get", kinds, "-n", "flux-system", "-o", "json"], repo_root=PRODUCT_ROOT,
-                    kubeconfig=kubeconfig_for(env))  # fmt: skip
+                    kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip
             for kinds in ("kustomizations.kustomize.toolkit.fluxcd.io", flux_state.SOURCES)
         ]
-        if all(proc.returncode == 0 for proc in listed):
+        if bad := next((proc for proc in listed if proc.returncode), None):
+            failures, failure = failures + 1, reason(bad)
+            if failures == KUBECTL_FAILURES:
+                print(f"FAIL up: kubectl with {kubeconfig_for(env)} cannot read Flux's objects at {_server(env)},"
+                      f" {failures} times in a row: {failure}", flush=True)  # fmt: skip
+                return 1
+        else:
+            failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
-            waiting = _waiting(kustomizations, sources, expected, revision)
+            waiting, due = _waiting(kustomizations, sources, expected, revision)
             if not waiting:
                 print(f"PASS up: every Flux Kustomization is Ready at {revision[:12]} ({len(expected)})", flush=True)
                 return 0
+            if set(waiting) != shown:
+                shown = set(waiting)
+                print(f"up: waiting on {', '.join(sorted(waiting))}", flush=True)
+            for name, archived in sorted(due.items(), key=lambda item: item[0] != ROOT_SOURCE):
+                if (name, archived) not in requested:
+                    requested.add((name, archived))
+                    _request(env, name)
         _sleep(POLL_SECONDS)
     detail = "; ".join(f"{name}: {why}" for name, why in sorted(waiting.items()))
-    print(f"FAIL up: Flux is not Ready after {FLUX_READY_TIMEOUT_SECONDS // 60} minutes: {detail}", flush=True)
+    last = f"; kubectl's last error: {failure}" if failures else ""
+    print(f"FAIL up: Flux is not Ready after {FLUX_READY_TIMEOUT_SECONDS // 60} minutes: {detail}{last}", flush=True)
     return 1
 
 
@@ -135,7 +169,6 @@ def run(instance: Path, env: str) -> int:
         ("doctor", lambda: doctor.run(instance, env_dir)),
         ("validate", lambda: validate.run_env(instance, env)),
         ("secrets", lambda: mint.main(["--env", env])),
-        ("pushed", lambda: _refuse_unpushed(instance, env)),
         ("site", lambda: site.main(["--env", env])),
         ("flux", lambda: wait_for_flux(instance, env)),
         ("verify", lambda: verify.main(["--env", env])),
@@ -147,13 +180,4 @@ def run(instance: Path, env: str) -> int:
             print(f"FAIL up: stopped at {name} (exit {code})", flush=True)
             return code
     print(f"PASS up: {env} is up", flush=True)
-    return 0
-
-
-def _refuse_unpushed(instance: Path, env: str) -> int:
-    problem = unpushed(instance, env)
-    if problem:
-        print(f"REFUSE up: {problem}", flush=True)
-        return 3
-    print("PASS up: Flux reads what this checkout holds", flush=True)
     return 0

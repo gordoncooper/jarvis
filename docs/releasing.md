@@ -28,9 +28,10 @@ Core ships as tags (`v<major>.<minor>.<patch>`). An env runs exactly one: `core_
 1. Follow the release's **Upgrading** notes in the instance repository, up to the move.
 2. Set `core_git_ref` to `refs/tags/<tag>`, run `jarvis render`, which writes the core source's
    ref from it, and merge. Renovate's core PR does both.
-3. Wait until `jarvis verify` passes on the new tag before any step on the cluster, an
-   **Upgrading** step included. For up to one Flux interval after the merge, Flux reads Ready
-   on the old core's content; `verify` fails until every layer has applied the new tag.
+3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It
+   applies the release's host side (k3s, its config, base-os), asks Flux to apply the new core
+   at once rather than at its next interval, waits until every layer has, and ends with
+   `jarvis verify`. An **Upgrading** step on the cluster comes after it.
 
 Every jarvis command runs the release the env pins, from a cached checkout of the tag when the
 installed CLI is not it, and refuses an env that follows a branch. `jarvis --core <path>` runs a

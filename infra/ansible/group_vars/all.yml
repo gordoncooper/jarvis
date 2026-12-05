@@ -14,6 +14,9 @@ jarvis_env_dir: "{{ jarvis_instance_root }}/envs/{{ jarvis_env }}"
 # The FluxInstance is core's (flux/), at the checkout the operator runs from: the env's core tag.
 flux_instance_file: "{{ playbook_dir }}/../../core/flux/flux-instance.yaml"
 flux_sync_file: "{{ jarvis_env_dir }}/flux/sync.yaml"
+# The Ubuntu releases core supports on a node: the ones CI proves (quickstart's node job). A release
+# joins the list with a job that proves it; moving a node to a new one is a rebuild onto it.
+ubuntu_releases: ["26.04"]
 # Core's k3s release: every env runs it unless its cluster-vars sets both keys (amd64; the sha256 is the
 # `k3s` line of the release's sha256sum-amd64.txt, which Renovate writes in the version's PR).
 k3s_version: v1.36.5+k3s1

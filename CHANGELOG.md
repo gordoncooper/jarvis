@@ -68,11 +68,63 @@ the upgrade.
     line goes, its failures now under `nodes Ready`;
   - `node roles and enablelb` names a role label whose value is not `"true"`, where it printed
     two equal lists.
+- `jarvis up` runs what the checkout holds, and assumes a difference from Git is intended: its
+  `pushed` step goes, so a checkout with commits or changes that `flux_git_ref` lacks no longer
+  stops it (`REFUSE up: …`), and `PASS up: Flux reads what this checkout holds` goes with it. Its
+  wait fetches what Flux reads, the tip of `flux_git_ref` at `flux_git_repo_url`, into a folder of
+  its own, and waits for the Kustomizations that commit applies, not this checkout's; when it
+  can't, it names git's reason: `FAIL up: cannot read <ref> from <url>: <git's first line>`.
+- `jarvis verify` and `up`'s wait read the root source as current only once it holds what each
+  source it includes has now, so right after a core move they no longer pass on the old core's
+  content: `GitRepository flux-system/flux-system: has not included core's artifact <revision>
+  yet`, and each Kustomization that reads it says its source is not current. Where an include
+  is itself behind, or missing from the cluster, the line says so: `its include core is not
+  current: <why>`, or `its include <name> is not listed`.
+- `jarvis up` asks Flux to reconcile a Kustomization that is Ready but hasn't applied its source's
+  newest artifact, once each time the source archives one, the root first, rather than waiting up
+  to its 10-minute interval. Its wait prints `up: waiting on <names>` whenever that set changes,
+  stops after three failed kubectl reads in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
+  a row: <kubectl's reason>`), and its timeout line ends with kubectl's last error when its last
+  read failed.
+- `platform-controllers` sets `wait: true` in place of its list of three health checks, so it is
+  Ready only once everything it applies is, the Flux Operator's HelmRelease included.
+- A k3s pin more than one minor above a node's k3s, or below its minor, gets a `WARN` from
+  `site.yml`'s opening play, in check mode too, that names the risk and the new runbook
+  [Roll back k3s](docs/backups.md#roll-back-k3s), and the run goes on: `WARN <node> runs k3s
+  <release>, and the env pins <release>, which skips a minor: …`. The next minor, or a patch
+  either way, says nothing.
+- Before k3s moves to another release, a running server takes an etcd snapshot,
+  `pre-<release>-<node>-<time>`, on the release it leaves. After a restart, each node, the agents
+  one at a time, waits up to 5 minutes for its Node to be Ready on the pinned release. A node that
+  isn't stops the run, so no later node changes: `<node> is not Ready on k3s <release> 300 s after
+  k3s started, so no later host was changed. Read journalctl -u <unit> on it.`
+- The server takes the first snapshot of a cluster whenever the run started k3s, not only when
+  the snapshot folder is empty, so a cluster rebuilt over an old cluster's snapshots gets one of
+  its own.
+- The k3s role writes `/etc/jarvis/env` after the sealed token's refusals, which say nothing was
+  changed.
+- `site.yml`'s opening play refuses a node that is not Ubuntu on a release core supports
+  (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04).
+- base-os refreshes apt's package lists only when they are older than a day, so an Ubuntu mirror
+  that is down stops no `jarvis site` whose packages are installed.
+- [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
+  then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
+  a wait for `jarvis verify`.
+- `jarvis validate`'s secret scan warns where it failed, and scans what is there: a shallow clone
+  as the history it holds (`WARN secret-scan: <folder> is a shallow clone, so its history before
+  its oldest commit was not scanned; git fetch --unshallow scans it`). A secret it finds still
+  fails. Core's own `ci/checks/secret-scan` also scans a folder git cannot read as its files
+  (`WARN secret-scan: only the files in <folder> were scanned, not its history or what is staged,
+  since git cannot read it: <git's line>`); `jarvis` never reaches the scan there, since it runs
+  only inside a git repository that holds `envs/`.
 
 ### Upgrading
 
 - A script that reads `jarvis verify`'s output: a first run's line is `PASS <check> (<note>)`, not
   `WARN`, and a backup `FAIL` line carries its next step after a semicolon.
+- Move each env with the new step: once the move merges, `git pull` on the controller, then
+  `jarvis up --env <env>`.
+- A node that is not on Ubuntu 26.04 is refused: rebuild it onto 26.04 first.
 
 ## v0.8.5
 

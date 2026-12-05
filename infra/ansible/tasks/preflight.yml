@@ -10,19 +10,29 @@
       Pass both inventories with jarvis site --env <env>
       (hosts file, then infra/inventory/roles).
 
-- name: Collect host architecture
+- name: Collect host architecture and OS release
   ansible.builtin.setup:
     gather_subset:
       - '!all'
       - '!min'
       - platform
+      - distribution
     filter:
       - ansible_architecture
+      - ansible_distribution
+      - ansible_distribution_version
 
 - name: Require an amd64 host
   ansible.builtin.assert:
     that: ansible_facts['architecture'] == 'x86_64'
     fail_msg: k3s role supports only amd64 hosts.
+
+- name: Require an Ubuntu release core supports
+  ansible.builtin.assert:
+    that: ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] in ubuntu_releases
+    fail_msg: >-
+      {{ inventory_hostname }} runs {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }};
+      core supports Ubuntu {{ ubuntu_releases | join(', ') }}. Install one of those on it.
 
 # The k3s role compares this host's memory.available threshold with the reserve; its config
 # task logs nothing, so a threshold it cannot read stops here, before any change.

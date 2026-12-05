@@ -4,7 +4,7 @@ The [Quickstart](quickstart.md) is the same path in seven steps; this page is th
 
 ## Prerequisites
 
-- amd64 Ubuntu Server nodes, exactly one with the `control_plane` role; a `gpu` host has an NVIDIA device. `site.yml`'s opening play checks this before it changes a node.
+- amd64 Ubuntu Server nodes on a release core supports (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04), exactly one with the `control_plane` role; a `gpu` host has an NVIDIA device. `site.yml`'s opening play checks this before it changes a node.
 - Internet on the nodes and the controller (Linux or macOS, amd64 or arm64) with [mise](https://mise.jdx.dev/getting-started.html).
 - Inventory hostnames resolve from the controller and every node.
 - An empty private instance repository. Flux reads it over `ssh://` with a read-only deploy key, or `https://` with no credential (`flux_git_repo_url`), and reads core over `https://` (`core_git_repo_url`).

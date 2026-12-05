@@ -47,10 +47,12 @@ def _job(cronjob: str, name: str, created: str) -> dict:
 
 
 _ROOT_REVISION = "refs/heads/main@sha1:0123456789abcdef0123456789abcdef01234567"
+# The core source's artifact; the root source includes it.
+_CORE = {"revision": "v9.9.9@sha1:89abcdef0123456789abcdef0123456789abcdef", "digest": "sha256:c0de", "lastUpdateTime": "2026-10-31T09:00:00Z"}
 
 
-def _flux(kind: str, ready: bool, *, artifact: dict | None = None) -> dict:
-    """One Flux object named flux-system at generation 1, as kubectl lists it."""
+def _flux(kind: str, ready: bool, *, artifact: dict | None = None, name: str = "flux-system") -> dict:
+    """One Flux object, named flux-system unless name says otherwise, at generation 1, as kubectl lists it."""
     condition = {"type": "Ready", "status": str(ready), "message": "not Ready"}
     status: dict = {"observedGeneration": 1, "conditions": [condition]}
     spec: dict = {}
@@ -59,7 +61,7 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None) -> dict:
     if kind == "Kustomization":
         spec = {"interval": "10m", "sourceRef": {"kind": "GitRepository", "name": "flux-system"}}
         status |= {"lastAppliedRevision": _ROOT_REVISION, "history": [{"lastReconciled": "2026-10-31T11:00:00Z"}]}
-    metadata = {"name": "flux-system", "namespace": "flux-system", "generation": 1}
+    metadata = {"name": name, "namespace": "flux-system", "generation": 1}
     return {"kind": kind, "metadata": metadata, "spec": spec, "status": status}
 
 
@@ -108,6 +110,10 @@ class Cluster:
     flux_ready: bool = True
     # When the root source last archived an artifact; its Kustomization last reconciled at 11:00.
     artifact_at: str = "2026-10-31T10:00:00Z"
+    # The core artifact the root source's last artifact holds: core's own, unless a case says otherwise.
+    root_holds: dict = field(default_factory=lambda: dict(_CORE))
+    # The core source's generation; it has observed generation 1.
+    core_generation: int = 1
     secret_rc: int = 0
     node_roles: set[str] = field(default_factory=lambda: {"control_plane", "edge"})
     enablelb: bool = True
@@ -167,9 +173,13 @@ class Cluster:
         if read == "get service -n kube-system traefik -o json":
             # An env with no App DNS: verify reaches Traefik's ServiceLB address.
             return completed(argv, {"status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.10"}]}}})
-        if read == f"get {flux_state.SOURCES} -A -o json":
-            artifact = {"revision": _ROOT_REVISION, "lastUpdateTime": self.artifact_at}
-            return completed(argv, {"items": [_flux("GitRepository", self.flux_ready, artifact=artifact)]})
+        if read in (f"get {flux_state.SOURCES} -A -o json", "get gitrepositories.source.toolkit.fluxcd.io -A -o json"):
+            root = _flux("GitRepository", self.flux_ready, artifact={"revision": _ROOT_REVISION, "lastUpdateTime": self.artifact_at})
+            root["spec"] = {"include": [{"repository": {"name": "core"}, "fromPath": "core", "toPath": "core"}]}
+            root["status"]["includedArtifacts"] = [self.root_holds]
+            core = _flux("GitRepository", True, artifact=_CORE, name="core")
+            core["metadata"]["generation"] = self.core_generation
+            return completed(argv, {"items": [root, core]})
         if read in {f"get {resource} -A -o json" for resource in FLUX_RESOURCES}:
             kinds = {"kustomizations": "Kustomization", "gitrepositories": "GitRepository"}
             kind = kinds.get(argv[1].split(".")[0], "HelmRelease")
@@ -318,6 +328,24 @@ _STATES = {
     "flux-behind-its-artifact": ({"artifact_at": "2026-10-31T11:30:00Z"}, _out(flux="FAIL Flux Ready: Kustomization "
                                  "flux-system/flux-system: has not applied flux-system's artifact of 2026-10-31T11:30:00Z "
                                  "yet (it reconciles every 10m)")),
+    # Right after core moves, the root source's artifact still holds the old core until its next interval. A new
+    # tag on the same content moves only the revision; the same commit archived with other ignore rules moves only
+    # the digest.
+    "root-holds-old-core": ({"root_holds": {**_CORE, "revision": "v9.9.8@sha1:89abcdef0123456789abcdef0123456789abcdef"}},
+                            _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: its source "
+                                 f"GitRepository/flux-system is not current: has not included core's artifact {_CORE['revision']} "
+                                 f"yet; GitRepository flux-system/flux-system: has not included core's artifact {_CORE['revision']} yet")),
+    "root-holds-old-core-archive": ({"root_holds": {**_CORE, "digest": "sha256:01d"}},
+                                    _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: its source "
+                                         "GitRepository/flux-system is not current: has not included core's artifact "
+                                         f"{_CORE['revision']} yet; GitRepository flux-system/flux-system: has not included "
+                                         f"core's artifact {_CORE['revision']} yet")),
+    # The root Kustomization has applied a new core ref, which the core source has not fetched yet.
+    "core-source-behind-its-spec": ({"core_generation": 2}, _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: "
+                                    "its source GitRepository/flux-system is not current: its include core is not current: "
+                                    "Ready for an older spec; reconciling; GitRepository flux-system/flux-system: its include core "
+                                    "is not current: Ready for an older spec; reconciling; GitRepository flux-system/core: Ready "
+                                    "for an older spec; reconciling")),
     "secret-forbidden": ({"secret_rc": 1}, _out(secret="FAIL backups-restic present: read backups-restic: forbidden")),
     "role-labels": ({"node_roles": {"control_plane"}}, _out(roles="FAIL node roles and enablelb: n1: role labels "
                     "['control_plane'] != node_roles ['control_plane', 'edge']")),

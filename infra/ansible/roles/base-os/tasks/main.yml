@@ -18,8 +18,10 @@
       # backups); every node gets it so base-os keeps one package list.
       - python3-kubernetes
     state: present
+    # apt-daily refreshes the lists twice a day; a run refreshes only lists older than a day, so a
+    # mirror that is down stops no run whose packages are installed.
     update_cache: true
-    cache_valid_time: 3600
+    cache_valid_time: 86400
     lock_timeout: "{{ apt_lock_timeout }}"
   tags:
     - base-os
