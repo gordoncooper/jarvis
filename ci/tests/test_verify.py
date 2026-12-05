@@ -328,11 +328,18 @@ _STATES = {
     "flux-behind-its-artifact": ({"artifact_at": "2026-10-31T11:30:00Z"}, _out(flux="FAIL Flux Ready: Kustomization "
                                  "flux-system/flux-system: has not applied flux-system's artifact of 2026-10-31T11:30:00Z "
                                  "yet (it reconciles every 10m)")),
-    # Right after core moves, the root source's artifact still holds the old core until its next interval.
-    "root-holds-old-core": ({"root_holds": {**_CORE, "revision": "v9.9.8@sha1:0", "digest": "sha256:01d"}},
+    # Right after core moves, the root source's artifact still holds the old core until its next interval. A new
+    # tag on the same content moves only the revision; the same commit archived with other ignore rules moves only
+    # the digest.
+    "root-holds-old-core": ({"root_holds": {**_CORE, "revision": "v9.9.8@sha1:89abcdef0123456789abcdef0123456789abcdef"}},
                             _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: its source "
                                  f"GitRepository/flux-system is not current: has not included core's artifact {_CORE['revision']} "
                                  f"yet; GitRepository flux-system/flux-system: has not included core's artifact {_CORE['revision']} yet")),
+    "root-holds-old-core-archive": ({"root_holds": {**_CORE, "digest": "sha256:01d"}},
+                                    _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: its source "
+                                         "GitRepository/flux-system is not current: has not included core's artifact "
+                                         f"{_CORE['revision']} yet; GitRepository flux-system/flux-system: has not included "
+                                         f"core's artifact {_CORE['revision']} yet")),
     # The root Kustomization has applied a new core ref, which the core source has not fetched yet.
     "core-source-behind-its-spec": ({"core_generation": 2}, _out(flux="FAIL Flux Ready: Kustomization flux-system/flux-system: "
                                     "its source GitRepository/flux-system is not current: its include core is not current: "
