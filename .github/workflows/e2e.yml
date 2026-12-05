@@ -168,8 +168,6 @@ jobs:
         working-directory: infra/ansible
         run: |
           set -euo pipefail
-          # mise's Helm, copied where the role may replace it: at the role's pin it downloads none.
-          install -m 755 "$(command -v helm)" "${RUNNER_TEMP}/helm"
           # What jarvis site passes every play: the env, validated, with what it resolves.
           ../../.venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.node.site import write_vars; write_vars(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))' \
             "${GITHUB_WORKSPACE}" "${E2E_ENV}" "${RUNNER_TEMP}/site-vars.json"
@@ -179,9 +177,7 @@ jobs:
             -e jarvis_env_dir="${GITHUB_WORKSPACE}/envs/${E2E_ENV}" \
             -e flux_instance_file="${GITHUB_WORKSPACE}/core/flux/flux-instance.yaml" \
             -e flux_sync_file="${GITHUB_WORKSPACE}/envs/${E2E_ENV}/flux/sync.yaml" \
-            -e k3s_kubeconfig_path="${KUBECONFIG}" \
-            -e helm_binary_path="${RUNNER_TEMP}/helm" \
-            -e helm_binary_owner="$(id -un)" -e helm_binary_group="$(id -gn)"
+            -e k3s_kubeconfig_path="${KUBECONFIG}"
 
       - name: Wait for every Kustomization and HelmRelease
         run: |

@@ -5,15 +5,10 @@ empty flux-system and reads what the role left in the API."""
 from __future__ import annotations
 
 import base64
-import getpass
-import grp
-import hashlib
-import io
 import json
 import os
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -31,7 +26,6 @@ from ansible_role_proof import (
     failed_task,
     fake_tool,
     load_cluster_vars,
-    load_role_defaults,
     local_play,
     playbook,
     ran,
@@ -46,15 +40,20 @@ from support import REPO_ROOT, free_port, sample_root, yaml_docs
 FLUX_INSTANCE = REPO_ROOT / "core/flux/flux-instance.yaml"
 
 
+def _tasks(tasks: list[dict]) -> list[dict]:
+    """Each task, a block's own tasks in place of the block. No block in the role sets no_log."""
+    return [inner for task in tasks for inner in (_tasks(task["block"]) if "block" in task else [task])]
+
+
 def _task_documents() -> list[dict]:
-    """Each task file's top-level tasks. A block's no_log covers the tasks in it."""
+    """Each task in the role's task files."""
     return [task for path in sorted(FLUX_OPERATOR_ROLE_TASKS.glob("*.yml"))
-            for task in yaml.safe_load(path.read_text(encoding="utf-8"))]
+            for task in _tasks(yaml.safe_load(path.read_text(encoding="utf-8")))]
 
 
 def test_sops_age_tasks_use_no_log() -> None:
-    """Rule: every task that touches the age key, a Secret's data or a Secret template hides its output, and the key
-    file is stat'ed once, on the controller, as the runner."""
+    """Rule: every task that touches the age key, a Secret's data or a Secret template hides its output, but an assert,
+    whose message names no key, and the key file is stat'ed once, on the controller, as the runner."""
     secret_templates = [path.name for path in (FLUX_OPERATOR_ROLE_DIR / "templates").glob("*.j2")
                         if "kind: Secret" in path.read_text(encoding="utf-8")]
     needles = [needle.lower() for needle in (
@@ -66,12 +65,15 @@ def test_sops_age_tasks_use_no_log() -> None:
         "kind: secret",
         "flux_sops_age_file_identities",
         "flux_sops_age_publics",
+        "flux_sops_age_secret_identities",
         *secret_templates,
     )]
     tasks = [(task, yaml.safe_dump(task, sort_keys=False).lower()) for task in _task_documents()]
     # Each needle still names a task, so a rename can't empty the check.
     assert [needle for needle in needles if not any(needle in text for _, text in tasks)] == []
-    touching = [task for task, text in tasks if any(needle in text for needle in needles)]
+    # An assert shows its message, which names no key; an import's own tasks are checked in their file.
+    shown = ("ansible.builtin.assert", "ansible.builtin.import_tasks", "ansible.builtin.include_tasks")
+    touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)]
     assert [task["name"] for task in touching if task.get("no_log") is not True] == []
     stat = next(task for task, _ in tasks if task["name"] == "Stat the age private key file")
     assert {key: stat.get(key) for key in ("delegate_to", "become", "run_once")} == {
@@ -213,6 +215,11 @@ def _version(api: apiserver.Api, path: str) -> int:
     return int(doc["metadata"]["resourceVersion"])
 
 
+def _controller_config(tmp_path: Path) -> Path:
+    """The controller's kubeconfig for the env, as jarvis site passes it: _role's copy of the API's."""
+    return tmp_path / "controller.kubeconfig"
+
+
 def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tuple[str, ...] = (),
           env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> subprocess.CompletedProcess[str]:
     """The flux-operator role, or only its tasks_from files in order, on localhost with the venv's Python, which holds
@@ -225,11 +232,15 @@ def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tu
     reach = {"K8S_AUTH_KUBECONFIG": config, "KUBECONFIG": config, "SOPS_AGE_KEY_FILE": None,
              **{key: None for key in os.environ if key.lower() in ("https_proxy", "http_proxy", "all_proxy")},
              **(env or {})}
-    argv = (local_play(tmp_path, tasks), *LOCALHOST, "-e", f"ansible_python_interpreter={sys.executable}", *args)
+    # jarvis site passes the controller's kubeconfig for the env: here a copy of kubeconfig, so a task that reads the
+    # node's (k3s_kubeconfig_path) names another file than one that reads the controller's.
+    if kubeconfig:
+        _controller_config(tmp_path).write_bytes(kubeconfig.read_bytes())
+    argv = (local_play(tmp_path, tasks), *LOCALHOST, "-e", f"ansible_python_interpreter={sys.executable}",
+            "-e", f"controller_kubeconfig_path={_controller_config(tmp_path)}", *args)
     run = playbook(*argv, env=reach, json=json)
     if shown:
-        # A refusal changes nothing, so this run meets the same state. Its output prints a failed no_log task's
-        # fail_msg (ansible-core 2.22), which the JSON result censors.
+        # A refusal changes nothing, so this run meets the same state, and prints as jarvis site's does.
         again = playbook(*argv, env=reach)
         assert again.returncode == run.returncode, again.output
         run.output += again.output
@@ -280,8 +291,6 @@ def test_a_converged_cluster_changes_nothing(api: apiserver.Api, tmp_path: Path)
 
 
 _SOPS_ENV = "env-test"
-# no_log censors a refusal's JSON result, msg included.
-_CENSORED = ""
 # The task that reads the key file's identities. A refusal checks it never ran; a new sops-age, that it did.
 _DERIVE = "Derive the public key of each identity in the age private key file"
 
@@ -296,19 +305,23 @@ def _sops_age(kubeconfig: Path, tmp_path: Path, keyfile: Path, *recipients: str,
 @pytest.mark.parametrize(
     ("tasks_from", "refusal"),
     [
-        pytest.param(("sops_age.yml", "sops_age_secret.yml"), "Require an age private key when the sops-age secret is absent",
-                     id="sops-age"),
-        pytest.param(("sops_age_key_file.yml", "deploy_key.yml"), "Require the age private key to decrypt the deploy key",
-                     id="deploy-key"),
+        pytest.param(("sops_age.yml", "sops_age_secret.yml"), (
+            "Require an age private key when the sops-age secret is absent",
+            "Set SOPS_AGE_KEY_FILE or age_key_file to the age private key on the controller before running flux-operator"
+            " (bootstrap secret flux-system/sops-age)."), id="sops-age"),
+        pytest.param(("sops_age_key_file.yml", "deploy_key.yml"), (
+            "Require the age private key to decrypt the deploy key",
+            "flux-system/flux-deploy-key is absent and decrypting sealed needs the age key. Set SOPS_AGE_KEY_FILE or"
+            " age_key_file."), id="deploy-key"),
     ],
 )
 def test_a_run_without_the_age_key_refuses_while_its_secret_is_absent(
-    api: apiserver.Api, tmp_path: Path, tasks_from: tuple[str, ...], refusal: str
+    api: apiserver.Api, tmp_path: Path, tasks_from: tuple[str, ...], refusal: tuple[str, str]
 ) -> None:
     """Rule: while sops-age or the deploy key is absent, a run without the age key file refuses before any change."""
     run = _role(tmp_path, api.config, "-e", json.dumps({"jarvis_env": _SOPS_ENV, "flux_deploy_key_file": str(tmp_path / "sealed")}),
                 *_key_vars(tmp_path / "missing-age-key"), tasks_from=tasks_from)
-    assert run.returncode != 0 and failed_task(run) == (refusal, _CENSORED), run.output
+    assert run.returncode != 0 and failed_task(run) == refusal, run.output
     assert (_get(api, _secret_path("sops-age")), _get(api, _secret_path("flux-deploy-key"))) == (None, None)
 
 
@@ -334,67 +347,87 @@ def _key_file(tmp_path: Path, *identities: _Identity) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("keys", "recipients", "held"),
+    "keys",
     [
-        pytest.param(("other", "env"), ("recovery", "env"), ("env",), id="one-env-identity"),
-        pytest.param(("other", "first", "second"), ("first", "second"), ("first", "second"), id="two-env-identities"),
+        # The working key last, behind another key and the recovery key: it is chosen as the rule's first recipient,
+        # wherever it stands in the file.
+        pytest.param(("other", "recovery", "working"), id="recovery-key-too"),
+        pytest.param(("other", "working"), id="working-key-only"),
     ],
 )
-def test_new_sops_age_holds_only_the_env_identities_one_per_line(
-    api: apiserver.Api, tmp_path: Path, keys: tuple[str, ...], recipients: tuple[str, ...], held: tuple[str, ...]
-) -> None:
-    """Rule: a new flux-system/sops-age holds the key file's identities for the env's recipients and no other, one per
-    line (fix 6395612), with Flux's reconcile off, and none is printed."""
-    ids = {name: _identity() for name in {*keys, *recipients}}
+def test_new_sops_age_holds_the_working_identity_alone(api: apiserver.Api, tmp_path: Path, keys: tuple[str, ...]) -> None:
+    """Rule: a new flux-system/sops-age holds the key file's identity for the env's working key (the rule's first
+    recipient) and no other, wherever it stands in the file, so the recovery key never reaches the cluster; Flux's
+    reconcile is off, and no identity is printed."""
+    ids = {name: _identity() for name in ("other", "working", "recovery")}
     run = _sops_age(api.config, tmp_path, _key_file(tmp_path, *[ids[name] for name in keys]),
-                    *[ids[name].public for name in recipients])
+                    ids["working"].public, ids["recovery"].public)
     assert run.returncode == 0 and changed(run) == {"localhost": 1}, run.output
     assert ran(run, _DERIVE) == {"localhost": "ok"}
-    assert _secret_data(api, "sops-age") == {"age.agekey": "\n".join(ids[name].line for name in held)}
+    assert _secret_data(api, "sops-age") == {"age.agekey": ids["working"].line}
     assert _get(api, _secret_path("sops-age"))["metadata"]["annotations"] == {"kustomize.toolkit.fluxcd.io/reconcile": "disabled"}
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
 
 
-_OVERWRITE = ("Refuse to overwrite an existing sops-age secret with different content", _CENSORED)
+_OVERWRITE = ("Refuse to overwrite an existing sops-age secret with different content",
+              "flux-system/sops-age already exists with different content and may be the only copy of the age key. Do not"
+              " delete it. Point SOPS_AGE_KEY_FILE or age_key_file at the original key, or copy age.agekey from the secret"
+              " back to that path first (infra/ansible/README.md, Recovery).")
+_MORE = ("Refuse a sops-age secret that holds another key too",
+         "flux-system/sops-age holds an age identity besides the env's working key: on an env recovered with its recovery"
+         " key before this release, that is the recovery key. The key file holds the working key, so make the secret again"
+         " from it: kubectl --kubeconfig {kubeconfig} -n flux-system delete secret sops-age, then jarvis site --env env-test"
+         " --tags flux-operator. Then replace the recovery key (docs/secrets.md, Recovery).")
 
 
 @pytest.mark.parametrize(
-    ("keys", "recipients", "existing", "refusal", "shown"),
+    ("existing", "refusal", "shown"),
     [
-        pytest.param(("other", "first", "second"), ("first", "second"), "{keyfile}", None, False, id="whole-key-file"),
-        pytest.param(("other", "env"), ("env",), "{env.line}", None, False, id="env-identity-only"),
-        pytest.param(("other", "first", "second"), ("first", "second"), "{first.line}", _OVERWRITE, False,
-                     id="one-of-two"),
-        pytest.param(("env",), ("env",), "# public key: {other.public}\n{other.line}", _OVERWRITE, True,
-                     id="another-identity"),
+        pytest.param("{keyfile}", None, False, id="as-the-key-file-holds-it"),
+        pytest.param("{working.line}", None, False, id="working-identity-only"),
+        # What a recovery with the recovery key left there before this release.
+        pytest.param("{working.line}\n{recovery.line}", _MORE, True, id="recovery-identity-too"),
+        pytest.param("{recovery.line}", _OVERWRITE, False, id="recovery-identity-only"),
+        pytest.param("# public key: {other.public}\n{other.line}", _OVERWRITE, True, id="another-identity"),
     ],
 )
-def test_existing_sops_age_passes_untouched_only_when_it_holds_the_env_identities(
-    api: apiserver.Api, tmp_path: Path, keys: tuple[str, ...], recipients: tuple[str, ...], existing: str,
-    refusal: tuple[str, str] | None, shown: bool,
+def test_existing_sops_age_passes_untouched_only_when_it_holds_the_working_identity_alone(
+    api: apiserver.Api, tmp_path: Path, existing: str, refusal: tuple[str, str] | None, shown: bool
 ) -> None:
-    """Rule: an existing flux-system/sops-age that holds every env identity passes untouched, whatever else it holds;
-    one that does not may be the only copy of another key, so the run refuses before any change."""
-    ids = {name: _identity() for name in ("other", "env", "first", "second")}
-    keyfile = _key_file(tmp_path, *[ids[name] for name in keys])
+    """Rule: an existing flux-system/sops-age whose one identity is the env's working key passes untouched, comment
+    lines and all. One without it may be the only copy of another key, so the run refuses before any change; one that
+    holds another key too is refused, naming how to make it again from the key file."""
+    ids = {name: _identity() for name in ("other", "working", "recovery")}
+    keyfile = _key_file(tmp_path, ids["working"])
     version = _seal_sops_age(api, existing.format(keyfile=keyfile.read_text(encoding="utf-8"), **ids))
-    run = _sops_age(api.config, tmp_path, keyfile, *[ids[name].public for name in recipients], shown=shown)
+    run = _sops_age(api.config, tmp_path, keyfile, ids["working"].public, ids["recovery"].public, shown=shown)
+    refusal = refusal and (refusal[0], refusal[1].format(kubeconfig=_controller_config(tmp_path)))
     assert (run.returncode != 0) is (refusal is not None) and failed_task(run) == refusal, run.output
     assert changed(run) == {"localhost": 0} and _version(api, _secret_path("sops-age")) == version
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
 
 
-def test_key_file_without_the_env_identity_refuses_before_the_operator_install(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: the whole role stops at the age key check, before the operator lookup, Helm or any cluster write."""
-    other, recipient = _identity(), _identity()
+@pytest.mark.parametrize("held", [pytest.param("other", id="another-key"), pytest.param("recovery", id="recovery-key-only")])
+def test_key_file_without_the_working_identity_refuses_before_the_operator_install(
+    api: apiserver.Api, tmp_path: Path, held: str
+) -> None:
+    """Rule: a key file without the env's working key, the recovery key alone included, stops the whole role at the age
+    key check, naming the key it needs, before the operator lookup, Helm or any cluster write."""
+    ids = {name: _identity() for name in ("other", "working", "recovery")}
+    keyfile = _key_file(tmp_path, ids[held])
     helm_log = tmp_path / "helm.log"
-    helm = fake_tool(tmp_path / "bin", "helm", f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {helm_log}\n")
-    run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), "-e", f"helm_binary_path={helm}",
-                *_key_vars(_key_file(tmp_path, other), recipient.public), shown=True)
+    fake_tool(tmp_path / "bin", "helm", f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {helm_log}\n")
+    run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), *_key_vars(keyfile, ids["working"].public,
+                ids["recovery"].public), env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, shown=True)
     assert run.returncode != 0 and failed_task(run) == (
-        "Refuse a key file with no identity for the env's age recipient", _CENSORED), run.output
+        "Refuse a key file without the env's working key",
+        f"No identity in the age key file {keyfile} is the env's working key ({ids['working'].public}, the first age recipient"
+        f" for envs/{load_cluster_vars()['jarvis_env']}/secrets/ in .sops.yaml). Point SOPS_AGE_KEY_FILE or age_key_file at"
+        " this env's working key. If the working key is lost and the file holds the recovery key, run jarvis secrets --env"
+        f" {load_cluster_vars()['jarvis_env']} --rotate age first (docs/secrets.md, Recovery)."), run.output
     assert changed(run) == {"localhost": 0} and ran(run, "Check whether Flux Operator deployment exists") == {}
-    assert (helm_log.exists(), _get(api, _secret_path("sops-age")), other.line in run.output) == (False, None, False)
+    assert (helm_log.exists(), _get(api, _secret_path("sops-age"))) == (False, None)
+    assert [name for name, identity in ids.items() if identity.line in run.output] == []
 
 
 def test_missing_age_keygen_is_named_before_no_log(api: apiserver.Api, tmp_path: Path) -> None:
@@ -454,7 +487,9 @@ def test_sops_age_refuses_a_key_file_not_0600_or_not_the_runners(
     run = _sops_age(api.config, tmp_path, keyfile, identity.public,
                     env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, shown=shown)
     assert run.returncode != 0 and failed_task(run) == (
-        "Refuse an age private key that is not mode 0600 and owned by the runner", _CENSORED), run.output
+        "Refuse an age private key that is not mode 0600 and owned by the runner",
+        f"The age private key file {keyfile} must be mode 0600 and owned by the user running this play: chmod 600 {keyfile},"
+        " and chown it to that user."), run.output
     assert ran(run, _DERIVE) == {}
     assert (_get(api, _secret_path("sops-age")), identity.line in run.output) == (None, False)
 
@@ -543,9 +578,10 @@ def test_root_source_lookup_error_does_not_set_the_hold(tmp_path: Path) -> None:
 _GITHUB_KEY = defaults("cluster-vars")["flux_known_hosts"]
 
 
-def test_fresh_cluster_creates_the_deploy_key_secret_once(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: an ssh:// root's sealed deploy key becomes flux-system/flux-deploy-key once, with GitHub's host key and
-    Flux's reconcile off; a later run needs no age key and leaves it, and the key is never printed."""
+def test_deploy_key_secret_is_made_once_and_its_known_hosts_kept_current(api: apiserver.Api, tmp_path: Path) -> None:
+    """Rule: an ssh:// root's sealed deploy key becomes flux-system/flux-deploy-key once, with the env's host key and
+    Flux's reconcile off. A later run needs no age key: it leaves the Secret as it is, or sets a new host key on it
+    (GitHub rotated its key), keeping the identity. The key is never printed."""
     require_cli("sops")
     from jarvis.secrets.sops import encrypt_secret_to_file
 
@@ -563,92 +599,27 @@ def test_fresh_cluster_creates_the_deploy_key_secret_once(api: apiserver.Api, tm
                   "stringData": {"identity": private}},
     )
     sealed = instance / "envs" / _SOPS_ENV / "secrets" / "flux-deploy-key.sops.yaml"
-    deploy_key = ["-e", json.dumps({"flux_deploy_key_file": str(sealed), "flux_known_hosts": _GITHUB_KEY})]
-    versions = []
-    # Human output: the key is multi-line, and JSON would print it escaped. The second run has no age key, so a second
-    # create would fail to decrypt, where one from the same sealed file would change nothing.
-    for keyfile in (_key_file(tmp_path, identity), tmp_path / "missing-age-key"):
-        run = _role(tmp_path, api.config, *deploy_key, *_key_vars(keyfile), tasks_from=("sops_age_key_file.yml", "deploy_key.yml"),
-                    json=False)
-        assert run.returncode == 0 and private not in run.output, run.output
+    rotated = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRotatedFixtureKeyForTheTestOnly"
+    versions, data, counts = [], [], []
+    # The key is multi-line: JSON prints it escaped, and a Secret's data comes back in base64, so all three forms are
+    # checked. Only the first run has the age key, so a second create would fail to decrypt.
+    for keyfile, known_hosts in ((_key_file(tmp_path, identity), _GITHUB_KEY), (tmp_path / "missing-age-key", _GITHUB_KEY),
+                                 (tmp_path / "missing-age-key", rotated)):
+        deploy_key = ["-e", json.dumps({"flux_deploy_key_file": str(sealed), "flux_known_hosts": known_hosts})]
+        run = _role(tmp_path, api.config, *deploy_key, *_key_vars(keyfile), tasks_from=("sops_age_key_file.yml", "deploy_key.yml"))
+        forms = (private, json.dumps(private)[1:-1], base64.b64encode(private.encode()).decode())
+        assert run.returncode == 0 and [form for form in forms if form in run.output] == [], run.output
         versions.append(_version(api, _secret_path("flux-deploy-key")))
+        data.append(_secret_data(api, "flux-deploy-key"))
+        counts.append(changed(run))
+    assert (versions[0] == versions[1] < versions[2], counts) == (True, [{"localhost": 1}, {"localhost": 0}, {"localhost": 1}]), versions
+    assert data == [{"identity": private, "known_hosts": _GITHUB_KEY}] * 2 + [{"identity": private, "known_hosts": rotated}]
     secret = _get(api, _secret_path("flux-deploy-key"))
-    assert (versions[1], secret["metadata"]["annotations"]) == (versions[0], {"kustomize.toolkit.fluxcd.io/reconcile": "disabled"})
-    assert _secret_data(api, "flux-deploy-key") == {"identity": private, "known_hosts": _GITHUB_KEY}
-
-
-def test_known_hosts_is_a_github_published_host_key() -> None:
-    """Rule: flux_known_hosts' default pins a key GitHub publishes (api.github.com/meta), so Flux trusts github.com only."""
-    import urllib.error
-    import urllib.request
-
-    # Unauthenticated calls share the runner's address limit; CI passes the workflow's read-only token.
-    request = urllib.request.Request("https://api.github.com/meta")
-    if token := os.environ.get("GITHUB_TOKEN"):
-        request.add_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            published = json.load(response)["ssh_keys"]
-    except urllib.error.HTTPError as error:
-        if error.code < 500:
-            raise
-        pytest.skip(f"api.github.com answers {error.code}; GitHub is down, not the pin")
-    host, key = _GITHUB_KEY.split(" ", 1)
-    assert host == "github.com"
-    assert key in published
-
-
-def _pinned_helm_version() -> str:
-    return str(load_role_defaults(FLUX_OPERATOR_ROLE_DIR)["helm_version"])
-
-
-def _fake_helm(log: Path, version: str) -> str:
-    """A helm that reports version like `helm version --short` and logs every call."""
-    return f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {log}\nif [[ \"$1\" == version ]]; then echo \"v{version}+gfixture\"; fi\n"
-
-
-def _helm_archive(tmp_path: Path, binary: str) -> tuple[Path, str]:
-    """A release-shaped archive holding linux-amd64/helm, and its sha256."""
-    path = tmp_path / "helm.tar.gz"
-    data = binary.encode("utf-8")
-    with tarfile.open(path, "w:gz") as archive:
-        member = tarfile.TarInfo("linux-amd64/helm")
-        member.size = len(data)
-        member.mode = 0o755
-        archive.addfile(member, io.BytesIO(data))
-    return path, hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def test_helm_cli_missing_or_another_version_is_replaced_then_left_alone(tmp_path: Path) -> None:
-    """Rule: a helm that is missing or reports another version is replaced from the pinned archive; one at the pin is
-    left alone, and nothing is downloaded."""
-    log = tmp_path / "helm.log"
-    installed = tmp_path / "bin" / "helm"
-    installed.parent.mkdir()
-    pinned = _fake_helm(log, _pinned_helm_version())
-    archive, digest = _helm_archive(tmp_path, pinned)
-
-    def run(url: str) -> subprocess.CompletedProcess[str]:
-        return _role(tmp_path, None, "-e", json.dumps({
-            "helm_binary_path": str(installed), "helm_download_url": url, "helm_linux_amd64_tarball_sha256": digest,
-            # Defaults are root:root. This play does not become root.
-            "helm_binary_owner": getpass.getuser(), "helm_binary_group": grp.getgrgid(os.getgid()).gr_name,
-        }), tasks_from=("helm_cli.yml",))
-
-    # A fresh node has no helm yet.
-    fresh = run(archive.as_uri())
-    assert fresh.returncode == 0 and installed.read_text(encoding="utf-8") == pinned, fresh.output
-    fake_tool(installed.parent, "helm", _fake_helm(log, "3.0.0"))
-    replaced = run(archive.as_uri())
-    assert replaced.returncode == 0 and installed.read_text(encoding="utf-8") == pinned, replaced.output
-    # The archive URL now points at nothing, so a download would fail the run.
-    again = run((tmp_path / "absent.tar.gz").as_uri())
-    assert again.returncode == 0 and changed(again) == {"localhost": 0}, again.output
+    assert secret["metadata"]["annotations"] == {"kustomize.toolkit.fluxcd.io/reconcile": "disabled"}
 
 
 def _installing_helm(api: apiserver.Api, log: Path) -> str:
-    """A helm at the pinned version whose install leaves the operator's Deployment Available, as
-    the chart and a kubelet would."""
+    """A helm whose install leaves the operator's Deployment Available, as the chart and a kubelet would."""
     deployment = {
         "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "flux-operator", "namespace": "flux-system"},
         "spec": {"selector": {"matchLabels": {"app": "op"}},
@@ -658,9 +629,6 @@ def _installing_helm(api: apiserver.Api, log: Path) -> str:
 import json, ssl, sys, urllib.request
 with open({str(log)!r}, "a") as out:
     out.write(" ".join(sys.argv[1:]) + "\\n")
-if sys.argv[1:2] == ["version"]:
-    print("v{_pinned_helm_version()}+gfixture")
-    sys.exit(0)
 context = ssl._create_unverified_context()
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({{}}), urllib.request.HTTPSHandler(context=context))
 def call(method, path, body):
@@ -673,30 +641,24 @@ call("PUT", {OPERATOR + "/status"!r}, doc)
 """
 
 
-@pytest.mark.parametrize(
-    ("reachable", "lookup", "calls"),
-    [
-        pytest.param(True, "ok", [
-            "version --short",
-            "upgrade --install flux-operator oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator --version 0.0.0-test"
-            " --namespace flux-system --create-namespace --wait --timeout 5m",
-        ], id="absent"),
-        pytest.param(False, "failed", None, id="unreachable"),
-    ],
-)
-def test_operator_lookup_installs_only_when_absent(
-    api: apiserver.Api, tmp_path: Path, reachable: bool, lookup: str, calls: list[str] | None
-) -> None:
-    """Rule: an operator Deployment the API reports absent installs the chart at the given pin; an API that does not
-    answer installs nothing (fix d191dcd)."""
+def _chart() -> str:
+    """The Flux Operator chart as core's OCIRepository pins it, which the Git HelmRelease reconciles: url@digest."""
+    spec = yaml.safe_load((REPO_ROOT / "core/platform/flux-operator/oci-repository.yaml").read_text(encoding="utf-8"))["spec"]
+    return f"{spec['url']}@{spec['ref']['digest']}"
+
+
+@pytest.mark.parametrize(("reachable", "lookup"), [pytest.param(True, "ok", id="absent"), pytest.param(False, "failed", id="unreachable")])
+def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path: Path, reachable: bool, lookup: str) -> None:
+    """Rule: an operator Deployment the API reports absent is installed once, by the controller's own helm on its
+    kubeconfig, from core's chart pin by digest; an API that does not answer installs nothing (fix d191dcd)."""
     helm_log = tmp_path / "helm.log"
-    helm = fake_tool(tmp_path / "bin", "helm", _installing_helm(api, helm_log))
+    fake_tool(tmp_path / "bin", "helm", _installing_helm(api, helm_log))
     config = api.config if reachable else _unreachable(tmp_path)
-    run = _role(tmp_path, config, *_flux_operator_extra(config), "-e", json.dumps({
-        "helm_binary_path": str(helm), "flux_operator_chart_version": "0.0.0-test",
-        # A helm at the pin is never downloaded again; a download from here would fail the run.
-        "helm_download_url": (tmp_path / "absent.tar.gz").as_uri(),
-    }), tasks_from=("operator.yml",))
+    run = _role(tmp_path, config, *_flux_operator_extra(config), tasks_from=("chart_pin.yml", "operator.yml"),
+                env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"})
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
+    calls = [f"upgrade --install flux-operator {_chart()} --kubeconfig {_controller_config(tmp_path)} --namespace flux-system"
+             " --create-namespace"
+             " --server-side=true --force-conflicts --wait --timeout 5m"] if reachable else None
     assert (helm_log.read_text(encoding="utf-8").splitlines() if helm_log.exists() else None) == calls

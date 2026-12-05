@@ -5,7 +5,7 @@
 1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`, no foreign or unmarked k3s, and each declared data disk.
 2. `base-os` on every host.
 3. The k3s server on `control_plane`, then every other host as an agent, one at a time. Node role labels and the dedicated taint.
-4. `kubeconfig` and `flux-operator` on `control_plane`.
+4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is installed from the controller, with its own Helm (`mise.toml`), by the digest core pins.
 
 Before a run, every inventory hostname resolves on the controller and every node, `ssh_user` has key login and passwordless sudo, and `known_hosts` is seeded; `jarvis node prep` gets a node there. Any run that touches k3s (`--tags k3s`, untagged, `--check`, adding a node) decrypts `secrets/k3s-token.sops.yaml` on the controller, so it needs the age key file (`age_key_file`, or `SOPS_AGE_KEY_FILE`; mode `0600` and yours). `--tags labels` needs none.
 
@@ -25,7 +25,7 @@ The host name must be an inventory key and resolve on the controller. It settles
 | `node-disk` | Check a declared data disk. Never partitions, formats, wipes or mounts | `jarvis site --env <env> --tags node-disk` |
 | `k3s` | k3s server, agents, node role labels, the dedicated taint | `jarvis site --env <env> --tags k3s` |
 | `labels` | Only the node role labels and the taint; reads no sealed token | `jarvis site --env <env> --tags labels` |
-| `flux-operator` | Flux Operator, `sops-age`, deploy key, FluxInstance and `sync.yaml` (once) | `jarvis site --env <env> --tags flux-operator` |
+| `flux-operator` | The kubeconfig, then Flux Operator, `sops-age` (the working key alone), the deploy key, FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` on every run | `jarvis site --env <env> --tags flux-operator` |
 | `kubeconfig` | Write `~/.kube/jarvis-<jarvis_env>.yaml` (mode `0600`) for the runner; `~/.kube/config` is never touched | `jarvis site --env <env> --tags kubeconfig` |
 | `time` | Chrony and timezone (after `base-os`) | `jarvis site --env <env> --tags time` |
 | `apt-policy` | Apt refresh, upgrade timers, security-only unattended-upgrades | `jarvis site --env <env> --tags apt-policy` |
@@ -41,6 +41,8 @@ The opening play checks every host, so a narrow run while a node is down needs `
 **Edge hosts** (`base-os`): `DNSStubListener=no` and `/etc/resolv.conf` → `/run/systemd/resolve/resolv.conf`. On an existing cluster, run `jarvis site --env <env> --tags resolved --limit edge` before App DNS is applied, and again after adding a host to `edge`.
 
 A `#` comment in a host template reaches the node, so rewording it restarts the service; explain in a Jinja `{# #}` comment.
+
+`no_log` hides a task's result, but `jarvis site` still prints a failed task's message. So no assert or `fail` sets `no_log`, and none names a variable a `no_log` task sets.
 
 ## Patching and reboots
 

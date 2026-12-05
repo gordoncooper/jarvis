@@ -136,6 +136,26 @@ the upgrade.
   node-disk refuses either one that isn't a folder under the data mount, the mount itself
   included: a `backup_path` at the mount was accepted, then refused once backups had written
   into it.
+- A new cluster's Flux Operator chart is installed from the controller, with the Helm `mise.toml`
+  pins, on the env's kubeconfig, and pulled by the digest core's `oci-repository.yaml` pins, as the
+  Git HelmRelease reconciles it. The node no longer downloads its own Helm: `helm_version`, its
+  sha256 and the Helm CLI's approval in the dependency dashboard go. The install takes the fields
+  helm-controller holds, so [Recovery](infra/ansible/README.md#recovery)'s step for an unusable
+  operator Deployment (delete it, then `jarvis site --tags flux-operator`) works; under Helm 4 it
+  failed on a conflict with helm-controller. `--tags flux-operator` writes the kubeconfig first.
+- `flux-system/sops-age` holds the env's working key alone (its rule's first recipient), never the
+  recovery key, wherever the key file holds it. A key file without the working key, the recovery
+  key alone included, is refused, naming the key and `jarvis secrets --rotate age`; an existing
+  `sops-age` that holds another key beside the working key is refused, naming how to make it again.
+- The flux-operator role sets `flux-deploy-key`'s `known_hosts` to `flux_known_hosts` on every run,
+  which needs no age key, so a host key GitHub rotates reaches a running cluster.
+- Each refusal in core's Ansible shows its message: seven asserts that set `no_log` (the age key's
+  file, mode and identity, `sops-age`, the deploy key, the kubeconfig) printed only their names in
+  the JSON result. The age key's mode refusal names the file and the `chmod`.
+- The kubeconfig play refuses a node with no `/etc/rancher/k3s/k3s.yaml`, naming the k3s play,
+  where the hidden read failed; its rewrite refusal names the file and the server line.
+- The opening play checks core's FluxInstance and the env's `flux/sync.yaml` apart; a missing
+  `sync.yaml` names `jarvis render --env <env>`, then commit and push.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
   a wait for `jarvis verify`.
@@ -157,6 +177,10 @@ the upgrade.
 - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
   `/usr/bin` on Ubuntu and on macOS), and names either one that is missing before it changes
   anything.
+- An env recovered with its recovery key (Recovery 1 in `docs/secrets.md`) holds that key in
+  `flux-system/sops-age` too, and `jarvis site` refuses it: follow Recovery 5 there.
+- The first control-plane node's `/usr/local/bin/helm` is no longer used; `sudo rm
+  /usr/local/bin/helm` there removes it.
 - A `data_disk` host whose `backup_path` is the data mount itself is refused: move the backups
   into a folder under it first (`etcd-snapshots/` and `restic/` into, say, `<mount>/backup/`),
   then set `backup_path` to that folder.

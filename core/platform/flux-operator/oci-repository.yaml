@@ -1,4 +1,4 @@
-# The chart pin, by tag and digest. The flux-operator Ansible role reads spec.ref.tag.
+# The chart pin, by tag and digest. The flux-operator Ansible role's first install pulls url@digest.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:

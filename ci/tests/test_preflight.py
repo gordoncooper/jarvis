@@ -25,7 +25,8 @@ _BOTH = ("cp-1", "wk-1")
 _PROBES = ["is-active k3s", "is-active k3s-agent"]
 _MEMORY = "Require a readable eviction-hard memory.available on each host"
 _UNREADABLE = "eviction-hard's memory.available on {host} is not a Kubernetes quantity (such as 100Mi) or a percent (such as 10%)."
-_FLUX = "Require the env FluxInstance and Flux sources in Git"
+_FLUX_INSTANCE = "Require core's FluxInstance"
+_FLUX_SYNC = "Require the env's Flux sources in Git"
 _CONTROL_PLANES = "Assert exactly one control_plane host"
 _COUNTED = ("control_plane has {} hosts; expected exactly one. Pass both inventories with jarvis site --env <env> (hosts file,"
             " then infra/inventory/roles).")
@@ -90,12 +91,11 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
                      ("wk-1",), [], id="host-memory-in-megabytes"),
         pytest.param({"jarvis_instance_root": None}, ("Require the instance repository", "jarvis_instance_root is not set: run"
                      " jarvis site --env <env> from the instance repository, which passes it."), _BOTH, [], id="no-instance-repository"),
-        pytest.param({"jarvis_env": "env-absent"}, (_FLUX, "core/flux/flux-instance.yaml (core's) or envs/env-absent/flux/sync.yaml"
-                     " is missing. flux-operator applies them on a new cluster; commit sync.yaml before running site.yml."),
-                     _BOTH, [], id="env-without-its-flux"),
-        pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, (_FLUX, "core/flux/flux-instance.yaml (core's) or"
-                     " envs/env-00/flux/sync.yaml is missing. flux-operator applies them on a new cluster; commit sync.yaml before"
-                     " running site.yml."), _BOTH, [], id="no-core-flux-instance"),
+        pytest.param({"jarvis_env": "env-absent"}, (_FLUX_SYNC, "envs/env-absent/flux/sync.yaml is missing: run jarvis render"
+                     " --env env-absent, then commit and push."), _BOTH, [], id="env-without-its-flux"),
+        pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, (_FLUX_INSTANCE, "/nonexistent/flux-instance.yaml is"
+                     " missing: the core checkout jarvis site runs from has no core/flux/flux-instance.yaml."), _BOTH, [],
+                     id="no-core-flux-instance"),
         pytest.param({"gpu": ("cp-1",), "node_pci_devices_path": "/nonexistent/pci-devices"},
                      ("A declared gpu host has an NVIDIA device", "gpu host cp-1 has no NVIDIA device."), ("cp-1",), [],
                      id="gpu-host-without-nvidia"),
@@ -124,7 +124,7 @@ def test_a_refused_host_stops_every_host_before_any_change(
 
 
 # The checks a passing host must have run, not skipped: the memory threshold, the Flux files, the probe and the guard.
-_PASSED = (_MEMORY, _FLUX, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
+_PASSED = (_MEMORY, _FLUX_INSTANCE, _FLUX_SYNC, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
 
 
 @pytest.mark.parametrize(

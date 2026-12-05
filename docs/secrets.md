@@ -57,7 +57,7 @@ Each needs a key that opens the env's files, changes only the instance repositor
 After `--rotate age`:
 
 1. Commit and push.
-2. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret sops-age && jarvis site --tags flux-operator`. Flux decrypts nothing between steps 1 and 2.
+2. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret sops-age && jarvis site --tags flux-operator`, which makes it again with the new working key alone. Flux decrypts nothing between steps 1 and 2.
 3. Once Flux is Ready, delete every other key's lines from the key file.
 
 After `--rotate deploy-key`: add the printed key to the forge (read-only), commit and push, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret flux-deploy-key && jarvis site --tags flux-operator`. Once Flux reads the repository, remove the old key from the forge.
@@ -78,11 +78,12 @@ The restic passwords, the CA and the k3s tokens live in running systems too, so 
 
 1. **The working key is lost, the recovery key is not:** put the recovery key at `age_key_file` (mode `0600`), run `jarvis secrets --rotate age`, then the steps after it above; the last one takes the recovery key off the controller again.
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Do not delete sealed files or run `jarvis secrets`.
-3. **The cluster is up and every key is gone:** make a new age key, put its public key on the env's rule, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
+3. **The cluster is up and every key is gone:** make a new age key, put its public key on the env's rule in place of the lost keys, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
    - `secrets/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --force <file>`.
    - `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`: `jarvis encrypt --env <env> --app app-<name> --force <file>`.
 
    Never print a value. Prove the new key with `jarvis age-key-check` before replacing `flux-system/sops-age`. Do not run `jarvis secrets`.
 4. **The cluster is gone too:** `jarvis secrets` mints new values; rotate restic and the CA before treating them as live.
+5. **`jarvis site` refuses a `sops-age` that holds another key too:** step 1, run with an older core, put the recovery key in the cluster beside the working key, so it is in etcd and every snapshot since. Make the Secret again from the working key: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret sops-age && jarvis site --tags flux-operator`. Then replace the recovery key: take its public key off the env's rule in `.sops.yaml`, run `jarvis secrets --update-recipients`, then `jarvis secrets --add-recovery-key`, and commit and push.
 
 `jarvis node prep` only checks that the key at `age_key_file` is one of the env's recipients; one that is not changes nothing and points here.

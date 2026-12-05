@@ -23,7 +23,8 @@ def _load(path: str) -> list[dict]:
 
 
 # Tagged always, so every run lists them: the opening play's checks, and the flux-operator play's check-mode notice.
-[FLUX_OPERATOR_PLAY] = [play for play in _load("site.yml") if "flux-operator" in play.get("tags", [])]
+[FLUX_OPERATOR_PLAY] = [play for play in _load("site.yml")
+                       if any(isinstance(role, dict) and role.get("role") == "flux-operator" for role in play.get("roles", []))]
 ALWAYS = [
     *_names(_load("tasks/preflight.yml")),
     *_names(_load("tasks/assert-gpu.yml")),

@@ -1,11 +1,25 @@
 ---
+# controller_kubeconfig_path: the env's kubeconfig on the controller, which jarvis site passes.
 - name: Install the per-env kubeconfig for the site.yml runner
   vars:
-    k3s_kubeconfig_home: "{{ lookup('env', 'HOME') }}"
-    k3s_kubeconfig_dir: "{{ k3s_kubeconfig_home }}/.kube"
-    k3s_kubeconfig_runner_path: "{{ k3s_kubeconfig_dir }}/jarvis-{{ jarvis_env }}.yaml"
     k3s_kubeconfig_server_pattern: 'https://127\.0\.0\.1:6443'
   block:
+    # The slurp below hides its result, a missing file's error included.
+    - name: Find the node kubeconfig
+      ansible.builtin.stat:
+        path: "{{ k3s_kubeconfig_path }}"
+      register: k3s_kubeconfig_stat
+
+    - name: Require the node kubeconfig
+      ansible.builtin.assert:
+        that:
+          - k3s_kubeconfig_stat.stat.exists
+        fail_msg: >-
+          {{ inventory_hostname }} has no {{ k3s_kubeconfig_path }}, which the k3s server writes when it
+          starts: run jarvis site --env {{ jarvis_env }} without --tags (its k3s play), or check
+          systemctl status k3s on {{ inventory_hostname }}.
+        quiet: true
+
     - name: Read the node kubeconfig
       ansible.builtin.slurp:
         src: "{{ k3s_kubeconfig_path }}"
@@ -29,12 +43,14 @@
       ansible.builtin.assert:
         that:
           - k3s_kubeconfig_rewritten != (k3s_kubeconfig_slurp.content | b64decode)
-        fail_msg: kubeconfig server line was not rewritten
-      no_log: true
+        fail_msg: >-
+          {{ k3s_kubeconfig_path }} on {{ inventory_hostname }} has no server line
+          https://127.0.0.1:6443 to point at {{ inventory_hostname }}.
+        quiet: true
 
     - name: Ensure the runner kubeconfig directory exists
       ansible.builtin.file:
-        path: "{{ k3s_kubeconfig_dir }}"
+        path: "{{ controller_kubeconfig_path | dirname }}"
         state: directory
         mode: "0700"
       delegate_to: localhost
@@ -43,7 +59,7 @@
     - name: Write the per-env kubeconfig
       ansible.builtin.copy:
         content: "{{ k3s_kubeconfig_rewritten }}"
-        dest: "{{ k3s_kubeconfig_runner_path }}"
+        dest: "{{ controller_kubeconfig_path }}"
         mode: "0600"
         backup: false
       delegate_to: localhost

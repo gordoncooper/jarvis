@@ -82,11 +82,6 @@
       "pinDigests": true
     },
     {
-      "description": "Helm host CLI version and sha256 are bumped together by PR, opened after approval in the dependency dashboard.",
-      "matchDepNames": ["helm/helm"],
-      "dependencyDashboardApproval": true
-    },
-    {
       "description": "kubectl (mise.toml) and the admission test's kube-apiserver (mise.dev.toml) move together and stay on the k3s minor. Raise this cap in the same PR that moves k3s_version to the next minor. A test fails if they drift apart.",
       "groupName": "kubernetes",
       "matchManagers": ["mise"],
@@ -130,7 +125,7 @@
       "enabled": false
     },
     {
-      "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so charts and images there don't wait). Majors stay manual, and so do k3s and the Helm CLI, which wait for approval in the dependency dashboard.",
+      "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so charts and images there don't wait). Majors stay manual, and so do k3s, which waits for approval in the dependency dashboard, and the Helm CLI (mise.toml), which installs a new cluster's Flux Operator.",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
       "matchPackageNames": ["!k3s-io/k3s", "!helm/helm"],
       "automerge": true,
@@ -183,8 +178,8 @@
     },
     {
       "customType": "regex",
-      "description": "A `# renovate:` comment over a version line: the Flux distribution in core's FluxInstance, which every env runs at its core tag, and the Helm host CLI for the flux-operator role's bootstrap. A Flux bump merges only after the Flux Operator version that supports it is live, because the operator ships the manifests for each Flux version.",
-      "managerFilePatterns": ["/^core\\/flux\\/flux-instance\\.yaml$/", "/^infra\\/ansible\\/roles\\/flux-operator\\/defaults\\/main\\.yml$/"],
+      "description": "A `# renovate:` comment over a version line: the Flux distribution in core's FluxInstance, which every env runs at its core tag. A Flux bump merges only after the Flux Operator version that supports it is live, because the operator ships the manifests for each Flux version.",
+      "managerFilePatterns": ["/^core\\/flux\\/flux-instance\\.yaml$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+?) depName=(?<depName>\\S+?)(?: versioning=(?<versioning>\\S+?))?\\s*\\n\\s*\\w+:\\s*\"?(?<currentValue>\\d+\\.\\d+\\.\\d+)\"?\\s*\\n"
       ],

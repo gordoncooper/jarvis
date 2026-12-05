@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from jarvis.env.runtime import instance_root
+from jarvis.env.runtime import instance_root, kubeconfig_for
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import age
@@ -27,11 +27,12 @@ from jarvis.secrets import age
 
 def site_vars(instance: Path, env: str, cluster_vars: dict[str, Any]) -> dict[str, Any]:
     """What every play reads of the env, resolved once: its cluster-vars with the schema's
-    defaults (validate_one_env's result), the instance, the working age key's path, and the age
-    recipients of the env's .sops.yaml rule."""
+    defaults (validate_one_env's result), the instance, the controller's kubeconfig for the env,
+    the working age key's path, and the age recipients of the env's .sops.yaml rule."""
     return {
         **cluster_vars,
         "jarvis_instance_root": str(instance),
+        "controller_kubeconfig_path": str(kubeconfig_for(env)),
         "sops_age_key_file": str(age.key_path(cluster_vars["age_key_file"])),
         "sops_age_recipients": age.recipients(instance / ".sops.yaml", env),
     }

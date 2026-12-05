@@ -16,6 +16,5 @@
       - sops_age_key_stat.stat.mode == '0600'
       - (sops_age_key_stat.stat.uid | int) == (sops_age_runner_uid.stdout | trim | int)
     fail_msg: >-
-      The age private key file must be mode 0600 and owned by the user
-      running this play.
-  no_log: true
+      The age private key file {{ sops_age_key_file }} must be mode 0600 and owned by the user
+      running this play: chmod 600 {{ sops_age_key_file }}, and chown it to that user.

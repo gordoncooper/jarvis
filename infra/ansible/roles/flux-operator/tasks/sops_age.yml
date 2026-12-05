@@ -27,7 +27,6 @@
 
 - name: Stat the SOPS key file
   ansible.builtin.import_tasks: sops_age_key_file.yml
-  no_log: true
 
 - name: Require an age private key when the sops-age secret is absent
   ansible.builtin.assert:
@@ -37,13 +36,12 @@
       Set SOPS_AGE_KEY_FILE or age_key_file to the age private key on the
       controller before running flux-operator (bootstrap secret flux-system/sops-age).
   when: not (flux_sops_age_present | bool)
-  no_log: true
 
 - name: Check age key file mode and owner
   ansible.builtin.include_tasks: sops_age_key_mode.yml
   when: sops_age_key_stat.stat.exists | default(false)
 
-# Outside the no_log block: a missing age-keygen must name itself.
+# A missing age-keygen names itself here, before the tasks below that hide their result.
 - name: Check whether age-keygen is on PATH
   ansible.builtin.command:
     argv:
@@ -68,18 +66,18 @@
       A missing binary would otherwise fail inside a no_log task.
   when: sops_age_key_stat.stat.exists | default(false)
 
+# Each task here that reads the key or the Secret's data hides its result. The asserts show their
+# messages, which name no key.
 - name: Use the age private key when the file exists
   when: sops_age_key_stat.stat.exists | default(false)
-  no_log: true
   block:
     - name: Require age private key file on the controller
       ansible.builtin.assert:
         that:
           - lookup('file', sops_age_key_file, errors='ignore') | length > 0
         fail_msg: >-
-          The age private key file is missing or empty. Set SOPS_AGE_KEY_FILE
-          or age_key_file.
-      no_log: true
+          The age private key file {{ sops_age_key_file }} is empty. Set SOPS_AGE_KEY_FILE
+          or age_key_file to the env's working key.
 
     - name: Read the identities in the age private key file
       ansible.builtin.set_fact:
@@ -103,51 +101,56 @@
       run_once: true
       no_log: true
 
-    # sops_age_recipients: the env's .sops.yaml rule's, which jarvis site resolves.
-    - name: Keep only the identities for the env's age recipients
+    # sops_age_recipients: the env's .sops.yaml rule's, which jarvis site resolves. The first is the
+    # working key (jarvis init, --add-recovery-key and --rotate age keep it first). The cluster gets
+    # that one only: the recovery key stays offline, out of etcd and its snapshots.
+    - name: Keep only the identity for the env's working key
       ansible.builtin.set_fact:
-        # Double-quoted, so YAML turns the \n into a real newline.
-        flux_sops_age_key_content: "{{ flux_sops_age_publics.results | default([]) | selectattr('stdout', 'in', sops_age_recipients) | map(attribute='item') | join('\n') }}"
+        flux_sops_age_key_content: >-
+          {{ flux_sops_age_publics.results | default([]) | selectattr('stdout', 'equalto', sops_age_recipients[0])
+             | map(attribute='item') | first | default('') }}
       no_log: true
 
-    - name: Record whether the key file holds an identity for the env
-      ansible.builtin.set_fact:
-        flux_sops_age_matched: "{{ flux_sops_age_key_content | length > 0 }}"
-      no_log: true
-
-    - name: Refuse a key file with no identity for the env's age recipient
+    - name: Refuse a key file without the env's working key
       ansible.builtin.assert:
         that:
-          - flux_sops_age_matched | bool
+          - flux_sops_age_key_content | length > 0
         fail_msg: >-
-          No identity in the age key file matches the age recipient for
-          envs/{{ jarvis_env }}/secrets/ in .sops.yaml. Point SOPS_AGE_KEY_FILE
-          or age_key_file at the key for this env.
-      no_log: true
+          No identity in the age key file {{ sops_age_key_file }} is the env's working key
+          ({{ sops_age_recipients[0] }}, the first age recipient for envs/{{ jarvis_env }}/secrets/
+          in .sops.yaml). Point SOPS_AGE_KEY_FILE or age_key_file at this env's working key. If the
+          working key is lost and the file holds the recovery key, run jarvis secrets --env
+          {{ jarvis_env }} --rotate age first (docs/secrets.md, Recovery).
 
-    # The secret may hold more than the env's identity, and comment lines.
-    # It passes when its identities include every one chosen from the key file.
-    - name: Record whether the existing sops-age secret holds the env's identity
+    # The secret's identity lines, without its comment lines.
+    - name: Read the existing sops-age secret's identities
       ansible.builtin.set_fact:
-        flux_sops_age_secret_holds_match: >-
-          {{ flux_sops_age_key_content.splitlines()
-             | difference(_existing.splitlines() | map('trim') | list)
-             | length == 0 }}
-      vars:
-        _existing: >-
-          {{ (flux_sops_age_lookup.resources[0].data | default({}, true)).get('age.agekey', '')
-             | b64decode }}
+        flux_sops_age_secret_identities: >-
+          {{ ((flux_sops_age_lookup.resources[0].data | default({}, true)).get('age.agekey', '') | b64decode).splitlines()
+             | map('trim') | select('match', '^AGE-SECRET-KEY-1') | list }}
       when: flux_sops_age_present | bool
       no_log: true
 
     - name: Refuse to overwrite an existing sops-age secret with different content
       ansible.builtin.assert:
         that:
-          - flux_sops_age_secret_holds_match | bool
+          - flux_sops_age_key_content in flux_sops_age_secret_identities
         fail_msg: >-
           flux-system/sops-age already exists with different content and may be
           the only copy of the age key. Do not delete it. Point SOPS_AGE_KEY_FILE
           or age_key_file at the original key, or copy age.agekey from the secret
           back to that path first (infra/ansible/README.md, Recovery).
       when: flux_sops_age_present | bool
-      no_log: true
+
+    - name: Refuse a sops-age secret that holds another key too
+      ansible.builtin.assert:
+        that:
+          - flux_sops_age_secret_identities | length == 1
+        fail_msg: >-
+          flux-system/sops-age holds an age identity besides the env's working key: on an env
+          recovered with its recovery key before this release, that is the recovery key. The key
+          file holds the working key, so make the secret again from it: kubectl --kubeconfig
+          {{ controller_kubeconfig_path }} -n flux-system delete secret sops-age, then jarvis site
+          --env {{ jarvis_env }} --tags flux-operator. Then replace the recovery key
+          (docs/secrets.md, Recovery).
+      when: flux_sops_age_present | bool

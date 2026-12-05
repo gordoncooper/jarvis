@@ -56,11 +56,19 @@
       jarvis_instance_root is not set: run jarvis site --env <env> from the instance repository,
       which passes it.
 
-- name: Require the env FluxInstance and Flux sources in Git
+# flux-operator applies both on a new cluster.
+- name: Require core's FluxInstance
   ansible.builtin.assert:
     that:
       - flux_instance_file is file
+    fail_msg: >-
+      {{ flux_instance_file }} is missing: the core checkout jarvis site runs from has no
+      core/flux/flux-instance.yaml.
+
+- name: Require the env's Flux sources in Git
+  ansible.builtin.assert:
+    that:
       - flux_sync_file is file
     fail_msg: >-
-      core/flux/flux-instance.yaml (core's) or envs/{{ jarvis_env }}/flux/sync.yaml is missing.
-      flux-operator applies them on a new cluster; commit sync.yaml before running site.yml.
+      envs/{{ jarvis_env }}/flux/sync.yaml is missing: run jarvis render --env {{ jarvis_env }},
+      then commit and push.
