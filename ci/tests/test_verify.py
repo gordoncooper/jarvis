@@ -149,6 +149,12 @@ class Cluster:
     k3s_pin: str | None = None
     nodes_rc: int = 0
     leases_rc: int = 0
+    # k3s's HelmChart kube-system/traefik: its Job, the namespace it installs into when not its own, and its Helm
+    # release's records as (version, status) labels: an upgrade over the first install, deployed.
+    chart_job: str | None = "helm-install-traefik"
+    chart_target: str | None = None
+    releases: list[tuple[str, str]] = field(default_factory=lambda: [("1", "superseded"), ("2", "deployed")])
+    charts_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
@@ -218,6 +224,17 @@ class Cluster:
         if read in rollout:
             returncode, stdout, stderr = rollout[read]
             return completed(argv, stdout, returncode=returncode, stderr=stderr)
+        if read == "get helmcharts.helm.cattle.io -A -o json":
+            spec = {"targetNamespace": self.chart_target} if self.chart_target else {}
+            status = {"jobName": self.chart_job} if self.chart_job else {}
+            chart = {"metadata": {"namespace": "kube-system", "name": "traefik"}, "spec": spec, "status": status}
+            return completed(argv, {"items": [chart]}, returncode=self.charts_rc, stderr="forbidden")
+        if read == (f"get secrets -n {self.chart_target or 'kube-system'} -l owner=helm,name=traefik --field-selector "
+                    "type=helm.sh/release.v1 -o json"):
+            records = [{"metadata": {"name": f"sh.helm.release.v1.traefik.v{version}",
+                                     "labels": {"name": "traefik", "owner": "helm", "status": status, "version": version}}}
+                       for version, status in self.releases]  # fmt: skip
+            return completed(argv, {"items": records})
         if read == "get pods -A -o json":
             if self.pods_rc:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
@@ -265,9 +282,9 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
 # The line each check prints for a sound env, in verify's order; None: a check such an env does not run.
 _LINES = {
     "flux": "PASS Flux Ready", "secret": "PASS backups-restic present", "roles": "PASS node roles and enablelb",
-    "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "pods": "PASS pod health",
-    "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
-    "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=issuer=CN = fixture-ca",
+    "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "charts": "PASS k3s charts deployed",
+    "pods": "PASS pod health", "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
+    "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=CN = fixture-ca",
 }
 
 
@@ -400,6 +417,20 @@ _STATES = {
                                 "RollingUpdate strategy type")),
     "core-namespaces-unreadable": ({"namespaces_rc": 1}, _out(workloads="FAIL core workloads available: list core "
                                    "namespaces: forbidden")),
+    # A chart's latest Helm release is judged, by its version as a number, and nothing else: under failurePolicy retry
+    # its Job completes and the HelmChart reads not Failed while the upgrade fails. Its Job's logs say why.
+    "k3s-chart-upgrade-failed": ({"releases": [("9", "deployed"), ("10", "failed")]}, _out(charts="FAIL k3s charts "
+                                 "deployed: HelmChart kube-system/traefik: its Helm release's revision 10 is failed; read "
+                                 f"its Job's logs: {_KUBECTL} logs job/helm-install-traefik -n kube-system")),
+    "k3s-chart-older-revision-failed": ({"releases": [("9", "failed"), ("10", "deployed")]}, _out()),
+    "k3s-chart-upgrading": ({"releases": [("2", "deployed"), ("3", "pending-upgrade")]}, _out(charts="FAIL k3s charts "
+                            "deployed: HelmChart kube-system/traefik: its Helm release's revision 3 is pending-upgrade; read "
+                            f"its Job's logs: {_KUBECTL} logs job/helm-install-traefik -n kube-system")),
+    "k3s-chart-not-installed": ({"releases": [], "chart_job": None}, _out(charts="FAIL k3s charts deployed: HelmChart "
+                                "kube-system/traefik: no Helm release yet")),
+    # A chart that installs into another namespace keeps its release there.
+    "k3s-chart-in-its-target-namespace": ({"chart_target": "traefik-system"}, _out()),
+    "k3s-charts-unreadable": ({"charts_rc": 1}, _out(charts="FAIL k3s charts deployed: list HelmCharts: forbidden")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
     # A pod's spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: app/web: CrashLoopBackOff")),

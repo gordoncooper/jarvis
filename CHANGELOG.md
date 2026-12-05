@@ -37,6 +37,12 @@ the upgrade.
   now warns only of what a hosted app the env no longer lists left behind.
 - `jarvis verify` reads the rebuild hold first, and its line, like the drill's refusal, says to
   run `jarvis restore --all --env <env>`.
+- `jarvis verify` has a new check, `k3s charts deployed`: it fails each chart k3s installs (Traefik,
+  its CRDs) whose latest Helm release isn't `deployed`, and names the chart's Job, whose logs say
+  why. Under `failurePolicy: retry`, which core's HelmChartConfigs keep, a failed upgrade's Job
+  completes and the HelmChart doesn't read Failed, so verify passed while k3s retried it every few
+  seconds. Its HTTPS line prints openssl's `issuer=` once: `PASS LAN HTTPS and certificate
+  issuer=CN = …`.
 - `jarvis restore` runs no pod of its own to bind an unbound PVC: its ReplicationDestination
   places VolSync's mover where the PVC's workloads run, or on `--node`, and the mover, the claim's
   first consumer, binds the volume there. A workload's `nodeSelector` becomes a node-affinity term,
@@ -214,7 +220,8 @@ the upgrade.
 ### Upgrading
 
 - A script that reads `jarvis verify`'s output: a first run's line is `PASS <check> (<note>)`, not
-  `WARN`, and a backup `FAIL` line carries its next step after a semicolon.
+  `WARN`, and a backup `FAIL` line carries its next step after a semicolon. A `k3s charts deployed`
+  line follows `core workloads available`, and the HTTPS line has one `issuer=`.
 - Move each env with the new step: once the move merges, `git pull` on the controller, then
   `jarvis up --env <env>`.
 - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
