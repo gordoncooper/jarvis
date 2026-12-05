@@ -1,11 +1,12 @@
 ---
-# Until this node is Ready from the kubelet of the pinned release (right after a restart, the Node
-# can still show the Ready its old kubelet posted, for the node controller's grace period) and, when
-# k3s_ready_boot_id is set (jarvis node update, after a reboot), from this boot. The first failure
-# stops the run before any later host.
+# Until this node is Ready from a kubelet that has started since: where the k3s role calls it, the
+# pinned release's (right after a restart, the Node can still show the Ready its old kubelet posted,
+# for the node controller's grace period); where jarvis node update calls it, with k3s_ready_boot_id,
+# this boot's, on whatever release the node runs, since node update installs no k3s. The first
+# failure stops the run before any later host.
 - name: Wait for this node
   block:
-    - name: Wait for this node to be Ready on the pinned release
+    - name: Wait for this node to be Ready
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Node
@@ -14,8 +15,8 @@
       delegate_to: "{{ groups['control_plane'] | first }}"
       register: k3s_node_ready
       until: >-
-        (_node.status.nodeInfo.kubeletVersion | default('')) == k3s_version
-        and (k3s_ready_boot_id | default('') in ['', _node.status.nodeInfo.bootID | default('')])
+        ((_node.status.nodeInfo.bootID | default('')) == k3s_ready_boot_id if k3s_ready_boot_id | default('')
+         else (_node.status.nodeInfo.kubeletVersion | default('')) == k3s_version)
         and (_node.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list) == ['True']
       retries: "{{ k3s_ready_timeout // 5 }}"
       delay: 5
@@ -25,6 +26,7 @@
     - name: Stop when this node is not Ready
       ansible.builtin.fail:
         msg: >-
-          {{ inventory_hostname }} is not Ready on k3s {{ k3s_version }} {{ k3s_ready_timeout }} s after
-          k3s started, so no later host was changed. Read journalctl -u {{ k3s_service_name }} on it.
+          {{ inventory_hostname }} is not Ready {{ 'from this boot' if k3s_ready_boot_id | default('')
+          else 'on k3s ' ~ k3s_version }} {{ k3s_ready_timeout }} s after k3s started, so no later host
+          was changed. Read journalctl -u {{ k3s_service_name }} on it.
           {{ ansible_failed_result.msg | default('') }}

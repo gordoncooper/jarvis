@@ -112,9 +112,12 @@ the upgrade.
   reboots a node with a pending reboot, or restarts k3s where `k3s certificate check` shows a
   certificate inside its renewal window, which renews it. It goes one node at a time, agents
   first, and stops at the first failure. With more than one node, it drains each first; a drain
-  that hasn't finished in 5 minutes, refused by a PodDisruptionBudget or with a pod still
-  terminating, stops the run, naming each budget that allows no disruption. Each node must be Ready from its new boot, and
-  `jarvis verify` must pass, asked again every 15 s up to 40 times, before the next. A single node that is also the
+  refused by a PodDisruptionBudget stops the run after about 2.5 minutes of tries, and one with a
+  pod still terminating after 5 minutes, naming each budget that allows no disruption. Each node
+  must be Ready from its new boot, on whatever k3s release it runs (it installs no k3s), and
+  `jarvis verify` must pass, asked again every 15 s up to 40 times, before the next. After a
+  certificate restart the boot is the same, so its Ready can be from before the restart, and
+  `jarvis verify` alone judges the node. A single node that is also the
   controller can't wait for its own reboot: it reboots a minute after the run, which ends there,
   and you run `jarvis verify` once it is back; among other nodes, the controller's own node is
   refused. It then copies the kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot.
@@ -152,7 +155,8 @@ the upgrade.
   `jarvis up --env <env>`.
 - A node that is not on Ubuntu 26.04 is refused: rebuild it onto 26.04 first.
 - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
-  `/usr/bin` on Ubuntu and on macOS); `jarvis doctor` checks both.
+  `/usr/bin` on Ubuntu and on macOS), and names either one that is missing before it changes
+  anything.
 - A `data_disk` host whose `backup_path` is the data mount itself is refused: move the backups
   into a folder under it first (`etcd-snapshots/` and `restic/` into, say, `<mount>/backup/`),
   then set `backup_path` to that folder.
