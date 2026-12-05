@@ -2,7 +2,8 @@
 """Make the e2e job's throwaway env in this checkout, as jarvis init writes one.
 
 The env is written by jarvis init's own code (jarvis/env/scaffold.py) with its secrets sealed to
---key-file, a throwaway age key that lives only on the runner, then edited as an owner would:
+--key-file, a throwaway age key it makes as jarvis init does, which lives only on the runner, then
+edited as an owner would:
 the example apps (jarvis/kit/examples-apps.yaml) from --apps-url, alerts to the sample's target,
 and App DNS when asked. Its root source is this repository at --ref, the branch the job pushes
 with the env on it, and its core source the same repository at --core-ref (default --ref; a
@@ -59,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     os.environ["SOPS_AGE_KEY_FILE"] = str(args.key_file)
     # The working key, and a throwaway public key standing in for the offline recovery key.
-    keys = [age.public_key(args.key_file), age.new_key_in_memory()[1]]
+    keys = [age.create_key(args.key_file), age.new_key_in_memory()[1]]
     sample.add_env_from_spec(ROOT, spec, public_keys=keys, hosts_text=None)
     return 0
 

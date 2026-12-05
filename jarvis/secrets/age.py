@@ -18,6 +18,10 @@ import yaml
 from jarvis.schema.values import env_name_ok
 
 PUBLIC_KEY = re.compile(r"age1[0-9a-z]{58}")
+# Core's keys are age's X25519 kind (age1..., AGE-SECRET-KEY-1...), which PUBLIC_KEY and the Flux
+# Operator role read. From age 1.4.0, age-keygen makes a post-quantum hybrid key unless told.
+KEYGEN = ("age-keygen", "-pq=false")
+KIND = f"{' '.join(KEYGEN)} makes one"
 
 
 class AgeError(Exception):
@@ -38,7 +42,7 @@ def public_keys(path: Path) -> list[str]:
     proc = subprocess.run(["age-keygen", "-y", str(path)], capture_output=True, text=True, check=False)
     found = proc.stdout.split()
     if proc.returncode or not found or not all(PUBLIC_KEY.fullmatch(key) for key in found):
-        raise AgeError(f"could not read the age public key from {path}")
+        raise AgeError(f"could not read an X25519 age public key (age1...) from {path}, the kind core reads; {KIND}")
     return found
 
 
@@ -53,7 +57,7 @@ def create_key(path: Path) -> str:
         raise AgeError(f"{path} already exists; not overwriting")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
-    proc = subprocess.run(["age-keygen", "-o", str(path)], capture_output=True, text=True, check=False)
+    proc = subprocess.run([*KEYGEN, "-o", str(path)], capture_output=True, text=True, check=False)
     if proc.returncode or not path.is_file():
         path.unlink(missing_ok=True)
         raise AgeError("age-keygen failed")
@@ -63,12 +67,12 @@ def create_key(path: Path) -> str:
 
 def new_key_in_memory() -> tuple[str, str]:
     """A new key that never touches disk: (its private key line, its public key)."""
-    proc = subprocess.run(["age-keygen"], capture_output=True, text=True, check=False)
+    proc = subprocess.run(list(KEYGEN), capture_output=True, text=True, check=False)
     secret = next((line for line in proc.stdout.splitlines() if line.startswith("AGE-SECRET-KEY-")), "")
-    found = PUBLIC_KEY.search(proc.stderr + proc.stdout)
-    if proc.returncode or not secret or not found:
+    public = next((line.removeprefix("# public key: ") for line in proc.stdout.splitlines() if line.startswith("# public key: ")), "")
+    if proc.returncode or not secret or not PUBLIC_KEY.fullmatch(public):
         raise AgeError("age-keygen failed")
-    return secret, found.group(0)
+    return secret, public
 
 
 def _rule_for(env: str) -> dict[str, str]:
