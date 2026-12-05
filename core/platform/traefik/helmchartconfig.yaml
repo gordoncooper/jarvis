@@ -1,5 +1,5 @@
-# k3s ships the Traefik HelmChart. This and gateway-api-crd.yaml are core's only Git objects in
-# kube-system.
+# k3s ships the Traefik HelmChart. This and gateway-api-crd.yaml are the platform's only Git objects
+# in kube-system.
 # Chart v40 reads the Service type from service.spec.type.
 # Routes are Gateway API only: k3s's gateway-api-crd chart installs the Gateway API CRDs, this
 # chart makes GatewayClass traefik, and core's Gateway (gateway/) holds the listeners. Without

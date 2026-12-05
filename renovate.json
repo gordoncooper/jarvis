@@ -21,7 +21,7 @@
       "matchPackageNames": ["fluxcd/flux2"]
     },
     {
-      "description": "The k3s host binary (infra/ansible/group_vars/all.yml) changes only by PR, opened after approval in the dependency dashboard; Renovate sets k3s_sha256 in the same PR. A bump has to re-check core/platform/traefik (its CONTRACT.md and HelmChartConfig) against the Traefik chart and Gateway API CRDs the release bundles.",
+      "description": "The k3s host binary (infra/ansible/group_vars/all.yml) changes only by PR, opened after approval in the dependency dashboard; Renovate sets k3s_sha256 in the same PR. A bump has to re-check core/platform/traefik (its CONTRACT.md and HelmChartConfigs, gateway-api-crd.yaml's removal included) against the Traefik chart and Gateway API CRDs the release bundles.",
       "matchPackageNames": ["k3s-io/k3s"],
       "dependencyDashboardApproval": true,
       "prBodyNotes": [

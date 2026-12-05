@@ -3,8 +3,10 @@
 # client-side, and forceConflicts, which Helm 4 refuses beside a client-side apply; klipper-helm
 # means to drop it there, but tests `== ^false$` where it means `=~`. So taking over existing CRDs
 # fails, as does every upgrade of the chart, retried every few seconds, each writing a release
-# Secret of about 900 KB. forceConflicts does nothing in a client-side apply, so turning it off
-# changes nothing else. This goes once k3s's klipper-helm drops it.
+# Secret of about 900 KB. While takeOwnership holds the apply client-side, forceConflicts does
+# nothing there, so turning it off changes nothing else. This goes, and Flux prunes it, once
+# klipper-helm drops forceConflicts beside a client-side apply, or k3s's chart stops setting
+# takeOwnership.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:

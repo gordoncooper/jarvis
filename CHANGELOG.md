@@ -186,7 +186,7 @@ the upgrade.
   the refusal.
 - Core's k3s is v1.37.3+k3s1 (Kubernetes 1.37), the next minor from v1.36.5+k3s1, so `jarvis up`
   moves each env that doesn't set its own `k3s_version`, taking the etcd snapshot
-  `pre-v1.37.3-k3s1-<node>-<time>` first. k3s 1.37 bundles Traefik 3.7.19 (chart 42.4.1), and
+  `pre-v1.37.3-k3s1-<node>-<time>` first. v1.37.3 bundles Traefik 3.7.19 (chart 42.4.1), and
   installs the Gateway API CRDs (v1.7.0, standard channel) from its own `gateway-api-crd` chart,
   which takes over the ones its `traefik-crd` chart installed. Core turns that chart's
   `forceConflicts` off (`kube-system/HelmChartConfig gateway-api-crd`): as k3s sets it, Helm 4
