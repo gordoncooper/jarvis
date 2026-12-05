@@ -25,29 +25,29 @@ if not os.environ.get("INSTANCE") and "APPS_REPO" not in os.environ:
     os.environ["APPS_REPO"] = str(sample.fixture_apps_checkout())
 
 
-# The test files that prove the Ansible roles by running ansible-playbook. They are over half the
-# suite's time, so CI runs them (-m roles) beside the rest (-m "not roles"), each on its own runner.
-ROLE_PROOFS = frozenset(
-    {
-        "test_ansible_operator_tags.py",
-        "test_base_os.py",
-        "test_env_shapes.py",
-        "test_flux_operator.py",
-        "test_inventory_roles.py",
-        "test_k3s.py",
-        "test_kubeconfig.py",
-        "test_node_disk.py",
-        "test_node_plays.py",
-        "test_pci_gpu.py",
-        "test_preflight.py",
-    }
-)
+# The test files that prove the Ansible roles by running ansible-playbook, each in one of two halves
+# of about equal time. They are over half the suite's time, so CI runs each half (-m roles_k3s,
+# -m roles_others) beside the rest (-m "not roles"), each on its own runner; -m roles runs both.
+ROLE_PROOFS = {
+    "test_k3s.py": "roles_k3s",
+    "test_preflight.py": "roles_k3s",
+    "test_ansible_operator_tags.py": "roles_others",
+    "test_base_os.py": "roles_others",
+    "test_env_shapes.py": "roles_others",
+    "test_flux_operator.py": "roles_others",
+    "test_inventory_roles.py": "roles_others",
+    "test_kubeconfig.py": "roles_others",
+    "test_node_disk.py": "roles_others",
+    "test_node_plays.py": "roles_others",
+    "test_pci_gpu.py": "roles_others",
+}
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
-        if item.path.name in ROLE_PROOFS:
+        if half := ROLE_PROOFS.get(item.path.name):
             item.add_marker(pytest.mark.roles)
+            item.add_marker(getattr(pytest.mark, half))
 
 
 @pytest.fixture(scope="session")
