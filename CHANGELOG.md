@@ -154,11 +154,10 @@ the upgrade.
   operator Deployment (delete it, then `jarvis site --tags flux-operator`) works; under Helm 4 it
   failed on a conflict with helm-controller. `--tags flux-operator` writes the kubeconfig first.
 - `flux-system/sops-age` holds the env's working key alone (its rule's first recipient), never the
-  recovery key, wherever the key file holds it. A key file with the recovery key alone gets a
-  `WARN` naming Recovery 1 in `docs/secrets.md`, and a new `sops-age` holds the recovery key; a
-  key file with neither is refused, naming the env's recipients. An existing `sops-age` that
-  holds another key beside the working key, or that lacks the key file's, gets a `WARN` naming
-  its Recovery step and is left as it is, where a different one was refused.
+  recovery key, wherever the key file holds it. A key file without the working key, the recovery
+  key alone included, is refused, naming the key and `jarvis secrets --rotate age`. An existing
+  `sops-age` that holds another key beside the working key, or that lacks the key file's, gets a
+  `WARN` naming its Recovery step and is left as it is, where a different one was refused.
 - The flux-operator role sets `flux-deploy-key`'s `known_hosts` to `flux_known_hosts` on every run,
   which needs no age key, so a host key GitHub rotates reaches a running cluster.
 - Each refusal in core's Ansible shows its message: the asserts that set `no_log` (the age key's

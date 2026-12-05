@@ -99,34 +99,24 @@
 
     # sops_age_recipients: the env's .sops.yaml rule's, which jarvis site resolves. The first is the
     # working key (jarvis init, --add-recovery-key and --rotate age keep it first). The cluster gets
-    # that one only, so the recovery key stays offline, out of etcd and its snapshots: unless the
-    # file holds only the recovery key, which decrypts too.
-    - name: Keep only the identity for the env's working key, or else its recovery key
-      vars:
-        _working: "{{ flux_sops_age_publics.results | default([]) | selectattr('stdout', 'equalto', sops_age_recipients[0]) | list }}"
-        _recovery: "{{ flux_sops_age_publics.results | default([]) | selectattr('stdout', 'in', sops_age_recipients[1:]) | list }}"
+    # that one only: the recovery key stays offline, out of etcd and its snapshots.
+    - name: Keep only the identity for the env's working key
       ansible.builtin.set_fact:
-        flux_sops_age_key_content: "{{ (_working + _recovery) | map(attribute='item') | first | default('') }}"
-        flux_sops_age_recovery_only: "{{ _working | length == 0 and _recovery | length > 0 }}"
+        flux_sops_age_key_content: >-
+          {{ flux_sops_age_publics.results | default([]) | selectattr('stdout', 'equalto', sops_age_recipients[0])
+             | map(attribute='item') | first | default('') }}
       no_log: true
 
-    - name: Refuse a key file without an identity for the env
+    - name: Refuse a key file without the env's working key
       ansible.builtin.assert:
         that:
           - flux_sops_age_key_content | length > 0
         fail_msg: >-
-          No identity in the age key file {{ sops_age_key_file }} is one of the env's age recipients
-          ({{ sops_age_recipients | join(', ') }}, for envs/{{ jarvis_env }}/secrets/ in .sops.yaml).
-          Point SOPS_AGE_KEY_FILE or age_key_file at this env's working key.
-
-    - name: Warn of a key file holding the recovery key, not the working key
-      when: flux_sops_age_recovery_only | bool
-      ansible.builtin.debug:
-        msg: >-
-          WARN The age key file {{ sops_age_key_file }} holds the env's recovery key, not its working
-          key ({{ sops_age_recipients[0] }}). Going on with the recovery key, which decrypts the env's
-          secrets{{ '' if flux_sops_age_present | bool else ', so the new flux-system/sops-age holds it, in etcd' }}.
-          To make a new working key: docs/secrets.md, Recovery 1.
+          No identity in the age key file {{ sops_age_key_file }} is the env's working key
+          ({{ sops_age_recipients[0] }}, the first age recipient for envs/{{ jarvis_env }}/secrets/
+          in .sops.yaml). Point SOPS_AGE_KEY_FILE or age_key_file at this env's working key. If the
+          working key is lost and the file holds the recovery key, run jarvis secrets --env
+          {{ jarvis_env }} --rotate age first (docs/secrets.md, Recovery).
 
     # The secret's identity lines, without its comment lines.
     - name: Read the existing sops-age secret's identities
