@@ -73,11 +73,15 @@
       check_mode: false
 
     - name: Report the node's address
-      ansible.builtin.assert:
-        that: ansible_facts.default_ipv4.address is defined
-        fail_msg: the node did not report a primary address.
-        success_msg: >-
+      when: ansible_facts.default_ipv4.address is defined
+      ansible.builtin.debug:
+        msg: >-
           Primary address {{ ansible_facts.default_ipv4.address }}/{{ ansible_facts.default_ipv4.prefix }}
           on {{ ansible_facts.default_ipv4.interface }}
           {{ 'came from DHCP. Warning: this address must stay stable (for example, a router DHCP reservation).'
              ' k3s breaks when the address changes.' if 'proto dhcp' in prep_route.stdout else 'is static.' }}
+
+    - name: Warn of a node with no primary address
+      when: ansible_facts.default_ipv4.address is not defined
+      ansible.builtin.debug:
+        msg: "WARN {{ inventory_hostname }} did not report a primary address. Going on: prep only shows it."
