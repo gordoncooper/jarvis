@@ -1,0 +1,41 @@
+---
+# flux-operator applies both on a new cluster: one whose control plane has no k3s yet, as the k3s
+# guard before this read it. A running cluster never reads them, so there a missing one warns, once,
+# and the run goes on. A run whose --limit leaves the control plane out counts as running.
+- name: Check the Flux files a new cluster's bootstrap applies
+  vars:
+    _running: "{{ hostvars[groups['control_plane'][0]].k3s_guard_present | default(true) | bool }}"
+  block:
+    - name: Require core's FluxInstance
+      ansible.builtin.assert:
+        that:
+          - flux_instance_file is file or _running
+        fail_msg: >-
+          {{ flux_instance_file }} is missing: the core checkout jarvis site runs from has no
+          core/flux/flux-instance.yaml.
+
+    - name: Require the env's Flux sources in Git
+      ansible.builtin.assert:
+        that:
+          - flux_sync_file is file or _running
+        fail_msg: >-
+          envs/{{ jarvis_env }}/flux/sync.yaml is missing: run jarvis render --env {{ jarvis_env }},
+          then commit and push.
+
+    - name: Warn of a missing FluxInstance on a running cluster
+      ansible.builtin.debug:
+        msg: >-
+          WARN {{ flux_instance_file }} is missing: the core checkout jarvis site runs from has no
+          core/flux/flux-instance.yaml. Going on: a cluster Flux already syncs does not read it; on one
+          it hasn't bootstrapped yet, flux-operator stops at it.
+      when: flux_instance_file is not file
+      run_once: true
+
+    - name: Warn of missing Flux sources on a running cluster
+      ansible.builtin.debug:
+        msg: >-
+          WARN envs/{{ jarvis_env }}/flux/sync.yaml is missing. Going on: a cluster Flux already syncs
+          does not read it; on one it hasn't bootstrapped yet, flux-operator stops at it. jarvis render
+          --env {{ jarvis_env }} writes it.
+      when: flux_sync_file is not file
+      run_once: true

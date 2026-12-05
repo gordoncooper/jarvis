@@ -1,6 +1,6 @@
 ---
-# Read-only. Runs before the operator install, so a wrong key file stops the run
-# before any cluster change. sops_age_secret.yml creates the secret.
+# Read-only. Runs before the operator install, so a key file that can't make sops-age stops the
+# run before any cluster change. sops_age_secret.yml creates the secret.
 # The role's first API call reads no secret, so a wrong kubeconfig or an API server that does
 # not answer shows its error here rather than inside the no_log lookup below.
 - name: Reach the Kubernetes API
@@ -36,10 +36,6 @@
       Set SOPS_AGE_KEY_FILE or age_key_file to the age private key on the
       controller before running flux-operator (bootstrap secret flux-system/sops-age).
   when: not (flux_sops_age_present | bool)
-
-- name: Check age key file mode and owner
-  ansible.builtin.include_tasks: sops_age_key_mode.yml
-  when: sops_age_key_stat.stat.exists | default(false)
 
 # A missing age-keygen names itself here, before the tasks below that hide their result.
 - name: Check whether age-keygen is on PATH
@@ -131,26 +127,21 @@
       when: flux_sops_age_present | bool
       no_log: true
 
-    - name: Refuse to overwrite an existing sops-age secret with different content
-      ansible.builtin.assert:
-        that:
-          - flux_sops_age_key_content in flux_sops_age_secret_identities
-        fail_msg: >-
-          flux-system/sops-age already exists with different content and may be
-          the only copy of the age key. Do not delete it. Point SOPS_AGE_KEY_FILE
-          or age_key_file at the original key, or copy age.agekey from the secret
-          back to that path first (infra/ansible/README.md, Recovery).
-      when: flux_sops_age_present | bool
+    # The secret is made only when absent, so neither overwrites it.
+    - name: Warn of an existing sops-age secret without the key file's identity
+      when: flux_sops_age_present | bool and flux_sops_age_key_content not in flux_sops_age_secret_identities
+      ansible.builtin.debug:
+        msg: >-
+          WARN flux-system/sops-age does not hold the env's key from the age key file {{ sops_age_key_file }},
+          and may be the only copy of the key Flux decrypts with. Going on: it is left as it is. Do not
+          delete it; docs/secrets.md, Recovery 2, copies it back.
 
-    - name: Refuse a sops-age secret that holds another key too
-      ansible.builtin.assert:
-        that:
-          - flux_sops_age_secret_identities | length == 1
-        fail_msg: >-
-          flux-system/sops-age holds an age identity besides the env's working key: on an env
-          recovered with its recovery key before this release, that is the recovery key. The key
-          file holds the working key, so make the secret again from it: kubectl --kubeconfig
-          {{ controller_kubeconfig_path }} -n flux-system delete secret sops-age, then jarvis site
-          --env {{ jarvis_env }} --tags flux-operator. Then replace the recovery key
-          (docs/secrets.md, Recovery).
-      when: flux_sops_age_present | bool
+    - name: Warn of a sops-age secret that holds another key too
+      when: >-
+        flux_sops_age_present | bool and flux_sops_age_secret_identities | length > 1
+        and flux_sops_age_key_content in flux_sops_age_secret_identities
+      ansible.builtin.debug:
+        msg: >-
+          WARN flux-system/sops-age holds an age identity besides the env's working key: on an env
+          recovered with its recovery key before this release, that is the recovery key, in etcd and
+          its snapshots. Going on: Flux decrypts with either. docs/secrets.md, Recovery 5, takes it out.
