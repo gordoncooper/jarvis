@@ -12,6 +12,14 @@
     - name: Assert architecture, cluster-vars, and host facts
       ansible.builtin.import_tasks: tasks/preflight.yml
 
+    # Once a run, before any play reads the key.
+    - name: Stat the age key file
+      ansible.builtin.import_tasks: roles/flux-operator/tasks/sops_age_key_file.yml
+
+    - name: Check the age key file's mode and owner
+      ansible.builtin.import_tasks: tasks/age-key-mode.yml
+      when: sops_age_key_stat.stat.exists | default(false)
+
     - name: Check a declared gpu host has an NVIDIA device
       ansible.builtin.import_tasks: tasks/assert-gpu.yml
 

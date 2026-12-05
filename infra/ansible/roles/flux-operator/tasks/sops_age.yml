@@ -37,10 +37,6 @@
       controller before running flux-operator (bootstrap secret flux-system/sops-age).
   when: not (flux_sops_age_present | bool)
 
-- name: Check age key file mode and owner
-  ansible.builtin.include_tasks: sops_age_key_mode.yml
-  when: sops_age_key_stat.stat.exists | default(false)
-
 # A missing age-keygen names itself here, before the tasks below that hide their result.
 - name: Check whether age-keygen is on PATH
   ansible.builtin.command:
@@ -151,7 +147,9 @@
           delete it; docs/secrets.md, Recovery 2, copies it back.
 
     - name: Warn of a sops-age secret that holds another key too
-      when: flux_sops_age_present | bool and flux_sops_age_secret_identities | length > 1
+      when: >-
+        flux_sops_age_present | bool and flux_sops_age_secret_identities | length > 1
+        and flux_sops_age_key_content in flux_sops_age_secret_identities
       ansible.builtin.debug:
         msg: >-
           WARN flux-system/sops-age holds an age identity besides the env's working key: on an env

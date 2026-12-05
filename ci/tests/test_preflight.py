@@ -33,6 +33,7 @@ _RELEASE = "Warn of a release core does not support"
 _GPU = "Warn of a declared gpu host without an NVIDIA device"
 _NO_FLUX_INSTANCE = "Warn of a missing FluxInstance on a running cluster"
 _NO_FLUX_SYNC = "Warn of missing Flux sources on a running cluster"
+_KEY_MODE = "Warn of an age key file that is not mode 0600 and owned by the runner"
 _CONTROL_PLANES = "Assert exactly one control_plane host"
 _COUNTED = ("control_plane has {} hosts; expected exactly one. Pass both inventories with jarvis site --env <env> (hosts file,"
             " then infra/inventory/roles).")
@@ -49,7 +50,7 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
     machine through core's roles inventory: cp-1 the control plane unless control_plane says otherwise, gpu naming the gpu
     hosts, host_vars a host's own vars. The sample env's vars with values over them (None drops one); the hosts' facts
     are _UBUNTU's; k3s's paths and the data path point at nothing in tmp_path; the fake systemctl's is-active exits 4 (no
-    such unit) unless told otherwise.
+    such unit) unless told otherwise; the age key file is missing.
     Returns the run and its systemctl calls but `--version`, sorted."""
     require_cli("ansible-playbook")
     hosts = {name: {"node_roles": ["control_plane" if name in control_plane else "workers", *(["gpu"] if name in gpu else [])],
@@ -58,7 +59,7 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
     inventory.write_text(json.dumps({"all": {"hosts": hosts}}), encoding="utf-8")
     log = fake_systemctl(tmp_path / "bin", running=running, fail=fail, is_active_rc=is_active_rc)
     paths = {"k3s_binary_path": "missing-k3s", "k3s_data_dir": "missing-data", "jarvis_marker_path": "missing-marker",
-             "node_disk_mount": "missing-mount"}
+             "node_disk_mount": "missing-mount", "sops_age_key_file": "missing-age-key"}
     site = site_vars_file(tmp_path / "vars.json", **{"ansible_connection": "local", "ansible_become": False, "ansible_facts": _UBUNTU,
                                                      **{key: str(tmp_path / name) for key, name in paths.items()}, **values})
     run = playbook("site.yml", "-i", inventory, "-i", roles_inventory_path(), "-e", f"@{site}", "--tags", "always", *flags,
@@ -125,9 +126,9 @@ def test_a_refused_host_stops_every_host_before_any_change(
 # The checks a passing host must have run, not skipped: the memory threshold, the Flux files, the probe and the guard; and
 # the WARNs it must not print.
 _PASSED = (_MEMORY, _FLUX_INSTANCE, _FLUX_SYNC, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
-_WARNS = (_RELEASE, _GPU, _NO_FLUX_INSTANCE, _NO_FLUX_SYNC)
+_WARNS = (_RELEASE, _GPU, _NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
 # The WARNs of what every host shares (the controller's files) print once, on the first host.
-_ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC)
+_ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
 
 
 @pytest.mark.parametrize(
@@ -191,6 +192,19 @@ def _running(tmp_path: Path, where: str) -> dict[str, object]:
     return {**dict.fromkeys(marked), "host_vars": {"cp-1": marked, "wk-1": {key: str(tmp_path / "missing") for key in marked}}}
 
 
+def _key(tmp_path: Path, mode: int, owner: int, runner: int) -> dict[str, object]:
+    """_site's knobs for an age key file of mode, given to owner, where `id -u` says runner. Nothing reads what it holds."""
+    key = tmp_path / "age.key"
+    key.write_text("not read\n", encoding="utf-8")
+    key.chmod(mode)
+    # Only root can give a file to another uid; unprivileged, owner is the runner's own uid and this changes nothing.
+    os.chown(key, owner, -1)
+    fake_tool(tmp_path / "bin", "id", f"#!/bin/sh\necho {runner}\n")
+    return {"sops_age_key_file": str(key)}
+
+
+_KEY_SAID = ("WARN The age private key file {tmp}/age.key is not mode 0600 and owned by the user running this play: chmod 600"
+             " {tmp}/age.key, and chown it to that user. Going on.")
 _SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster Flux already syncs does not read it; on one it"
               " hasn't bootstrapped yet, flux-operator stops at it. jarvis render --env env-00 writes it.")
 
@@ -198,6 +212,10 @@ _SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster F
 @pytest.mark.parametrize(
     ("knobs", "running", "task", "warned"),
     [
+        pytest.param({"key": (0o644, os.getuid(), os.getuid())}, "", _KEY_MODE, {"cp-1": _KEY_SAID}, id="key-mode-0644"),
+        pytest.param({"key": (0o600, os.getuid(), os.getuid() + 1)}, "", _KEY_MODE, {"cp-1": _KEY_SAID}, id="key-another-owner"),
+        # Root may read any file, but the key should still be its own. As root, the file keeps root's group.
+        pytest.param({"key": (0o600, os.getuid() or 1, 0)}, "", _KEY_MODE, {"cp-1": _KEY_SAID}, id="key-root-runner"),
         pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, "", _RELEASE,
                      dict.fromkeys(_BOTH, "WARN {host} runs Ubuntu 24.04; core supports Ubuntu 26.04. Going on."), id="ubuntu-release"),
         pytest.param({"ansible_facts": {**_UBUNTU, "distribution": "Debian", "distribution_version": "13"}}, "", _RELEASE,
@@ -219,12 +237,22 @@ _SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster F
 def test_the_opening_play_warns_of_what_it_can_go_on_with(
     tmp_path: Path, knobs: dict[str, object], running: str, task: str, warned: dict[str, str]
 ) -> None:
-    """Rule: a release core's CI doesn't prove, a gpu host with no NVIDIA device, or a running cluster's missing Flux file
-    gets a WARN naming what it saw (per host, or once for the controller's files), and the play goes on, changing nothing;
-    the other WARNs say nothing."""
-    run, calls = _site(tmp_path, "--check", **knobs, **_running(tmp_path, running))
+    """Rule: an age key file not mode 0600 or not the runner's, a release core's CI doesn't prove, a gpu host with no
+    NVIDIA device, or a running cluster's missing Flux file gets a WARN naming what it saw (per host, or once for the
+    controller's files), and the play goes on, changing nothing; the other WARNs say nothing."""
+    key = _key(tmp_path, *knobs["key"]) if "key" in knobs else {}
+    others = {name: value for name, value in knobs.items() if name != "key"}
+    run, calls = _site(tmp_path, "--check", **others, **key, **_running(tmp_path, running))
     assert (run.returncode, _failures(run)) == (0, {}), run.output
-    expected = {each: {host: line.format(host=host) for host, line in warned.items()} if each == task
+    expected = {each: {host: line.format(host=host, tmp=tmp_path) for host, line in warned.items()} if each == task
                 else dict.fromkeys(("cp-1",) if each in _ONCE else _BOTH, "skipped") for each in _WARNS}
     assert {each: said(run, each) for each in _WARNS} == expected, run.output
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)
+
+
+def test_a_run_that_leaves_the_control_plane_out_counts_the_cluster_as_running(tmp_path: Path) -> None:
+    """Rule: a run whose --limit leaves the control plane out (an agent's) can't tell whether the cluster runs, and its
+    bootstrap doesn't run, so a missing sync.yaml warns there and the play goes on, though no host has k3s."""
+    run, calls = _site(tmp_path, "--check", "--limit", "wk-1", flux_sync_file="/nonexistent/sync.yaml")
+    assert (run.returncode, _failures(run), said(run, _NO_FLUX_SYNC)) == (0, {}, {"wk-1": _SYNC_SAID}), run.output
+    assert (changed(run), calls) == ({"wk-1": 0}, ["is-active k3s-agent"])

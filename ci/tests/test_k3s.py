@@ -386,16 +386,14 @@ def test_token_read_stops_visibly_before_any_decrypt(tmp_path: Path, broken, ref
     assert ran(run, "Read the sealed k3s tokens") == {} and not (tmp_path / "facts.json").exists()
 
 
-def test_a_loose_key_file_warns_and_the_tokens_are_still_read(tmp_path: Path) -> None:
-    """Rule: a key file that is not mode 0600 gets a WARN naming the chmod, and the run goes on to read the sealed tokens."""
+def test_a_loose_key_file_is_still_read(tmp_path: Path) -> None:
+    """Rule: a key file that is not mode 0600 stops no k3s play, which reads the sealed tokens from it and says nothing of
+    it: the opening play warns once a run."""
     tokens = _tokens(tmp_path)
-    key = tokens["sops_age_key_file"]
-    Path(key).chmod(0o644)
+    Path(tokens["sops_age_key_file"]).chmod(0o644)
     run = _read_tokens(tmp_path, tokens)
     assert (run.returncode, failed_task(run)) == (0, None), run.output
-    assert said(run, "Warn of an age private key that is not mode 0600 and owned by the runner") == {"localhost": (
-        f"WARN The age private key file {key} is not mode 0600 and owned by the user running this play: chmod 600 {key}, and"
-        " chown it to that user. Going on.")}
+    assert said(run, "Warn of an age key file that is not mode 0600 and owned by the runner") == {}
     assert ran(run, "Read the sealed k3s tokens") == {"localhost": "ok"}
     assert json.loads((tmp_path / "facts.json").read_text(encoding="utf-8")) == {"server": _SERVER_TOKEN, "agent": _AGENT_TOKEN}
 

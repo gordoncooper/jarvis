@@ -162,8 +162,10 @@ the upgrade.
 - The flux-operator role sets `flux-deploy-key`'s `known_hosts` to `flux_known_hosts` on every run,
   which needs no age key, so a host key GitHub rotates reaches a running cluster.
 - Each refusal in core's Ansible shows its message: the asserts that set `no_log` (the age key's
-  file and identity, the deploy key, the kubeconfig) printed only their names in the JSON result. An age key file that is not mode `0600` and the runner's gets a `WARN` naming the
-  file and the `chmod`, and the run goes on, where it was refused.
+  file and identity, the deploy key, the kubeconfig) printed only their names in the JSON result.
+- An age key file that is not mode `0600` and the runner's gets one `WARN` a run, from the opening
+  play, naming the file and the `chmod`, and the run goes on, where the k3s and Flux Operator
+  plays refused it.
 - The kubeconfig play refuses a node with no `/etc/rancher/k3s/k3s.yaml`, naming the k3s play,
   where the hidden read failed; its rewrite refusal names the file and the server line.
 - The opening play checks core's FluxInstance and the env's `flux/sync.yaml` apart, and refuses
@@ -181,6 +183,8 @@ the upgrade.
   <instance>, which holds envs/`, where it stopped with exit 2.
 - Both need the release the command runs to have them: an env pinned to an older release still
   stops in that release's CLI, as does a branch whose tip predates them.
+- `jarvis --version` names an env that follows a branch as `<env> follows <ref>`, where it printed
+  the refusal.
 - A `gpu` host with no NVIDIA device gets a `WARN` from the opening play, and the run goes on.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than

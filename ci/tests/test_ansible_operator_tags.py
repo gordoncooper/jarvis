@@ -6,8 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
-from ansible_role_proof import ANSIBLE_DIR, REPO_ROOT, playbook, site_vars_file
+from ansible_role_proof import REPO_ROOT, load_ansible, playbook, site_vars_file
 
 LIST_TASKS_INVENTORY = REPO_ROOT / "ci/tests/fixtures/ansible-list-tasks/hosts.yml"
 
@@ -17,20 +16,17 @@ def _names(tasks: list[dict], role: str = "") -> list[str]:
     return [(f"{role} : " if role else "") + task["name"] for entry in tasks for task in entry.get("block", [entry])]
 
 
-def _load(path: str) -> list[dict]:
-    """A file under infra/ansible, by its path there: a whole repo path would narrow select-tests to this file."""
-    return yaml.safe_load((ANSIBLE_DIR / path).read_text(encoding="utf-8"))
-
-
 # Tagged always, so every run lists them: the opening play's checks, and the flux-operator play's check-mode notice.
-[FLUX_OPERATOR_PLAY] = [play for play in _load("site.yml")
+[FLUX_OPERATOR_PLAY] = [play for play in load_ansible("site.yml")
                        if any(isinstance(role, dict) and role.get("role") == "flux-operator" for role in play.get("roles", []))]
 ALWAYS = [
-    *_names(_load("tasks/preflight.yml")),
-    *_names(_load("tasks/assert-gpu.yml")),
-    *_names(_load("roles/k3s/tasks/refuse.yml"), "k3s"),
-    *_names(_load("tasks/flux-files.yml")),
-    *_names(_load("roles/node-disk/tasks/main.yml"), "node-disk"),
+    *_names(load_ansible("tasks/preflight.yml")),
+    *_names(load_ansible("roles/flux-operator/tasks/sops_age_key_file.yml")),
+    *_names(load_ansible("tasks/age-key-mode.yml")),
+    *_names(load_ansible("tasks/assert-gpu.yml")),
+    *_names(load_ansible("roles/k3s/tasks/refuse.yml"), "k3s"),
+    *_names(load_ansible("tasks/flux-files.yml")),
+    *_names(load_ansible("roles/node-disk/tasks/main.yml"), "node-disk"),
     *_names(FLUX_OPERATOR_PLAY["pre_tasks"]),
 ]
 # The k3s install downloads k3s and decrypts the sealed tokens with the age private key. A task anywhere that does one
@@ -39,7 +35,7 @@ NEVER = ("Download pinned k3s", "sealed k3s tokens", "age private key")
 K3S_INSTALL = [
     task["name"]
     for path in ("roles/k3s/tasks/main.yml", "roles/k3s/tasks/token.yml")
-    for task in _load(path)
+    for task in load_ansible(path)
     if "name" in task
 ]
 
@@ -47,9 +43,9 @@ K3S_INSTALL = [
 @pytest.mark.parametrize(
     ("tag", "own", "purpose"),
     [
-        pytest.param("kubeconfig", _names(_load("roles/kubeconfig/tasks/main.yml"), "kubeconfig"),
+        pytest.param("kubeconfig", _names(load_ansible("roles/kubeconfig/tasks/main.yml"), "kubeconfig"),
                      "kubeconfig : Write the per-env kubeconfig", id="kubeconfig"),
-        pytest.param("labels", _names(_load("roles/k3s/tasks/labels.yml"), "k3s"),
+        pytest.param("labels", _names(load_ansible("roles/k3s/tasks/labels.yml"), "k3s"),
                      "k3s : Reconcile role and enablelb labels", id="labels"),
     ],
 )

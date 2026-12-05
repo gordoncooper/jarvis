@@ -333,13 +333,14 @@ def _main(argv: list[str]) -> int:
             # Any env's release shows the options; with several, the first stands in for --env.
             envs = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
             env_name = envs[0] if envs else None
+    # Before any hand-off, so a WARN of where it runs is said here, once.
+    instance = instance or find_instance(Path.cwd())
     if core is not None:
         checkout = Path(core).expanduser().resolve()
         os.environ[_core.UNPINNED_VAR] = "1"
         if checkout != PRODUCT_ROOT:
             without_core = [*(["--env", env_name] if env_name else []), *rest]
             _core.hand_off(checkout, without_core)
-    instance = instance or find_instance(Path.cwd())
     env = choose_env(instance, env_name)
     env_dir = instance / "envs" / env
     ref, url = core_pin(env_dir)

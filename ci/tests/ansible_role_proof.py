@@ -74,6 +74,12 @@ def ran(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
             for name, host, result in _results(run) if name == task}
 
 
+def load_ansible(path: str) -> list[dict]:
+    """A file under infra/ansible, by its path there: a whole repo path would narrow select-tests to the test file that
+    names it."""
+    return yaml.safe_load((ANSIBLE_DIR / path).read_text(encoding="utf-8"))
+
+
 def said(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
     """Each host's msg from task, named as in its task file, in a json=True run; "skipped" where it skipped."""
     return {host: "skipped" if result.get("skipped") else result.get("msg", "") for name, host, result in _results(run)

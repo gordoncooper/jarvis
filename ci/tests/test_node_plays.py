@@ -7,14 +7,8 @@ import json
 from pathlib import Path
 
 import pytest
-import yaml
-from ansible_role_proof import ANSIBLE_DIR, LOCALHOST, failed_task, local_play, playbook, said
+from ansible_role_proof import LOCALHOST, failed_task, load_ansible, local_play, playbook, said
 from conftest import require_cli
-
-
-def _load(path: str) -> list[dict]:
-    """A file under infra/ansible, by its path there."""
-    return yaml.safe_load((ANSIBLE_DIR / path).read_text(encoding="utf-8"))
 
 
 def _named(tasks: list[dict], name: str) -> dict:
@@ -22,7 +16,7 @@ def _named(tasks: list[dict], name: str) -> dict:
     return task
 
 
-_REBOOT = _named(_load("tasks/update-node.yml"), "Reboot or restart k3s, and wait for this node")["block"]
+_REBOOT = _named(load_ansible("tasks/update-node.yml"), "Reboot or restart k3s, and wait for this node")["block"]
 _WAIT = _named(_REBOOT, "Wait for this node, then verify")
 _SELF_REBOOT = "Warn of a reboot of this controller's own node among others"
 _LEFT = "Leave this controller's own node for after the run"
@@ -103,7 +97,7 @@ def test_the_gate_between_nodes_stops_only_for_a_fail_this_run_brought(
         (package / "__init__.py").write_text("", encoding="utf-8")
     (fake / "run.py").write_text(_FAKE_VERIFY, encoding="utf-8")
     (script := tmp_path / "verify.json").write_text(json.dumps([before, after]), encoding="utf-8")
-    first = _named(_load("update.yml"), "Read jarvis verify before the first node")
+    first = _named(load_ansible("update.yml"), "Read jarvis verify before the first node")
     gate = [_named(_WAIT["block"], name) for name in (_GATE, "Show jarvis verify", _STILL)]
     plays = [{**first, "hosts": "localhost"},
              {"hosts": "localhost", "gather_facts": False, "tasks": [{"name": "Verify", "vars": _WAIT["vars"], "block": gate}]}]
@@ -134,7 +128,7 @@ def test_prep_shows_the_nodes_address_and_warns_without_one(tmp_path: Path, addr
     """Rule: prep shows the node's primary address and whether DHCP set it; a node that reports none gets a WARN, and
     prep goes on."""
     require_cli("ansible-playbook")
-    [prep] = _load("prep.yml")
+    [prep] = load_ansible("prep.yml")
     shown = [_named(prep["tasks"], name) for name in ("Report the node's address", "Warn of a node with no primary address")]
     play = local_play(tmp_path, "".join(f"    - {json.dumps(task)}\n" for task in shown), hosts="all")
     facts = {"ansible_facts": {"default_ipv4": address}, "prep_route": {"stdout": route}}

@@ -77,7 +77,7 @@ def test_sops_age_tasks_use_no_log() -> None:
     touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)
                 and not str(task.get("ansible.builtin.debug", {}).get("msg", "")).startswith("WARN ")]
     assert [task["name"] for task in touching if task.get("no_log") is not True] == []
-    stat = next(task for task, _ in tasks if task["name"] == "Stat the age private key file")
+    stat = next(task for task, _ in tasks if task["name"] == "Stat the age key file")
     assert {key: stat.get(key) for key in ("delegate_to", "become", "run_once")} == {
         "delegate_to": "localhost", "become": False, "run_once": True}
 
@@ -391,6 +391,8 @@ _RECOVERY_ONLY = "Warn of a key file holding the recovery key, not the working k
         pytest.param("{working.line}\n{recovery.line}", {_MORE: _MORE_SAID}, id="recovery-identity-too"),
         pytest.param("{recovery.line}", {_OVERWRITE: _OVERWRITE_SAID}, id="recovery-identity-only"),
         pytest.param("# public key: {other.public}\n{other.line}", {_OVERWRITE: _OVERWRITE_SAID}, id="another-identity"),
+        # Two keys, neither the working key: one WARN, not one besides a working key that isn't there.
+        pytest.param("{other.line}\n{recovery.line}", {_OVERWRITE: _OVERWRITE_SAID}, id="two-other-identities"),
     ],
 )
 def test_existing_sops_age_is_left_untouched_and_warned_of_unless_it_holds_the_working_identity_alone(
@@ -492,33 +494,15 @@ def test_missing_age_keygen_is_named_before_no_log(api: apiserver.Api, tmp_path:
     assert "not-read" not in run.output
 
 
-@pytest.mark.parametrize(
-    ("mode", "owner", "runner"),
-    [
-        pytest.param(0o644, os.getuid(), os.getuid(), id="mode-0644"),
-        pytest.param(0o600, os.getuid(), os.getuid() + 1, id="another-owner"),
-        # Root may read any file, but the key should still be its own. As root, the file keeps root's group.
-        pytest.param(0o600, os.getuid() or 1, 0, id="root-runner"),
-    ],
-)
-def test_sops_age_warns_of_a_key_file_not_0600_or_not_the_runners_and_goes_on(
-    api: apiserver.Api, tmp_path: Path, mode: int, owner: int, runner: int
-) -> None:
-    """Rule: an age key file that is not mode 0600 and owned by the runner gets one WARN naming the chmod, and the run
-    goes on: the runner can read it, so sops-age is made from it, and no identity is printed."""
+def test_sops_age_is_made_from_a_key_file_not_0600(api: apiserver.Api, tmp_path: Path) -> None:
+    """Rule: an age key file that is not mode 0600 stops nothing in the role, which makes sops-age from it, says nothing
+    of it (the opening play warns once a run) and prints no identity."""
     identity = _identity()
     keyfile = _key_file(tmp_path, identity)
-    keyfile.chmod(mode)
-    # Only root can give a file to another uid; unprivileged, owner is the runner's own uid and this changes nothing.
-    os.chown(keyfile, owner, -1)
-    # The role takes the runner's uid from id -u.
-    fake_tool(tmp_path / "bin", "id", f"#!/bin/sh\necho {runner}\n")
-    run = _sops_age(api.config, tmp_path, keyfile, identity.public,
-                    env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, shown=True)
+    keyfile.chmod(0o644)
+    run = _sops_age(api.config, tmp_path, keyfile, identity.public, shown=True)
     assert (run.returncode, failed_task(run)) == (0, None), run.output
-    assert said(run, "Warn of an age private key that is not mode 0600 and owned by the runner") == {"localhost": (
-        f"WARN The age private key file {keyfile} is not mode 0600 and owned by the user running this play: chmod 600 {keyfile},"
-        " and chown it to that user. Going on.")}
+    assert said(run, "Warn of an age key file that is not mode 0600 and owned by the runner") == {}
     assert ran(run, _DERIVE) == {"localhost": "ok"}
     assert (_secret_data(api, "sops-age"), identity.line in run.output) == ({"age.agekey": identity.line}, False)
 

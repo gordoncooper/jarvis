@@ -78,8 +78,11 @@
       changed_when: false
       check_mode: false
 
+    # A path outside the mount has its WARN above.
     - name: Warn of local_path_data on another mount
-      when: node_disk_local_stat.stat.exists and (node_disk_local_mount.stdout | trim) != node_disk_mount
+      when: >-
+        node_disk_local_stat.stat.exists and (node_disk_local_mount.stdout | trim) != node_disk_mount
+        and local_path_data is match('^' ~ (node_disk_mount | regex_escape) ~ '/[^/]')
       ansible.builtin.debug:
         msg: >-
           WARN local_path_data ({{ local_path_data }}) is outside {{ node_disk_mount }}
@@ -100,7 +103,9 @@
       check_mode: false
 
     - name: Warn of backup_path on another mount
-      when: node_disk_backup_stat.stat.exists and (node_disk_backup_mount.stdout | trim) != node_disk_mount
+      when: >-
+        node_disk_backup_stat.stat.exists and (node_disk_backup_mount.stdout | trim) != node_disk_mount
+        and backup_path is match('^' ~ (node_disk_mount | regex_escape) ~ '/[^/]')
       ansible.builtin.debug:
         msg: >-
           WARN backup_path ({{ backup_path }}) is outside {{ node_disk_mount }}

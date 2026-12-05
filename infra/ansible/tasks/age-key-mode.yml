@@ -1,5 +1,6 @@
 ---
-# Mode and owner come from the stat result. These tasks do not read the key.
+# The opening play's, once a run: mode and owner come from sops_age_key_file.yml's stat. These tasks
+# do not read the key.
 - name: Record the runner uid
   ansible.builtin.command:
     cmd: id -u
@@ -10,7 +11,7 @@
   become: false
   run_once: true
 
-- name: Warn of an age private key that is not mode 0600 and owned by the runner
+- name: Warn of an age key file that is not mode 0600 and owned by the runner
   ansible.builtin.debug:
     msg: >-
       WARN The age private key file {{ sops_age_key_file }} is not mode 0600 and owned by the user

@@ -88,14 +88,13 @@ def _cached(url: str, ref: str, name: str) -> Path:
             shutil.rmtree(partial, ignore_errors=True)
             partial.parent.mkdir(parents=True, exist_ok=True)
             # The ref itself, under its own name: `git clone --branch` takes a branch of a tag's name
-            # first. A branch may be the one init named, unborn, so the fetch may write it and the
-            # checkout fills the empty tree.
+            # first. A branch may be the one init named, unborn, so the fetch may write it.
             made = f"core {name}: cannot make its checkout at {partial}"
             _run(["git", "init", "--quiet", str(partial)], made)
             _run(["git", "-C", str(partial), "remote", "add", "origin", url], made)
             _run(["git", "-C", str(partial), "fetch", "--quiet", "--update-head-ok", "--depth", "1", "--no-tags", "origin",
                   f"{ref}:{ref}"], f"core {name}: cannot fetch {ref} from {url}", hint="check core_git_ref and core_git_repo_url")
-            _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", ref],
+            _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", ref],
                  f"core {name}: cannot check out {ref}")
             partial.rename(dest)
         setup(dest)

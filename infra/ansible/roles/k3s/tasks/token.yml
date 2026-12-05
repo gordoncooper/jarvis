@@ -36,9 +36,6 @@
       Every k3s run, check mode included, decrypts the sealed k3s tokens. Set SOPS_AGE_KEY_FILE
       or age_key_file to the age private key on the controller.
 
-- name: Check the age key file's mode and owner
-  ansible.builtin.import_tasks: ../../flux-operator/tasks/sops_age_key_mode.yml
-
 # SOPS leaves key names readable, so this check needs no decrypt and stays visible.
 - name: Require the sealed token file and its key names
   ansible.builtin.assert:

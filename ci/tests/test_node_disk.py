@@ -117,16 +117,18 @@ _ELSEWHERE = {"local_path_data": "elsewhere/local-path", "backup_path": "elsewhe
                      " notes.txt. Going on: nothing here touches them.", id="foreign-entry"),
         pytest.param({"data/.notes": "foreign\n"}, _OWN, {}, _FOREIGN, "{root}/data holds entries that are not Jarvis data:"
                      " .notes. Going on: nothing here touches them.", id="hidden-foreign-entry"),
-        pytest.param({"data": None}, _OWN, {"backup_path": "elsewhere"}, _OUTSIDE, "backup_path ({root}/elsewhere) is not a folder"
-                     " under {root}/data. Going on.", id="backup-path-outside"),
+        # Each outside path exists, on another mount: its one WARN says so.
+        pytest.param({"data": None, "elsewhere": None}, {**_OWN, "elsewhere": (".", _ROOT_ID)}, {"backup_path": "elsewhere"},
+                     _OUTSIDE, "backup_path ({root}/elsewhere) is not a folder under {root}/data. Going on.", id="backup-path-outside"),
         pytest.param({"data": None}, _OWN, {"backup_path": "data-backup"}, _OUTSIDE, "backup_path ({root}/data-backup) is not a"
                      " folder under {root}/data. Going on.", id="backup-path-beside-the-mount"),
         pytest.param({"data": None}, _OWN, {"backup_path": "data"}, _OUTSIDE, "backup_path ({root}/data) is not a folder under"
                      " {root}/data. Going on.", id="backup-path-is-the-mount"),
         pytest.param({"data": None}, _OWN, {"local_path_data": "data"}, _OUTSIDE, "local_path_data ({root}/data) is not a folder"
                      " under {root}/data. Going on.", id="local-path-is-the-mount"),
-        pytest.param({"data": None}, _OWN, {"local_path_data": "elsewhere/local-path"}, _OUTSIDE, "local_path_data"
-                     " ({root}/elsewhere/local-path) is not a folder under {root}/data. Going on.", id="local-path-outside"),
+        pytest.param({"data": None, "elsewhere/local-path": None}, {**_OWN, "elsewhere/local-path": (".", _ROOT_ID)},
+                     {"local_path_data": "elsewhere/local-path"}, _OUTSIDE, "local_path_data ({root}/elsewhere/local-path) is not a"
+                     " folder under {root}/data. Going on.", id="local-path-outside"),
         # With no data path under the mount, the mount can hide no Jarvis data, so an empty one is no refusal once k3s ran.
         pytest.param({"data/lost+found": None, "k3s-data/server/db": None}, _OWN, _ELSEWHERE, _OUTSIDE, "local_path_data"
                      " ({root}/elsewhere/local-path) is not a folder under {root}/data. backup_path ({root}/elsewhere/backup) is"

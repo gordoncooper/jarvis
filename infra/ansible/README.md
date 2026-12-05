@@ -2,7 +2,7 @@
 
 `jarvis site --env <env>` runs `site.yml` from the instance repository, after the env schema passes. Settings come from the env's `cluster-vars.yaml` as validation resolves it (the schema's defaults, the age key's path and the env's `.sops.yaml` recipients), passed once as one extra-vars file (`-e @…`); the inventory is the env's hosts file, then core's `infra/inventory/roles`, which turns each `node_roles` entry into a group.
 
-1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, no foreign or unmarked k3s, each declared data disk, and on a new cluster core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. It warns, and goes on, of a release outside `ubuntu_releases` (what CI proves), a `gpu` host with no NVIDIA device, and a running cluster's missing Flux file.
+1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, no foreign or unmarked k3s, each declared data disk, and on a new cluster core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. It warns, and goes on, of an age key file not mode `0600` and yours, a release outside `ubuntu_releases` (what CI proves), a `gpu` host with no NVIDIA device, and a running cluster's missing Flux file.
 2. `base-os` on every host.
 3. The k3s server on `control_plane`, then every other host as an agent, one at a time. Node role labels and the dedicated taint.
 4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is installed from the controller, with its own Helm (`mise.toml`), by the digest core pins.

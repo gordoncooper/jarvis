@@ -145,11 +145,12 @@ def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: P
         assert cli.find_instance(start) == instance
         assert capsys.readouterr() == ("", warned(instance, start))
     monkeypatch.chdir(plain / "envs")
-    for argv in (["render", "--check"], ["render", "--help"]):
+    for argv in (["render", "--check"], ["render", "--help"], ["--core", str(tmp_path / "other-core"), "render", "--check"]):
         with pytest.raises(SystemExit):
             cli.main(argv)
         assert capsys.readouterr() == ("", warned(plain, plain / "envs"))
-    assert handed == [(tmp_path / "cached", ["render", "--check"]), (tmp_path / "cached", ["--env", "home", "render", "--help"])]
+    assert handed == [(tmp_path / "cached", ["render", "--check"]), (tmp_path / "cached", ["--env", "home", "render", "--help"]),
+                      (tmp_path / "other-core", ["render", "--check"])]
     monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
     assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", ""))
 
