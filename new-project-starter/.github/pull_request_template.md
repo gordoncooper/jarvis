@@ -2,7 +2,7 @@
 
 ## What and why
 
-## Behaviour
+## Behavior
 
 <!-- What a user, a caller or a test now sees differently: outputs, flags, APIs, expected results. For a refactor: "None", and no test's expected result changed. -->
 

@@ -20,5 +20,5 @@ Releases are tags, `v<major>.<minor>.<patch>`. Only a release PR leads to one, a
 ## Versions
 
 - **Patch:** fixes, with nothing a user must do.
-- **Minor:** new behaviour. Anything a user must do goes under **Upgrading**.
+- **Minor:** new behavior. Anything a user must do goes under **Upgrading**.
 - **Major:** a break in what users rely on, from 1.0 on. Before 1.0, a minor may break things, and its **Upgrading** says how to move.
