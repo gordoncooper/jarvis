@@ -42,7 +42,7 @@ The opening play checks every host, so a narrow run while a node is down needs `
 
 A `#` comment in a host template reaches the node, so rewording it restarts the service; explain in a Jinja `{# #}` comment.
 
-`no_log` hides a task's result, but `jarvis site` still prints a failed task's message. So no assert or `fail` sets `no_log`, and none names a variable a `no_log` task sets (`ci/tests/test_ansible_refusals.py`).
+`no_log` hides a task's result, but `jarvis site` still prints a failed task's message. So no assert or `fail` sets `no_log`, and none names a variable a `no_log` task sets.
 
 ## Patching and reboots
 
