@@ -601,13 +601,14 @@ def test_deploy_key_secret_is_made_once_and_its_known_hosts_kept_current(api: ap
     sealed = instance / "envs" / _SOPS_ENV / "secrets" / "flux-deploy-key.sops.yaml"
     rotated = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRotatedFixtureKeyForTheTestOnly"
     versions, data, counts = [], [], []
-    # The key is multi-line, and JSON prints it escaped, so both forms are checked. Only the first run has the age key,
-    # so a second create would fail to decrypt.
+    # The key is multi-line: JSON prints it escaped, and a Secret's data comes back in base64, so all three forms are
+    # checked. Only the first run has the age key, so a second create would fail to decrypt.
     for keyfile, known_hosts in ((_key_file(tmp_path, identity), _GITHUB_KEY), (tmp_path / "missing-age-key", _GITHUB_KEY),
                                  (tmp_path / "missing-age-key", rotated)):
         deploy_key = ["-e", json.dumps({"flux_deploy_key_file": str(sealed), "flux_known_hosts": known_hosts})]
         run = _role(tmp_path, api.config, *deploy_key, *_key_vars(keyfile), tasks_from=("sops_age_key_file.yml", "deploy_key.yml"))
-        assert run.returncode == 0 and [form for form in (private, json.dumps(private)[1:-1]) if form in run.output] == []
+        forms = (private, json.dumps(private)[1:-1], base64.b64encode(private.encode()).decode())
+        assert run.returncode == 0 and [form for form in forms if form in run.output] == [], run.output
         versions.append(_version(api, _secret_path("flux-deploy-key")))
         data.append(_secret_data(api, "flux-deploy-key"))
         counts.append(changed(run))
