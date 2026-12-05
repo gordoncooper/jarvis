@@ -1,0 +1,10 @@
+# What rebuilds the models (verified with Python 3.13). Pillow's PNG encoding differs between zlib builds,
+# so verify.py compares textures by pixel, not by byte.
+numpy==2.5.5
+scipy==1.18.1
+trimesh==5.2.2
+manifold3d==3.5.5
+shapely==2.2.0
+mapbox_earcut==2.1.0
+pygltflib==1.16.5
+pillow==13.0.0

@@ -22,6 +22,8 @@ First version packaged for an app to integrate.
   is refused with every problem listed; a live source reports it and carries on without the Hardware altitude.
 - `DUMP_COMMAND` also reads GRPC, TLS, TCP and UDP routes, which the analysis already understood.
 - The sample uses made-up addresses (192.168.50.x) and examples use reserved names (`cluster.example`).
+- `models/`: the scripts that build the three 3D models, pinned requirements, rebuild instructions and
+  `verify.py`, which checks a rebuild against the shipped models.
 - Dev tooling: esbuild 0.28 and a `package-lock.json` (`npm ci`).
 - Docs: README, INTEGRATION, DATA (contracts, read-only RBAC, ids, reference backend), DESIGN.
 - Tests: unit tests (`npm test`) and a browser check of Atlas inside a host page (`npm run check:embed`).

@@ -81,7 +81,8 @@ src/
                       hardware (the drop-in boxes), scenery (ground, pool, racers, the outside), labels
   core/               store, orbit rig, bloom, model loading, small helpers
   data/               analysis (pure), sources, lab layout contract, sample cluster and layout, simulated telemetry
-  drop-ins/           the three models and their runtime (from the Home AI Lab drop-in kit)
+  drop-ins/           the three built models and their runtime (from the Home AI Lab drop-in kit)
+models/               the models' source: Python scripts that rebuild them, with instructions (models/README.md)
 schema/               jarvis.lab/1 as JSON Schema
 test/                 unit tests
 tools/                build.mjs, check.py, embed-check.py, smoke.py, fixtures/ (embed host page, a stock k3s dump)

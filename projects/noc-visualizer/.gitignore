@@ -3,3 +3,9 @@ dist/
 pub/
 shots/
 *.log
+models/minipc/
+models/switch/*.glb
+models/switch/manifest.json
+models/switch25/*.glb
+models/switch25/manifest.json
+__pycache__/

@@ -41,8 +41,9 @@ same build, with the source mirrored under `source/`. This branch is the source 
   starts it.
 - **Snappy and light to load, but high quality.** The owner likes ports and LEDs, heatmaps over line charts,
   the command palette, keyboard shortcuts and smooth wheel zoom.
-- **The 3D models are original designs:** no brand names or logos. They come from the owner's "Home AI Lab
-  drop-in kit" (a claude.ai artifact, with the scripts that build the models).
+- **The 3D models are original designs:** no brand names or logos. Their source scripts are in `models/`,
+  with rebuild instructions ([models/README.md](models/README.md)); they came from the owner's "Home AI Lab
+  drop-in kit" (a claude.ai artifact).
 - **American spelling.** When the owner must do something, spell out what, where, when and why.
 - Once code moves into core, core's rules apply in full: [agents/coding-agents.md](../../agents/coding-agents.md)
   (no identity in core, tests check behavior, net lines in the PR, one batch per session, the owner merges).
