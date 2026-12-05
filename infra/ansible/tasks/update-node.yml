@@ -54,14 +54,18 @@
           {{ (update_boot_before.content | b64decode | trim)
              == (lookup('ansible.builtin.file', '/proc/sys/kernel/random/boot_id', errors='ignore') | default('', true) | trim) }}
 
+    # Its reboot would end this run in the middle of another node's update, so it is left for after it.
     - name: Warn of a reboot of this controller's own node among others
       when: update_reboot and update_self and groups['all'] | length > 1
       ansible.builtin.debug:
         msg: >-
-          WARN {{ inventory_hostname }} is this controller and needs a reboot among other nodes: it is
-          drained and reboots a minute from now, which ends this run wherever it is. Going on. Once it is
-          back: kubectl --kubeconfig {{ controller_kubeconfig_path }} uncordon {{ inventory_hostname }},
-          then jarvis node update --env {{ jarvis_env }} for the nodes after it.
+          WARN {{ inventory_hostname }} is this controller and needs a reboot, which would end this run
+          while other nodes wait: its updates are installed, and it is neither drained nor rebooted. Going
+          on with the other nodes. After the run, reboot it, then run jarvis verify --env {{ jarvis_env }}.
+
+    - name: Leave this controller's own node for after the run
+      when: update_reboot and update_self and groups['all'] | length > 1
+      ansible.builtin.meta: end_host
 
     # With one node there is nowhere to drain to.
     - name: Drain this node
@@ -79,7 +83,7 @@
       changed_when: true
 
     - name: Say this controller reboots
-      when: update_reboot and update_self and groups['all'] | length == 1
+      when: update_reboot and update_self
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }} is this controller, so it reboots a minute after this run, which then ends.
@@ -94,10 +98,10 @@
     - name: Wait for this node, then verify
       when: not (update_reboot and update_self)
       vars:
-        # The checks jarvis verify fails after this node, and before the first (update.yml). It passes
-        # the node when it fails none it passed then; a run that fails with no FAIL line passes none.
-        _fails: "{{ update_verify.stdout_lines | default([]) | select('match', '^FAIL ') | map('regex_replace', '^FAIL ([^:]*).*$', '\\1') | list }}"
-        _before: "{{ update_verify_before.stdout_lines | default([]) | select('match', '^FAIL ') | map('regex_replace', '^FAIL ([^:]*).*$', '\\1') | list }}"
+        # The FAIL lines jarvis verify prints after this node, and before the first (update.yml). It
+        # passes the node when each one reads as it did then; a run that fails with no FAIL line, never.
+        _fails: "{{ update_verify.stdout_lines | default([]) | select('match', '^FAIL ') | list }}"
+        _before: "{{ update_verify_before.stdout_lines | default([]) | select('match', '^FAIL ') | list }}"
         _passes: "{{ update_verify.rc == 0 or (_fails | length > 0 and _fails | difference(_before) | length == 0) }}"
       block:
         - name: Read this boot's id
@@ -143,5 +147,6 @@
           when: update_verify.rc != 0
           ansible.builtin.debug:
             msg: >-
-              WARN jarvis verify still fails {{ _fails | join(', ') }} after {{ inventory_hostname }}, as it did
-              before the first node. Going on: this node's update brought no new FAIL.
+              WARN jarvis verify still fails after {{ inventory_hostname }} as it did before the first node:
+              {{ _fails | map('regex_replace', '^FAIL ([^:]*).*$', '\1') | join(', ') }}. Going on: this node's
+              update brought no new FAIL.

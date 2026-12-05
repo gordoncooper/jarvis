@@ -73,8 +73,9 @@ def test_sops_age_tasks_use_no_log() -> None:
     # Each needle still names a task, so a rename can't empty the check.
     assert [needle for needle in needles if not any(needle in text for _, text in tasks)] == []
     # An assert or a WARN shows its message, which names no key; an import's own tasks are checked in their file.
-    shown = ("ansible.builtin.assert", "ansible.builtin.debug", "ansible.builtin.import_tasks", "ansible.builtin.include_tasks")
-    touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)]
+    shown = ("ansible.builtin.assert", "ansible.builtin.import_tasks", "ansible.builtin.include_tasks")
+    touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)
+                and not str(task.get("ansible.builtin.debug", {}).get("msg", "")).startswith("WARN ")]
     assert [task["name"] for task in touching if task.get("no_log") is not True] == []
     stat = next(task for task, _ in tasks if task["name"] == "Stat the age private key file")
     assert {key: stat.get(key) for key in ("delegate_to", "become", "run_once")} == {

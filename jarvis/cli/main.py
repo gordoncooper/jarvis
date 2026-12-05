@@ -91,13 +91,13 @@ def split_globals(argv: list[str]) -> tuple[str | None, str | None, list[str]]:
 def find_instance(start: Path) -> Path:
     """The git repository start is in, which holds envs/ when it is an instance repo. Where git cannot
     read start, or it is in no repository, the nearest folder at or above it that holds envs/, with a
-    WARN of what git said."""
+    WARN of what git said; a command handed off to a pinned checkout says it once, before."""
     proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
     if proc.returncode == 0:
         found = Path(proc.stdout.strip())
     else:
         found = next((folder for folder in (start.resolve(), *start.resolve().parents) if (folder / "envs").is_dir()), None)
-        if found is not None:
+        if found is not None and not os.environ.get(_core.DELEGATED_VAR):
             said = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), "no output")
             print(f"WARN jarvis: git cannot read {start} ({said}); going on in {found}, which holds envs/", file=sys.stderr)
     if found is None or not (found / "envs").is_dir():
@@ -322,6 +322,7 @@ def _main(argv: list[str]) -> int:
     if command not in COMMANDS:
         raise UsageError(f"unknown command {command!r}; see jarvis --help")
     wants_help = "-h" in args or "--help" in args
+    instance: Path | None = None
     if wants_help:
         try:
             instance = find_instance(Path.cwd())
@@ -338,7 +339,7 @@ def _main(argv: list[str]) -> int:
         if checkout != PRODUCT_ROOT:
             without_core = [*(["--env", env_name] if env_name else []), *rest]
             _core.hand_off(checkout, without_core)
-    instance = find_instance(Path.cwd())
+    instance = instance or find_instance(Path.cwd())
     env = choose_env(instance, env_name)
     env_dir = instance / "envs" / env
     ref, url = core_pin(env_dir)

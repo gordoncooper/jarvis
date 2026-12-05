@@ -126,6 +126,8 @@ def test_a_refused_host_stops_every_host_before_any_change(
 # the WARNs it must not print.
 _PASSED = (_MEMORY, _FLUX_INSTANCE, _FLUX_SYNC, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
 _WARNS = (_RELEASE, _GPU, _NO_FLUX_INSTANCE, _NO_FLUX_SYNC)
+# The WARNs of what every host shares (the controller's files) print once, on the first host.
+_ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC)
 
 
 @pytest.mark.parametrize(
@@ -142,7 +144,8 @@ def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: d
     run, calls = _site(tmp_path, *flags, **knobs)
     assert run.returncode == 0 and changed(run) == dict.fromkeys(_BOTH, 0), run.output
     assert {task: ran(run, task) for task in _PASSED} == dict.fromkeys(_PASSED, dict.fromkeys(_BOTH, "ok"))
-    assert {task: ran(run, task) for task in _WARNS} == dict.fromkeys(_WARNS, dict.fromkeys(_BOTH, "skipped"))
+    assert {task: ran(run, task) for task in _WARNS} == {task: dict.fromkeys(("cp-1",) if task in _ONCE else _BOTH, "skipped")
+                                                       for task in _WARNS}
     assert calls == _PROBES and not (tmp_path / "missing-marker").exists()
 
 
@@ -174,41 +177,54 @@ def test_a_k3s_pin_that_skips_a_minor_or_goes_back_one_warns_and_goes_on(tmp_pat
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)
 
 
-def _running(tmp_path: Path) -> dict[str, str]:
-    """_site's knobs for hosts whose k3s this env marked: a running cluster."""
+def _running(tmp_path: Path, where: str) -> dict[str, object]:
+    """_site's knobs for k3s this env marked on every host, or on the control plane alone (an agent joining a running
+    cluster); none for a new cluster."""
+    if not where:
+        return {}
     k3s = fake_tool(tmp_path / "k3s-bin", "k3s", "#!/bin/sh\necho 'k3s version v1.36.5+k3s1 (0123abcd)'\n")
     marker = tmp_path / "marker"
     marker.write_text("env-00\n", encoding="utf-8")
-    return {"k3s_binary_path": str(k3s), "jarvis_marker_path": str(marker)}
+    marked = {"k3s_binary_path": str(k3s), "jarvis_marker_path": str(marker)}
+    if where == "every-host":
+        return marked
+    return {**dict.fromkeys(marked), "host_vars": {"cp-1": marked, "wk-1": {key: str(tmp_path / "missing") for key in marked}}}
+
+
+_SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster Flux already syncs does not read it; on one it"
+              " hasn't bootstrapped yet, flux-operator stops at it. jarvis render --env env-00 writes it.")
 
 
 @pytest.mark.parametrize(
     ("knobs", "running", "task", "warned"),
     [
-        pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, False, _RELEASE,
+        pytest.param({"ansible_facts": {**_UBUNTU, "distribution_version": "24.04"}}, "", _RELEASE,
                      dict.fromkeys(_BOTH, "WARN {host} runs Ubuntu 24.04; core supports Ubuntu 26.04. Going on."), id="ubuntu-release"),
-        pytest.param({"ansible_facts": {**_UBUNTU, "distribution": "Debian", "distribution_version": "13"}}, False, _RELEASE,
+        pytest.param({"ansible_facts": {**_UBUNTU, "distribution": "Debian", "distribution_version": "13"}}, "", _RELEASE,
                      dict.fromkeys(_BOTH, "WARN {host} runs Debian 13; core supports Ubuntu 26.04. Going on."), id="not-ubuntu"),
-        pytest.param({"gpu": ("cp-1",), "node_pci_devices_path": "/nonexistent/pci-devices"}, False, _GPU,
+        pytest.param({"gpu": ("cp-1",), "node_pci_devices_path": "/nonexistent/pci-devices"}, "", _GPU,
                      {"cp-1": "WARN gpu host cp-1 has no NVIDIA device. Going on: GPU pods will find none on it.", "wk-1": "skipped"},
                      id="gpu-host-without-nvidia"),
-        pytest.param({"flux_sync_file": "/nonexistent/sync.yaml"}, True, _NO_FLUX_SYNC,
-                     dict.fromkeys(_BOTH, "WARN envs/env-00/flux/sync.yaml is missing. Going on: a running cluster does not read it,"
-                                   " and jarvis render --env env-00 writes it."), id="running-without-its-flux"),
-        pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, True, _NO_FLUX_INSTANCE,
-                     dict.fromkeys(_BOTH, "WARN /nonexistent/flux-instance.yaml is missing: the core checkout jarvis site runs from"
-                                   " has no core/flux/flux-instance.yaml. Going on: a running cluster does not read it."),
-                     id="running-without-core-flux-instance"),
+        pytest.param({"flux_sync_file": "/nonexistent/sync.yaml"}, "every-host", _NO_FLUX_SYNC, {"cp-1": _SYNC_SAID},
+                     id="running-without-its-flux"),
+        # The control plane's k3s is what says the cluster runs, not each host's own.
+        pytest.param({"flux_sync_file": "/nonexistent/sync.yaml"}, "control-plane", _NO_FLUX_SYNC, {"cp-1": _SYNC_SAID},
+                     id="an-agent-joins-without-its-flux"),
+        pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, "every-host", _NO_FLUX_INSTANCE,
+                     {"cp-1": "WARN /nonexistent/flux-instance.yaml is missing: the core checkout jarvis site runs from has no"
+                      " core/flux/flux-instance.yaml. Going on: a cluster Flux already syncs does not read it; on one it hasn't"
+                      " bootstrapped yet, flux-operator stops at it."}, id="running-without-core-flux-instance"),
     ],
 )
 def test_the_opening_play_warns_of_what_it_can_go_on_with(
-    tmp_path: Path, knobs: dict[str, object], running: bool, task: str, warned: dict[str, str]
+    tmp_path: Path, knobs: dict[str, object], running: str, task: str, warned: dict[str, str]
 ) -> None:
     """Rule: a release core's CI doesn't prove, a gpu host with no NVIDIA device, or a running cluster's missing Flux file
-    gets one WARN per host, naming what it saw, and the play goes on, changing nothing; the other WARNs say nothing."""
-    run, calls = _site(tmp_path, "--check", **knobs, **(_running(tmp_path) if running else {}))
+    gets a WARN naming what it saw (per host, or once for the controller's files), and the play goes on, changing nothing;
+    the other WARNs say nothing."""
+    run, calls = _site(tmp_path, "--check", **knobs, **_running(tmp_path, running))
     assert (run.returncode, _failures(run)) == (0, {}), run.output
     expected = {each: {host: line.format(host=host) for host, line in warned.items()} if each == task
-                else dict.fromkeys(_BOTH, "skipped") for each in _WARNS}
+                else dict.fromkeys(("cp-1",) if each in _ONCE else _BOTH, "skipped") for each in _WARNS}
     assert {each: said(run, each) for each in _WARNS} == expected, run.output
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)

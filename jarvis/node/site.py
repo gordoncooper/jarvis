@@ -99,7 +99,7 @@ def update_main(argv: list[str] | None = None) -> int:
         prog="jarvis node update",
         description="Install each node's pending OS updates and reboot it where one is pending, or restart k3s where a "
         "certificate is due for renewal: one node at a time, agents first, each Ready and jarvis verify failing nothing it "
-        "passed before the first node, before the next (infra/ansible/update.yml).",
+        "did not fail before the first node, before the next (infra/ansible/update.yml).",
     )  # fmt: skip
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--limit", help="Run only on these hosts")

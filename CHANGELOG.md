@@ -116,15 +116,17 @@ the upgrade.
   refused by a PodDisruptionBudget stops the run after about 2.5 minutes of tries, and one with a
   pod still terminating after 5 minutes, naming each budget that allows no disruption. Each node
   must be Ready from its new boot, on whatever k3s release it runs (it installs no k3s), and
-  `jarvis verify` must fail no check it passed before the first node (it runs once first), asked
-  again every 15 s up to 40 times, before the next; a `FAIL` that was there before gets `WARN
-  jarvis verify still fails <checks> after <node>, as it did before the first node. Going on: …`.
+  `jarvis verify` must print no `FAIL` line it didn't print before the first node (it runs once
+  first), asked again every 15 s up to 40 times, before the next; a `FAIL` that reads as it did
+  before gets `WARN jarvis verify still fails after <node> as it did before the first node:
+  <checks>. Going on: …`.
   After a certificate restart the boot is the same, so its Ready can be from before the restart,
   and `jarvis verify` alone judges the node. A single node that is also the
   controller can't wait for its own reboot: it reboots a minute after the run, which ends there,
   and you run `jarvis verify` once it is back. Among other nodes, the controller's own node gets
-  `WARN <node> is this controller and needs a reboot among other nodes: …`, naming the uncordon,
-  and is drained and reboots a minute later, which ends the run wherever it is. It then copies the
+  `WARN <node> is this controller and needs a reboot, which would end this run while other nodes
+  wait: its updates are installed, and it is neither drained nor rebooted. Going on with the other
+  nodes. …`, where the run stopped there, and you reboot it after the run. It then copies the
   kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot.
 - `jarvis verify` warns before its checks once the kubeconfig's client certificate has under 30
   days left: `WARN kubeconfig: its client certificate expires on <date>: run jarvis node update
@@ -159,23 +161,26 @@ the upgrade.
   its Recovery step and is left as it is, where a different one was refused.
 - The flux-operator role sets `flux-deploy-key`'s `known_hosts` to `flux_known_hosts` on every run,
   which needs no age key, so a host key GitHub rotates reaches a running cluster.
-- Each refusal in core's Ansible shows its message: seven asserts that set `no_log` (the age key's
-  file, mode and identity, `sops-age`, the deploy key, the kubeconfig) printed only their names in
-  the JSON result. An age key file that is not mode `0600` and the runner's gets a `WARN` naming the
+- Each refusal in core's Ansible shows its message: the asserts that set `no_log` (the age key's
+  file and identity, the deploy key, the kubeconfig) printed only their names in the JSON result. An age key file that is not mode `0600` and the runner's gets a `WARN` naming the
   file and the `chmod`, and the run goes on, where it was refused.
 - The kubeconfig play refuses a node with no `/etc/rancher/k3s/k3s.yaml`, naming the k3s play,
   where the hidden read failed; its rewrite refusal names the file and the server line.
 - The opening play checks core's FluxInstance and the env's `flux/sync.yaml` apart, and refuses
   a missing one only on a new cluster, whose control plane has no k3s yet; a missing `sync.yaml`
-  names `jarvis render --env <env>`, then commit and push. On a running cluster, which never reads
-  them, a missing one gets a `WARN`, and the run goes on.
+  names `jarvis render --env <env>`, then commit and push. On a running cluster, a missing one gets
+  a `WARN`, once, and the run goes on: Flux reads its sources from Git, and only a cluster Flux has
+  never bootstrapped stops at the file.
 - An env that follows a core branch (`core_git_ref: refs/heads/<branch>`) runs the branch's tip,
   from a cached checkout as a tag does, with `WARN jarvis: <env> follows <ref>, not a tag: running
-  its tip, <commit>`, where every command refused it. An env with no `core_git_repo_url` runs its
-  tag from the cache with a `WARN`, and is refused only when the tag must be fetched.
+  its tip, <commit>`, where every command refused it; each tip is set up once in the cache. An env
+  with no `core_git_repo_url` runs its tag from the cache with a `WARN`, and is refused only when
+  the tag must be fetched.
 - `jarvis` in a folder git cannot read, or in no git repository, runs in the nearest folder above
   that holds `envs/`, with `WARN jarvis: git cannot read <folder> (<git's line>); going on in
   <instance>, which holds envs/`, where it stopped with exit 2.
+- Both need the release the command runs to have them: an env pinned to an older release still
+  stops in that release's CLI, as does a branch whose tip predates them.
 - A `gpu` host with no NVIDIA device gets a `WARN` from the opening play, and the run goes on.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than

@@ -129,7 +129,8 @@ def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path, capsys)
 @pytest.mark.usefixtures("cli_env")
 def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: Path, monkeypatch, capsys, handed) -> None:
     """Rule: where git cannot read the folder a command runs in, or it is in no repository, the nearest folder at or above
-    it that holds envs/ is the instance, with one WARN of what git said, and the command goes on."""
+    it that holds envs/ is the instance, with one WARN of what git said, help included, and the command goes on; the
+    checkout it hands off to says nothing more."""
     plain = tmp_path / "plain"
     _env(plain, "home", "refs/tags/v9.9.9", "https://github.com/example/jarvis")
     broken = _env(tmp_path / "broken", "home")
@@ -144,10 +145,13 @@ def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: P
         assert cli.find_instance(start) == instance
         assert capsys.readouterr() == ("", warned(instance, start))
     monkeypatch.chdir(plain / "envs")
-    with pytest.raises(SystemExit):
-        cli.main(["render", "--check"])
-    assert capsys.readouterr() == ("", warned(plain, plain / "envs"))
-    assert handed == [(tmp_path / "cached", ["render", "--check"])]
+    for argv in (["render", "--check"], ["render", "--help"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+        assert capsys.readouterr() == ("", warned(plain, plain / "envs"))
+    assert handed == [(tmp_path / "cached", ["render", "--check"]), (tmp_path / "cached", ["--env", "home", "render", "--help"])]
+    monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
+    assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", ""))
 
 
 def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
@@ -846,6 +850,11 @@ def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
     tip, with a WARN naming the tip; that checkout is the env's pin, so the command runs there without handing off again."""
     _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/heads/main", f"file://{core}")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # As on a machine whose git names a new repository's branch main: the cache's clone then starts on the branch it fetches.
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    for name, value in ((f"GIT_CONFIG_KEY_{count}", "init.defaultBranch"), (f"GIT_CONFIG_VALUE_{count}", "main"),
+                        ("GIT_CONFIG_COUNT", str(count + 1))):
+        monkeypatch.setenv(name, value)
     monkeypatch.chdir(instance)
     set_up: list[Path] = []
     monkeypatch.setattr(cli_core, "setup", lambda checkout: set_up.append(checkout) or (checkout / ".jarvis-ready").touch())

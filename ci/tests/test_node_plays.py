@@ -1,5 +1,5 @@
-"""jarvis node's plays: prep.yml shows the node's address, and update.yml's steps between nodes warn of what they can go
-on with: a reboot of this controller among other nodes, and a jarvis verify FAIL that was there before the first node."""
+"""jarvis node's plays: prep.yml shows the node's address, and update.yml's steps warn of what they can go on with: a
+reboot of this controller among other nodes, left for after the run, and a jarvis verify FAIL from before the first node."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ def _named(tasks: list[dict], name: str) -> dict:
 _REBOOT = _named(_load("tasks/update-node.yml"), "Reboot or restart k3s, and wait for this node")["block"]
 _WAIT = _named(_REBOOT, "Wait for this node, then verify")
 _SELF_REBOOT = "Warn of a reboot of this controller's own node among others"
+_LEFT = "Leave this controller's own node for after the run"
 
 
 def _inventory(tmp_path: Path, hosts: tuple[str, ...]) -> Path:
@@ -37,20 +38,24 @@ def _inventory(tmp_path: Path, hosts: tuple[str, ...]) -> Path:
     ("hosts", "warns"),
     [pytest.param(("cp-1", "wk-1"), True, id="among-other-nodes"), pytest.param(("cp-1",), False, id="the-only-node")],
 )
-def test_a_reboot_of_this_controller_among_other_nodes_warns_and_goes_on(tmp_path: Path, hosts: tuple[str, ...],
-                                                                         warns: bool) -> None:
+def test_a_reboot_of_this_controller_among_other_nodes_warns_and_is_left_for_after_the_run(
+    tmp_path: Path, hosts: tuple[str, ...], warns: bool
+) -> None:
     """Rule: a node that is this controller (its boot is this machine's) and needs a reboot among other nodes gets a WARN
-    naming the uncordon and the run's end, and update-node.yml goes on to its drain; the only node gets none."""
+    that it is left for after the run, and nothing after it runs for that node, so no drain or reboot cuts another
+    node's update; the only node gets no WARN and goes on to its reboot."""
     require_cli("ansible-playbook")
-    before_drain = _REBOOT[: _REBOOT.index(_named(_REBOOT, "Drain this node"))]
-    play = local_play(tmp_path, "".join(f"    - {json.dumps(task)}\n" for task in before_drain), hosts="all")
-    extra = {"update_reboot": True, "jarvis_env": "env-00", "controller_kubeconfig_path": "/home/op/.kube/jarvis-env-00.yaml"}
-    run = playbook(play, "-i", _inventory(tmp_path, hosts), "-e", json.dumps(extra), json=True)
+    left = _REBOOT[: _REBOOT.index(_named(_REBOOT, _LEFT)) + 1]
+    tasks = [*left, {"name": "The rest of this node's steps", "ansible.builtin.debug": {"msg": "went on"}}]
+    play = local_play(tmp_path, "".join(f"    - {json.dumps(task)}\n" for task in tasks), hosts="all")
+    run = playbook(play, "-i", _inventory(tmp_path, hosts), "-e", json.dumps({"update_reboot": True, "jarvis_env": "env-00"}),
+                   json=True)
     assert (run.returncode, failed_task(run)) == (0, None), run.output
     assert said(run, _SELF_REBOOT) == {host: (
-        f"WARN {host} is this controller and needs a reboot among other nodes: it is drained and reboots a minute from now,"
-        f" which ends this run wherever it is. Going on. Once it is back: kubectl --kubeconfig {extra['controller_kubeconfig_path']}"
-        f" uncordon {host}, then jarvis node update --env env-00 for the nodes after it.") if warns else "skipped" for host in hosts}
+        f"WARN {host} is this controller and needs a reboot, which would end this run while other nodes wait: its updates are"
+        " installed, and it is neither drained nor rebooted. Going on with the other nodes. After the run, reboot it, then"
+        " run jarvis verify --env env-00.") if warns else "skipped" for host in hosts}
+    assert said(run, "The rest of this node's steps") == ({} if warns else {"cp-1": "went on"}), run.output
 
 
 # jarvis verify, as python -m jarvis.verify.run finds it first on PYTHONPATH: each run prints the next scripted lines and
@@ -75,9 +80,12 @@ _CORE = "FAIL core workloads available: deployment/traefik in kube-system: timed
     ("before", "after", "stops", "warned"),
     [
         pytest.param((["PASS nodes Ready"], 0), (["PASS nodes Ready"], 0), False, "skipped", id="passes"),
-        pytest.param(([_NODES], 1), ([_NODES], 1), False, "WARN jarvis verify still fails nodes Ready after localhost, as it did"
-                     " before the first node. Going on: this node's update brought no new FAIL.", id="a-fail-from-before"),
+        pytest.param(([_NODES], 1), ([_NODES], 1), False, "WARN jarvis verify still fails after localhost as it did before the"
+                     " first node: nodes Ready. Going on: this node's update brought no new FAIL.", id="a-fail-from-before"),
         pytest.param(([_NODES], 1), ([_NODES, _CORE], 1), True, None, id="a-new-fail-beside-it"),
+        # The same check, failing for more than it did: this node's own workloads, not back yet.
+        pytest.param(([_CORE], 1), ([_CORE + "; deployment/coredns in kube-system: timed out waiting for the condition"], 1),
+                     True, None, id="the-same-check-failing-more"),
         pytest.param((["PASS nodes Ready"], 0), ([_NODES], 1), True, None, id="a-new-fail"),
         pytest.param(([_NODES], 1), (["Traceback (most recent call last):"], 1), True, None, id="no-fail-line"),
     ],
@@ -85,9 +93,9 @@ _CORE = "FAIL core workloads available: deployment/traefik in kube-system: timed
 def test_the_gate_between_nodes_stops_only_for_a_fail_this_run_brought(
     tmp_path: Path, before: tuple[list[str], int], after: tuple[list[str], int], stops: bool, warned: str | None
 ) -> None:
-    """Rule: jarvis node update runs jarvis verify once before the first node and again after each; a FAIL of a check that
-    passed before, or a failed run with no FAIL line, stops the run, and a FAIL that was there before gets a WARN and
-    the run goes on."""
+    """Rule: jarvis node update runs jarvis verify once before the first node and again after each; a FAIL line that it did
+    not print before, or a failed run with no FAIL line, stops the run, and a FAIL that reads as it did before gets a
+    WARN and the run goes on."""
     require_cli("ansible-playbook")
     fake = tmp_path / "fake" / "jarvis" / "verify"
     fake.mkdir(parents=True)

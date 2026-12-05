@@ -7,7 +7,7 @@
 3. The k3s server on `control_plane`, then every other host as an agent, one at a time. Node role labels and the dedicated taint.
 4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is installed from the controller, with its own Helm (`mise.toml`), by the digest core pins.
 
-Before a run, every inventory hostname resolves on the controller and every node, `ssh_user` has key login and passwordless sudo, and `known_hosts` is seeded; `jarvis node prep` gets a node there. Any run that touches k3s (`--tags k3s`, untagged, `--check`, adding a node) decrypts `secrets/k3s-token.sops.yaml` on the controller, so it needs the age key file (`age_key_file`, or `SOPS_AGE_KEY_FILE`; mode `0600` and yours). `--tags labels` needs none.
+Before a run, every inventory hostname resolves on the controller and every node, `ssh_user` has key login and passwordless sudo, and `known_hosts` is seeded; `jarvis node prep` gets a node there. Any run that touches k3s (`--tags k3s`, untagged, `--check`, adding a node) decrypts `secrets/k3s-token.sops.yaml` on the controller, so it needs the age key file (`age_key_file`, or `SOPS_AGE_KEY_FILE`; mode `0600` and yours, or it warns). `--tags labels` needs none.
 
 ## Prepare a node
 
@@ -50,9 +50,9 @@ Nodes install updates from their distro's `-security` origin only, remove nothin
 
 1. the release's pending updates (`apt upgrade: safe`, from its security and updates pockets; nothing is removed);
 2. where a reboot is pending, a drain (with more than one node; it stops, naming each budget that allows no disruption, after about half of `update_drain_timeout` of a PodDisruptionBudget's refusals, or all of it with a pod still terminating), the reboot, a wait for the node to be `Ready` from its new boot on whatever k3s release it runs, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate inside k3s's renewal window, which renews it (the boot is the same, so step 3 judges the node);
-3. `jarvis verify` until it fails no check it passed before the first node, asked again every 15 s up to `update_verify_timeout` / 15 times, before the next node. A `FAIL` that was there before gets a `WARN`, and the run goes on.
+3. `jarvis verify` until it prints no `FAIL` line it didn't print before the first node, asked again every 15 s up to `update_verify_timeout` / 15 times, before the next node. A `FAIL` that reads as it did before gets a `WARN`, and the run goes on.
 
-A node that is also the controller (`/proc/sys/kernel/random/boot_id` the same on both) can't wait for its own reboot: on a single node it reboots a minute after the run, which ends there, and you run `jarvis verify` once it is back. Among other nodes it warns, is drained and reboots a minute later, which ends the run wherever it is: uncordon it once it is back, then run the update again for the nodes after it, or run it from a machine that isn't a node. Then it copies `~/.kube/jarvis-<env>.yaml` again, so it carries any certificate k3s renewed; `jarvis verify` warns once that file's certificate has under 30 days left. `--check` lists each node's pending updates and whether it needs a reboot, and changes nothing. The single control plane's reboot is an API outage.
+A node that is also the controller (`/proc/sys/kernel/random/boot_id` the same on both) can't wait for its own reboot: on a single node it reboots a minute after the run, which ends there, and you run `jarvis verify` once it is back. Among other nodes its reboot would end the run while they wait, so it warns and leaves that node, its updates installed, neither drained nor rebooted, and goes on with the others: reboot it after the run, or run the update from a machine that isn't a node. Then it copies `~/.kube/jarvis-<env>.yaml` again, so it carries any certificate k3s renewed; `jarvis verify` warns once that file's certificate has under 30 days left. `--check` lists each node's pending updates and whether it needs a reboot, and changes nothing. The single control plane's reboot is an API outage.
 
 ## Recovery
 
