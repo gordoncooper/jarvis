@@ -191,8 +191,11 @@ the upgrade.
   which takes over the ones its `traefik-crd` chart installed. Core turns that chart's
   `forceConflicts` off (`kube-system/HelmChartConfig gateway-api-crd`): as k3s sets it, Helm 4
   refuses the take-over and every upgrade of the chart, and k3s retries every few seconds, each
-  try writing a release Secret of about 900 KB. Core's Traefik settings are unchanged. The kubectl
+  try writing a release Secret of about 900 KB. Core's Traefik values are unchanged. The kubectl
   the jarvis CLI runs is 1.37.3, on k3s's minor.
+- Core's HelmChartConfigs keep k3s's `failurePolicy: retry` for their charts. A HelmChartConfig
+  defaults it to `reinstall`, which overrides the chart's, so a failed Traefik upgrade uninstalled
+  Traefik, and both doors with it, before installing it again.
 - A `gpu` host with no NVIDIA device gets a `WARN` from the opening play, and the run goes on.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
