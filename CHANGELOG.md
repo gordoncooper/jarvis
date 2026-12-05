@@ -103,8 +103,9 @@ the upgrade.
   its own.
 - The k3s role writes `/etc/jarvis/env` after the sealed token's refusals, which say nothing was
   changed.
-- `site.yml`'s opening play refuses a node that is not Ubuntu on a release core supports
-  (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04).
+- `site.yml`'s opening play warns of a node that is not Ubuntu on a release core supports
+  (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04), and goes on: `WARN <node> runs
+  <distribution> <release>; core supports Ubuntu 26.04. Going on.`
 - base-os refreshes apt's package lists only when they are older than a day, so an Ubuntu mirror
   that is down stops no `jarvis site` whose packages are installed.
 - `jarvis node update [--limit <hosts>] [--check]` installs each node's pending OS updates
@@ -115,12 +116,18 @@ the upgrade.
   refused by a PodDisruptionBudget stops the run after about 2.5 minutes of tries, and one with a
   pod still terminating after 5 minutes, naming each budget that allows no disruption. Each node
   must be Ready from its new boot, on whatever k3s release it runs (it installs no k3s), and
-  `jarvis verify` must pass, asked again every 15 s up to 40 times, before the next. After a
-  certificate restart the boot is the same, so its Ready can be from before the restart, and
-  `jarvis verify` alone judges the node. A single node that is also the
+  `jarvis verify` must print no `FAIL` line it didn't print before the first node (it runs once
+  first), asked again every 15 s up to 40 times, before the next; a `FAIL` that reads as it did
+  before gets `WARN jarvis verify still fails after <node> as it did before the first node:
+  <checks>. Going on: …`.
+  After a certificate restart the boot is the same, so its Ready can be from before the restart,
+  and `jarvis verify` alone judges the node. A single node that is also the
   controller can't wait for its own reboot: it reboots a minute after the run, which ends there,
-  and you run `jarvis verify` once it is back; among other nodes, the controller's own node is
-  refused. It then copies the kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot.
+  and you run `jarvis verify` once it is back. Among other nodes, the controller's own node gets
+  `WARN <node> is this controller and needs a reboot, which would end this run while other nodes
+  wait: its updates are installed, and it is neither drained nor rebooted. Going on with the other
+  nodes. …`, where the run stopped there, and you reboot it after the run. It then copies the
+  kubeconfig again. `--check` lists each node's pending updates and whether it needs a reboot.
 - `jarvis verify` warns before its checks once the kubeconfig's client certificate has under 30
   days left: `WARN kubeconfig: its client certificate expires on <date>: run jarvis node update
   --env <env>, which renews it and copies <kubeconfig> again`.
@@ -128,14 +135,17 @@ the upgrade.
   `ssh-copy-id` gives the login user your key. The play installs python3 if it is missing, sets
   the hostname, makes the Ansible user with your key and passwordless sudo, and reports the node's
   address. Ansible asks for the sudo password as `BECOME password:`, and only when the login user
-  needs one; `ssh-copy-id` asks for its login password while key login doesn't work yet. prep no
+  needs one; `ssh-copy-id` asks for its login password while key login doesn't work yet. A node that
+  reports no primary address gets a `WARN`, and prep goes on, where it stopped. prep no
   longer installs `openssh-server` or `sudo`, which a node it can log in to and `sudo` on has.
   It keeps the recorded host keys the node still offers rather than asking to replace them; it
   still asks before replacing a key the node no longer offers.
 - `local_path_data` takes any absolute path, as `backup_path` does. On a `data_disk` host,
-  node-disk refuses either one that isn't a folder under the data mount, the mount itself
-  included: a `backup_path` at the mount was accepted, then refused once backups had written
-  into it.
+  node-disk warns of either one that isn't a folder under the data mount, the mount itself
+  included, or that is on another mount, and of entries on the mount that aren't Jarvis data,
+  and goes on (`WARN backup_path (<path>) is not a folder under <mount>. Going on.`), where it
+  refused the last two. An empty mount on a node where k3s has run is still refused, where a data
+  path is under it.
 - A new cluster's Flux Operator chart is installed from the controller, with the Helm `mise.toml`
   pins, on the env's kubeconfig, and pulled by the digest core's `oci-repository.yaml` pins, as the
   Git HelmRelease reconciles it. The node no longer downloads its own Helm: `helm_version`, its
@@ -144,18 +154,38 @@ the upgrade.
   operator Deployment (delete it, then `jarvis site --tags flux-operator`) works; under Helm 4 it
   failed on a conflict with helm-controller. `--tags flux-operator` writes the kubeconfig first.
 - `flux-system/sops-age` holds the env's working key alone (its rule's first recipient), never the
-  recovery key, wherever the key file holds it. A key file without the working key, the recovery
-  key alone included, is refused, naming the key and `jarvis secrets --rotate age`; an existing
-  `sops-age` that holds another key beside the working key is refused, naming how to make it again.
+  recovery key, wherever the key file holds it. A key file with the recovery key alone gets a
+  `WARN` naming Recovery 1 in `docs/secrets.md`, and a new `sops-age` holds the recovery key; a
+  key file with neither is refused, naming the env's recipients. An existing `sops-age` that
+  holds another key beside the working key, or that lacks the key file's, gets a `WARN` naming
+  its Recovery step and is left as it is, where a different one was refused.
 - The flux-operator role sets `flux-deploy-key`'s `known_hosts` to `flux_known_hosts` on every run,
   which needs no age key, so a host key GitHub rotates reaches a running cluster.
-- Each refusal in core's Ansible shows its message: seven asserts that set `no_log` (the age key's
-  file, mode and identity, `sops-age`, the deploy key, the kubeconfig) printed only their names in
-  the JSON result. The age key's mode refusal names the file and the `chmod`.
+- Each refusal in core's Ansible shows its message: the asserts that set `no_log` (the age key's
+  file and identity, the deploy key, the kubeconfig) printed only their names in the JSON result.
+- An age key file that is not mode `0600` and the runner's gets one `WARN` a run, from the opening
+  play, naming the file and the `chmod`, and the run goes on, where the k3s and Flux Operator
+  plays refused it.
 - The kubeconfig play refuses a node with no `/etc/rancher/k3s/k3s.yaml`, naming the k3s play,
   where the hidden read failed; its rewrite refusal names the file and the server line.
-- The opening play checks core's FluxInstance and the env's `flux/sync.yaml` apart; a missing
-  `sync.yaml` names `jarvis render --env <env>`, then commit and push.
+- The opening play checks core's FluxInstance and the env's `flux/sync.yaml` apart, and refuses
+  a missing one only on a new cluster, whose control plane has no k3s yet; a missing `sync.yaml`
+  names `jarvis render --env <env>`, then commit and push. On a running cluster, a missing one gets
+  a `WARN`, once, and the run goes on: Flux reads its sources from Git, and only a cluster Flux has
+  never bootstrapped stops at the file.
+- An env that follows a core branch (`core_git_ref: refs/heads/<branch>`) runs the branch's tip,
+  from a cached checkout as a tag does, with `WARN jarvis: <env> follows <ref>, not a tag: running
+  its tip, <commit>`, where every command refused it; each tip is set up once in the cache. An env
+  with no `core_git_repo_url` runs its tag from the cache with a `WARN`, and is refused only when
+  the tag must be fetched.
+- `jarvis` in a folder git cannot read, or in no git repository, runs in the nearest folder above
+  that holds `envs/`, with `WARN jarvis: git cannot read <folder> (<git's line>); going on in
+  <instance>, which holds envs/`, where it stopped with exit 2.
+- Both need the release the command runs to have them: an env pinned to an older release still
+  stops in that release's CLI, as does a branch whose tip predates them.
+- `jarvis --version` names an env that follows a branch as `<env> follows <ref>`, where it printed
+  the refusal.
+- A `gpu` host with no NVIDIA device gets a `WARN` from the opening play, and the run goes on.
 - [Move an env to a release](docs/releasing.md#move-an-env-to-a-release) ends with `git pull`,
   then `jarvis up --env <env>`, which applies the host side and waits for the cluster, rather than
   a wait for `jarvis verify`.
@@ -164,8 +194,7 @@ the upgrade.
   its oldest commit was not scanned; git fetch --unshallow scans it`). A secret it finds still
   fails. Core's own `ci/checks/secret-scan` also scans a folder git cannot read as its files
   (`WARN secret-scan: only the files in <folder> were scanned, not its history or what is staged,
-  since git cannot read it: <git's line>`); `jarvis` never reaches the scan there, since it runs
-  only inside a git repository that holds `envs/`.
+  since git cannot read it: <git's line>`), as `jarvis validate` now does too.
 
 ### Upgrading
 
@@ -173,17 +202,13 @@ the upgrade.
   `WARN`, and a backup `FAIL` line carries its next step after a semicolon.
 - Move each env with the new step: once the move merges, `git pull` on the controller, then
   `jarvis up --env <env>`.
-- A node that is not on Ubuntu 26.04 is refused: rebuild it onto 26.04 first.
 - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
   `/usr/bin` on Ubuntu and on macOS), and names either one that is missing before it changes
   anything.
 - An env recovered with its recovery key (Recovery 1 in `docs/secrets.md`) holds that key in
-  `flux-system/sops-age` too, and `jarvis site` refuses it: follow Recovery 5 there.
+  `flux-system/sops-age` too, and `jarvis site` warns of it: Recovery 5 there takes it out.
 - The first control-plane node's `/usr/local/bin/helm` is no longer used; `sudo rm
   /usr/local/bin/helm` there removes it.
-- A `data_disk` host whose `backup_path` is the data mount itself is refused: move the backups
-  into a folder under it first (`etcd-snapshots/` and `restic/` into, say, `<mount>/backup/`),
-  then set `backup_path` to that folder.
 
 ## v0.8.5
 

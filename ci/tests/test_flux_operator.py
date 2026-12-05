@@ -30,6 +30,7 @@ from ansible_role_proof import (
     playbook,
     ran,
     role_tasks,
+    said,
 )
 from conftest import require_cli
 
@@ -52,8 +53,8 @@ def _task_documents() -> list[dict]:
 
 
 def test_sops_age_tasks_use_no_log() -> None:
-    """Rule: every task that touches the age key, a Secret's data or a Secret template hides its output, but an assert,
-    whose message names no key, and the key file is stat'ed once, on the controller, as the runner."""
+    """Rule: every task that touches the age key, a Secret's data or a Secret template hides its output, but an assert or a
+    WARN, whose message names no key, and the key file is stat'ed once, on the controller, as the runner."""
     secret_templates = [path.name for path in (FLUX_OPERATOR_ROLE_DIR / "templates").glob("*.j2")
                         if "kind: Secret" in path.read_text(encoding="utf-8")]
     needles = [needle.lower() for needle in (
@@ -71,11 +72,12 @@ def test_sops_age_tasks_use_no_log() -> None:
     tasks = [(task, yaml.safe_dump(task, sort_keys=False).lower()) for task in _task_documents()]
     # Each needle still names a task, so a rename can't empty the check.
     assert [needle for needle in needles if not any(needle in text for _, text in tasks)] == []
-    # An assert shows its message, which names no key; an import's own tasks are checked in their file.
+    # An assert or a WARN shows its message, which names no key; an import's own tasks are checked in their file.
     shown = ("ansible.builtin.assert", "ansible.builtin.import_tasks", "ansible.builtin.include_tasks")
-    touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)]
+    touching = [task for task, text in tasks if any(needle in text for needle in needles) and not any(key in task for key in shown)
+                and not str(task.get("ansible.builtin.debug", {}).get("msg", "")).startswith("WARN ")]
     assert [task["name"] for task in touching if task.get("no_log") is not True] == []
-    stat = next(task for task, _ in tasks if task["name"] == "Stat the age private key file")
+    stat = next(task for task, _ in tasks if task["name"] == "Stat the age key file")
     assert {key: stat.get(key) for key in ("delegate_to", "become", "run_once")} == {
         "delegate_to": "localhost", "become": False, "run_once": True}
 
@@ -369,64 +371,93 @@ def test_new_sops_age_holds_the_working_identity_alone(api: apiserver.Api, tmp_p
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
 
 
-_OVERWRITE = ("Refuse to overwrite an existing sops-age secret with different content",
-              "flux-system/sops-age already exists with different content and may be the only copy of the age key. Do not"
-              " delete it. Point SOPS_AGE_KEY_FILE or age_key_file at the original key, or copy age.agekey from the secret"
-              " back to that path first (infra/ansible/README.md, Recovery).")
-_MORE = ("Refuse a sops-age secret that holds another key too",
-         "flux-system/sops-age holds an age identity besides the env's working key: on an env recovered with its recovery"
-         " key before this release, that is the recovery key. The key file holds the working key, so make the secret again"
-         " from it: kubectl --kubeconfig {kubeconfig} -n flux-system delete secret sops-age, then jarvis site --env env-test"
-         " --tags flux-operator. Then replace the recovery key (docs/secrets.md, Recovery).")
+_OVERWRITE = "Warn of an existing sops-age secret without the key file's identity"
+_OVERWRITE_SAID = ("WARN flux-system/sops-age does not hold the env's key from the age key file {keyfile}, and may be the only"
+                   " copy of the key Flux decrypts with. Going on: it is left as it is. Do not delete it; docs/secrets.md,"
+                   " Recovery 2, copies it back.")
+_MORE = "Warn of a sops-age secret that holds another key too"
+_MORE_SAID = ("WARN flux-system/sops-age holds an age identity besides the env's working key: on an env recovered with its"
+              " recovery key before this release, that is the recovery key, in etcd and its snapshots. Going on: Flux decrypts"
+              " with either. docs/secrets.md, Recovery 5, takes it out.")
+_RECOVERY_ONLY = "Warn of a key file holding the recovery key, not the working key"
 
 
 @pytest.mark.parametrize(
-    ("existing", "refusal", "shown"),
+    ("existing", "warned"),
     [
-        pytest.param("{keyfile}", None, False, id="as-the-key-file-holds-it"),
-        pytest.param("{working.line}", None, False, id="working-identity-only"),
+        pytest.param("{keyfile}", {}, id="as-the-key-file-holds-it"),
+        pytest.param("{working.line}", {}, id="working-identity-only"),
         # What a recovery with the recovery key left there before this release.
-        pytest.param("{working.line}\n{recovery.line}", _MORE, True, id="recovery-identity-too"),
-        pytest.param("{recovery.line}", _OVERWRITE, False, id="recovery-identity-only"),
-        pytest.param("# public key: {other.public}\n{other.line}", _OVERWRITE, True, id="another-identity"),
+        pytest.param("{working.line}\n{recovery.line}", {_MORE: _MORE_SAID}, id="recovery-identity-too"),
+        pytest.param("{recovery.line}", {_OVERWRITE: _OVERWRITE_SAID}, id="recovery-identity-only"),
+        pytest.param("# public key: {other.public}\n{other.line}", {_OVERWRITE: _OVERWRITE_SAID}, id="another-identity"),
+        # Two keys, neither the working key: one WARN, not one besides a working key that isn't there.
+        pytest.param("{other.line}\n{recovery.line}", {_OVERWRITE: _OVERWRITE_SAID}, id="two-other-identities"),
     ],
 )
-def test_existing_sops_age_passes_untouched_only_when_it_holds_the_working_identity_alone(
-    api: apiserver.Api, tmp_path: Path, existing: str, refusal: tuple[str, str] | None, shown: bool
+def test_existing_sops_age_is_left_untouched_and_warned_of_unless_it_holds_the_working_identity_alone(
+    api: apiserver.Api, tmp_path: Path, existing: str, warned: dict[str, str]
 ) -> None:
-    """Rule: an existing flux-system/sops-age whose one identity is the env's working key passes untouched, comment
-    lines and all. One without it may be the only copy of another key, so the run refuses before any change; one that
-    holds another key too is refused, naming how to make it again from the key file."""
+    """Rule: an existing flux-system/sops-age is never changed. One whose one identity is the env's working key passes,
+    comment lines and all; one without it, which may be the only copy of another key, or one that holds another key too,
+    gets a WARN naming its Recovery step, and the run goes on. No identity is printed, as jarvis site prints it either."""
     ids = {name: _identity() for name in ("other", "working", "recovery")}
     keyfile = _key_file(tmp_path, ids["working"])
     version = _seal_sops_age(api, existing.format(keyfile=keyfile.read_text(encoding="utf-8"), **ids))
-    run = _sops_age(api.config, tmp_path, keyfile, ids["working"].public, ids["recovery"].public, shown=shown)
-    refusal = refusal and (refusal[0], refusal[1].format(kubeconfig=_controller_config(tmp_path)))
-    assert (run.returncode != 0) is (refusal is not None) and failed_task(run) == refusal, run.output
+    run = _sops_age(api.config, tmp_path, keyfile, ids["working"].public, ids["recovery"].public, shown=True)
+    assert (run.returncode, failed_task(run)) == (0, None), run.output
+    assert {task: said(run, task) for task in (_OVERWRITE, _MORE, _RECOVERY_ONLY)} == {
+        task: {"localhost": warned[task].format(keyfile=keyfile) if task in warned else "skipped"}
+        for task in (_OVERWRITE, _MORE, _RECOVERY_ONLY)}
     assert changed(run) == {"localhost": 0} and _version(api, _secret_path("sops-age")) == version
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
 
 
-@pytest.mark.parametrize("held", [pytest.param("other", id="another-key"), pytest.param("recovery", id="recovery-key-only")])
-def test_key_file_without_the_working_identity_refuses_before_the_operator_install(
-    api: apiserver.Api, tmp_path: Path, held: str
-) -> None:
-    """Rule: a key file without the env's working key, the recovery key alone included, stops the whole role at the age
-    key check, naming the key it needs, before the operator lookup, Helm or any cluster write."""
+def test_key_file_with_no_identity_for_the_env_refuses_before_the_operator_install(api: apiserver.Api, tmp_path: Path) -> None:
+    """Rule: a key file holding neither the env's working key nor its recovery key stops the whole role at the age key
+    check, naming the keys it needs, before the operator lookup, Helm or any cluster write."""
     ids = {name: _identity() for name in ("other", "working", "recovery")}
-    keyfile = _key_file(tmp_path, ids[held])
+    keyfile = _key_file(tmp_path, ids["other"])
     helm_log = tmp_path / "helm.log"
     fake_tool(tmp_path / "bin", "helm", f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {helm_log}\n")
     run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), *_key_vars(keyfile, ids["working"].public,
                 ids["recovery"].public), env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, shown=True)
     assert run.returncode != 0 and failed_task(run) == (
-        "Refuse a key file without the env's working key",
-        f"No identity in the age key file {keyfile} is the env's working key ({ids['working'].public}, the first age recipient"
-        f" for envs/{load_cluster_vars()['jarvis_env']}/secrets/ in .sops.yaml). Point SOPS_AGE_KEY_FILE or age_key_file at"
-        " this env's working key. If the working key is lost and the file holds the recovery key, run jarvis secrets --env"
-        f" {load_cluster_vars()['jarvis_env']} --rotate age first (docs/secrets.md, Recovery)."), run.output
+        "Refuse a key file without an identity for the env",
+        f"No identity in the age key file {keyfile} is one of the env's age recipients ({ids['working'].public},"
+        f" {ids['recovery'].public}, for envs/{load_cluster_vars()['jarvis_env']}/secrets/ in .sops.yaml). Point"
+        " SOPS_AGE_KEY_FILE or age_key_file at this env's working key."), run.output
     assert changed(run) == {"localhost": 0} and ran(run, "Check whether Flux Operator deployment exists") == {}
     assert (helm_log.exists(), _get(api, _secret_path("sops-age"))) == (False, None)
+    assert [name for name, identity in ids.items() if identity.line in run.output] == []
+
+
+@pytest.mark.parametrize(
+    ("existing", "made", "overwrite"),
+    [
+        pytest.param(None, ", so the new flux-system/sops-age holds it, in etcd", "skipped", id="no-sops-age"),
+        pytest.param("working", "", _OVERWRITE_SAID, id="sops-age-with-the-working-key"),
+    ],
+)
+def test_a_key_file_holding_only_the_recovery_key_warns_and_goes_on_with_it(
+    api: apiserver.Api, tmp_path: Path, existing: str | None, made: str, overwrite: str
+) -> None:
+    """Rule: a key file holding the env's recovery key and not its working key gets a WARN naming Recovery 1, and the
+    run goes on with the recovery key, which decrypts: a new sops-age holds it, an existing one is left as it is."""
+    ids = {name: _identity() for name in ("other", "working", "recovery")}
+    keyfile = _key_file(tmp_path, ids["recovery"])
+    version = existing and _seal_sops_age(api, ids[existing].line)
+    run = _sops_age(api.config, tmp_path, keyfile, ids["working"].public, ids["recovery"].public, shown=True)
+    assert (run.returncode, failed_task(run)) == (0, None), run.output
+    said_recovery = (f"WARN The age key file {keyfile} holds the env's recovery key, not its working key ({ids['working'].public})."
+                     f" Going on with the recovery key, which decrypts the env's secrets{made}. To make a new working key:"
+                     " docs/secrets.md, Recovery 1.")
+    assert {task: said(run, task) for task in (_RECOVERY_ONLY, _OVERWRITE)} == {
+        _RECOVERY_ONLY: {"localhost": said_recovery}, _OVERWRITE: {"localhost": overwrite.format(keyfile=keyfile)}}
+    if existing is None:
+        assert (changed(run), _secret_data(api, "sops-age")) == ({"localhost": 1}, {"age.agekey": ids["recovery"].line})
+    else:
+        assert (changed(run), _version(api, _secret_path("sops-age"))) == ({"localhost": 0}, version)
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
 
 
@@ -463,35 +494,17 @@ def test_missing_age_keygen_is_named_before_no_log(api: apiserver.Api, tmp_path:
     assert "not-read" not in run.output
 
 
-@pytest.mark.parametrize(
-    ("mode", "owner", "runner", "shown"),
-    [
-        pytest.param(0o644, os.getuid(), os.getuid(), True, id="mode-0644"),
-        pytest.param(0o600, os.getuid(), os.getuid() + 1, False, id="another-owner"),
-        # Root may read any file, but the key must still be its own. As root, the file keeps root's group.
-        pytest.param(0o600, os.getuid() or 1, 0, False, id="root-runner"),
-    ],
-)
-def test_sops_age_refuses_a_key_file_not_0600_or_not_the_runners(
-    api: apiserver.Api, tmp_path: Path, mode: int, owner: int, runner: int, shown: bool
-) -> None:
-    """Rule: an age key file that is not mode 0600 and owned by the runner is refused before it is read, so no
-    sops-age is made from it."""
+def test_sops_age_is_made_from_a_key_file_not_0600(api: apiserver.Api, tmp_path: Path) -> None:
+    """Rule: an age key file that is not mode 0600 stops nothing in the role, which makes sops-age from it, says nothing
+    of it (the opening play warns once a run) and prints no identity."""
     identity = _identity()
     keyfile = _key_file(tmp_path, identity)
-    keyfile.chmod(mode)
-    # Only root can give a file to another uid; unprivileged, owner is the runner's own uid and this changes nothing.
-    os.chown(keyfile, owner, -1)
-    # The role takes the runner's uid from id -u.
-    fake_tool(tmp_path / "bin", "id", f"#!/bin/sh\necho {runner}\n")
-    run = _sops_age(api.config, tmp_path, keyfile, identity.public,
-                    env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, shown=shown)
-    assert run.returncode != 0 and failed_task(run) == (
-        "Refuse an age private key that is not mode 0600 and owned by the runner",
-        f"The age private key file {keyfile} must be mode 0600 and owned by the user running this play: chmod 600 {keyfile},"
-        " and chown it to that user."), run.output
-    assert ran(run, _DERIVE) == {}
-    assert (_get(api, _secret_path("sops-age")), identity.line in run.output) == (None, False)
+    keyfile.chmod(0o644)
+    run = _sops_age(api.config, tmp_path, keyfile, identity.public, shown=True)
+    assert (run.returncode, failed_task(run)) == (0, None), run.output
+    assert said(run, "Warn of an age key file that is not mode 0600 and owned by the runner") == {}
+    assert ran(run, _DERIVE) == {"localhost": "ok"}
+    assert (_secret_data(api, "sops-age"), identity.line in run.output) == ({"age.agekey": identity.line}, False)
 
 
 def test_sops_age_lookup_error_does_not_bootstrap(tmp_path: Path) -> None:

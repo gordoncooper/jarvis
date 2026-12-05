@@ -20,7 +20,7 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `backup_retention_weekly` | yes | integer |  | Weekly snapshots restic keeps, per PVC. |
 | `backup_schedule` | yes | string |  | Five-field cron for each PVC's backup (its VolSync ReplicationSource), in time_zone. |
 | `chrony_nts` | no | boolean | `true` | Whether chrony asks the pools for NTS. false for a LAN or router time source that does not speak it. Host-only (Ansible). |
-| `core_git_ref` | yes | string |  | The core release the env runs: refs/tags/&lt;tag&gt;. Every jarvis command runs that release, and refuses a branch ref. |
+| `core_git_ref` | yes | string |  | The core release the env runs: refs/tags/&lt;tag&gt;. Every jarvis command runs that release; for a branch the env follows, its tip, with a warning. |
 | `core_git_repo_url` | yes | string |  | The public core repository, Flux's core source. https, read with no credential, with no trailing slash. |
 | `dns_suffix` | yes | string |  | The env's internal DNS zone: services are &lt;name&gt;.&lt;dns_suffix&gt;, hosted apps &lt;app&gt;.apps.&lt;dns_suffix&gt;. A lowercase DNS name of two or more labels (the env's CA is constrained to it, so it never covers a whole top-level name), and not under .local, which most clients resolve over mDNS without asking the LAN's DNS. |
 | `flux_git_ref` | yes | string |  | The root source's Git ref, e.g. refs/heads/main. |

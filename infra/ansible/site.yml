@@ -12,13 +12,24 @@
     - name: Assert architecture, cluster-vars, and host facts
       ansible.builtin.import_tasks: tasks/preflight.yml
 
-    - name: Assert a declared gpu host has an NVIDIA device
+    # Once a run, before any play reads the key.
+    - name: Stat the age key file
+      ansible.builtin.import_tasks: roles/flux-operator/tasks/sops_age_key_file.yml
+
+    - name: Check the age key file's mode and owner
+      ansible.builtin.import_tasks: tasks/age-key-mode.yml
+      when: sops_age_key_stat.stat.exists | default(false)
+
+    - name: Check a declared gpu host has an NVIDIA device
       ansible.builtin.import_tasks: tasks/assert-gpu.yml
 
     - name: Refuse a foreign or unmarked k3s
       ansible.builtin.import_role:
         name: k3s
         tasks_from: refuse.yml
+
+    - name: Check the Flux files a new cluster's bootstrap applies
+      ansible.builtin.import_tasks: tasks/flux-files.yml
 
     - name: Check a declared data disk
       ansible.builtin.import_role:
