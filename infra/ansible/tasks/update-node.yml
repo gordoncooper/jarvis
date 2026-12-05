@@ -79,7 +79,7 @@
       changed_when: true
 
     - name: Say this controller reboots
-      when: update_reboot and update_self
+      when: update_reboot and update_self and groups['all'] | length == 1
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }} is this controller, so it reboots a minute after this run, which then ends.
