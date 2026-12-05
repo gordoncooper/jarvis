@@ -21,8 +21,9 @@ Every session on this project starts from this file. Only the owner changes what
 These are the tests a choice must pass; [AGENTS.md](../AGENTS.md) has how code is written.
 
 - **Derive, don't sync.** Each fact has one source.
-- **Use the upstream tool as it is.**
-- **Build for a user that exists.**
+- **Upstream first,** weighed case by case.
+- **Build for a user that exists,** or one already planned in Next.
+- **Inform, don't control.** Refuse only where going on would break something or can't be undone. Otherwise say what was seen, and go on.
 - **Subtract first.**
 - **Weigh before building.** The gain must beat the cost in code, setup steps and upkeep. Each option set aside gets one line in the PR.
 - **Nothing heavy or home-brewed** where a plain, maintained tool does the job.
@@ -36,7 +37,9 @@ These are the tests a choice must pass; [AGENTS.md](../AGENTS.md) has how code i
 
 ## How the work runs
 
-- **Sessions start from [prompts.md](prompts.md).** The owner starts each builder session with one batch of the current step ([AGENTS.md](../AGENTS.md), Workflow), then a review session with the standing reviewer prompt. Renovate PRs are handled between batches, not during one.
+- **Sessions start from [prompts.md](prompts.md).** The owner, or the advisor, starts each builder session with one batch of the current step ([AGENTS.md](../AGENTS.md), Workflow), then a review session with the standing reviewer prompt, then a fix session for any CHANGES. Renovate PRs are handled between batches, not during one.
+- **One batch open at a time.** Before starting the next session, confirm the last one has finished: its run is over, nothing has been pushed for 15 minutes, and CI is done. Never assume.
+- **The test system:** <!-- the deployment agents may use, and what they may run on it; or delete this line -->.
 - **Renovate:** patches, digests and pins merge themselves overnight once every check is green. Minors and majors wait for the owner, who clicks **Update branch** and merges each one on green. One that stays red after a re-run goes to the Renovate sweep.
 - **Follow-ups are tagged with where they land:** a step in Next, their own named trigger, or the sweep. Before each release, one batch takes the sweep list and fixes or deletes each item. If the list passes 10, the next batch is the sweep.
 - **Releases:** only a release PR leads to a tag ([releasing.md](releasing.md)).

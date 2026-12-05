@@ -26,7 +26,7 @@ Name the license here, with its text in `LICENSE`.
 
 Delete this section once the steps are done.
 
-This folder is a blank repository's first commit: the rules, checks and templates that keep a codebase clean from its first line. It holds no code and assumes no language.
+This folder is a blank repository's first commit, or an existing one's next: the rules, checks and templates that keep a codebase clean. It holds no code and assumes no language.
 
 1. **Copy it in,** dot files included: `cp -R new-project-starter/. <new-repo>/`.
 2. **Fill in the blanks:**
@@ -44,6 +44,14 @@ This folder is a blank repository's first commit: the rules, checks and template
    - the Renovate app installed on the repository.
 4. **Start the sessions** in [docs/prompts.md](docs/prompts.md), Getting started: the advisor fills in the charter with you, then the first builder sets the stack. That first PR holds your stack's tools, pinned, in `ci/check` and the workflow, with one real test, and nothing else.
 
+### Adding it to an existing project
+
+The same folder works in a repository that already has code. The rules apply to what each PR touches from then on; the code isn't rewritten to match them.
+
+1. **Copy it in without overwriting:** `cp -Rn new-project-starter/. <repo>/`. Where a file already exists (this README, `.gitignore`, a CI workflow), keep yours and add what the starter's version guards against, from the table below.
+2. **Set the repository up** as in step 3 above. If `main` already has required checks, add `ci` beside them in its own `Gate: …` PR.
+3. **Start with the advisor's existing-project prompt** in [docs/prompts.md](docs/prompts.md), Getting started. It fills in the charter from the code. Its first batch makes `ci/check` run your existing commands and pass on today's code, changing no behaviour. Any check that can't pass yet is listed under Watch with its reason, not skipped silently.
+
 Using a coding agent other than Claude Code? Add its deny list beside `.claude/settings.json`, saying the same things, and change both in one PR.
 
 Keep the charter in one place: here in `docs/charter.md`, where each batch updates Where things stand in its own last PR, or as a Project doc if you keep plans out of the repository (then point the links in AGENTS.md and `docs/review.md` at it). Not both.
@@ -52,9 +60,9 @@ Keep the charter in one place: here in `docs/charter.md`, where each batch updat
 
 | File | What it keeps from going wrong |
 | --- | --- |
-| `AGENTS.md`, `CLAUDE.md` | Each session inventing its own rules; an agent merging, tagging or touching a secret |
+| `AGENTS.md`, `CLAUDE.md` | Each session inventing its own rules; an agent merging, tagging or touching a secret; agents that comply silently instead of saying what they'd do |
 | `docs/charter.md` | Decisions re-argued in every session; work drifting from the goal; follow-ups lost |
-| `docs/review.md` | The builder grading its own work; growth, guessing and second copies slipping in |
+| `docs/review.md` | The builder grading its own work; growth, guessing, needless refusals and second copies slipping in; tests that pass whatever the code does |
 | `docs/prompts.md` | Each session started a little differently, so steps get skipped |
 | `.github/pull_request_template.md`, `ci/net-lines` | Unexplained growth; behaviour changing without anyone saying so |
 | `ci/check`, `.github/workflows/ci.yml` | Checks that differ between a laptop and CI; a secret committed, even one deleted later |

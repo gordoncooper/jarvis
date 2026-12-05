@@ -14,7 +14,8 @@ Releases are tags, `v<major>.<minor>.<patch>`. Only a release PR leads to one, a
    git push origin <tag>
    ```
 
-5. **A broken release gets a new patch,** fixed on `main`. The broken tag stays.
+5. **Move open PRs' CHANGELOG lines.** A PR open across the release has its lines under the old `## Unreleased`, which is now the release. When its branch takes the new `main`, move them into the new `## Unreleased`: a clean git merge can leave them under the released version.
+6. **A broken release gets a new patch,** fixed on `main`. The broken tag stays.
 
 ## Versions
 
