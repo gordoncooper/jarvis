@@ -1,0 +1,48 @@
+{
+  "name": "@jarvis/atlas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Jarvis Atlas: the lab and its k3s network as one 3D world at three altitudes, ready to mount in an app",
+  "license": "UNLICENSED",
+  "main": "./dist/lib/atlas.js",
+  "module": "./dist/lib/atlas.js",
+  "types": "./dist/lib/atlas.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/atlas.d.ts",
+      "import": "./dist/lib/atlas.js"
+    },
+    "./atlas.css": "./dist/lib/atlas.css",
+    "./schema/jarvis.lab.v1.schema.json": "./dist/lib/schema/jarvis.lab.v1.schema.json",
+    "./drop-ins/*": "./dist/lib/drop-ins/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/lib",
+    "README.md",
+    "CHANGELOG.md",
+    "docs"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "build:artifact": "node tools/build.mjs --artifact",
+    "dev": "python3 -m http.server -d src 8000",
+    "serve": "python3 -m http.server 8766",
+    "test": "node --test test/*.test.mjs",
+    "check": "python3 tools/check.py",
+    "check:embed": "python3 tools/embed-check.py",
+    "smoke": "python3 tools/smoke.py"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "gltfpack": "^0.22.0",
+    "three": "0.160.0"
+  }
+}

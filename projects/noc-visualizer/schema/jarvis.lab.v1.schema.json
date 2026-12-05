@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jarvis.lab/1",
+  "title": "Jarvis lab layout",
+  "description": "Which box is which in the lab, and what is cabled to which port. The one piece of Atlas's data that cannot be discovered from Kubernetes; it comes from the operator, per env. Rules JSON Schema cannot say (unique keys and IPs, a port cabled once, eth runs node to switch, uplink switch to switch, at most one wan link) are checked by validateLab() in src/data/lab.js.",
+  "type": "object",
+  "required": ["schema", "devices", "links"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": { "const": "jarvis.lab/1" },
+    "name": { "type": "string", "description": "Shown in the top bar, e.g. home-ai-lab." },
+    "arrangement": { "const": "shelf-on-edge", "description": "Nodes stand on edge in a row, switches at the right." },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "model"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", "description": "The device's name in links and telemetry." },
+          "model": { "enum": ["minipc-1l", "switch-8x2g5", "switch-8p"] },
+          "name": { "type": "string" },
+          "node": {
+            "type": "object",
+            "description": "Matches a mini PC to a cluster node: by InternalIP, else by name (default: the key).",
+            "properties": { "ip": { "type": "string", "format": "ipv4" }, "name": { "type": "string" } },
+            "additionalProperties": false
+          },
+          "capacityGbps": { "type": "number", "exclusiveMinimum": 0, "description": "A switch's switching capacity, for its throughput %." },
+          "extras": {
+            "type": "array",
+            "items": { "type": "object", "required": ["name"], "properties": { "kind": { "type": "string" }, "via": { "type": "string" }, "name": { "type": "string" } } }
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "a"],
+        "properties": {
+          "kind": { "enum": ["eth", "uplink", "wan"] },
+          "a": { "$ref": "#/$defs/end" },
+          "b": { "$ref": "#/$defs/end" },
+          "peer": { "type": "string", "description": "wan only: what is at the far end, e.g. Router / LAN." },
+          "speed": { "enum": ["100m", "1g", "2.5g", "5g", "10g"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "end": {
+      "type": "array",
+      "description": "[device key, port]: eth0 on a mini PC, port_1 to port_8 on a switch.",
+      "prefixItems": [{ "type": "string" }, { "type": "string", "pattern": "^(eth0|port_[1-8])$" }],
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

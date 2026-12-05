@@ -1,0 +1,1467 @@
+{
+  "schema": "dropin/1",
+  "id": "switch-8x2g5",
+  "name": "8-port 2.5G Switch",
+  "version": "1.2.0",
+  "description": "Original 8-port 2.5G desktop switch in the minipc-1l family style. Eight front RJ45 jacks with a speed LED and an activity LED in each, a light-pipe power indicator, a ribbed lid with a throughput light bar, and a rear exhaust grille. Same base as switch-8p, so every matching feature lines up.",
+  "model": "model.glb",
+  "units": "m",
+  "up": "+Y",
+  "front": "+Z",
+  "origin": "bottom-center",
+  "family": {
+    "base": "switch_common",
+    "alignsWith": [
+      "switch-8p"
+    ]
+  },
+  "size": [
+    0.16,
+    0.0255,
+    0.1121
+  ],
+  "collider": {
+    "type": "box",
+    "size": [
+      0.16,
+      0.0255,
+      0.1121
+    ],
+    "center": [
+      0.0,
+      0.0128,
+      -0.0001
+    ]
+  },
+  "stats": {
+    "triangles": 5864,
+    "bytes": 527056
+  },
+  "lighting": {
+    "note": "emissive/intensity give the LED's own color (keep \u2264 1); glow is the halo strength for dropin-glow.js"
+  },
+  "fade": {
+    "shadowCasters": [
+      "body_chassis"
+    ],
+    "note": "While opacity < 1 only these meshes cast shadows."
+  },
+  "anchors": {
+    "top": {
+      "node": "anchor_top",
+      "position": [
+        0.0,
+        0.0257,
+        0.0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "use": "stack a unit or place an object on top"
+    },
+    "bottom": {
+      "node": "anchor_bottom",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        -1,
+        0
+      ],
+      "use": "seat on a surface (same as the origin)"
+    },
+    "left": {
+      "node": "anchor_left",
+      "position": [
+        -0.081,
+        0.01375,
+        0.0
+      ],
+      "normal": [
+        -1,
+        0,
+        0
+      ],
+      "use": "left side center, over the intake vents"
+    },
+    "right": {
+      "node": "anchor_right",
+      "position": [
+        0.081,
+        0.01375,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "use": "right side center, over the intake vents"
+    },
+    "top_label": {
+      "node": "anchor_top_label",
+      "position": [
+        0.0,
+        0.0257,
+        0.03
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "use": "flat front half of the lid, for a sticker or tag"
+    },
+    "light_bar": {
+      "node": "anchor_light_bar",
+      "position": [
+        0.0,
+        0.0257,
+        -0.0445
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "use": "center of the throughput light bar on the lid"
+    },
+    "power_in": {
+      "node": "anchor_power_in",
+      "position": [
+        0.06,
+        0.01375,
+        -0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "DC power cable"
+    },
+    "power_led": {
+      "node": "anchor_power_led",
+      "position": [
+        -0.069,
+        0.01725,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "power indicator: tooltip or callout"
+    },
+    "wall_mount_1": {
+      "node": "anchor_wall_mount_1",
+      "position": [
+        -0.045,
+        0.0,
+        -0.015
+      ],
+      "normal": [
+        0,
+        -1,
+        0
+      ],
+      "use": "keyhole for a wall screw"
+    },
+    "wall_mount_2": {
+      "node": "anchor_wall_mount_2",
+      "position": [
+        0.045,
+        0.0,
+        -0.015
+      ],
+      "normal": [
+        0,
+        -1,
+        0
+      ],
+      "use": "keyhole for a wall screw"
+    },
+    "port_1": {
+      "node": "anchor_port_1",
+      "position": [
+        -0.047,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 1 (front): center of the opening"
+    },
+    "port_2": {
+      "node": "anchor_port_2",
+      "position": [
+        -0.0308,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 2 (front): center of the opening"
+    },
+    "port_3": {
+      "node": "anchor_port_3",
+      "position": [
+        -0.0146,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 3 (front): center of the opening"
+    },
+    "port_4": {
+      "node": "anchor_port_4",
+      "position": [
+        0.0016,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 4 (front): center of the opening"
+    },
+    "port_5": {
+      "node": "anchor_port_5",
+      "position": [
+        0.0178,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 5 (front): center of the opening"
+    },
+    "port_6": {
+      "node": "anchor_port_6",
+      "position": [
+        0.034,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 6 (front): center of the opening"
+    },
+    "port_7": {
+      "node": "anchor_port_7",
+      "position": [
+        0.0502,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 7 (front): center of the opening"
+    },
+    "port_8": {
+      "node": "anchor_port_8",
+      "position": [
+        0.0664,
+        0.01175,
+        0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "RJ45 port 8 (front): center of the opening"
+    },
+    "exhaust": {
+      "node": "anchor_exhaust",
+      "position": [
+        -0.012,
+        0.01375,
+        -0.0564
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "rear exhaust grille"
+    }
+  },
+  "parts": {
+    "power_led": {
+      "node": "power_led",
+      "role": "light",
+      "default": "off",
+      "layers": {
+        "power_led_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "power_led_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.1
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.8,
+          "blinkHz": 2
+        },
+        "locate": {
+          "emissive": [
+            0.08,
+            0.32,
+            1.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.7,
+          "blinkHz": 1.5
+        }
+      }
+    },
+    "throughput": {
+      "node": "accent_bar",
+      "role": "gauge",
+      "label": "Throughput",
+      "unit": "%",
+      "min": 0,
+      "max": 100,
+      "default": 0,
+      "defaultState": "off",
+      "note": "light bar set into the lid near the rear; same position on every switch in the family",
+      "layers": {
+        "accent_bar_core": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "accent_bar_lens": {
+          "intensity": 0.4,
+          "glow": 0.18
+        }
+      },
+      "ramp": {
+        "note": "t = (value - min) / (max - min). Color: piecewise-linear between stops. intensity = lerp(intensity[0], intensity[1], t). glow = base + gain * t^power + surge.gain * max(0, (t - surge.from) / (1 - surge.from))^2",
+        "stops": [
+          [
+            0.0,
+            [
+              0.45,
+              0.85,
+              0.02
+            ]
+          ],
+          [
+            0.3,
+            [
+              1.0,
+              0.55,
+              0.0
+            ]
+          ],
+          [
+            0.55,
+            [
+              1.0,
+              0.22,
+              0.0
+            ]
+          ],
+          [
+            0.7,
+            [
+              1.0,
+              0.06,
+              0.0
+            ]
+          ],
+          [
+            0.8,
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            1.0,
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ]
+        ],
+        "intensity": [
+          0.55,
+          1.0
+        ],
+        "glow": {
+          "base": 0.2,
+          "gain": 1.2,
+          "power": 2.2,
+          "surge": {
+            "from": 0.85,
+            "gain": 3.6
+          }
+        }
+      }
+    },
+    "port_1_link": {
+      "node": "port_1_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 1: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_1_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_1_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_1_act": {
+      "node": "port_1_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 1: activity (green, blinks with traffic)",
+      "layers": {
+        "port_1_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_1_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_2_link": {
+      "node": "port_2_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 2: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_2_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_2_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_2_act": {
+      "node": "port_2_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 2: activity (green, blinks with traffic)",
+      "layers": {
+        "port_2_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_2_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_3_link": {
+      "node": "port_3_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 3: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_3_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_3_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_3_act": {
+      "node": "port_3_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 3: activity (green, blinks with traffic)",
+      "layers": {
+        "port_3_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_3_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_4_link": {
+      "node": "port_4_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 4: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_4_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_4_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_4_act": {
+      "node": "port_4_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 4: activity (green, blinks with traffic)",
+      "layers": {
+        "port_4_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_4_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_5_link": {
+      "node": "port_5_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 5: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_5_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_5_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_5_act": {
+      "node": "port_5_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 5: activity (green, blinks with traffic)",
+      "layers": {
+        "port_5_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_5_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_6_link": {
+      "node": "port_6_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 6: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_6_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_6_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_6_act": {
+      "node": "port_6_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 6: activity (green, blinks with traffic)",
+      "layers": {
+        "port_6_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_6_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_7_link": {
+      "node": "port_7_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 7: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_7_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_7_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_7_act": {
+      "node": "port_7_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 7: activity (green, blinks with traffic)",
+      "layers": {
+        "port_7_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_7_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    },
+    "port_8_link": {
+      "node": "port_8_link",
+      "role": "light",
+      "default": "off",
+      "note": "left LED in jack 8: link speed (green 2.5G, amber 1G, dim amber 100M)",
+      "layers": {
+        "port_8_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_8_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "2.5g": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "1g": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        },
+        "100m": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 0.55,
+          "glow": 0.5
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 2
+        }
+      },
+      "aliases": {
+        "on": "2.5g"
+      }
+    },
+    "port_8_act": {
+      "node": "port_8_act",
+      "role": "light",
+      "default": "off",
+      "note": "right LED in jack 8: activity (green, blinks with traffic)",
+      "layers": {
+        "port_8_act_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "port_8_act_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2
+        },
+        "traffic": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.2,
+          "blinkHz": 9
+        }
+      }
+    }
+  },
+  "health": {
+    "note": "setHealth(name) overlays these on whatever states are set; setHealth('ok') restores them. lights: per-part state overrides. allOff: every light and gauge shows off. dim: body color multiplier.",
+    "fault": {
+      "lights": {
+        "power_led": "fault"
+      }
+    },
+    "locate": {
+      "lights": {
+        "power_led": "locate"
+      }
+    },
+    "down": {
+      "allOff": true,
+      "dim": 0.45
+    }
+  },
+  "presets": {
+    "off": {
+      "power_led": "off",
+      "throughput": "off",
+      "port_1_link": "off",
+      "port_2_link": "off",
+      "port_3_link": "off",
+      "port_4_link": "off",
+      "port_5_link": "off",
+      "port_6_link": "off",
+      "port_7_link": "off",
+      "port_8_link": "off",
+      "port_1_act": "off",
+      "port_2_act": "off",
+      "port_3_act": "off",
+      "port_4_act": "off",
+      "port_5_act": "off",
+      "port_6_act": "off",
+      "port_7_act": "off",
+      "port_8_act": "off"
+    },
+    "on": {
+      "power_led": "on",
+      "throughput": "on",
+      "port_1_link": "off",
+      "port_2_link": "off",
+      "port_3_link": "off",
+      "port_4_link": "off",
+      "port_5_link": "off",
+      "port_6_link": "off",
+      "port_7_link": "off",
+      "port_8_link": "off",
+      "port_1_act": "off",
+      "port_2_act": "off",
+      "port_3_act": "off",
+      "port_4_act": "off",
+      "port_5_act": "off",
+      "port_6_act": "off",
+      "port_7_act": "off",
+      "port_8_act": "off"
+    },
+    "all_linked": {
+      "power_led": "on",
+      "throughput": "on",
+      "port_1_link": "2.5g",
+      "port_2_link": "2.5g",
+      "port_3_link": "2.5g",
+      "port_4_link": "2.5g",
+      "port_5_link": "2.5g",
+      "port_6_link": "2.5g",
+      "port_7_link": "2.5g",
+      "port_8_link": "2.5g",
+      "port_1_act": "on",
+      "port_2_act": "on",
+      "port_3_act": "on",
+      "port_4_act": "on",
+      "port_5_act": "on",
+      "port_6_act": "on",
+      "port_7_act": "on",
+      "port_8_act": "on"
+    },
+    "busy": {
+      "power_led": "on",
+      "throughput": "on",
+      "port_1_link": "2.5g",
+      "port_2_link": "2.5g",
+      "port_3_link": "2.5g",
+      "port_4_link": "2.5g",
+      "port_5_link": "2.5g",
+      "port_6_link": "2.5g",
+      "port_7_link": "2.5g",
+      "port_8_link": "2.5g",
+      "port_1_act": "traffic",
+      "port_2_act": "traffic",
+      "port_3_act": "traffic",
+      "port_4_act": "traffic",
+      "port_5_act": "traffic",
+      "port_6_act": "traffic",
+      "port_7_act": "traffic",
+      "port_8_act": "traffic"
+    },
+    "mixed": {
+      "power_led": "on",
+      "throughput": "on",
+      "port_1_link": "2.5g",
+      "port_2_link": "2.5g",
+      "port_3_link": "1g",
+      "port_4_link": "2.5g",
+      "port_5_link": "2.5g",
+      "port_6_link": "100m",
+      "port_7_link": "2.5g",
+      "port_8_link": "off",
+      "port_1_act": "traffic",
+      "port_2_act": "traffic",
+      "port_3_act": "traffic",
+      "port_4_act": "traffic",
+      "port_5_act": "traffic",
+      "port_6_act": "on",
+      "port_7_act": "traffic",
+      "port_8_act": "off"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas inside a host app</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/dist/lib/atlas.css">
+<style>
+  /* a host app with its own layout and its own .row, .panel and .btn classes: Atlas must not touch them */
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px system-ui, sans-serif; background: #f4f1ea; color: #222; }
+  header { height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: #fff; border-bottom: 1px solid #ddd; }
+  .row { padding: 4px 10px; border: 1px solid #999; border-radius: 3px; background: #fff; color: #222; }
+  .layout { display: grid; grid-template-columns: 240px 1fr; height: calc(100% - 49px); }
+  .panel { padding: 12px; overflow: auto; }
+  #host { margin: 16px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<header><b>Host app</b><button class="row" id="hostBtn">a host button</button></header>
+<div class="layout"><aside class="panel" id="log">events</aside><div id="host"></div></div>
+<script type="module">
+  import * as lib from '/dist/lib/atlas.js';
+  window.AtlasLib = lib;
+  document.dispatchEvent(new Event('lib-ready'));
+</script>
+</body>
+</html>

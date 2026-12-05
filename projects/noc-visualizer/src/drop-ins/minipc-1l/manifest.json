@@ -1,0 +1,685 @@
+{
+  "schema": "dropin/1",
+  "id": "minipc-1l",
+  "name": "Mini PC 1L",
+  "description": "Original 1-liter small-form-factor PC. Charcoal painted-metal panels with a stipple finish and recessed vent slots, black-chrome port rims, blue USB 3 tongues, a power button with a frosted ring and a red center LED, an amber status LED, a CPU-load light bar, and rear RJ45 link and activity LEDs.",
+  "version": "1.7.0",
+  "model": "model.glb",
+  "units": "m",
+  "up": "+Y",
+  "front": "+Z",
+  "origin": "bottom-center",
+  "size": [
+    0.18,
+    0.0392,
+    0.1873
+  ],
+  "collider": {
+    "type": "box",
+    "size": [
+      0.18,
+      0.0392,
+      0.1873
+    ],
+    "center": [
+      0.0,
+      0.0196,
+      0.0002
+    ]
+  },
+  "stats": {
+    "triangles": 6092,
+    "bytes": 605852
+  },
+  "lighting": {
+    "note": "emissive/intensity give the LED's own color (keep at or below 1 so tone mapping does not wash it out); glow is the halo strength for a selective bloom pass such as dropin-glow.js"
+  },
+  "anchors": {
+    "top": {
+      "node": "anchor_top",
+      "position": [
+        0.0,
+        0.0394,
+        0.0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "use": "stack another unit or place an object on top"
+    },
+    "bottom": {
+      "node": "anchor_bottom",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        -1,
+        0
+      ],
+      "use": "seat on a surface (same as the origin)"
+    },
+    "front": {
+      "node": "anchor_front",
+      "position": [
+        0.0,
+        0.021,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "front face center: camera focus, labels"
+    },
+    "left": {
+      "node": "anchor_left",
+      "position": [
+        -0.091,
+        0.021,
+        0.0
+      ],
+      "normal": [
+        -1,
+        0,
+        0
+      ],
+      "use": "left side center"
+    },
+    "right": {
+      "node": "anchor_right",
+      "position": [
+        0.091,
+        0.021,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "use": "right side center"
+    },
+    "top_label": {
+      "node": "anchor_top_label",
+      "position": [
+        0.045,
+        0.0394,
+        -0.055
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "use": "flat spot on the lid for a sticker or tag"
+    },
+    "eth0": {
+      "node": "anchor_eth0",
+      "position": [
+        -0.008,
+        0.018,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "RJ45 network cable: center of the port opening"
+    },
+    "power_in": {
+      "node": "anchor_power_in",
+      "position": [
+        0.077,
+        0.0215,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "DC power cable"
+    },
+    "hdmi": {
+      "node": "anchor_hdmi",
+      "position": [
+        0.057,
+        0.0215,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "HDMI cable"
+    },
+    "displayport": {
+      "node": "anchor_displayport",
+      "position": [
+        0.036,
+        0.0215,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "DisplayPort cable"
+    },
+    "usb_rear_1": {
+      "node": "anchor_usb_rear_1",
+      "position": [
+        0.015,
+        0.016,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "rear USB-A, lower"
+    },
+    "usb_rear_2": {
+      "node": "anchor_usb_rear_2",
+      "position": [
+        0.015,
+        0.0265,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "rear USB-A, upper"
+    },
+    "usb_c": {
+      "node": "anchor_usb_c",
+      "position": [
+        -0.044,
+        0.0215,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "front USB-C"
+    },
+    "usb_front_1": {
+      "node": "anchor_usb_front_1",
+      "position": [
+        -0.028,
+        0.0215,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "front USB-A, left"
+    },
+    "usb_front_2": {
+      "node": "anchor_usb_front_2",
+      "position": [
+        -0.0125,
+        0.0215,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "front USB-A, right"
+    },
+    "audio": {
+      "node": "anchor_audio",
+      "position": [
+        0.002,
+        0.0215,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "3.5 mm audio jack"
+    },
+    "power_button": {
+      "node": "anchor_power_button",
+      "position": [
+        -0.071,
+        0.0215,
+        0.0948
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "power button face: pointer target, tooltip"
+    },
+    "status_led": {
+      "node": "anchor_status_led",
+      "position": [
+        -0.058,
+        0.0215,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "status LED: tooltip or callout"
+    },
+    "cpu_bar": {
+      "node": "anchor_cpu_bar",
+      "position": [
+        0.0,
+        0.0078,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "center of the CPU-load light bar"
+    },
+    "intake_front": {
+      "node": "anchor_intake_front",
+      "position": [
+        0.05,
+        0.021,
+        0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "use": "front intake vents"
+    },
+    "intake_left": {
+      "node": "anchor_intake_left",
+      "position": [
+        -0.091,
+        0.021,
+        -0.003
+      ],
+      "normal": [
+        -1,
+        0,
+        0
+      ],
+      "use": "left intake vents"
+    },
+    "intake_right": {
+      "node": "anchor_intake_right",
+      "position": [
+        0.091,
+        0.021,
+        -0.003
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "use": "right intake vents"
+    },
+    "exhaust": {
+      "node": "anchor_exhaust",
+      "position": [
+        -0.059,
+        0.0205,
+        -0.0936
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "use": "rear exhaust grille"
+    }
+  },
+  "parts": {
+    "power_button": {
+      "node": "power_button",
+      "role": "button",
+      "event": "press"
+    },
+    "power_led": {
+      "node": "power_led",
+      "role": "light",
+      "default": "off",
+      "note": "tiny red LED in the center of the power button",
+      "layers": {
+        "power_led_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "power_led_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.6,
+            0.01,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 0.9
+        },
+        "sleep": {
+          "emissive": [
+            0.6,
+            0.01,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 0.9,
+          "pulseHz": 0.4
+        }
+      }
+    },
+    "status_led": {
+      "node": "status_led",
+      "role": "light",
+      "default": "off",
+      "layers": {
+        "status_led_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "status_led_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6
+        },
+        "busy": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.6,
+          "blinkHz": 6
+        },
+        "fault": {
+          "emissive": [
+            1.0,
+            0.02,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.9,
+          "blinkHz": 2
+        },
+        "locate": {
+          "emissive": [
+            0.08,
+            0.32,
+            1.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.8,
+          "blinkHz": 1.5
+        }
+      }
+    },
+    "cpu_load": {
+      "node": "accent_bar",
+      "role": "gauge",
+      "label": "CPU load",
+      "unit": "%",
+      "min": 10,
+      "max": 100,
+      "default": 10,
+      "defaultState": "off",
+      "layers": {
+        "accent_bar_core": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "accent_bar_lens": {
+          "intensity": 0.4,
+          "glow": 0.18
+        }
+      },
+      "ramp": {
+        "note": "t = (value - min) / (max - min). Color: piecewise-linear between stops. intensity = lerp(intensity[0], intensity[1], t). glow = base + gain * t^power + surge.gain * max(0, (t - surge.from) / (1 - surge.from))^2",
+        "stops": [
+          [
+            0.0,
+            [
+              0.45,
+              0.85,
+              0.02
+            ]
+          ],
+          [
+            0.3,
+            [
+              1.0,
+              0.55,
+              0.0
+            ]
+          ],
+          [
+            0.55,
+            [
+              1.0,
+              0.22,
+              0.0
+            ]
+          ],
+          [
+            0.7,
+            [
+              1.0,
+              0.06,
+              0.0
+            ]
+          ],
+          [
+            0.8,
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            1.0,
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ]
+        ],
+        "intensity": [
+          0.55,
+          1.0
+        ],
+        "glow": {
+          "base": 0.2,
+          "gain": 1.2,
+          "power": 2.2,
+          "surge": {
+            "from": 0.85,
+            "gain": 3.6
+          }
+        }
+      }
+    },
+    "eth_led_link": {
+      "node": "eth_led_link",
+      "role": "light",
+      "default": "off",
+      "layers": {
+        "eth_led_link_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "eth_led_link_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "on": {
+          "emissive": [
+            0.04,
+            0.82,
+            0.1
+          ],
+          "intensity": 1.0,
+          "glow": 1.3
+        }
+      }
+    },
+    "eth_led_activity": {
+      "node": "eth_led_activity",
+      "role": "light",
+      "default": "off",
+      "layers": {
+        "eth_led_activity_die": {
+          "intensity": 1.0,
+          "glow": 1.0
+        },
+        "eth_led_activity_lens": {
+          "intensity": 0.35,
+          "glow": 0.12
+        }
+      },
+      "states": {
+        "off": {
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "glow": 0
+        },
+        "traffic": {
+          "emissive": [
+            1.0,
+            0.22,
+            0.0
+          ],
+          "intensity": 1.0,
+          "glow": 1.4,
+          "blinkHz": 9
+        }
+      }
+    }
+  },
+  "fade": {
+    "shadowCasters": [
+      "body_chassis"
+    ],
+    "note": "While opacity < 1 only these meshes cast shadows, so the light crosses a single closed shell and shadow density tracks opacity."
+  },
+  "presets": {
+    "off": {
+      "power_led": "off",
+      "status_led": "off",
+      "cpu_load": "off",
+      "eth_led_link": "off",
+      "eth_led_activity": "off"
+    },
+    "on": {
+      "power_led": "on",
+      "status_led": "off",
+      "cpu_load": "on",
+      "eth_led_link": "on",
+      "eth_led_activity": "off"
+    },
+    "busy": {
+      "power_led": "on",
+      "status_led": "busy",
+      "cpu_load": "on",
+      "eth_led_link": "on",
+      "eth_led_activity": "traffic"
+    },
+    "sleep": {
+      "power_led": "sleep",
+      "status_led": "off",
+      "cpu_load": "off",
+      "eth_led_link": "on",
+      "eth_led_activity": "off"
+    }
+  },
+  "health": {
+    "note": "setHealth(name) overlays these on whatever states are set; setHealth('ok') restores them. lights: per-part state overrides. allOff: every light and gauge shows off. dim: body color multiplier.",
+    "fault": {
+      "lights": {
+        "status_led": "fault"
+      }
+    },
+    "locate": {
+      "lights": {
+        "status_led": "locate"
+      }
+    },
+    "down": {
+      "allOff": true,
+      "dim": 0.45
+    }
+  }
+}
