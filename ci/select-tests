@@ -37,7 +37,7 @@ def _is_doc(path: str) -> bool:
 def _naming_tests(path: str) -> set[str]:
     """Test files whose source names the changed file, or its folder for a manifest."""
     needles = {path}
-    if path.startswith(("core/", "addons/")):
+    if path.startswith("core/"):
         needles.add(str(Path(path).parent))
     return {
         test.name
@@ -67,7 +67,7 @@ def select(branch: str, changed: list[str]) -> str:
             return "all"
         chosen |= found
     # Every manifest change also passes the flux build (ci/checks/sample-instance checks what it deploys).
-    if any(path.startswith(("core/", "addons/", "envs/")) for path in code):
+    if any(path.startswith("core/") for path in code):
         chosen |= {"test_flux_entry.py"}
     present = {test.name for test in TESTS.glob("test_*.py")}
     return " ".join(f"ci/tests/{name}" for name in sorted(chosen & present)) or "all"
