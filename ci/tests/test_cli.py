@@ -683,8 +683,8 @@ def test_up_waits_for_each_helmrelease_to_be_ready(monkeypatch: pytest.MonkeyPat
     code = _wait(
         monkeypatch, {"flux-system": True, "features": True, "HelmRelease/k8s-gateway": False},
         _listing(root, ("features", False, 2, _SHA)),
-        _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", False, 2),)),
         _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", True, 1),)),
+        _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", False, 2),)),
         _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", True, 2),)),
     )  # fmt: skip
     assert (code, capsys.readouterr().out) == (0, (
