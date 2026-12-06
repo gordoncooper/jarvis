@@ -528,10 +528,11 @@ _STATES = {
                         _out(freshness="FAIL backup freshness: read backup rebuild hold: Error from server (Forbidden): "
                              "configmaps is forbidden")),
     # A listed feature's checks run, each on its own line, and app hosting's with no app listed; an app the env lists
-    # but whose feature it doesn't adds none.
+    # but whose feature it doesn't adds none, and core judges its volumes.
     "app-hosting-with-no-app": ({"switches": "features: [app-hosting]\n"}, _out(baseline="PASS hosted app baseline",
                                 volumes="PASS hosted app volumes", app_backups="PASS hosted app backups")),
-    "an-app-without-app-hosting": ({"apps": "shop:\n  version: v1.0.0\n"}, _out()),
+    "an-app-without-app-hosting": ({"apps": "shop:\n  version: v1.0.0\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
+                                   _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource")),
     # An app- namespace no listed app holds is core's to judge: its volume with no source fails.
     "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                 _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource",
@@ -569,28 +570,17 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     assert _verbs(cluster.calls) <= {"get", "rollout status"}
 
 
-@pytest.mark.parametrize(
-    ("switches", "apps", "result"),
-    [
-        pytest.param("features: [app-hosting]\n", "shop:\n  version: v1.0.0\n", None, id="listed-app"),
-        pytest.param(None, "shop:\n  version: v1.0.0\n", "app-shop/db: no ReplicationSource", id="app-hosting-off"),
-    ],
-)
-def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, switches, apps, result: str | None) -> None:
+def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path) -> None:
     """Rule: core's backup check leaves a volume with no source to app hosting's own checks while the env lists app
-    hosting and the app (its row's namespaces); any other app- volume with no source fails."""
+    hosting and the app (its row's namespaces); any other app- volume with no source fails (the standing states
+    an-app-without-app-hosting and hand-made-app-namespace)."""
     env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
-    for name, text in (("switches", switches), ("apps", apps)):
-        if text is not None:
-            (env_dir / "values" / f"{name}.yaml").write_text(text, encoding="utf-8")
+    (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
+    (env_dir / "values" / "apps.yaml").write_text("shop:\n  version: v1.0.0\n", encoding="utf-8")
     cluster = Cluster(pvcs=[("app", "data"), ("app-shop", "db")])
     ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
     [freshness] = [check for _order, label, check in verify_backups.backups_checks(ctx) if label == "backup freshness"]
-    if result is None:
-        assert freshness() is None
-        return
-    with pytest.raises(verify_backups.CheckError, match=f"^{result}$"):
-        freshness()
+    assert freshness() is None
 
 
 _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/restic-check-2 -n platform-backups"

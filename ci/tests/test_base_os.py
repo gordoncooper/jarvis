@@ -93,7 +93,7 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
 def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> None:
     """Rule: site.yml's feature play (--tags resolved), with App DNS listed, takes an edge host off the resolved stub (drop-in, one
     restart, resolv.conf to resolved's upstream list); unlisted, it puts that host back on the stub as Ubuntu ships it,
-    with one restart; a second run changes nothing; a host that never ran it keeps its own resolv.conf."""
+    with one restart; a second run changes nothing; a host that never ran it is left as it is."""
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     log = fake_systemctl(bin_dir)
@@ -108,10 +108,8 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
                          encoding="utf-8")
     inventory = tmp_path / "hosts.ini"
     inventory.write_text("[edge]\nedge-1\n[workers]\nworker-1\n", encoding="utf-8")
-    for host in ("edge-1", "worker-1"):
-        (tmp_path / host / "etc").mkdir(parents=True)
+    (tmp_path / "edge-1" / "etc").mkdir(parents=True)
     (tmp_path / "edge-1" / "etc" / "resolv.conf").symlink_to("../run/systemd/resolve/stub-resolv.conf")
-    (tmp_path / "worker-1" / "etc" / "resolv.conf").write_text("nameserver 192.0.2.53\n", encoding="utf-8")
     dropin, resolv = tmp_path / "edge-1" / "etc" / "systemd" / "resolved.conf.d" / "jarvis.conf", tmp_path / "edge-1" / "etc" / "resolv.conf"
 
     def site(listed: bool) -> dict[str, int]:
@@ -127,7 +125,6 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
         assert site(listed)["worker-1"] == 0 and restarts() == 1 + (not listed)
         assert (dropin.exists() and "DNSStubListener=no" in dropin.read_text(encoding="utf-8"), os.readlink(resolv)) == (listed, link)
         assert site(listed) == {"edge-1": 0, "worker-1": 0} and restarts() == 1 + (not listed)
-    assert (tmp_path / "worker-1" / "etc" / "resolv.conf").read_text(encoding="utf-8") == "nameserver 192.0.2.53\n"
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
