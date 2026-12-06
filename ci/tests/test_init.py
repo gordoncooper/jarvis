@@ -186,7 +186,8 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
                      "the age key file {home} holds another env's key, a recipient of its rule in .sops.yaml; each env has its"
                      " own: pass another --age-key-file (default ~/.config/sops/age/lab.txt)", id="another-envs-working-key"),
         pytest.param(lambda dest, home: (["lab", "--recovery-recipient", "age1nope"], {}),
-                     "--recovery-recipient 'age1nope' is not an age public key", id="recovery-not-a-key"),
+                     "--recovery-recipient 'age1nope' is not an X25519 age public key (age1...); age-keygen -pq=false makes one",
+                     id="recovery-not-a-key"),
         pytest.param(lambda dest, home: (["lab", "--recovery-recipient", age.recipients(dest / ".sops.yaml", "home")[1]], {}),
                      "--recovery-recipient {recovery} is another env's recipient in .sops.yaml; each env has its own",
                      id="another-envs-recovery-key"),

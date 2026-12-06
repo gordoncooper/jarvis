@@ -35,6 +35,7 @@ from ansible_role_proof import (
 from conftest import require_cli
 
 from jarvis.schema.values import defaults
+from jarvis.secrets.age import new_key_in_memory
 from support import REPO_ROOT, free_port, sample_root, yaml_docs
 
 # Core's FluxInstance, the one group_vars gives every env.
@@ -333,10 +334,9 @@ class _Identity(NamedTuple):
 
 
 def _identity() -> _Identity:
-    """A throwaway age identity, read from age-keygen's own layout. Nothing is printed."""
+    """A throwaway age identity, made as jarvis init makes one. Nothing is printed."""
     require_cli("age-keygen")
-    lines = subprocess.run(["age-keygen"], capture_output=True, text=True, check=True).stdout.splitlines()
-    return _Identity(lines[-1], next(line.removeprefix("# public key: ") for line in lines if line.startswith("# public key: ")))
+    return _Identity(*new_key_in_memory())
 
 
 def _key_file(tmp_path: Path, *identities: _Identity) -> Path:
