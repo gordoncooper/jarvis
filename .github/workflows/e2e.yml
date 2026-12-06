@@ -242,6 +242,116 @@ jobs:
           echo "${host}: / ${root}, /notes/ ${notes}, /blocked/ ${blocked}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${root}" == 200 && "${notes}" == 200 && "${blocked}" =~ ^50[24]$ ]]
 
+      # Each app's tenant, flux-system/app-<name>, which kustomize-controller impersonates for the
+      # app, read live: what it may do, what admission refuses it, how its Kustomizations and
+      # release run, what its sources hold, and the bindings that hold it.
+      - name: Each app's tenant stays in its namespace and on the kinds an app ships
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          mapfile -t apps < <(.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1])), sep="\n")' \
+            "envs/${E2E_ENV}/values/apps.yaml")
+          (( ${#apps[@]} > 1 )) || fail "the tenant step needs two apps, one to stand for another app's namespace"
+          kubectl -n flux-system port-forward svc/source-controller 18080:80 >/dev/null 2>&1 &
+          forward=$!
+          cleanup() {
+            kill "${forward}" 2>/dev/null || true
+            for app in "${apps[@]}"; do kubectl -n "app-${app}" delete rolebinding e2e-tenant-admin --ignore-not-found >/dev/null; done
+          }
+          trap cleanup EXIT
+          # Every rule the account holds in a namespace as "<group>/<resource> <verbs>", less the
+          # self-reviews every account holds. A ClusterRoleBinding's rules show in every namespace.
+          rights() {
+            printf '{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectRulesReview", "spec": {"namespace": "%s"}}' "$2" \
+              | kubectl create --as="system:serviceaccount:flux-system:app-$1" -o json -f - \
+              | jq -r '[.status.resourceRules[]
+                  | select((.verbs == ["create"]) and (.apiGroups - ["authorization.k8s.io", "authentication.k8s.io"] == [])
+                           and all(.resources[]; startswith("self"))
+                           | not)
+                  | .apiGroups[] as $group | .resources[] as $resource | "\($group)/\($resource) \(.verbs | sort | join(","))"]
+                  | sort | .[]'
+          }
+          verbs="create,delete,get,list,patch,update,watch"
+          shipped="$(printf "%s ${verbs}\n" /configmaps /persistentvolumeclaims /secrets /services apps/deployments \
+            apps/statefulsets autoscaling/horizontalpodautoscalers batch/cronjobs batch/jobs \
+            gateway.networking.k8s.io/httproutes hosting.jarvis.io/apps policy/poddisruptionbudgets)"
+          holds() {
+            local doc="$1" filter="$2" what="$3"; shift 3
+            jq -e "$@" "${filter}" <<<"${doc}" >/dev/null || fail "${what}: $(jq -c .spec <<<"${doc}")"
+          }
+          refused() {
+            local out
+            out="$(kubectl --as="system:serviceaccount:flux-system:app-$1" -n "$2" create --dry-run=server -f - 2>&1 <<<"$3")" \
+              && fail "app-$1 may create $(head -c 60 <<<"$3") in $2"
+            [[ "${out}" == *"ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request: $4" ]] \
+              || fail "app-$1 in $2: ${out}"
+          }
+          files() {
+            local url
+            url="$(kubectl -n flux-system get gitrepository "$1" -o jsonpath='{.status.artifact.url}')"
+            curl -sSf --max-time 20 "http://127.0.0.1:18080/${url#*://*/}" | tar -tzf - | sed 's#^\./##' | { grep -v '/$' || true; } | sort
+          }
+          for attempt in $(seq 1 30); do
+            curl -s -o /dev/null --max-time 2 http://127.0.0.1:18080/ && break
+            [ "${attempt}" -lt 30 ] || fail "no port-forward to source-controller"
+            sleep 1
+          done
+          for i in "${!apps[@]}"; do
+            app="${apps[$i]}" other="${apps[$(( (i + 1) % ${#apps[@]} ))]}"
+            # Its rights: the shipped kinds in its own namespace, with no * and no subresource; nothing anywhere else.
+            [[ "$(rights "${app}" "app-${app}")" == "${shipped}" ]] || fail "app-${app} in app-${app} holds: $(rights "${app}" "app-${app}")"
+            for ns in flux-system platform-backups kube-system "app-${other}"; do
+              [[ -z "$(rights "${app}" "${ns}")" ]] || fail "app-${app} holds in ${ns}: $(rights "${app}" "${ns}")"
+            done
+            # What RBAC would allow, app-tenant still refuses: an edit to its namespace's isolation, and another app's namespace.
+            for ns in "app-${app}" "app-${other}"; do
+              kubectl -n "${ns}" create rolebinding e2e-tenant-admin --clusterrole=admin --serviceaccount="flux-system:app-${app}" >/dev/null
+            done
+            ships="an app ships only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes,"
+            ships+=" PodDisruptionBudgets, HorizontalPodAutoscalers and its App"
+            refused "${app}" "app-${app}" '{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+              "metadata": {"name": "e2e-tenant"}, "spec": {"podSelector": {}}}' "${ships}"
+            refused "${app}" "app-${app}" "{\"apiVersion\": \"rbac.authorization.k8s.io/v1\", \"kind\": \"RoleBinding\",
+              \"metadata\": {\"name\": \"e2e-tenant\"}, \"roleRef\": {\"apiGroup\": \"rbac.authorization.k8s.io\", \"kind\": \"Role\", \"name\": \"app\"},
+              \"subjects\": [{\"kind\": \"ServiceAccount\", \"name\": \"app-${app}\", \"namespace\": \"flux-system\"}]}" "${ships}"
+            refused "${app}" "app-${other}" '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e2e-tenant"}}' \
+              "an app writes only in its own namespace app-<name>"
+            for ns in "app-${app}" "app-${other}"; do kubectl -n "${ns}" delete rolebinding e2e-tenant-admin >/dev/null; done
+            # How Flux runs it: as the tenant, into its namespace, from its own source, decrypting and substituting nothing but app_host.
+            kustomizations=("app-${app}-file")
+            if kubectl -n flux-system get helmrelease "app-${app}" >/dev/null 2>&1; then
+              holds "$(kubectl -n flux-system get helmrelease "app-${app}" -o json)" \
+                '.spec | .serviceAccountName == $ns and .targetNamespace == $ns and .storageNamespace == $ns
+                   and .chartRef.kind == "OCIRepository" and .chartRef.name == $ns
+                   and (.chartRef.namespace // "flux-system") == "flux-system"' "HelmRelease app-${app}" --arg ns "app-${app}"
+            else
+              kustomizations+=("app-${app}")
+            fi
+            for name in "${kustomizations[@]}"; do
+              holds "$(kubectl -n flux-system get kustomization "${name}" -o json)" \
+                '.spec | .serviceAccountName == $ns and .targetNamespace == $ns
+                   and .sourceRef.kind == "GitRepository" and .sourceRef.name == $name and (.sourceRef.namespace // "flux-system") == "flux-system"
+                   and .decryption == null and .postBuild.substituteFrom == null
+                   and ((.postBuild.substitute // {}) | keys - ["app_host"]) == []' \
+                "Kustomization ${name}" --arg ns "app-${app}" --arg name "${name}"
+            done
+            # What its sources hold: its app file, and its deploy/ folder, nothing else of the apps repository.
+            [[ "$(files "app-${app}-file")" == "${app}/app.yaml" ]] || fail "app-${app}-file holds: $(files "app-${app}-file")"
+            if [[ " ${kustomizations[*]} " == *" app-${app} "* ]]; then
+              deploy="$(files "app-${app}")"
+              [[ -n "${deploy}" && -z "$(grep -v "^${app}/deploy/" <<<"${deploy}" || true)" ]] || fail "app-${app} holds: ${deploy}"
+            fi
+          done
+          # The policies that hold every tenant, each bound to deny; app-file refuses where a namespace has no App.
+          for policy in app-identity app-tenant app-file app-grants; do
+            holds "$(kubectl get validatingadmissionpolicybinding "${policy}" -o json)" \
+              '.spec.policyName == $policy and .spec.validationActions == ["Deny"]' "binding ${policy}" --arg policy "${policy}"
+          done
+          holds "$(kubectl get validatingadmissionpolicybinding app-file -o json)" '.spec.paramRef.parameterNotFoundAction == "Deny"' \
+            "binding app-file"
+          echo "tenants of ${apps[*]}: own namespace and shipped kinds only, Flux runs as each, sources hold their app only" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+
       # The core door admits routes only from namespaces labelled with a core layer, which an app's
       # never is: one offered from an app's namespace, for a name the core listener covers, is refused.
       - name: An app's route does not attach to the core door

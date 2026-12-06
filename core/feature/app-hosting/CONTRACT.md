@@ -40,7 +40,7 @@ Hosted apps are untrusted: one folder each in the apps repository, deployed into
 | `jarvis verify` component `apps` | bindings `app-file` and `app-grants` exist; each app namespace has its label, `default-deny`, `cluster-dns`, `same-namespace`, LimitRange `app`, and annotations equal to the env's grants; each web entry but an `ownRoute` one has its `app-web[-<entry>]` route; HTTPRoute hostnames are a web entry's or granted; a declared `backup: false` volume is reported, any other `backup: none` fails; a dropped `app-` namespace is reported |
 | `jarvis verify` component `apps`, backups | with the app's backups on, each bound app volume not `backup: none` has a ReplicationSource (core's `backups` checks its freshness); with them off, nothing is checked. `restic-apps` logs `app users: <n>` |
 | `app-grant-revoke` | last Job succeeded (not in `jarvis verify` yet); a probe with no policy answer fails the run |
-| `app-hosting` (`jarvis validate`) | the env wires exactly the apps it lists, each with its baseline objects and grants |
+| Isolation, on a cluster (e2e, each example app) | acting as the tenant: its rights are the shipped kinds and its App in `app-<name>`, and nothing in any other namespace; `app-tenant` refuses a NetworkPolicy and a RoleBinding in `app-<name>` and a ConfigMap in another app's, though RBAC allows them; its Kustomizations and release run as it, into `app-<name>`, from its own sources, decrypting nothing and substituting only `app_host`; each source holds only `<name>/app.yaml` or `<name>/deploy/`; `app-identity`, `app-tenant`, `app-file` and `app-grants` are bound with `Deny` |
 
 ## Limits
 
