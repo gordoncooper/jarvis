@@ -52,8 +52,6 @@
     - name: Run a feature's host step
       ansible.builtin.include_tasks:
         file: "{{ item.path }}"
-        apply:
-          tags: [feature-hosts, resolved]
       vars:
         feature_listed: "{{ item.listed }}"
       loop: "{{ jarvis_feature_hosts }}"

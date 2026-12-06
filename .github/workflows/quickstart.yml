@@ -188,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="${HOME}/.local/bin:${PATH}"
-          echo "$(hostname -I | awk '{print $1}') testapp.home.lan" | sudo tee -a /etc/hosts >/dev/null
+          echo "$(getent hosts node1.home.lan | awk '{print $1}') testapp.home.lan" | sudo tee -a /etc/hosts >/dev/null
           sed -i 's/^features: \[\]$/features: [app-dns]/' envs/home/values/switches.yaml
           grep -qx 'features: \[app-dns\]' envs/home/values/switches.yaml
           jarvis render

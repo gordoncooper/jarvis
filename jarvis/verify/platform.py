@@ -1,5 +1,5 @@
-"""Always-on platform standing checks: Flux, nodes, core's workloads, k3s's charts, pods, and LAN
-HTTPS."""
+"""Platform standing checks: Flux, nodes, core's workloads, k3s's charts, pods and LAN HTTPS, which
+always run; and App DNS's, which runs while the env lists it."""
 
 from __future__ import annotations
 

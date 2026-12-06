@@ -44,7 +44,7 @@ the upgrade.
   certificate` always fetches the canary at Traefik's address; with App DNS listed, a new line,
   `App DNS names`, checks that the controller resolves `testapp.<dns_suffix>` there, as the LAN's
   DNS forwarding the zone makes it. The hosted-app lines follow app hosting's switch, so they
-  print with no app listed. Core's backup check leaves only the listed apps' namespaces to them: a
+  print with no app listed, and `--smoke` then WARNs that no app has a pod to copy. Core's backup check leaves only the listed apps' namespaces to them: a
   volume with no ReplicationSource in any other `app-` namespace now fails.
 - App DNS's host step moves from base-os to `core/feature/app-dns/host.yml`, which `jarvis site`
   runs on every host, told whether the env lists App DNS. With it off, a host that ran it goes

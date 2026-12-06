@@ -11,7 +11,7 @@ from subprocess import CompletedProcess
 from jarvis.env.runtime import json_object
 
 Kubectl = Callable[..., CompletedProcess[str]]
-# (host, ca_file[, address]): an address connects there in place of resolving host.
+# (host, ca_file, address): the call connects to address in place of resolving host.
 Fetch = Callable[..., tuple[int, str]]
 Issuer = Callable[..., tuple[int, str]]
 

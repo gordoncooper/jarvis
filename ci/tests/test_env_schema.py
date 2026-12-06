@@ -12,21 +12,13 @@ import pytest
 import yaml
 
 import jarvis.schema.env as env_schema
-from jarvis.features import ROWS
+from jarvis.features import ROWS, folder
 from jarvis.node import site
 from jarvis.render import env as render
 from jarvis.schema import values as _values
 from jarvis.schema.env import ValidationError, validate_env_tree, validate_one_env
 from jarvis.secrets import age, encrypt, mint
-from support import (
-    FIXTURE_RECIPIENT,
-    REPO_ROOT,
-    SEALED_PLACEHOLDER,
-    _valid_cluster_vars,
-    _write_env,
-    copy_sample,
-    set_switches,
-)
+from support import FIXTURE_RECIPIENT, SEALED_PLACEHOLDER, _valid_cluster_vars, _write_env, copy_sample, set_switches
 
 CLUSTER_VARS = "envs/env-test/values/cluster-vars.yaml"
 DEFAULTS = _values.defaults(_values.CLUSTER_VARS)
@@ -336,7 +328,7 @@ def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatc
     command = ["site.yml", "-i", f"{root}/envs/env-00/inventory/hosts.yml", "-i", "../inventory/roles", "-e", "@vars"]
     assert _run_site(tmp_path, monkeypatch) == (0, command)
     cluster_vars = yaml.safe_load((root / "envs/env-00/values/cluster-vars.yaml").read_text(encoding="utf-8"))
-    app_dns = {"path": str(REPO_ROOT / "core/feature/app-dns/host.yml"), "listed": False}
+    app_dns = {"path": str(folder("app-dns") / "host.yml"), "listed": False}
     assert json.loads((tmp_path / "ap.log.vars").read_text(encoding="utf-8")) == {
         **DEFAULTS, **cluster_vars, "jarvis_instance_root": str(root),
         "controller_kubeconfig_path": str(Path.home() / ".kube" / "jarvis-env-00.yaml"),

@@ -61,7 +61,7 @@ jobs:
     name: cluster (app-dns ${{ matrix.app_dns }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Core with App DNS and without it: off, verify reaches Traefik's address directly.
+    # Core with App DNS and without it: on adds verify's App DNS names and its probe.
     strategy:
       fail-fast: false
       matrix:

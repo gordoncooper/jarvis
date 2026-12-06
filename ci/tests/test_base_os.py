@@ -1,5 +1,5 @@
 """base-os Ansible role: chrony's NTS switch and restart and the pending-reboot warning; and App DNS's host step
-(core/feature/app-dns/host.yml): its resolv.conf link and its undo's guard."""
+(core/feature/app-dns/host.yml), as site.yml's feature play runs it: the stub off and back on, and its resolv.conf link."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from ansible_role_proof import (
     changed,
     fake_systemctl,
     fake_tool,
+    load_ansible,
     local_play,
     playbook,
     ran,
@@ -89,16 +90,43 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
     assert "REBOOT PENDING on stale-node:" in run.output and "REBOOT PENDING on fresh-node" not in run.output, run.output
 
 
-def test_app_dns_undo_touches_only_a_host_that_ran_it() -> None:
-    """Rule: App DNS's host step goes back on the resolved stub on exactly the hosts where it doesn't keep it off (App DNS
-    off, or the host not edge), and each change of that undo needs the drop-in the step wrote: a host that never ran
-    it keeps its own resolver."""
-    off, undo = yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))
-    assert undo["when"] == f"not ({off['when']})", undo["when"]
-    stat, *changes = undo["block"]
-    assert stat["ansible.builtin.stat"]["path"] == "/etc/systemd/resolved.conf.d/jarvis.conf"
-    assert [(task["name"], task.get("when")) for task in changes] == [
-        (task["name"], f"{stat['register']}.stat.exists") for task in changes], changes
+def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> None:
+    """Rule: site.yml's feature play (--tags resolved), with App DNS listed, takes an edge host off the resolved stub (drop-in, one
+    restart, resolv.conf to resolved's upstream list); unlisted, it puts that host back on the stub as Ubuntu ships it,
+    with one restart; a second run changes nothing; a host that never ran it keeps its own resolv.conf."""
+    require_cli("ansible-playbook")
+    bin_dir = tmp_path / "bin"
+    log = fake_systemctl(bin_dir)
+    # The step on a copy whose /etc is each host's folder here.
+    step = tmp_path / "host.yml"
+    step.write_text(APP_DNS_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/"),
+                    encoding="utf-8")
+    [play] = [play for play in load_ansible("site.yml") if play["name"] == "Feature host steps"]
+    play_file = tmp_path / "play.yml"
+    play_file.write_text(yaml.safe_dump([{**play, "become": False, "environment": {"PATH": f"{bin_dir}:/usr/bin:/bin"}}]),
+                         encoding="utf-8")
+    inventory = tmp_path / "hosts.ini"
+    inventory.write_text("[edge]\nedge-1\n[workers]\nworker-1\n", encoding="utf-8")
+    for host in ("edge-1", "worker-1"):
+        (tmp_path / host / "etc").mkdir(parents=True)
+    (tmp_path / "edge-1" / "etc" / "resolv.conf").symlink_to("../run/systemd/resolve/stub-resolv.conf")
+    (tmp_path / "worker-1" / "etc" / "resolv.conf").write_text("nameserver 192.0.2.53\n", encoding="utf-8")
+    dropin, resolv = tmp_path / "edge-1" / "etc" / "systemd" / "resolved.conf.d" / "jarvis.conf", tmp_path / "edge-1" / "etc" / "resolv.conf"
+
+    def site(listed: bool) -> dict[str, int]:
+        hosts = json.dumps({"jarvis_feature_hosts": [{"path": str(step), "listed": listed}]})
+        run = playbook(play_file, "-i", inventory, "-e", "ansible_connection=local", "-e", hosts, "--tags", "resolved", json=True)
+        assert run.returncode == 0, run.output
+        return changed(run)
+
+    def restarts() -> int:
+        return log.read_text(encoding="utf-8").splitlines().count("restart systemd-resolved")
+
+    for listed, link in ((True, "/run/systemd/resolve/resolv.conf"), (False, "../run/systemd/resolve/stub-resolv.conf")):
+        assert site(listed)["worker-1"] == 0 and restarts() == 1 + (not listed)
+        assert (dropin.exists() and "DNSStubListener=no" in dropin.read_text(encoding="utf-8"), os.readlink(resolv)) == (listed, link)
+        assert site(listed) == {"edge-1": 0, "worker-1": 0} and restarts() == 1 + (not listed)
+    assert (tmp_path / "worker-1" / "etc" / "resolv.conf").read_text(encoding="utf-8") == "nameserver 192.0.2.53\n"
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
