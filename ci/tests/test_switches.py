@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import shutil
 from pathlib import Path
 
 import pytest
@@ -134,7 +135,7 @@ def test_the_features_stage_substitutes_only_the_listed_features_values(tmp_path
     (copy.env_dir / "values" / "alerts.yaml").write_text("alerts_provider: discord\n", encoding="utf-8")
     _edit(copy.env_dir, "cluster-vars", {"service_cidr": "10.96.0.0/12"})
     render_switches(copy.env_dir, copy.root)
-    stage = yaml.safe_load((copy.env_dir / "flux" / _switches.FEATURES_STAGE_REL).read_text(encoding="utf-8").split("\n", 1)[1])
+    stage = yaml.safe_load((copy.env_dir / "flux" / _switches.FEATURES_STAGE_REL).read_text(encoding="utf-8"))
     built = {(doc["kind"], doc["metadata"]["name"]): doc for doc in flux_built(copy.root, copy.name, "features")}
     configmap = (copy.env_dir / "flux" / "generated" / "cluster-vars-configmap.yaml").read_text(encoding="utf-8")
     assert stage["spec"]["postBuild"]["substitute"] == {"alerts_provider": "discord", "app_dns_cluster_ip": "10.96.0.53"}
@@ -143,7 +144,7 @@ def test_the_features_stage_substitutes_only_the_listed_features_values(tmp_path
     assert "alerts_provider" not in configmap and "app_dns_cluster_ip" not in configmap
     set_switches(copy.env_dir, features=[])
     render_switches(copy.env_dir, copy.root)
-    stage = yaml.safe_load((copy.env_dir / "flux" / _switches.FEATURES_STAGE_REL).read_text(encoding="utf-8").split("\n", 1)[1])
+    stage = yaml.safe_load((copy.env_dir / "flux" / _switches.FEATURES_STAGE_REL).read_text(encoding="utf-8"))
     assert "substitute" not in stage["spec"]["postBuild"]
 
 
@@ -159,14 +160,7 @@ def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:
     the name unknown, and the rest of core's checks name nothing of it."""
     copy = _copy(tmp_path / "instance", "app-dns")
     core = tmp_path / "core"
-    (core / "core").mkdir(parents=True)
-    for item in (REPO_ROOT / "core").iterdir():
-        (core / "core" / item.name).symlink_to(item)
-    (core / "core" / "feature").unlink()
-    (core / "core" / "feature").mkdir()
-    for item in (REPO_ROOT / "core" / "feature").iterdir():
-        if item.name != "app-dns":
-            (core / "core" / "feature" / item.name).symlink_to(item)
+    shutil.copytree(REPO_ROOT / "core", core / "core", ignore=lambda folder, _names: ["app-dns"] if folder.endswith("/feature") else [])
     with core_at(core), pytest.raises(ValidationError) as caught:
         validate_one_env(copy.root, copy.name)
     assert caught.value.messages == [
