@@ -7,11 +7,11 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
+from jarvis import features as _features
 from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, kubectl_command, mover_result, volsync_status
+from jarvis.env import switches as _switches
 from jarvis.env.runtime import json_object, kubeconfig_for, not_found, reason
-from jarvis.schema.env import offsite_copy_listed
-from jarvis.verify.common import CheckError, Context, Kubectl, items
-from jarvis.verify.registry import Check, register
+from jarvis.verify.common import Check, CheckError, Context, Kubectl, items
 
 BACKUP_NAMESPACE = "platform-backups"
 SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
@@ -136,9 +136,10 @@ def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str) -> str
     raise CheckError(f"{what}: its latest run failed; {_latest_job(kubectl, name, kubectl_line)}")
 
 
-def check_backups(kubectl: Kubectl, *, env: str, now: datetime) -> str | None:
+def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:
     """Every backed-up volume's source and the etcd copy's CronJob, once no rebuild hold pauses
-    them; the next steps it prints run kubectl on the env's kubeconfig."""
+    them; the next steps it prints run kubectl on the env's kubeconfig. A volume in a namespace of
+    judged is its feature's to check (a listed app's, with its own credential)."""
     kubectl_line = kubectl_command(kubeconfig_for(env))
     hold = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
     if hold.returncode == 0:
@@ -164,8 +165,7 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime) -> str | None:
         if not namespace or not name:
             raise CheckError("PVC has no namespace or name")
         source = indexed.get((namespace, name))
-        # A hosted app's volume without a source is the apps component's to report.
-        if source is None and namespace.startswith("app-"):
+        if source is None and namespace in judged:
             continue
         if source is None:
             raise CheckError(f"{namespace}/{name}: no ReplicationSource")
@@ -178,19 +178,17 @@ def check_repository_integrity(kubectl: Kubectl, *, env: str) -> str | None:
     return _scheduled(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)))
 
 
-def check_offsite_copy(kubectl: Kubectl, *, env: str) -> str | None:
-    """Only for an env that lists the off-host copy."""
-    return _scheduled(kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(env)))
+def offsite_checks(ctx: Context) -> list[Check]:
+    """The off-host copy's standing check (its row in jarvis/features.py)."""
+    return [(66, "off-host copy", lambda: _scheduled(ctx.kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(ctx.env))))]
 
 
-@register("backups")
 def backups_checks(ctx: Context) -> list[Check]:
     env_dir = ctx.repo_root / "envs" / ctx.env
-    checks: list[Check] = [
+    judged = {namespace for name in _switches.listed(env_dir) if (namespaces := _features.hook(name, "namespaces"))
+              for namespace in namespaces(env_dir)}  # fmt: skip
+    return [
         (20, "backups-restic present", lambda: check_secret(ctx.kubectl)),
-        (60, "backup freshness", lambda: check_backups(ctx.kubectl, env=ctx.env, now=ctx.now)),
+        (60, "backup freshness", lambda: check_backups(ctx.kubectl, env=ctx.env, now=ctx.now, judged=judged)),
         (65, "repository integrity check", lambda: check_repository_integrity(ctx.kubectl, env=ctx.env)),
     ]
-    if offsite_copy_listed(env_dir):
-        checks.append((66, "off-host copy", lambda: check_offsite_copy(ctx.kubectl, env=ctx.env)))
-    return checks

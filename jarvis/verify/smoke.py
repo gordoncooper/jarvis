@@ -24,9 +24,8 @@ from collections.abc import Callable
 
 from jarvis.apps import values as _apps
 from jarvis.env.runtime import json_object, reason
-from jarvis.verify.common import CheckError, CheckWarning, Context, items
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, items
 from jarvis.verify.platform import traefik_address
-from jarvis.verify.registry import Check, register_smoke
 
 NAMESPACE = "platform-smoke"
 OWNER_LABEL = "jarvis.io/owner"
@@ -295,7 +294,6 @@ def probe_core_admission(ctx: Context) -> None:
         _until(f"{TESTAPP_NAMESPACE} still admitted the {what} copy", refused)
 
 
-@register_smoke("platform")
 def platform_probes(ctx: Context) -> list[Check]:
     return [
         (10, f"smoke: Certificate from {ISSUER} Ready", lambda: probe_certificate(ctx)),
@@ -303,11 +301,11 @@ def platform_probes(ctx: Context) -> list[Check]:
     ]
 
 
-@register_smoke("app-dns")
 def app_dns_probes(ctx: Context) -> list[Check]:
+    """App DNS's probe (its row in jarvis/features.py)."""
     return [(20, "smoke: a new HTTPRoute name answers at App DNS", lambda: probe_app_dns(ctx))]
 
 
-@register_smoke("apps")
 def admission_probes(ctx: Context) -> list[Check]:
+    """App hosting's probe (its row in jarvis/features.py)."""
     return [(30, "smoke: app admission admits a running pod's copy and refuses an ungranted risk", lambda: probe_admission(ctx))]

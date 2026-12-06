@@ -19,10 +19,8 @@ from jarvis import features as _features
 SWITCHES_FILE = "values/switches.yaml"
 # The features an env turns on.
 FEATURES = "features"
-# Features core's code still reads by name, each until its row's hooks take its last reader.
-APP_DNS = "app-dns"
+# The feature core's code still reads by name until its row's hooks take its last reader.
 APP_HOSTING = "app-hosting"
-OFFSITE_COPY = "offsite-backup-copy"
 # The rendered wiring, under envs/<env>/flux/.
 ROOT_REL = "kustomization.yaml"
 FEATURES_STAGE_REL = "kustomizations/features.yaml"

@@ -34,6 +34,10 @@ class Context:
     roles: dict[str, set[str]]
 
 
+# One check: its order, its label, and the call that raises CheckError or CheckWarning, or returns a note.
+Check = tuple[int, str, Callable[[], object]]
+
+
 def items(proc: CompletedProcess[str], what: str) -> list[dict]:
     body = json_object(proc, what)
     listed = body.get("items")

@@ -258,23 +258,14 @@ def _ssh_root(cluster_vars_path: Path) -> bool:
     return isinstance(url, str) and url.startswith("ssh://")
 
 
-def _feature_listed(env_dir: Path, name: str) -> bool:
-    """True when the env's switches list feature name."""
-    return name in _switches.listed(env_dir)
-
-
 def _feature_sealed(env_dir: Path) -> list[tuple[str, str]]:
     """(feature, file name) for each sealed file a listed feature applies."""
     data, errors = _switches.load(env_dir)
     return [] if errors else _switches.sealed_files(data)
 
 
-def offsite_copy_listed(env_dir: Path) -> bool:
-    return _feature_listed(env_dir, _switches.OFFSITE_COPY)
-
-
 def app_hosting_listed(env_dir: Path) -> bool:
-    return _feature_listed(env_dir, _switches.APP_HOSTING)
+    return _switches.APP_HOSTING in _switches.listed(env_dir)
 
 
 def app_registrations(env_dir: Path) -> list[str]:

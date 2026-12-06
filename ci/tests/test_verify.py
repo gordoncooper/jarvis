@@ -18,9 +18,9 @@ from jarvis.backups.restore import HOLD_NAME
 from jarvis.env import flux_state
 from jarvis.verify import backups as verify_backups
 from jarvis.verify import platform as verify_platform
-from jarvis.verify import registry
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
+from jarvis.verify.common import Context
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
 from support import REPO_ROOT, completed, write_env_marker
 
@@ -168,6 +168,8 @@ class Cluster:
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
+    # What this controller's own resolver gives for each name: the LAN's DNS forwards testapp's to Traefik's address.
+    lan_dns: dict[str, set[str]] = field(default_factory=lambda: {"testapp.test.example": {"192.0.2.10"}})
     canary: tuple[int, str] = (0, "testapp\n")
     issued: tuple[int, str] = (0, "issuer=CN = fixture-ca")
     calls: list[list[str]] = field(default_factory=list)
@@ -255,6 +257,12 @@ class Cluster:
             items = [{"metadata": {"namespace": ns, "name": name, "annotations": self.claim_annotations},
                       "spec": {"volumeName": f"pv-{name}"}} for ns, name in self.pvcs]  # fmt: skip
             return completed(argv, {"items": items})
+        # App hosting's reads (jarvis/verify/apps.py): its bindings, and a namespace for each volume's.
+        hosting = {"namespaces": [{"metadata": {"name": namespace}} for namespace in dict.fromkeys(ns for ns, _ in self.pvcs)],
+                   "validatingadmissionpolicybindings": [{"metadata": {"name": name}} for name in ("app-file", "app-grants")],
+                   "networkpolicies": [], "limitranges": [], "httproutes.gateway.networking.k8s.io": [], "apps.hosting.jarvis.io": []}
+        if argv[0] == "get" and argv[1] in hosting and argv[2:] == ["-A", "-o", "json"]:
+            return completed(argv, {"items": hosting[argv[1]]})
         if read == "get replicationsource -A -o json":
             if self.bad_sources_json:
                 return completed(argv, {"items": "unreadable"})
@@ -273,8 +281,7 @@ class Cluster:
         return completed(argv, "", returncode=1, stderr=f"unexpected {argv}")
 
 
-def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None,
-         enabled: Sequence[str] | None = None) -> int:
+def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None) -> int:
     """jarvis verify of env-test, its files written as the cluster's fields say."""
     # The kubeconfig a printed next step names is the env's own, under this home.
     monkeypatch.setenv("HOME", "/home/op")
@@ -287,8 +294,9 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
         with (env_dir / "values" / "cluster-vars.yaml").open("a", encoding="utf-8") as values:
             values.write(f"k3s_version: {cluster.k3s_pin}\nk3s_sha256: {'0' * 64}\n")
     monkeypatch.setattr(verify_tool, "_inventory", lambda _root, _env: {"n1": {"control_plane", "edge"}})
+    monkeypatch.setattr(verify_platform, "_addresses", lambda host: cluster.lan_dns.get(host, set()))
     return verify_tool.run(root, "env-test", kubectl or cluster.kubectl, fetch or cluster.fetch, issuer or cluster.issuer,
-                           now=NOW, enabled=enabled)
+                           now=NOW)
 
 
 # The line each check prints for a sound env, in verify's order; None: a check such an env does not run.
@@ -296,7 +304,8 @@ _LINES = {
     "flux": "PASS Flux Ready", "secret": "PASS backups-restic present", "roles": "PASS node roles and enablelb",
     "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "charts": "PASS k3s charts deployed",
     "pods": "PASS pod health", "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
-    "offsite": None, "extra": None, "https": "PASS LAN HTTPS and certificate issuer=CN = fixture-ca",
+    "offsite": None, "baseline": None, "volumes": None, "app_backups": None, "app_dns": None,
+    "https": "PASS LAN HTTPS and certificate issuer=CN = fixture-ca",
 }
 
 
@@ -319,16 +328,15 @@ def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypat
 
 
 @pytest.mark.parametrize(
-    ("switches", "resolve", "connect"),
+    ("switches", "out"),
     [
-        pytest.param(None, ["--resolve", "testapp.test.example:443:192.0.2.10"], "192.0.2.10:443", id="no-app-dns"),
-        pytest.param("features: [app-dns]\n", [], "testapp.test.example:443", id="app-dns"),
+        pytest.param(None, _out(), id="no-app-dns"),
+        pytest.param("features: [app-dns]\n", _out(app_dns="PASS App DNS names"), id="app-dns"),
     ],
 )
-def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypatch, capsys, switches, resolve,
-                                                              connect) -> None:
-    """Rule: the canary is a plain GET and its chain is verified on the env's CA alone; with no App DNS both reach
-    Traefik's address."""
+def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypatch, capsys, switches, out: str) -> None:
+    """Rule: the canary is a plain GET and its chain is verified on the env's CA alone, both at Traefik's address,
+    with App DNS or without: App DNS's own check asks for the name."""
     answers = {"curl": "testapp\n", "s_client": "CERT\n", "x509": "issuer=CN = fixture-ca\n"}
     runs: list[tuple[list[str], str | None]] = []
     monkeypatch.setattr(verify_platform, "_run", lambda argv, *, input=None, cwd=None: runs.append((list(argv), input))
@@ -337,13 +345,13 @@ def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypa
     assert _run(tmp_path, cluster, monkeypatch, fetch=verify_tool._fetch, issuer=verify_tool._issuer) == 0
     ca = str(tmp_path / "envs" / "env-test" / "ca.crt")
     assert runs == [
-        (["curl", "-fsS", "--max-time", str(verify_platform.HTTP_TIMEOUT_SECONDS), "--cacert", ca, *resolve,
-          "https://testapp.test.example/"], None),
-        (["openssl", "s_client", "-connect", connect, "-servername", "testapp.test.example", "-CAfile", ca, "-no-CApath",
+        (["curl", "-fsS", "--max-time", str(verify_platform.HTTP_TIMEOUT_SECONDS), "--cacert", ca, "--resolve",
+          "testapp.test.example:443:192.0.2.10", "https://testapp.test.example/"], None),
+        (["openssl", "s_client", "-connect", "192.0.2.10:443", "-servername", "testapp.test.example", "-CAfile", ca, "-no-CApath",
           "-no-CAstore", "-verify_return_error"], ""),
         (["openssl", "x509", "-noout", "-issuer"], "CERT\n"),
     ]
-    assert (capsys.readouterr().out, _verbs(cluster.calls)) == (_out(), {"get", "rollout status"})
+    assert (capsys.readouterr().out, _verbs(cluster.calls)) == (out, {"get", "rollout status"})
 
 
 # Each case: the fields it changes in a sound env, and verify's whole output.
@@ -512,9 +520,25 @@ _STATES = {
     "hold-unreadable": ({"hold_error": "Error from server (Forbidden): configmaps is forbidden"},
                         _out(freshness="FAIL backup freshness: read backup rebuild hold: Error from server (Forbidden): "
                              "configmaps is forbidden")),
-    # An app- volume is never backed up with core's credential; one with no source yet is the apps component's.
-    "app-volume-without-a-source": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
-                                    _out()),
+    # A listed feature's checks run, each on its own line, and app hosting's with no app listed; an app the env lists
+    # but whose feature it doesn't adds none.
+    "app-hosting-with-no-app": ({"switches": "features: [app-hosting]\n"}, _out(baseline="PASS hosted app baseline",
+                                volumes="PASS hosted app volumes", app_backups="PASS hosted app backups")),
+    "an-app-without-app-hosting": ({"apps": "shop:\n  version: v1.0.0\n"}, _out()),
+    # An app- namespace no listed app holds is core's to judge: its volume with no source fails.
+    "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
+                                _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource",
+                                     baseline="WARN hosted app baseline: app-shop: the env no longer lists these apps; delete "
+                                     "what they left (docs/add-a-hosted-app.md, Turn it off)", volumes="PASS hosted app volumes",
+                                     app_backups="PASS hosted app backups")),
+    # App DNS's check: testapp's name resolves here to Traefik's address, as the LAN's DNS forwards it to App DNS.
+    "app-dns-names": ({"switches": "features: [app-dns]\n"}, _out(app_dns="PASS App DNS names")),
+    "app-dns-names-unresolved": ({"switches": "features: [app-dns]\n", "lan_dns": {}}, _out(app_dns="FAIL App DNS names: "
+                                 "testapp.test.example resolves here to nothing, not Traefik's 192.0.2.10: make the LAN's DNS "
+                                 "forward test.example to App DNS at that address")),
+    "app-dns-names-elsewhere": ({"switches": "features: [app-dns]\n", "lan_dns": {"testapp.test.example": {"198.51.100.7"}}},
+                                _out(app_dns="FAIL App DNS names: testapp.test.example resolves here to 198.51.100.7, not "
+                                     "Traefik's 192.0.2.10: make the LAN's DNS forward test.example to App DNS at that address")),
     # Every note in the check's one line.
     "notes-together": ({"source_status": {}, "source_created": "2026-10-30T12:01:00Z", "etcd": _cronjob("15 * * * *", None)},
                        _out(freshness="PASS backup freshness "
@@ -537,6 +561,31 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     assert _run(tmp_path, cluster, monkeypatch) == int("FAIL " in out)
     assert capsys.readouterr().out == out
     assert _verbs(cluster.calls) <= {"get", "rollout status"}
+
+
+@pytest.mark.parametrize(
+    ("switches", "apps", "result"),
+    [
+        pytest.param("features: [app-hosting]\n", "shop:\n  version: v1.0.0\n", None, id="listed-app"),
+        pytest.param("features: [app-hosting]\n", None, "app-shop/db: no ReplicationSource", id="no-app-listed"),
+        pytest.param(None, "shop:\n  version: v1.0.0\n", "app-shop/db: no ReplicationSource", id="app-hosting-off"),
+    ],
+)
+def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, switches, apps, result: str | None) -> None:
+    """Rule: core's backup check leaves a volume with no source to app hosting's own checks while the env lists app
+    hosting and the app (its row's namespaces); any other app- volume with no source fails."""
+    env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
+    for name, text in (("switches", switches), ("apps", apps)):
+        if text is not None:
+            (env_dir / "values" / f"{name}.yaml").write_text(text, encoding="utf-8")
+    cluster = Cluster(pvcs=[("app", "data"), ("app-shop", "db")])
+    ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
+    [freshness] = [check for _order, label, check in verify_backups.backups_checks(ctx) if label == "backup freshness"]
+    if result is None:
+        assert freshness() is None
+        return
+    with pytest.raises(verify_backups.CheckError, match=f"^{result}$"):
+        freshness()
 
 
 _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/restic-check-2 -n platform-backups"
@@ -630,8 +679,8 @@ def _yaml_error(text: str) -> str:
         # A file verify cannot read never reads as an env that enables nothing.
         pytest.param({"switches": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: values/switches.yaml: invalid "
                      f"YAML: {_yaml_error(_UNREADABLE)}\n", id="unreadable-switches"),
-        pytest.param({"apps": _UNREADABLE}, [_MARKER_READ], f"FAIL verify components: values: invalid YAML: "
-                     f"{_yaml_error(_UNREADABLE)}\n", id="unreadable-apps"),
+        pytest.param({"switches": "features: [app-hosting]\n", "apps": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: "
+                     f"values/apps.yaml: invalid YAML: {_yaml_error(_UNREADABLE)}\n", id="unreadable-apps"),
     ],
 )
 def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: dict, calls: list, out: str) -> None:
@@ -672,22 +721,6 @@ def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(subprocess, "run", run)
     assert _run(tmp_path, Cluster(), monkeypatch, kubectl=kubectl) == 1
     assert capsys.readouterr() == ("FAIL environment: read cluster environment marker: kubectl timed out\n", "")
-
-
-@pytest.mark.parametrize(
-    ("knobs", "enabled", "out"),
-    [
-        pytest.param({}, None, _out(), id="core-only"),
-        pytest.param({}, ("platform",), _out(), id="platform-listed"),
-        pytest.param({}, ("extra",), _out(extra="PASS extra check"), id="extra-enabled"),
-    ],
-)
-def test_core_checks_always_run_and_others_only_when_enabled(tmp_path, monkeypatch, capsys, knobs: dict, enabled,
-                                                             out: str) -> None:
-    """Rule: core's components always run, an explicit list included; another runs only when it is named."""
-    monkeypatch.setitem(registry.COMPONENTS, "extra", lambda _ctx: [(99, "extra check", lambda: None)])
-    assert _run(tmp_path, Cluster(**knobs), monkeypatch, enabled=enabled) == int("FAIL " in out)
-    assert capsys.readouterr().out == out
 
 
 def _kubeconfig(path: Path, expires: datetime | None) -> None:

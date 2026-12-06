@@ -1,6 +1,7 @@
 """Fail-closed verification of one environment: read-only standing checks, and with --smoke the
 short-lived probes (jarvis/verify/smoke.py), which make their objects in namespace platform-smoke
-and delete them again."""
+and delete them again. Core's checks and probes always run; a feature's run while the env lists
+it, through its row (jarvis/features.py)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from subprocess import CompletedProcess
 import yaml
 from cryptography import x509
 
-from jarvis.apps import values as _apps
+from jarvis import features as _features
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import (
     EnvError,
@@ -28,19 +29,18 @@ from jarvis.env.runtime import (
     kubectl as run_kubectl,
 )
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.verify import apps as _apps_checks  # noqa: F401  (importing it registers its checks)
-from jarvis.verify import backups as _backups  # noqa: F401  (importing it registers its checks)
 from jarvis.verify import platform as _platform
 from jarvis.verify import smoke as _smoke
-from jarvis.verify.common import CheckError, CheckWarning, Context
+from jarvis.verify.backups import backups_checks
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context
 from jarvis.verify.platform import (
     _fetch,
     _inventory,
     _issuer,
     check_https,
+    platform_checks,
     traefik_address,
 )
-from jarvis.verify.registry import collect, enabled_components
 
 REPO_ROOT = PRODUCT_ROOT
 
@@ -83,7 +83,6 @@ def run(
     issuer: Issuer,
     *,
     now: datetime | None = None,
-    enabled: Sequence[str] | None = None,
     smoke: bool = False,
 ) -> int:
     try:
@@ -109,37 +108,36 @@ def run(
     )
     try:
         # A file verify cannot read fails; it never reads as an env that enables nothing.
-        switches, switches_errors = _switches.load(repo_root / "envs" / env)
+        _switches_data, switches_errors = _switches.load(repo_root / "envs" / env)
         if switches_errors:
             raise CheckError(f"{_switches.SWITCHES_FILE}: {'; '.join(switches_errors)}")
-        if enabled is None:
-            # Hosted-app checks only for an env that lists an app.
-            apps_data, apps_errors = _apps.load_values(repo_root / "envs" / env)
-            if apps_errors:
-                raise CheckError(f"values: {'; '.join(apps_errors)}")
-            enabled = ("apps",) if _apps.app_names(apps_data) else ()
-        names = enabled_components(enabled)
-        checks = collect(names, ctx)
+        listed = _switches.listed(repo_root / "envs" / env)
+        checks = _checks([platform_checks, backups_checks], listed, "verify", ctx)
     except CheckError as exc:
         _line(f"FAIL verify components: {exc}")
         return 1
 
     failed = _report(checks)
-    app_dns = _switches.APP_DNS in _switches.names(switches)
     try:
-        # With App DNS off, the LAN's own DNS names apps; verify reaches Traefik's address directly.
-        address = None if app_dns else traefik_address(kubectl)
-        cert_issuer = check_https(
-            repo_root, env, str(values["dns_suffix"]), fetch, issuer, address=address
-        )
+        cert_issuer = check_https(repo_root, env, str(values["dns_suffix"]), fetch, issuer, address=traefik_address(kubectl))
     except (CheckError, KeyError, TypeError) as exc:
         _line(f"FAIL LAN HTTPS and certificate: {exc}")
         failed += 1
     else:
         _line(f"PASS LAN HTTPS and certificate {cert_issuer}")
     if smoke:
-        failed += _run_smoke(ctx, (*names, _switches.APP_DNS) if app_dns else names)
+        failed += _run_smoke(ctx, listed)
     return int(bool(failed))
+
+
+def _checks(core: Sequence[Callable[[Context], list[Check]]], listed: Sequence[str], hook: str,
+            ctx: Context) -> list[tuple[str, Callable[[], object]]]:
+    """Core's checks, then each listed feature's hook's, in their order."""
+    found = [check for builder in core for check in builder(ctx)]
+    for name in listed:
+        if builder := _features.hook(name, hook):
+            found += builder(ctx)
+    return [(label, fn) for _order, label, fn in sorted(found, key=lambda check: check[0])]
 
 
 def _report(checks: Sequence[tuple[str, Callable[[], object]]]) -> int:
@@ -159,10 +157,10 @@ def _report(checks: Sequence[tuple[str, Callable[[], object]]]) -> int:
     return failed
 
 
-def _run_smoke(ctx: Context, names: Sequence[str]) -> int:
-    """The enabled components' probes, between creating platform-smoke and deleting it."""
+def _run_smoke(ctx: Context, listed: Sequence[str]) -> int:
+    """Core's probes and each listed feature's, between creating platform-smoke and deleting it."""
     try:
-        probes = collect(names, ctx, smoke=True)
+        probes = _checks([_smoke.platform_probes], listed, "smoke", ctx)
         _smoke.open_scratch(ctx)
     except (CheckError, EnvError) as exc:
         _line(f"FAIL smoke: {exc}")
