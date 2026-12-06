@@ -66,8 +66,10 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, list[str]]]:
 
 
 @pytest.fixture
-def core(tmp_path: Path) -> Path:
-    """A core checkout whose HEAD is annotated tag v1.0.0."""
+def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A core checkout whose HEAD is annotated tag v1.0.0. The CLI's own checkout is a folder git knows nothing of, so an
+    env pinned to it hands off whatever checkout the suite runs in."""
+    monkeypatch.setattr(cli_core, "PRODUCT_ROOT", tmp_path)
     repo = tmp_path / "core"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -198,7 +200,6 @@ def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatc
     """Rule: --core <this checkout> runs it for an env pinned elsewhere, with a warning."""
     instance = _repo(copy_sample(tmp_path / "instance"))
     monkeypatch.chdir(instance / "envs")
-    monkeypatch.setenv("APPS_REPO", os.environ["APPS_REPO"])
     assert cli.main(["--core", str(REPO_ROOT), "render", "--check"]) == 0
     assert "WARN jarvis: unpinned run with --core: env-00 pins core v0.2.0" in capsys.readouterr().err
     assert os.environ["INSTANCE"] == str(instance)
@@ -853,6 +854,8 @@ def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
     for name, value in ((f"GIT_CONFIG_KEY_{count}", "init.defaultBranch"), (f"GIT_CONFIG_VALUE_{count}", "main"),
                         ("GIT_CONFIG_COUNT", str(count + 1))):
         monkeypatch.setenv(name, value)
+    # As on main's push runs, the CLI's own checkout is on the branch, at its tip.
+    monkeypatch.setattr(cli_core, "PRODUCT_ROOT", core)
     monkeypatch.chdir(instance)
     set_up: list[Path] = []
     monkeypatch.setattr(cli_core, "setup", lambda checkout: set_up.append(checkout) or (checkout / ".jarvis-ready").touch())

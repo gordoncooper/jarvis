@@ -113,7 +113,6 @@ def test_a_failed_sops_run_stops_init_with_one_fail_line(tmp_path: Path, control
     # The fake sops stays first on PATH: the CLI would put the pinned CLIs before it.
     monkeypatch.setattr(cli, "activate_toolchain", lambda _core: None)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv(cli_core.UNPINNED_VAR, "")
     code = cli.main(
         ["--core", str(REPO_ROOT), "init", str(tmp_path / "lab"), "--env", "home", "--domain", "home.lan", "--repo-url",
          "ssh://git@github.com/me/lab", "--node", "node1.home.lan", "--ssh-user", "ops", "--core-url", CORE[0], "--core-ref", CORE[1]],
