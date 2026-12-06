@@ -13,6 +13,13 @@ the upgrade.
   description, and runs the tests the PR touches rather than the whole suite again when CI is
   green at the head.
 
+### Fixed
+
+- An env that follows a core branch runs the branch's tip, fetched into the cache with its `WARN`,
+  also when `jarvis` runs from a core checkout on a branch of that name, which ran itself as it
+  was, however far behind the tip; `--core` still runs its checkout, now always with `WARN jarvis:
+  unpinned run with --core: <env> follows <ref>, whose tip this checkout may not be`.
+
 ## v0.8.6
 
 ### Changed

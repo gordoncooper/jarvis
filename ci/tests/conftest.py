@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from unittest import mock
 
 import pytest
 
@@ -48,6 +49,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         if half := ROLE_PROOFS.get(item.path.name):
             item.add_marker(pytest.mark.roles)
             item.add_marker(getattr(pytest.mark, half))
+
+
+@pytest.fixture(autouse=True)
+def _own_environment():
+    """Each test's os.environ is its own: what the code under test sets there (the CLI, run in place, sets INSTANCE,
+    PATH and more) is undone after it, so it never reaches a later test on the same worker."""
+    with mock.patch.dict(os.environ):
+        yield
 
 
 @pytest.fixture(scope="session")
