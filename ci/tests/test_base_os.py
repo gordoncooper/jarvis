@@ -92,8 +92,9 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
 
 def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> None:
     """Rule: site.yml's feature play (--tags resolved), with App DNS listed, takes an edge host off the resolved stub (drop-in, one
-    restart, resolv.conf to resolved's upstream list); unlisted, it puts that host back on the stub as Ubuntu ships it,
-    with one restart; a second run changes nothing; a host that never ran it is left as it is."""
+    restart, resolv.conf to resolved's upstream list), and puts a host that left edge back on it; unlisted, it puts the
+    edge host back on the stub as Ubuntu ships it, with one restart; a second run changes nothing; a host that never ran
+    it is left as it is."""
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     log = fake_systemctl(bin_dir)
@@ -107,10 +108,15 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
     play_file.write_text(yaml.safe_dump([{**play, "become": False, "environment": {"PATH": f"{bin_dir}:/usr/bin:/bin"}}]),
                          encoding="utf-8")
     inventory = tmp_path / "hosts.ini"
-    inventory.write_text("[edge]\nedge-1\n[workers]\nworker-1\n", encoding="utf-8")
+    inventory.write_text("[edge]\nedge-1\n[workers]\nworker-1\nleft-edge\n", encoding="utf-8")
     (tmp_path / "edge-1" / "etc").mkdir(parents=True)
     (tmp_path / "edge-1" / "etc" / "resolv.conf").symlink_to("../run/systemd/resolve/stub-resolv.conf")
     dropin, resolv = tmp_path / "edge-1" / "etc" / "systemd" / "resolved.conf.d" / "jarvis.conf", tmp_path / "edge-1" / "etc" / "resolv.conf"
+    # left-edge: an edge host this step took off the stub, since moved to workers.
+    left_dropin, left_resolv = (tmp_path / "left-edge" / path.relative_to(tmp_path / "edge-1") for path in (dropin, resolv))
+    left_dropin.parent.mkdir(parents=True)
+    left_dropin.write_text("[Resolve]\nDNSStubListener=no\n", encoding="utf-8")
+    left_resolv.symlink_to("/run/systemd/resolve/resolv.conf")
 
     def site(listed: bool) -> dict[str, int]:
         hosts = json.dumps({"jarvis_feature_hosts": [{"path": str(step), "listed": listed}]})
@@ -122,9 +128,10 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
         return log.read_text(encoding="utf-8").splitlines().count("restart systemd-resolved")
 
     for listed, link in ((True, "/run/systemd/resolve/resolv.conf"), (False, "../run/systemd/resolve/stub-resolv.conf")):
-        assert site(listed)["worker-1"] == 0 and restarts() == 1 + (not listed)
+        assert site(listed)["worker-1"] == 0 and restarts() == 2 + (not listed)
         assert (dropin.exists() and "DNSStubListener=no" in dropin.read_text(encoding="utf-8"), os.readlink(resolv)) == (listed, link)
-        assert site(listed) == {"edge-1": 0, "worker-1": 0} and restarts() == 1 + (not listed)
+        assert site(listed) == {"edge-1": 0, "worker-1": 0, "left-edge": 0} and restarts() == 2 + (not listed)
+    assert (left_dropin.exists(), os.readlink(left_resolv)) == (False, "../run/systemd/resolve/stub-resolv.conf")
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
