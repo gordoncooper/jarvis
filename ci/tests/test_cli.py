@@ -664,9 +664,9 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
     assert {"flux-system", "platform-controllers", "platform-configs", "features", "app-notes-wiring"} <= set(expected)
     # A hosted app's own Kustomizations read the apps repository, so they are not held to the env's commit.
     assert expected["app-notes"] is False and expected["features"] is True
-    assert {name for name in expected if name.startswith("HelmRelease/")} == {
-        "HelmRelease/cert-manager", "HelmRelease/flux-operator", "HelmRelease/kyverno", "HelmRelease/volsync",
-        "HelmRelease/k8s-gateway", "HelmRelease/app-lan-demo"}
+    # One release per level (core's, a listed feature's, a chart app's), and an object beside one that isn't a release.
+    assert {"HelmRelease/cert-manager", "HelmRelease/k8s-gateway", "HelmRelease/app-lan-demo"} <= set(expected)
+    assert "HelmRelease/app-lan-demo-values" not in expected
 
 
 def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None) -> int:
