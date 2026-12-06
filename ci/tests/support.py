@@ -341,6 +341,25 @@ def git(repo: Path, *args: str) -> str:
     return proc.stdout.rstrip("\n")
 
 
+@contextlib.contextmanager
+def hook_in_linked_worktree(instance: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Commits what instance holds, adds a linked worktree of it beside it and yields the worktree, with the GIT_DIR and
+    GIT_INDEX_FILE git exports to a hook there set for the block. After the block, instance must still be a work tree,
+    with that index and no remote."""
+    worktree = instance.with_name(f"{instance.name}-worktree")
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "instance"), ("worktree", "add", "-q", str(worktree))):
+        git(instance, *args)
+    gitdir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
+    index = (gitdir / "index").read_bytes()
+    monkeypatch.setenv("GIT_DIR", str(gitdir))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(gitdir / "index"))
+    yield worktree
+    monkeypatch.delenv("GIT_DIR")
+    monkeypatch.delenv("GIT_INDEX_FILE")
+    left = (git(instance, "config", "--get", "core.bare"), (gitdir / "index").read_bytes() == index, git(instance, "remote"))
+    assert left == ("false", True, ""), f"the instance's core.bare, index kept, remotes: {left}"
+
+
 def completed(
     args: Sequence[str], value: object = "", *, returncode: int = 0, stderr: str = ""
 ) -> subprocess.CompletedProcess[str]:

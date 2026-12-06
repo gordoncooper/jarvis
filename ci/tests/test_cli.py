@@ -474,6 +474,44 @@ def test_the_hook_validates_each_env_a_commit_touches_or_the_first(tmp_path: Pat
     assert (done.returncode, (tmp_path / "ran").read_text().splitlines()) == (0, [f"--env {env} validate" for env in validated])
 
 
+def test_the_hook_in_a_linked_worktree_checks_out_core_beside_the_instance(tmp_path: Path) -> None:
+    """Rule: the CLI's git calls name their own repository, so the pre-commit hook in a linked worktree, which git gives
+    the worktree's GIT_DIR and GIT_INDEX_FILE, checks the pinned core out into the cache, a repository of its own, and
+    leaves the instance's as it was: not bare, the commit holding only what was staged."""
+    core = _repo(tmp_path / "core")
+    (core / "jarvis" / "cli").mkdir(parents=True)
+    (core / "jarvis" / "cli" / "__init__.py").write_text("", encoding="utf-8")
+    (core / "mise.toml").write_text("", encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "core"), ("tag", "v9.9.9")):
+        git(core, *args)
+    instance = _repo(tmp_path / "instance")
+    _env(instance, "home", "refs/tags/v9.9.9", str(core))
+    _commit_all(instance)
+    scaffold.install_hook(instance)
+    worktree = tmp_path / "worktree"
+    git(instance, "worktree", "add", "-q", "-b", "wt", str(worktree))
+    (worktree / "envs" / "home" / "values" / "apps.yaml").write_text("{}\n", encoding="utf-8")
+    git(worktree, "add", "-A")
+    # The real CLI on PATH; mise sets the cached checkout up with a jarvis that records what it was handed.
+    bin_dir, ran = tmp_path / "bin", tmp_path / "ran"
+    bin_dir.mkdir()
+    (bin_dir / "jarvis").symlink_to(Path(sys.executable).with_name("jarvis"))
+    (bin_dir / "mise").write_text(f'#!/bin/sh\n[ "$1" = -C ] || exit 0\nmkdir -p "$2/.venv/bin"\n'
+                                  f'printf \'#!/bin/sh\\necho "$*" >> {ran}\\n\' > "$2/.venv/bin/jarvis"\n'
+                                  'chmod +x "$2/.venv/bin/jarvis"\n', encoding="utf-8")
+    (bin_dir / "mise").chmod(0o755)
+    environment = {key: value for key, value in os.environ.items() if key not in (cli_core.DELEGATED_VAR, cli_core.UNPINNED_VAR)}
+    committed = subprocess.run(["git", "-C", str(worktree), "commit", "-q", "-m", "home: no apps"], capture_output=True, text=True,
+                               env={**environment, "PATH": f"{bin_dir}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")})
+    cached = tmp_path / "cache" / "jarvis" / "core" / "v9.9.9"
+    assert committed.returncode == 0, committed.stderr
+    assert ran.read_text(encoding="utf-8") == "--env home validate\n"
+    assert git(instance, "config", "--get", "core.bare") == "false"
+    assert git(cached, "rev-parse", "--absolute-git-dir") == str(cached / ".git")
+    assert git(cached, "rev-parse", "HEAD") == git(core, "rev-parse", "HEAD")
+    assert git(worktree, "show", "--name-only", "--format=", "HEAD") == "envs/home/values/apps.yaml"
+
+
 def _pushed_instance(tmp_path: Path) -> Path:
     """An instance clone whose env is committed and pushed to its origin's main."""
     origin, clone = tmp_path / "origin.git", tmp_path / "clone"
@@ -942,14 +980,15 @@ def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: 
 @pytest.mark.parametrize(
     ("where", "fix"),
     [
-        pytest.param("core", "run mise -C {checkout} run deps", id="a-core-checkout"),
+        pytest.param("core", "run UV_PROJECT_ENVIRONMENT={checkout}/.venv mise -C {checkout} run deps", id="a-core-checkout"),
         pytest.param("cache", "delete {checkout} and run again", id="a-cached-checkout"),
     ],
 )
 def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                   where: str, fix: str) -> None:
     """Rule: a core checkout without its CLI stops the run (exit 4), naming its fix: --core's checkout is set up with
-    its deps task, which needs only mise, and a cached one is made again."""
+    its deps task, which needs only mise, its venv where the CLI looks whatever the shell exports, and a cached one is
+    made again."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv(cli_core.DELEGATED_VAR, raising=False)
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())

@@ -7,6 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from jarvis.paths import git_env
+
 _PRODUCT_ROOTS = ("infra/", "core/", "apps/", "envs/", "schema/", "jarvis/")
 # The jarvis package is product code, except jarvis/checks/: CI's own code.
 _CI_ROOTS = ("jarvis/checks/",)
@@ -67,5 +69,6 @@ def _git_tracked_files(repo_root: Path) -> list[str]:
     out = subprocess.check_output(
         ["git", "-C", str(repo_root), "ls-files", "-z"],
         text=True,
+        env=git_env(),
     )
     return [part for part in out.split("\0") if part]

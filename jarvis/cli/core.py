@@ -18,7 +18,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 from jarvis.env.pin import TAG_PREFIX, PinError, pin_problem
-from jarvis.paths import PRODUCT_ROOT, cache_dir
+from jarvis.paths import PRODUCT_ROOT, cache_dir, git_env
 
 # Set in a command that runs from a cached checkout, so that checkout never hands off again.
 DELEGATED_VAR = "JARVIS_DELEGATED"
@@ -70,7 +70,7 @@ def checkout(env_dir: Path, ref: str, url: str | None) -> Path:
     if tag is not None:
         return checkout_tag(url, tag)
     listed = _run(["git", "ls-remote", "--exit-code", url, ref], f"core {ref}: cannot read it from {url}",
-                  hint="check core_git_ref and core_git_repo_url")
+                  hint="check core_git_ref and core_git_repo_url", env=git_env())
     tip = listed.split()[0]
     print(f"WARN jarvis: {env_dir.name} follows {ref}, not a tag: running its tip, {tip[:12]}", file=sys.stderr)
     return _cached(url, ref, tip[:12])
@@ -93,12 +93,13 @@ def _cached(url: str, ref: str, name: str) -> Path:
             # The ref itself, under its own name: `git clone --branch` takes a branch of a tag's name
             # first. A branch may be the one init named, unborn, so the fetch may write it.
             made = f"core {name}: cannot make its checkout at {partial}"
-            _run(["git", "init", "--quiet", str(partial)], made)
-            _run(["git", "-C", str(partial), "remote", "add", "origin", url], made)
+            _run(["git", "init", "--quiet", str(partial)], made, env=git_env())
+            _run(["git", "-C", str(partial), "remote", "add", "origin", url], made, env=git_env())
             _run(["git", "-C", str(partial), "fetch", "--quiet", "--update-head-ok", "--depth", "1", "--no-tags", "origin",
-                  f"{ref}:{ref}"], f"core {name}: cannot fetch {ref} from {url}", hint="check core_git_ref and core_git_repo_url")
+                  f"{ref}:{ref}"], f"core {name}: cannot fetch {ref} from {url}", hint="check core_git_ref and core_git_repo_url",
+                 env=git_env())
             _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", ref],
-                 f"core {name}: cannot check out {ref}")
+                 f"core {name}: cannot check out {ref}", env=git_env())
             partial.rename(dest)
         setup(dest)
     return dest
@@ -108,7 +109,7 @@ def at_tag(core_root: Path, tag: str) -> bool:
     """True when core_root is a clean checkout of tag."""
 
     def git(*args: str) -> str | None:
-        proc = subprocess.run(["git", "-C", str(core_root), *args], capture_output=True, text=True, check=False)
+        proc = subprocess.run(["git", "-C", str(core_root), *args], capture_output=True, text=True, check=False, env=git_env())
         return proc.stdout.strip() if proc.returncode == 0 else None
 
     tagged = git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
@@ -156,9 +157,11 @@ def setup(core: Path) -> None:
 
 def hand_off(core: Path, argv: list[str]) -> None:
     """Run the command with that checkout's own CLI, replacing this process. One without its CLI is
-    named with its fix: a cached checkout is made again, and --core's is set up with its deps task."""
+    named with its fix: a cached checkout is made again, and --core's is set up with its deps task, its
+    venv in the checkout as setup puts it, whatever UV_PROJECT_ENVIRONMENT the user's shell exports."""
     program = core / ".venv" / "bin" / "jarvis"
     if not program.is_file():
-        fix = f"delete {core} and run again" if core.is_relative_to(cache_dir() / "core") else f"run mise -C {core} run deps"
+        fix = (f"delete {core} and run again" if core.is_relative_to(cache_dir() / "core")
+               else f"run UV_PROJECT_ENVIRONMENT={core / '.venv'} mise -C {core} run deps")
         raise CoreError(f"{program} is missing; {fix}")
     os.execve(program, [str(program), *argv], {**os.environ, DELEGATED_VAR: "1"})

@@ -16,6 +16,8 @@ from support import (
     REPO_ROOT,
     RUN_MODULE,
     copy_sample,
+    git,
+    hook_in_linked_worktree,
     render_switches,
 )
 
@@ -114,6 +116,19 @@ def test_fetch_checks_out_the_default_branch_with_every_tag(tmp_path: Path) -> N
     assert not (checkout / "notes").exists()
     pinned = _checkout._pinned_view(checkout, instance / "envs" / "env-b")
     assert (pinned / "notes" / "app.yaml").is_file()
+
+
+def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: the checkout is a repository of its own also from a git hook in a linked worktree of the instance (the
+    pre-commit hook's validate fetches it for an env with apps), whose GIT_DIR and GIT_INDEX_FILE git exports: the
+    instance stays a work tree with its index and no remote, and the checkout holds the apps' default branch."""
+    sha = _apps_remote(tmp_path / "remote")
+    instance = tmp_path / "instance"
+    _write_env(instance, "env-b", f"file://{tmp_path / 'remote'}", ["notes"])
+    with hook_in_linked_worktree(instance, monkeypatch) as worktree:
+        checkout = _fetch(tmp_path, worktree)
+    assert checkout is not None
+    assert git(checkout, "rev-parse", "HEAD") == sha
 
 
 def test_a_pin_the_checkout_lacks_fails(tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ from pathlib import Path
 import yaml
 
 from jarvis import paths as _paths
+from jarvis.paths import git_env
 from jarvis.schema.env import CORE_SOURCE_DIR, ROOT_SOURCE, SYNC_FILE
 
 FLUX_KUSTOMIZATION_API = "kustomize.toolkit.fluxcd.io/"
@@ -149,7 +150,7 @@ def build(artifact: Path, doc: dict, values: dict[str, str]) -> tuple[list[dict]
         proc = subprocess.run(
             [flux, "build", "kustomization", _name(doc), "--path", str(target), "--kustomization-file", handle.name,
              "--dry-run", "--strict-substitute", "--in-memory-build"],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, check=False, env=git_env(),
         )  # fmt: skip
     if proc.returncode:
         message = (proc.stderr or proc.stdout).strip().replace(str(artifact) + "/", "")

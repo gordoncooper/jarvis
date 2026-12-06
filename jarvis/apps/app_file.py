@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 
 HOSTING = PRODUCT_ROOT / "core" / "feature" / "app-hosting"
 CRD_FILE = HOSTING / "crd" / "app-crd.yaml"
@@ -150,7 +150,7 @@ def _deploy_objects(deploy: Path, name: str) -> tuple[list[dict], str | None]:
         if kustomize is None:
             return [], "has a kustomization.yaml, and kustomize is not on PATH"
         proc = subprocess.run([kustomize, "build", str(deploy)], capture_output=True, text=True, check=False,
-                              env={**os.environ, **_NO_REMOTE})  # fmt: skip
+                              env={**git_env(), **_NO_REMOTE})  # fmt: skip
         if proc.returncode != 0:
             return [], f"kustomize build failed (remote resources are off, as on the cluster): {proc.stderr.strip()}"
         texts = [proc.stdout]
