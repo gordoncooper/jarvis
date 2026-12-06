@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/gordoncooper/jarvis/schema/cluster-vars.schema.json",
   "title": "values/cluster-vars.yaml",
-  "description": "An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, the App DNS address, LAN ranges, known hosts, the time zone, paths) are checked by jarvis validate.",
+  "description": "An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, LAN ranges, known hosts, the time zone, paths) are checked by jarvis validate.",
   "type": "object",
   "required": [
     "age_key_file",
@@ -38,18 +38,6 @@
   "properties": {
     "age_key_file": {
       "description": "The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. Each env has its own: jarvis init and jarvis env add write the path they used. SOPS_AGE_KEY_FILE overrides it for every env, so unset it when you work on another env.",
-      "type": "string",
-      "pattern": "\\S"
-    },
-    "alerts_provider": {
-      "description": "The type of the Flux Provider the alerts feature posts to, such as discord, slack, msteams or googlechat; its whole target is the address in the sealed alerts-notify Secret. generic posts each event as JSON. Flux's Provider CRD lists the types.",
-      "default": "generic",
-      "type": "string",
-      "pattern": "\\S"
-    },
-    "app_dns_cluster_ip": {
-      "description": "ClusterIP of the App DNS Service, which cluster DNS forwards the zone to. A host address inside service_cidr, not its first address (the Kubernetes API) or its tenth (cluster DNS).",
-      "x-required": "when switches.yaml lists app-dns",
       "type": "string",
       "pattern": "\\S"
     },

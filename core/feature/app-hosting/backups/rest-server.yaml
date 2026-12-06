@@ -11,8 +11,6 @@ metadata:
   namespace: platform-backups
   labels:
     app.kubernetes.io/name: restic-apps
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   replicas: 1
   strategy:

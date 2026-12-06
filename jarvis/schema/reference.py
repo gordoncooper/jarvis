@@ -11,19 +11,27 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Any
 
+from jarvis import features as _features
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema import values as _values
 
 PAGE = PRODUCT_ROOT / "docs" / "reference.md"
 # Each file, and the path to the object whose properties are its keys.
-FILES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+FILES: tuple[tuple[str | Path, str, tuple[str, ...]], ...] = (
     ("cluster-vars", "values/cluster-vars.yaml", ()),
     ("switches", "values/switches.yaml", ()),
     ("apps", "values/apps.yaml: each app, under its name", ("additionalProperties",)),
     ("hosts", "inventory/hosts.yml: each host under all.hosts", ("properties", "all", "properties", "hosts", "additionalProperties")),
 )
+
+
+def files() -> tuple[tuple[str | Path, str, tuple[str, ...]], ...]:
+    """Core's files, then each feature's settings file, with its schema from the feature's folder."""
+    return (*FILES, *((_features.folder(name) / _features.SETTINGS_SCHEMA, f"values/{row.settings}", ())
+                      for name in _features.known() if (row := _features.ROWS[name]).settings))
 
 
 def _type(spec: dict[str, Any]) -> str:
@@ -75,10 +83,10 @@ def render() -> str:
     lines = [
         "# Reference: an env's values",
         "",
-        "Generated from the JSON Schemas in `schema/` by `python -m jarvis.schema.reference`; edit the schemas, not this page.",
+        "Generated from the JSON Schemas in `schema/` and the features' folders by `python -m jarvis.schema.reference`; edit the schemas, not this page.",
         "Rules that span keys or files are in [schema/CONTRACT.md](../schema/CONTRACT.md), and `jarvis validate` checks them all.",
     ]
-    for name, title, path in FILES:
+    for name, title, path in files():
         node: Any = _values.schema(name)
         description = node.get("description")
         for key in path:

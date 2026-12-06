@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from jarvis import features as _features
 from jarvis.schema import values as _values
 from jarvis.schema.values import env_name_ok
 from jarvis.secrets import age as _age
@@ -109,6 +110,9 @@ class EnvSpec:
         # The schema's rule: one control plane, one backup host, at least one edge host.
         if "edge" not in held:
             raise ScaffoldError("no node holds the edge role")
+        unknown = [name for name in self.features if name not in _features.known()]
+        if unknown:
+            raise ScaffoldError(f"this core ships no feature {', '.join(unknown)} (known: {', '.join(_features.known())})")
         if self.examples and ("app-hosting" not in self.features or not self.apps_repo_url):
             raise ScaffoldError("the example apps need the app-hosting feature and an apps repository")
         # The values as they will be written, held to the schema before the first write.
@@ -132,7 +136,6 @@ def example_apps_repository() -> str:
 
 def cluster_vars(spec: EnvSpec) -> str:
     """values/cluster-vars.yaml: the schema's required keys, then the env's own choices."""
-    app_dns = "app-dns" in spec.features
     lines = [
         "# The env's flat settings (schema/CONTRACT.md in core lists every key).",
         f"jarvis_env: {spec.name}",
@@ -156,8 +159,6 @@ def cluster_vars(spec: EnvSpec) -> str:
         "pod_cidr: 10.42.0.0/16",
         "service_cidr: 10.43.0.0/16",
     ]
-    if app_dns:
-        lines += ["# App DNS's address: inside service_cidr, not the Kubernetes API's.", "app_dns_cluster_ip: 10.43.0.53"]
     lines += [
         "local_path_data: /var/lib/jarvis/local-path",
         "",
@@ -185,7 +186,6 @@ def switches(spec: EnvSpec) -> str:
         "# What this env turns on, by name. Core is always on. jarvis render writes the Flux wiring\n"
         "# from this file; an unknown name fails.\n"
         + ("features:\n" + features if features else "features: []\n")
-        + "addons: []\n"
     )
 
 

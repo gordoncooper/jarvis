@@ -179,7 +179,7 @@ def check_repository_integrity(kubectl: Kubectl, *, env: str) -> str | None:
 
 
 def check_offsite_copy(kubectl: Kubectl, *, env: str) -> str | None:
-    """Only for an env whose platform-configs list includes the off-host copy."""
+    """Only for an env that lists the off-host copy."""
     return _scheduled(kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(env)))
 
 

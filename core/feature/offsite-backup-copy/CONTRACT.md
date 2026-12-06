@@ -21,6 +21,10 @@ A copy of every local backup repository on a target off the backup host. A featu
 | --- | --- |
 | `restic-offsite` | not suspended, and the latest scheduled run succeeded or one is running; before the first run, a pass with a note |
 
+## Turn it off
+
+Take `offsite-backup-copy` out of `features` and render. CronJob `restic-offsite` and Secret `backups-offsite` prune; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/backups-offsite.sops.yaml` stays in Git, unread. The off-host repositories stay where they are.
+
 ## Limits
 
 - The off-host side only grows; its owner prunes it.

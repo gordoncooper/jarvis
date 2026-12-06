@@ -68,6 +68,25 @@ def test_init_writes_an_instance_that_passes_every_check(tmp_path: Path, control
     assert [name for name in ("AGENTS.md", "CLAUDE.md", ".claude", ".cursor") if (dest / name).exists()] == []
 
 
+def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, capsys) -> None:
+    """Rule: init with a feature that applies a sealed file of the owner's names that file and the command that seals
+    it among the next steps, and none for a feature it doesn't list: what stands between init and a passing
+    validate, which names the same file."""
+    code, dest = _init(tmp_path, "--feature", "alerts", "--feature", "app-dns")
+    steps = capsys.readouterr().out.split("\nNext:\n", 1)[1].splitlines()
+    assert code == 0 and steps == [
+        "  1. Add this read-only deploy key to the repository on your forge (write access off):", steps[1],
+        "  2. Seal envs/home/secrets/alerts-notify.sops.yaml, as core/feature/alerts/CONTRACT.md says:"
+        " jarvis encrypt --env home --name alerts-notify <manifest>",
+        "  3. Prepare the node: jarvis node prep node1.home.lan",
+        "  4. Commit and push: git add -A && git commit -m 'home: first cluster' && git push",
+        "  5. jarvis up"]
+    assert _validate(dest, "home", charts=False) == 1
+    assert [line for line in capsys.readouterr().out.splitlines() if line.startswith("  ")] == [
+        "  home: values/switches.yaml lists alerts, missing required file envs/home/secrets/alerts-notify.sops.yaml;"
+        " seal it with jarvis encrypt --env home --name alerts-notify <manifest>"]
+
+
 def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, controller: Path, capsys) -> None:
     """Rule: every secret is encrypted to the working key and the recovery key. The recovery key's
     private half is printed once and written nowhere."""

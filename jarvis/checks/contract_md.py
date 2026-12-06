@@ -7,7 +7,6 @@ from pathlib import Path
 # Contract paths that must exist. core/platform/* and core/feature/* are discovered at scan time.
 # A root joins this list in the PR that creates it, and is removed when it is deleted.
 EXPLICIT_COMPONENT_ROOTS: tuple[str, ...] = (
-    "addons",
     "docs/code-delivery",
     "core/feature",
     "schema",

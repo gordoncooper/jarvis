@@ -1,16 +1,10 @@
-# App hosting, optional and off by default. An env turns it on with one name in
-# envs/<env>/values/switches.yaml:
-#
-#   features:
-#     - app-hosting
-#
-# and off by removing it (with its app list). It is a Component, not a directory under
-# resources, because it adds to an object platform-configs already has: the apps door, two
-# listeners on core's Gateway. Without the name, the env renders none of this.
+# App hosting's own objects, which the env's features stage applies while values/switches.yaml
+# lists app-hosting (CONTRACT.md, Turn it off). What it adds to platform objects (the apps door on
+# core's Gateway, restic-check's own-password repositories) is patches/, on platform-configs.
 # The per-app wiring (app/) is applied by each app's own wiring Kustomization, not here.
 # backups/ is hosted apps' backups: the apps rest-server and the policies that enroll app volumes.
-apiVersion: kustomize.config.k8s.io/v1alpha1
-kind: Component
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
 resources:
   - crd/app-crd.yaml
   - kyverno-rbac.yaml
@@ -21,6 +15,8 @@ resources:
   - lan-name.yaml
   - grant-revoke.yaml
   - certificate.yaml
+  # Core's backups, read here and never applied (platform-backups/): the sources of the copies below.
+  - platform-backups
 # Hosted apps' backups are core's, with each app's own credential and server: pvc-backup-app and
 # the apps rest-server copy from core's pvc-backup and rest-server what they share, so one edit
 # changes both (backups/).
@@ -39,60 +35,3 @@ replacements:
      targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=generated].expression"]}]}
   - {source: {kind: Deployment, name: restic, namespace: platform-backups, fieldPath: "spec.template.spec.containers.[name=rest-server].image"},
      targets: [{select: {kind: Deployment, name: restic-apps}, fieldPaths: ["spec.template.spec.containers.[name=rest-server].image"]}]}
-patches:
-  # A hosted app's repositories open only with that app's own password, which its registration
-  # mounts in restic-check (jarvis/apps/backups.py); core's never reaches them.
-  - patch: |-
-      apiVersion: batch/v1
-      kind: CronJob
-      metadata: {name: restic-check, namespace: platform-backups}
-      spec: {jobTemplate: {spec: {template: {spec: {containers: [
-        {name: restic, env: [{name: OWN_PASSWORD_REPOSITORIES, value: "ns-app-*/*"}]}]}}}}}
-  # The apps door: HTTPS for <name>.apps.${dns_suffix}, and apps-granted for a custom hostname
-  # the env grants (outside dns_suffix, so no core name falls to it), from app namespaces only.
-  # Its own listeners, so moving it to its own address later is a listener move, not a reroute.
-  - target:
-      group: gateway.networking.k8s.io
-      kind: Gateway
-      name: jarvis
-      namespace: platform-gateway
-    patch: |-
-      - op: add
-        path: /spec/listeners/-
-        value:
-          name: apps
-          protocol: HTTPS
-          port: 8443
-          hostname: "*.apps.${dns_suffix}"
-          tls:
-            mode: Terminate
-            certificateRefs:
-              - name: wildcard-apps-tls
-          allowedRoutes:
-            kinds:
-              - kind: HTTPRoute
-            namespaces:
-              from: Selector
-              selector:
-                matchExpressions:
-                  - key: hosting.jarvis.io/app
-                    operator: Exists
-      - op: add
-        path: /spec/listeners/-
-        value:
-          name: apps-granted
-          protocol: HTTPS
-          port: 8443
-          tls:
-            mode: Terminate
-            certificateRefs:
-              - name: wildcard-apps-tls
-          allowedRoutes:
-            kinds:
-              - kind: HTTPRoute
-            namespaces:
-              from: Selector
-              selector:
-                matchExpressions:
-                  - key: hosting.jarvis.io/app
-                    operator: Exists

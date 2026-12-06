@@ -5,8 +5,8 @@ each path (a directory with no kustomization file included), its components, and
 substitution, strictly, so a variable with no value and no default fails the build as it fails
 the reconcile. This module does two things Flux's offline build cannot:
 
-- lay out the root artifact once: the env repository's files, with core's core/ and addons/
-  where sync.yaml's root GitRepository includes them (fromPath core and addons);
+- lay out the root artifact once: the env repository's files, with core's core/ where sync.yaml's
+  root GitRepository includes it (fromPath core);
 - walk the tree. `flux build --recursive --dry-run` builds a child before its parent's
   substitution reaches it, and skips substituteFrom, so each Kustomization is built on its own:
   first the root (sync.yaml's), then every Kustomization a built path applies. Before each build,
@@ -34,10 +34,9 @@ from pathlib import Path
 import yaml
 
 from jarvis import paths as _paths
-from jarvis.schema.env import ADDONS_DIR, CORE_SOURCE_DIR, ROOT_SOURCE, SYNC_FILE
+from jarvis.schema.env import CORE_SOURCE_DIR, ROOT_SOURCE, SYNC_FILE
 
 FLUX_KUSTOMIZATION_API = "kustomize.toolkit.fluxcd.io/"
-_CORE_TREES = (CORE_SOURCE_DIR, ADDONS_DIR)
 # libyaml's safe loader where PyYAML has it: a build's output is most of the walk's time.
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 # What `flux build --dry-run` puts in place of each value of a SOPS-encrypted Secret.
@@ -81,13 +80,12 @@ def _name(doc: dict) -> str:
 @contextlib.contextmanager
 def root_artifact(root: Path, env_rel: str) -> Iterator[Path]:
     """The root artifact Flux reads for the env, in a temporary folder: the env's files, with the
-    trees of the core running this code (core_root, the env's pin) where sync.yaml includes them."""
-    core = _paths.core_root()
+    core tree of the core running this code (core_root, the env's pin) where sync.yaml includes it."""
+    core = _paths.core_root() / CORE_SOURCE_DIR
     with tempfile.TemporaryDirectory(prefix="jarvis-artifact-") as work:
         stage = Path(work)
-        for tree in _CORE_TREES:
-            if (core / tree).is_dir():
-                (stage / tree).symlink_to((core / tree).resolve(), target_is_directory=True)
+        if core.is_dir():
+            (stage / CORE_SOURCE_DIR).symlink_to(core.resolve(), target_is_directory=True)
         env_dir = "/".join(env_rel.split("/")[:2])
         shutil.copytree(root / env_dir, stage / env_dir, symlinks=True)
         yield stage
@@ -200,8 +198,7 @@ def _fingerprint(root: Path, env_rel: str) -> str:
     """Every file the walk can read for the env: its tree and core's, so a cached walk is redone
     whenever one changes (the tests edit trees between checks)."""
     digest = hashlib.sha256()
-    core = _paths.core_root()
-    for base in (root / env_rel.rstrip("/").rsplit("/flux", 1)[0], *(core / tree for tree in _CORE_TREES)):
+    for base in (root / env_rel.rstrip("/").rsplit("/flux", 1)[0], _paths.core_root() / CORE_SOURCE_DIR):
         if not base.exists():
             continue
         for path in sorted(base.rglob("*")):

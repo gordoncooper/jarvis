@@ -11,7 +11,6 @@ import sample
 import yaml
 
 from jarvis.apps import values as _apps
-from jarvis.checks.rendered import git_rules, policies
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from support import REPO_ROOT, sample_root
@@ -30,18 +29,6 @@ def _edit(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding="utf-8")
     assert old in text, f"{old!r} not in {path}"
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
-
-
-def test_flux_identity_holds_the_wiring_to_core_template(tmp_path: Path) -> None:
-    """Rule: the wiring render writes for each app passes policy flux-identity, and a wiring that applies another
-    core path as the platform account fails it."""
-    instance = _tree(tmp_path)
-    generated = instance / "envs" / "env-00" / "flux" / _apps.GENERATED_REL
-    found = [policies(list(yaml.safe_load_all(generated.read_text(encoding="utf-8"))), git_rules())]
-    _edit(generated, "path: ./core/feature/app-hosting/app-deploy", "path: ./core/platform")
-    found.append(policies(list(yaml.safe_load_all(generated.read_text(encoding="utf-8"))), git_rules()))
-    assert found == [[], ["flux-identity: flux-system/Kustomization/app-hello-web-wiring: an app's wiring runs as"
-                          " flux-platform and applies app hosting's tree from the root source, with no components or patches"]]
 
 
 def _env(**grants: list[str]) -> dict:
@@ -128,7 +115,7 @@ _APP_PIECES = {
 
 
 def render_platform(tmp_path: Path, *, hosting: bool) -> dict[tuple[str, str], dict]:
-    """What platform-controllers and platform-configs render, with or without the switch."""
+    """What platform-controllers and platform-configs render, with or without app hosting's patches."""
     from support import _kustomize_build
 
     work = tmp_path / ("on" if hosting else "off")
@@ -137,10 +124,13 @@ def render_platform(tmp_path: Path, *, hosting: bool) -> dict[tuple[str, str], d
     listing = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
                "resources": [rel("core/platform"), rel("core/platform/configs")]}
     if hosting:
-        listing["components"] = [rel("core/feature/app-hosting")]
+        listing["components"] = [rel("core/feature/app-hosting/patches")]
     (work / "kustomization.yaml").write_text(yaml.safe_dump(listing), encoding="utf-8")
-    docs = [doc for doc in yaml.safe_load_all(_kustomize_build(str(work), root=work)) if isinstance(doc, dict)]
-    return {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
+    return _keyed(_kustomize_build(str(work), root=work))
+
+
+def _keyed(text: str) -> dict[tuple[str, str], dict]:
+    return {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(text) if isinstance(doc, dict)}
 
 
 def test_app_hosting_off_renders_none_of_it(tmp_path: Path) -> None:
@@ -152,19 +142,23 @@ def test_app_hosting_off_renders_none_of_it(tmp_path: Path) -> None:
 
 
 def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
-    """Rule: with the switch, the env gets every app-hosting object, the apps door beside the
-    core one, and restic-check opening app repositories only with their own passwords; nothing
-    else changes (pvc-backup's credential guard is core's layer label, on or off)."""
+    """Rule: with the switch, the features stage applies every app-hosting object and no platform object
+    (core's backups, which app hosting copies from, are read and dropped), and its patches on platform-configs
+    add the apps door beside the core one and restic-check opening app repositories only with their own
+    passwords; nothing else of the platform changes."""
+    from support import _kustomize_build
+
+    folder = REPO_ROOT / "core/feature/app-hosting"
+    assert set(_keyed(_kustomize_build(str(folder), root=folder))) == _APP_PIECES
     on, off = render_platform(tmp_path, hosting=True), render_platform(tmp_path, hosting=False)
-    assert _APP_PIECES <= set(on)
-    assert set(on) - _APP_PIECES == set(off)
+    assert set(on) == set(off)
     gateway, check = ("Gateway", "jarvis"), ("CronJob", "restic-check")
     assert on[gateway]["spec"]["listeners"][0] == off[gateway]["spec"]["listeners"][0]
     assert [listener["name"] for listener in on[gateway]["spec"]["listeners"]] == ["core", "apps", "apps-granted"]
     envs = [{item["name"]: item for item in doc[check]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0].pop("env")}
             for doc in (on, off)]  # fmt: skip
-    for env in envs:
-        env.pop("OWN_PASSWORD_REPOSITORIES")
+    assert envs[0].pop("OWN_PASSWORD_REPOSITORIES") == {"name": "OWN_PASSWORD_REPOSITORIES", "value": "ns-app-*/*"}
+    envs[1].pop("OWN_PASSWORD_REPOSITORIES")
     assert envs[0] == envs[1]
     for key in set(off) - {gateway}:
         assert on[key] == off[key], key

@@ -9,6 +9,37 @@ the upgrade.
 
 ### Changed
 
+- A feature's objects apply on a stage of their own: each env gets Flux Kustomization `features`,
+  after `platform-configs`, applying each listed feature's folder and sealed files as
+  `flux-platform`. What a feature changes on a platform object (App DNS's exception to
+  `load-balancers`; app hosting's apps door and `OWN_PASSWORD_REPOSITORIES`) stays on
+  `platform-configs` as the feature's `patches/` Component. Switching a feature off now removes it
+  from the cluster: `flux-prune` holds no object `features` applies to `prune: disabled` but a CRD,
+  and App DNS's 4 objects and app hosting's 21 drop the annotation. Only the App CRD stays (each
+  feature's contract says what stays under **Turn it off**). Each app's wiring, and each app
+  credential's half that mounts it in `restic-apps` and `restic-offsite`, follow `features`;
+  `restic-check`'s half stays on `platform-configs`. `jarvis up` and `verify` wait on `features`
+  where they waited on `services`.
+- Each feature has a row in `jarvis/features.py`: its sealed files, its settings file and the hooks
+  core calls while an env lists it. A feature is known while its folder holds a
+  `kustomization.yaml`: with one deleted, an env that lists it gets one line, `unknown name`. A
+  feature's sealed file counts as read whether or not it is listed, so switching alerts or the
+  off-host copy off is one edit, and back on needs no new seal.
+- A feature's settings live in its own file: alerts' `alerts_provider` moves from
+  `values/cluster-vars.yaml` to `values/alerts.yaml` (optional; default `generic`), held to
+  `core/feature/alerts/values.schema.json` by validate and render. App DNS needs none: its address
+  is `service_cidr`'s 53rd, and validate and render require `service_cidr` of /22 or larger while it
+  is listed, so that address sits in Kubernetes' static ClusterIP band. Neither key is in the
+  `cluster-vars` ConfigMap: only the features stage substitutes them, so a platform manifest that
+  names one fails Flux's strict substitution.
+- The add-on stage is gone: the `services` Kustomization, the `addons:` switch, `addons/` and the
+  root source's include of it. User-facing services are hosted apps.
+- `flux-identity` lets the Kustomizations the root applies (its tree is render output) and what
+  `platform-controllers`, `platform-configs` and `features` apply run as `flux-platform`, where it
+  matched an app's wiring by name, path and fields. The `kubeconform` and `policies` checks render
+  every chart released as `flux-platform`, where they recognised an app's release by its shape.
+- `jarvis init --feature` names each feature's file the owner seals, with its `jarvis encrypt`
+  line, among the next steps.
 - `jarvis validate` has no `app-hosting` check: it compared each app's wiring with a Python copy of
   core's own template, which `jarvis render --check` already holds to the env's values. e2e now
   proves what that copy stood for, on a cluster: acting as each example app's tenant, its rights are
@@ -28,6 +59,26 @@ the upgrade.
   also when `jarvis` runs from a core checkout on a branch of that name, which ran itself as it
   was, however far behind the tip; `--core` still runs its checkout, now always with `WARN jarvis:
   unpinned run with --core: <env> follows <ref>, whose tip this checkout may not be`.
+
+### Upgrading
+
+- Delete `app_dns_cluster_ip` from `values/cluster-vars.yaml`. If it isn't `service_cidr`'s
+  network address + 53 (`10.43.0.53` on k3s's default range), delete Service
+  `platform-app-dns/k8s-gateway` once after the move: a ClusterIP can't change in place.
+- Delete the `addons:` line from `values/switches.yaml`.
+- Move `alerts_provider`, if set, from `values/cluster-vars.yaml` to `values/alerts.yaml`.
+- A feature's sealed Secret (`alerts-notify`, `backups-offsite`) needn't carry
+  `kustomize.toolkit.fluxcd.io/prune: disabled`. One sealed with it stays on the cluster after its
+  feature is switched off, until deleted by hand.
+- Render, commit and push. Then the move: `platform-configs` keeps every feature object that
+  carries `prune: disabled` on the cluster (App DNS's, app hosting's, the App CRD, each sealed
+  Secret), and `features` takes them over and drops the annotation, so App DNS and the apps don't
+  restart. It deletes the rest once and `features` makes them again a moment later: the Provider
+  and the Alert, Certificate `wildcard-apps`, Service `restic-apps`, the revoker's ConfigMap and
+  CronJob, and CronJob `restic-offsite`, with a copy Job it is running: move outside its 04:00
+  run. In the first minute `platform-configs` may fail one build
+  (`core/feature/<name>/patches: no such file`) while the root source still includes the old
+  core; its retry passes.
 
 ## v0.8.6
 

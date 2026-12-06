@@ -606,12 +606,12 @@ def _polls(*listings, calls: list[str] | None = None):
 
 def test_up_waits_for_everything_the_env_tree_applies() -> None:
     """Rule: up waits for what Flux's build of the env says the cluster gets: the root, core's
-    layers, the add-ons and every app's wiring and own Kustomizations, not a list of its own."""
+    layers, the features stage and every app's wiring and own Kustomizations, not a list of its own."""
     expected, error = up.expected_kustomizations(sample_root("app-hosting"), "env-00")
     assert error is None, error
-    assert {"flux-system", "platform-controllers", "platform-configs", "services", "app-notes-wiring"} <= set(expected)
+    assert {"flux-system", "platform-controllers", "platform-configs", "features", "app-notes-wiring"} <= set(expected)
     # A hosted app's own Kustomizations read the apps repository, so they are not held to the env's commit.
-    assert expected["app-notes"] is False and expected["services"] is True
+    assert expected["app-notes"] is False and expected["features"] is True
 
 
 def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None) -> int:
@@ -632,13 +632,13 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
     generation and, if it reads the root source, have applied the pushed commit (an older Ready is not). up says what
     it waits on whenever that changes, and asks Flux once per archive to apply one it would apply at its interval."""
     old = "f" * 40
-    current = (("flux-system", True, 2, _SHA), ("services", True, 2, _SHA), ("app-x", True, 2, _SHA))
+    current = (("flux-system", True, 2, _SHA), ("platform-configs", True, 2, _SHA), ("app-x", True, 2, _SHA))
     calls: list[str] = []
     code = _wait(
-        monkeypatch, {"flux-system": True, "services": True, "app-x": False},
+        monkeypatch, {"flux-system": True, "platform-configs": True, "app-x": False},
         _listing(("flux-system", True, 2, old)),
-        _listing(("flux-system", True, 2, _SHA), ("services", True, 1, _SHA), ("app-x", True, 2, _SHA)),
-        _listing(("flux-system", True, 2, _SHA), ("services", False, 2, _SHA), ("app-x", True, 2, _SHA)),
+        _listing(("flux-system", True, 2, _SHA), ("platform-configs", True, 1, _SHA), ("app-x", True, 2, _SHA)),
+        _listing(("flux-system", True, 2, _SHA), ("platform-configs", False, 2, _SHA), ("app-x", True, 2, _SHA)),
         # A new core tag: the root source's new artifact keeps its revision, so each still reads Ready, twice; then the
         # root archives again, as when core's ref moves back, maybe to the same content (and digest).
         _listing(*current, archived="2026-11-19T08:45:00Z"),
@@ -650,11 +650,11 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
     assert code == 0
     request = ("annotate --field-manager=flux-client-side-apply --overwrite -n flux-system kustomizations.kustomize.toolkit"
                ".fluxcd.io/{} reconcile.fluxcd.io/requestedAt=2026-11-19T08:50:00+00:00")
-    assert calls == [request.format(name) for name in ("flux-system", "app-x", "services")] * 2
+    assert calls == [request.format(name) for name in ("flux-system", "app-x", "platform-configs")] * 2
     assert capsys.readouterr().out == (
-        "up: waiting on app-x, flux-system, services\n"
-        "up: waiting on services\n"
-        "up: waiting on app-x, flux-system, services\n"
+        "up: waiting on app-x, flux-system, platform-configs\n"
+        "up: waiting on platform-configs\n"
+        "up: waiting on app-x, flux-system, platform-configs\n"
         "PASS up: every Flux Kustomization is Ready at 0123456789ab (3)\n"
     )
 
@@ -674,10 +674,10 @@ _POLLS = up.FLUX_READY_TIMEOUT_SECONDS // up.POLL_SECONDS
 def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.MonkeyPatch, capsys, polls: list, last: str) -> None:
     """Rule: when the wait runs out, up fails and names each Kustomization still waited for, with why, and kubectl's
     last error only when its last read failed."""
-    assert _wait(monkeypatch, {"flux-system": True, "services": True}, *polls) == 1
+    assert _wait(monkeypatch, {"flux-system": True, "platform-configs": True}, *polls) == 1
     assert capsys.readouterr().out == (
-        "up: waiting on flux-system, services\n"
-        f"FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; services: not created yet{last}\n"
+        "up: waiting on flux-system, platform-configs\n"
+        f"FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; platform-configs: not created yet{last}\n"
     )
 
 
@@ -721,10 +721,10 @@ def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: an env tree Flux cannot build fails up before it waits, with the build's error."""
-    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: ({}, "flux build services failed: boom"))
+    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: ({}, "flux build features failed: boom"))
     monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     assert up.wait_for_flux(Path("."), "home") == 1
-    assert capsys.readouterr().out == "FAIL up: flux build services failed: boom\n"
+    assert capsys.readouterr().out == "FAIL up: flux build features failed: boom\n"
 
 
 def test_the_entry_point_loads_nothing_that_reads_core_trees() -> None:

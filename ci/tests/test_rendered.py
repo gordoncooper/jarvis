@@ -16,17 +16,18 @@ PINNED = "registry.example/app:1.0@sha256:" + "a" * 64
 PROBE = {"httpGet": {"path": "/", "port": 80}}
 SIZED = {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"memory": "32Mi"}}
 RULES = [*yaml.safe_load_all((REPO_ROOT / "core/platform/kyverno/rules/rules.yaml").read_text(encoding="utf-8")), *git_rules()]
-FLUX = {"kustomize.toolkit.fluxcd.io/name": "platform-configs", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
 KEPT = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
 CRD, RELEASE = "apiextensions.k8s.io/v1", "helm.toolkit.fluxcd.io/v2"
 KUSTOMIZATION, RBAC = "kustomize.toolkit.fluxcd.io/v1", "rbac.authorization.k8s.io/v1"
 
 
-def _applied(kind: str, name: str, *, api: str = "v1", namespace: str | None = None, flux: bool = True,
-             annotations: dict | None = None, spec: dict | None = None) -> dict:
-    """An object as Flux's build gives it (its name label), or as a chart renders it (flux=False)."""
+def _applied(kind: str, name: str, *, api: str = "v1", namespace: str | None = None, flux: bool = True, by: str = "platform-configs",
+             by_namespace: str = "flux-system", annotations: dict | None = None, spec: dict | None = None) -> dict:
+    """An object as Flux's build gives it (the labels of the Kustomization by_namespace/by), or as a chart renders it
+    (flux=False)."""
+    labels = {"kustomize.toolkit.fluxcd.io/name": by, "kustomize.toolkit.fluxcd.io/namespace": by_namespace}
     meta = {"name": name, **({"namespace": namespace} if namespace else {}),
-            **({"labels": FLUX} if flux else {}), **({"annotations": annotations} if annotations else {})}
+            **({"labels": labels} if flux else {}), **({"annotations": annotations} if annotations else {})}
     return {"apiVersion": api, "kind": kind, "metadata": meta, **({"spec": spec} if spec else {})}
 
 
@@ -64,13 +65,11 @@ PRUNED = "Flux keeps this kind: it carries kustomize.toolkit.fluxcd.io/prune: di
 OPTED_OUT = "a PVC in Git does not opt out of backups (backup: none)"
 THROTTLED = {**SIZED, "limits": {"cpu": "1", "memory": "32Mi"}}
 UNSET = "spec.serviceAccountName is unset: under lockdown it runs as its namespace's default account"
-WIRING = "an app's wiring runs as flux-platform and applies app hosting's tree from the root source, with no components or patches"
-PLATFORM_ONLY = ("only platform-controllers, platform-configs, services, an app's wiring and what platform-controllers and"
-                 " platform-configs apply run as flux-platform")
+PLATFORM_ONLY = ("only the Kustomizations the root applies, and what platform-controllers, platform-configs and features"
+                 " apply, run as flux-platform")
 OWN_NAMESPACE = "sourceRef, chartRef and dependsOn stay in the object's namespace"
 OTHER = {"kind": "GitRepository", "name": "x", "namespace": "other"}
 TENANT = {"kind": "ServiceAccount", "name": "app-web", "namespace": "flux-system"}
-WIRED = {"account": "flux-platform", "path": "./core/feature/app-hosting/app"}
 DB = _deployment("db")
 # Each object breaks one field, so each line shows its rule caught that break on its own.
 SEEDED = [
@@ -97,6 +96,9 @@ SEEDED = [
     (_applied("PersistentVolumeClaim", "data", namespace="demo"), f"flux-prune: demo/PersistentVolumeClaim/data: {PRUNED}"),
     # The twins of the exceptions below: a Flux object of each kind, a core release, another namespace.
     (_applied("CustomResourceDefinition", "gadgets.example.io", api=CRD), f"flux-prune: CustomResourceDefinition/gadgets.example.io: {PRUNED}"),
+    (_applied("CustomResourceDefinition", "gizmos.example.io", api=CRD, by="features"),
+     f"flux-prune: CustomResourceDefinition/gizmos.example.io: {PRUNED}"),
+    (_applied("Namespace", "tenant-features", by="features", by_namespace="app-web"), f"flux-prune: Namespace/tenant-features: {PRUNED}"),
     (_applied("HelmRelease", "kyverno", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "flux-platform"}),
      f"flux-prune: flux-system/HelmRelease/kyverno: {PRUNED}"),
     (_applied("Namespace", "platform-demo"), f"flux-prune: Namespace/platform-demo: {PRUNED}"),
@@ -109,17 +111,10 @@ SEEDED = [
      "flux-identity: flux-system/Kustomization/flux-system: the root Kustomization runs as kustomize-controller"),
     (_flux("Kustomization", "as-a-controller", "helm-controller"),
      "flux-identity: flux-system/Kustomization/as-a-controller: only the root Kustomization runs as a Flux controller's account"),
-    (_flux("Kustomization", "app-a-wiring", "flux-platform", path="./core/platform"),
-     f"flux-identity: flux-system/Kustomization/app-a-wiring: {WIRING}"),
-    (_flux("Kustomization", "app-b-wiring", **WIRED, components=["./extra"]), f"flux-identity: flux-system/Kustomization/app-b-wiring: {WIRING}"),
-    (_flux("Kustomization", "app-c-wiring", "flux-platform", path="./core/feature/app-hosting/../../platform"),
-     f"flux-identity: flux-system/Kustomization/app-c-wiring: {WIRING}"),
-    (_flux("Kustomization", "app-d-wiring", **{**WIRED, "account": "app-d"}), f"flux-identity: flux-system/Kustomization/app-d-wiring: {WIRING}"),
-    (_flux("Kustomization", "tenant", "flux-platform"), f"flux-identity: flux-system/Kustomization/tenant: {PLATFORM_ONLY}"),
+    (_flux("Kustomization", "tenant", "flux-platform", by="app-web"), f"flux-identity: flux-system/Kustomization/tenant: {PLATFORM_ONLY}"),
     (_flux("HelmRelease", "on-a-tenant-path", "flux-platform", by="app-web-wiring"),
      f"flux-identity: flux-system/HelmRelease/on-a-tenant-path: {PLATFORM_ONLY}"),
-    (_flux("HelmRelease", "on-the-services-path", "flux-platform", by="services"),
-     f"flux-identity: flux-system/HelmRelease/on-the-services-path: {PLATFORM_ONLY}"),
+    (_flux("HelmRelease", "from-the-root", "flux-platform", by="flux-system"), f"flux-identity: flux-system/HelmRelease/from-the-root: {PLATFORM_ONLY}"),
     (_flux("Kustomization", "decrypts", "app-web", namespace="app-web", decryption={"provider": "sops"}),
      "flux-identity: app-web/Kustomization/decrypts: sets spec.decryption outside flux-system; only flux-system decrypts with the env key"),
     (_flux("Kustomization", "source-elsewhere", "app-web", sourceRef=OTHER), f"flux-identity: flux-system/Kustomization/source-elsewhere: {OWN_NAMESPACE}"),
@@ -149,17 +144,21 @@ SOUND = [
              "containers": [{"name": "run", "image": PINNED, "resources": THROTTLED}]}}}),
     _deployment("init-throttled", init={"name": "init", "image": PINNED, "resources": THROTTLED}),
     _deployment("cert-manager-cainjector", "platform-cert-manager", livenessProbe=None, readinessProbe=None),
-    # Flux keeps its protected kinds, but not a chart's objects, a tenant's release or the canary's namespace.
+    # Flux keeps its protected kinds, but not a chart's objects, a tenant's release, the canary's namespace or a
+    # feature's objects but its CRDs.
     _applied("PersistentVolumeClaim", "kept", namespace="demo", annotations=KEPT),
+    _applied("Namespace", "platform-app-dns", by="features"),
+    _applied("CustomResourceDefinition", "doodads.example.io", api=CRD, by="features", annotations=KEPT),
     _applied("CustomResourceDefinition", "widgets.example.io", api=CRD, flux=False),
     _applied("HelmRelease", "app-web", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "app-web"}),
     _applied("Namespace", "platform-testapp"),
-    # The stages, an app's wiring and what platform-configs applies run as flux-platform; flux-system decrypts; a
-    # tenant's health check may name another namespace, as Flux allows. (The root, as kustomize-controller, is every
-    # env's own: jarvis init's passes every check in test_init.)
+    # What the root applies (the stages, an app's wiring) and what the stages apply run as flux-platform; flux-system
+    # decrypts; a tenant's health check may name another namespace, as Flux allows. (The root, as kustomize-controller,
+    # is every env's own: jarvis init's passes every check in test_init.)
     _flux("Kustomization", "platform-configs", "flux-platform", decryption={"provider": "sops"}),
-    _flux("Kustomization", "app-web-wiring", **WIRED),
+    _flux("Kustomization", "app-web-wiring", "flux-platform", path="./core/feature/app-hosting/app"),
     _flux("HelmRelease", "cert-manager", "flux-platform", by="platform-configs"),
+    _flux("HelmRelease", "k8s-gateway", "flux-platform", by="features"),
     _flux("Kustomization", "app-web", "app-web", healthChecks=[{"kind": "Service", "name": "x", "namespace": "other"}]),
     # A tenant's narrow Role in its own namespace; the platform's and the Flux Operator's cluster-admin.
     _binding("tenant", TENANT, "app", "app-web"),

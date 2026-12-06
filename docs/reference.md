@@ -1,17 +1,15 @@
 # Reference: an env's values
 
-Generated from the JSON Schemas in `schema/` by `python -m jarvis.schema.reference`; edit the schemas, not this page.
+Generated from the JSON Schemas in `schema/` and the features' folders by `python -m jarvis.schema.reference`; edit the schemas, not this page.
 Rules that span keys or files are in [schema/CONTRACT.md](../schema/CONTRACT.md), and `jarvis validate` checks them all.
 
 ## `values/cluster-vars.yaml`
 
-An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, the App DNS address, LAN ranges, known hosts, the time zone, paths) are checked by jarvis validate.
+An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, LAN ranges, known hosts, the time zone, paths) are checked by jarvis validate.
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `age_key_file` | yes | string |  | The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. Each env has its own: jarvis init and jarvis env add write the path they used. SOPS_AGE_KEY_FILE overrides it for every env, so unset it when you work on another env. |
-| `alerts_provider` | no | string | `generic` | The type of the Flux Provider the alerts feature posts to, such as discord, slack, msteams or googlechat; its whole target is the address in the sealed alerts-notify Secret. generic posts each event as JSON. Flux's Provider CRD lists the types. |
-| `app_dns_cluster_ip` | no; yes when switches.yaml lists app-dns | string |  | ClusterIP of the App DNS Service, which cluster DNS forwards the zone to. A host address inside service_cidr, not its first address (the Kubernetes API) or its tenth (cluster DNS). |
 | `apps_git_repo_url` | no; yes when apps.yaml lists an app | string |  | The hosted apps repository, https, read with no credential. Anyone's: the example apps' (jarvis/kit/examples-apps.yaml), or your own. |
 | `backup_check_schedule` | no | string | `30 6 * * 3` | Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in time_zone. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries. |
 | `backup_path` | yes | string |  | Absolute path on the backup node: etcd snapshots under backup_path/etcd-snapshots, and one restic repository per PVC under backup_path/restic/ns-&lt;namespace&gt;/pvc-&lt;pvc&gt;. |
@@ -43,11 +41,10 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 
 ## `values/switches.yaml`
 
-What an env turns on, by name only. jarvis validate also checks each add-on name against core. Hosted apps are listed in values/apps.yaml.
+What an env turns on, by name only. jarvis validate also checks each feature name against core. Hosted apps are listed in values/apps.yaml.
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `addons` | no | array |  | Add-ons this env turns on, by folder name under core's addons/. |
 | `features` | no | array |  | Core features this env turns on, by name: a folder under core/feature/. Off until listed. |
 
 ## `values/apps.yaml: each app, under its name`
@@ -73,3 +70,11 @@ An env's hosts and their roles. jarvis validate also checks one control_plane an
 | `k3s_kubelet_system_reserved` | no | string |  | This host's kubelet system-reserved, in place of the env's. |
 | `node_roles` | yes | array of `backup`, `control_plane`, `edge`, `gpu`, `workers` |  | The host's roles. Across hosts: exactly one control_plane, exactly one backup, at least one edge. A host may hold several, and no role implies another. |
 | `ssh_user` | no | string |  | The user Ansible logs in to this host as, in place of the env's ssh_user. |
+
+## `values/alerts.yaml`
+
+The alerts feature's settings, read while switches.yaml lists alerts. The file is optional: with none, every key takes its default.
+
+| Key | Required | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `alerts_provider` | no | string | `generic` | The type of the Flux Provider the alerts feature posts to, such as discord, slack, msteams or googlechat; its whole target is the address in the sealed alerts-notify Secret. generic posts each event as JSON. Flux's Provider CRD lists the types. |

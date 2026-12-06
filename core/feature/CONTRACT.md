@@ -1,6 +1,6 @@
 # CONTRACT: features
 
-Core pieces an env runs only once it lists them under `features` in `values/switches.yaml`. Each folder is named for its switch and is a row of `FEATURE_COMPONENTS` in `jarvis/env/switches.py`.
+Core pieces an env runs only once it lists them under `features` in `values/switches.yaml`. Each folder is named for its switch, and core's generic code reaches it through its row in `jarvis/features.py` (its sealed files, its settings file, the hooks core calls while it is listed). Outside the rows, verify names App DNS and the off-host copy, and render, env-schema, mint and encrypt call app hosting's code by name. Core knows a feature while its folder holds a `kustomization.yaml`: deleting the folder retires it, and an env that lists it then gets one line, `unknown name`.
 
 ## Offers
 
@@ -11,6 +11,15 @@ Core pieces an env runs only once it lists them under `features` in `values/swit
 | `app-dns/` | DNS for `<dns_suffix>`: [CONTRACT.md](app-dns/CONTRACT.md) |
 | `offsite-backup-copy/` | Every local repository copied to the env's off-host target: [CONTRACT.md](offsite-backup-copy/CONTRACT.md) |
 
+## A feature's folder
+
+| File | Rule |
+| --- | --- |
+| `kustomization.yaml` | `kind: Kustomization`: the feature's own objects. The env's Flux Kustomization `features` applies each listed feature's folder and sealed files, after `platform-configs`, as `flux-platform`, substituting the listed features' published settings |
+| `patches/kustomization.yaml` | `kind: Component`, only where the feature changes a platform object: on `platform-configs` while the feature is listed, reading core's keys only |
+| `values.schema.json` | Its settings file `values/<file>` (named in its row), if it has settings: validate holds a listed feature's file to it, with its defaults; an unlisted feature's file is not read |
+| `CONTRACT.md` | What it offers, expects and checks, and **Turn it off**: what stays on the cluster once it is off, and why |
+
 ## Expects
 
 | What | Rule |
@@ -20,4 +29,4 @@ Core pieces an env runs only once it lists them under `features` in `values/swit
 
 ## Health
 
-Each feature's own contract. An env that does not list a feature has none of its objects.
+Each feature's own contract. An env that does not list a feature has none of its objects: switching one off prunes what the features stage applied (`flux-prune` holds no feature object but a CRD to `prune: disabled`), and only what holds data or a hold stays, each named in the feature's **Turn it off**. Its sealed and settings files stay in Git, unread, so switching it back on is one edit.

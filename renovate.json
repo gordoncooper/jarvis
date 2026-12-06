@@ -8,11 +8,11 @@
   },
   "flux": {
     "description": "Chart pins (OCIRepository tags with their digests, HelmRelease chart versions) and the images in HelmRelease values.",
-    "managerFilePatterns": ["/^(core|addons)\\/.+\\.ya?ml$/"]
+    "managerFilePatterns": ["/^core\\/.+\\.ya?ml$/"]
   },
   "kubernetes": {
-    "description": "Container images in core's and the add-ons' own manifests.",
-    "managerFilePatterns": ["/^(core|addons)\\/.+\\.ya?ml$/"]
+    "description": "Container images in core's own manifests.",
+    "managerFilePatterns": ["/^core\\/.+\\.ya?ml$/"]
   },
   "packageRules": [
     {

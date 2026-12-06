@@ -10,7 +10,7 @@ PRODUCT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def core_root() -> Path:
-    """The core whose trees (core/, addons/) an env reads: the checkout running this code. The CLI
+    """The core whose tree (core/) an env reads: the checkout running this code. The CLI
     hands off to the checkout at the env's pin and instance CI runs the pinned core, so this is
     always the core the env pins. An instance repository never holds core's trees itself."""
     return PRODUCT_ROOT

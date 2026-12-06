@@ -100,10 +100,12 @@ Each standing check prints `PASS`, `WARN` or `FAIL`; any `FAIL` exits 1. A `PASS
 
 The `alerts` feature posts every failed Kustomization or HelmRelease reconcile to one target ([contract](../core/feature/alerts/CONTRACT.md)).
 
-1. Make the target: a Discord or Slack webhook, a Teams or Google Chat one, or any URL that takes a JSON POST (an ntfy topic, with `alerts_provider` left at `generic`). Set `alerts_provider` in `values/cluster-vars.yaml` to its Flux type.
-2. Write a mode `0600` manifest outside the repo: Secret `flux-system/alerts-notify`, annotation `kustomize.toolkit.fluxcd.io/prune: disabled`, `stringData` `address` set to the webhook URL.
+1. Make the target: a Discord or Slack webhook, a Teams or Google Chat one, or any URL that takes a JSON POST (an ntfy topic, with `alerts_provider` left at `generic`). Set `alerts_provider` in `values/alerts.yaml` to its Flux type.
+2. Write a mode `0600` manifest outside the repo: Secret `flux-system/alerts-notify`, `stringData` `address` set to the webhook URL.
 3. `jarvis encrypt --env <env> --name alerts-notify <manifest>`, then delete the manifest.
 4. List `alerts` under `features`, `jarvis render --env <env>`, commit and push.
+
+To turn it off, take `alerts` out of `features` and render: [Turn it off](../core/feature/alerts/CONTRACT.md#turn-it-off).
 
 ## Drill and restore
 

@@ -1,6 +1,6 @@
 # CONTRACT: app-hosting
 
-Hosted apps are untrusted: one folder each in the apps repository, deployed into `app-<name>` and held there by admission. A feature, off until `app-hosting` is listed under `features` in `values/switches.yaml`; with it off, the env renders none of the objects below. The env lists each app it runs in `values/apps.yaml` (`schema/apps.schema.json`): its pinned version, its grants and whether its backups are on. How to write and turn on an app: [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md).
+Hosted apps are untrusted: one folder each in the apps repository, deployed into `app-<name>` and held there by admission. A feature, off until `app-hosting` is listed under `features` in `values/switches.yaml`; with it off, the env renders none of the objects below. Its own objects are on the env's `features` stage; `patches/` adds the apps door to core's Gateway and `OWN_PASSWORD_REPOSITORIES` to `restic-check`, on `platform-configs`. The env lists each app it runs in `values/apps.yaml` (`schema/apps.schema.json`): its pinned version, its grants and whether its backups are on. How to write and turn on an app: [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md).
 
 ## Offers
 
@@ -54,4 +54,10 @@ Hosted apps are untrusted: one folder each in the apps repository, deployed into
 - Kyverno re-derives allows and routes when the App changes, not when the env's grants or ranges change; the reconciler closes an allow, or stops a route, that holds too much.
 - Egress is by address and port, never hostname. No LAN discovery, no internet-facing app, LAN ranges IPv4 inside RFC 1918.
 - `lan-all`, or a `lan-target` range holding a node, reaches node-side endpoints (the API, kubelet, Traefik) as any LAN device can.
-- Movers in app namespaces run privileged. The namespaces and CRD keep `prune: disabled`; turning hosting off leaves them for the operator.
+- Movers in app namespaces run privileged.
+
+## Turn it off
+
+1. Remove each app, as [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md) says: `values/apps.yaml` must list none while app hosting is off.
+2. Take `app-hosting` out of `features`, render and push. Its policies, bindings, roles, PriorityClass, `platform-app-hosting`, `restic-apps`, the certificate and the revoker prune.
+3. The App CRD stays (`prune: disabled`): deleting it deletes every App. Once no App is left, delete it by hand. Each app's namespace, tenant account and credential stay as step 1 says.

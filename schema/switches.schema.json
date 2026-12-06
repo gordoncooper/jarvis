@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/gordoncooper/jarvis/schema/switches.schema.json",
   "title": "values/switches.yaml",
-  "description": "What an env turns on, by name only. jarvis validate also checks each add-on name against core. Hosted apps are listed in values/apps.yaml.",
+  "description": "What an env turns on, by name only. jarvis validate also checks each feature name against core. Hosted apps are listed in values/apps.yaml.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -16,18 +16,6 @@
       "items": {
         "type": "string"
       }
-    },
-    "addons": {
-      "description": "Add-ons this env turns on, by folder name under core's addons/.",
-      "type": [
-        "array",
-        "null"
-      ],
-      "items": {
-        "type": "string",
-        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-      },
-      "uniqueItems": true
     }
   }
 }

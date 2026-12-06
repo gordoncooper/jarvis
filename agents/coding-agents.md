@@ -19,10 +19,10 @@ The deny lists, `jarvis validate` (env schema, Flux identities, committed render
   ```bash
   git fetch -q origin main
   net() { printf '%-8s %s\n' "$1" "$(shift; git diff --shortstat origin/main...HEAD -- "$@")"; }
-  net product core addons infra jarvis schema ':!*.md'
+  net product core infra jarvis schema ':!*.md'
   net tests ci/tests
   net docs '*.md'
-  net tooling . ':!core' ':!addons' ':!infra' ':!jarvis' ':!schema' ':!ci/tests' ':!*.md' ':!*.lock'
+  net tooling . ':!core' ':!infra' ':!jarvis' ':!schema' ':!ci/tests' ':!*.md' ':!*.lock'
   ```
 
 - **A new mechanism names what it replaces.** A script, wrapper, generator, cache, check or workflow says what it removes, or why the upstream tool can't do the job.

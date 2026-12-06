@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from jarvis import paths as _paths
+from jarvis import features as _features
 from jarvis.apps import backups as _app_backups
 from jarvis.apps import checkout as _apps_checkout
 from jarvis.apps import values as _apps
@@ -42,9 +42,6 @@ SYNC_FILE = "sync.yaml"
 DEPLOY_KEY_FILE = "flux-deploy-key.sops.yaml"
 # Sealed once bootstrap-secrets has run; platform-configs applies the last two.
 _BOOTSTRAP_SEALED = ("k3s-token", "cert-manager-ca", "backups-restic")
-# Add-ons: one folder each under core's addons/, a kustomize Component the services
-# Kustomization lists in spec.components.
-ADDONS_DIR = "addons"
 # Each values file and the schema that holds its shape. switches_problems applies switches'.
 _FILES = {
     "values/cluster-vars.yaml": _values.CLUSTER_VARS,
@@ -198,9 +195,10 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
 
     errors.extend(f"{cluster_rel}: {problem}" for problem in _cluster_vars_problems(cluster_vars, name))
     errors.extend(_hosts_problems(docs["inventory/hosts.yml"], _rel(env_dir / "inventory" / "hosts.yml", repo_root)))
-    errors.extend(switches_problems(env_dir, repo_root))
-    if app_dns_listed(env_dir) and not cluster_vars.get("app_dns_cluster_ip"):
-        errors.append(f"{cluster_rel}: app_dns_cluster_ip is required while {_switches.SWITCHES_FILE} lists {_switches.APP_DNS}")
+    switches = switches_problems(env_dir, repo_root)
+    errors.extend(switches)
+    if not switches:
+        errors.extend(feature_problems(env_dir, cluster_vars))
     errors.extend(_apps_problems(env_dir, repo_root, cluster_vars))
     errors.extend(_sealed_problems(env_dir, repo_root, cluster_path))
     # Every sealed file opens for exactly the env's recipients: the working and recovery keys.
@@ -225,26 +223,9 @@ def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
             networks[key] = ipaddress.ip_network(data[key].strip(), strict=True)
         except ValueError:
             errors.append(f"{key} must be a CIDR")
-    errors.extend(_app_dns_ip_problems(data.get("app_dns_cluster_ip"), networks.get("service_cidr")))
     errors.extend(_apps.lan_cidrs_problems(data.get(_apps.LAN_CIDRS), data["pod_cidr"], data["service_cidr"]))
     errors.extend(_known_hosts_problems(resolve_cluster_vars(data)["flux_known_hosts"], data["flux_git_repo_url"]))
     return errors
-
-
-def _app_dns_ip_problems(value: str | None, network: Any) -> list[str]:
-    """A host address inside service_cidr that is neither the Kubernetes API (the first) nor
-    cluster DNS (the tenth, 10.43.0.10 for 10.43.0.0/16): CoreDNS forwards the zone to it."""
-    if value is None or network is None:
-        return []
-    try:
-        address = ipaddress.ip_address(value.strip())
-    except ValueError:
-        return ["app_dns_cluster_ip must be an IP address"]
-    if address not in network or address in (network.network_address, network.broadcast_address):
-        return ["app_dns_cluster_ip must be a host address inside service_cidr"]
-    if address in (network.network_address + 1, network.network_address + 10):
-        return ["app_dns_cluster_ip must not be the first or tenth address of service_cidr"]
-    return []
 
 
 def _known_hosts_problems(value: str, root_url: str) -> list[str]:
@@ -279,8 +260,7 @@ def _ssh_root(cluster_vars_path: Path) -> bool:
 
 def _feature_listed(env_dir: Path, name: str) -> bool:
     """True when the env's switches list feature name."""
-    data, errors = _switches.load(env_dir)
-    return not errors and name in _switches.names(data, _switches.FEATURES)
+    return name in _switches.listed(env_dir)
 
 
 def _feature_sealed(env_dir: Path) -> list[tuple[str, str]]:
@@ -297,10 +277,6 @@ def app_hosting_listed(env_dir: Path) -> bool:
     return _feature_listed(env_dir, _switches.APP_HOSTING)
 
 
-def app_dns_listed(env_dir: Path) -> bool:
-    return _feature_listed(env_dir, _switches.APP_DNS)
-
-
 def app_registrations(env_dir: Path) -> list[str]:
     """The app namespaces an env registers a backup credential for: each app with backups on
     whose credential is sealed."""
@@ -308,40 +284,30 @@ def app_registrations(env_dir: Path) -> list[str]:
     return [] if errors else _app_backups.registered(env_dir, data)
 
 
-def addon_names(core: Path) -> tuple[str, ...]:
-    """Every add-on core ships: a folder under addons/ holding a kustomization file."""
-    base = core / ADDONS_DIR
-    if not base.is_dir():
-        return ()
-    return tuple(
-        sorted(
-            child.name
-            for child in base.iterdir()
-            if child.is_dir() and (child / "kustomization.yaml").is_file()
-        )
-    )
-
-
 def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
-    """Why the env's switches cannot render: a shape its schema refuses, or a feature or add-on core
-    does not ship."""
+    """Why the env's switches cannot render: a shape its schema refuses, or a feature core does not
+    ship."""
     rel = _rel(env_dir / _switches.SWITCHES_FILE, repo_root)
     data, errors = _switches.load(env_dir)
     errors = [f"{rel}: {problem}" for problem in errors] or _values.problems("switches", data, rel)
     if errors:
         return errors
-    features = tuple(_switches.FEATURE_COMPONENTS)
-    errors = [
-        f"{rel}: {_switches.FEATURES}: unknown name {name!r} (known: {', '.join(features)})"
-        for name in _switches.names(data, _switches.FEATURES)
-        if name not in features
-    ]
-    known = addon_names(_paths.core_root())
-    errors.extend(
-        f"{rel}: {_switches.ADDONS}: unknown name {name!r} (known: {', '.join(known) or 'none'})"
-        for name in _switches.names(data, _switches.ADDONS)
+    known = _features.known()
+    return [
+        f"{rel}: {_switches.FEATURES}: unknown name {name!r} (known: {', '.join(known)})"
+        for name in _switches.names(data)
         if name not in known
-    )
+    ]
+
+
+def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
+    """Each listed feature's settings against its schema, then its own rules across the env's files."""
+    errors = []
+    for name in _switches.listed(env_dir):
+        if _features.ROWS[name].settings:
+            errors.extend(_features.settings(env_dir, name)[1])
+        if problems := _features.hook(name, "problems"):
+            errors.extend(problems(env_dir, cluster_vars))
     return errors
 
 
@@ -406,12 +372,13 @@ def _apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any])
 
 def sealed_readers(env_dir: Path, repo_root: Path, cluster_vars_path: Path) -> set[Path]:
     """Every sealed file something reads: the bootstrap secrets, the deploy key of an ssh://
-    root, each listed feature's sealed files, and each registered app credential."""
+    root, each feature's sealed files, listed or not (switching one off keeps its file for when
+    it comes back), and each registered app credential."""
     secrets = env_dir / "secrets"
     read = {secrets / f"{name}.sops.yaml" for name in _BOOTSTRAP_SEALED}
     if _ssh_root(cluster_vars_path):
         read.add(secrets / DEPLOY_KEY_FILE)
-    read.update(secrets / file for _feature, file in _feature_sealed(env_dir))
+    read.update(secrets / file for row in _features.ROWS.values() for file in row.sealed)
     for namespace in app_registrations(env_dir):
         read.add(repo_root / _app_backups.sealed_rel(env_dir.name, namespace))
     return read

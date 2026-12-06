@@ -12,13 +12,21 @@ import pytest
 import yaml
 
 import jarvis.schema.env as env_schema
-from jarvis.env.switches import FEATURE_COMPONENTS
+from jarvis.features import ROWS
 from jarvis.node import site
 from jarvis.render import env as render
 from jarvis.schema import values as _values
 from jarvis.schema.env import ValidationError, validate_env_tree, validate_one_env
 from jarvis.secrets import age, encrypt, mint
-from support import FIXTURE_RECIPIENT, SEALED_PLACEHOLDER, _valid_cluster_vars, _write_env, copy_sample, set_switches
+from support import (
+    FIXTURE_RECIPIENT,
+    SEALED_PLACEHOLDER,
+    _valid_cluster_vars,
+    _write_env,
+    copy_sample,
+    set_switches,
+    yaml_error,
+)
 
 CLUSTER_VARS = "envs/env-test/values/cluster-vars.yaml"
 DEFAULTS = _values.defaults(_values.CLUSTER_VARS)
@@ -39,19 +47,10 @@ def _problems(root: Path, env: str | None = None) -> list[str]:
     return []
 
 
-def _yaml_error(text: str) -> str:
-    try:
-        yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        return str(error)
-    raise AssertionError(f"{text!r} is valid YAML")
-
-
 def _env_with(root: Path, change: dict) -> dict:
-    """A valid env-test, its App DNS address set, with change made to its cluster-vars (None leaves a key out) and
-    an ssh:// root's deploy key sealed. Returns the cluster-vars written."""
-    base = {**_valid_cluster_vars(), "app_dns_cluster_ip": "10.43.0.53"}
-    cluster_vars = {key: value for key, value in {**base, **change}.items() if value is not None}
+    """A valid env-test, with change made to its cluster-vars (None leaves a key out) and an ssh:// root's deploy key
+    sealed. Returns the cluster-vars written."""
+    cluster_vars = {key: value for key, value in {**_valid_cluster_vars(), **change}.items() if value is not None}
     env = _write_env(root, cluster_vars=cluster_vars)
     if cluster_vars["flux_git_repo_url"].startswith("ssh://"):
         (env / "secrets" / env_schema.DEPLOY_KEY_FILE).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
@@ -78,16 +77,6 @@ def _no_match(key: str, value: str) -> str:
         pytest.param({"time_zone": "Not/AZone"}, "time_zone must be an IANA time zone", id="time-zone-unknown"),
         pytest.param({"pod_cidr": "not-a-pod-cidr"}, "pod_cidr must be a CIDR", id="pod-cidr-not-a-cidr"),
         pytest.param({"service_cidr": "not-a-service-cidr"}, "service_cidr must be a CIDR", id="service-cidr-not-a-cidr"),
-        pytest.param({"app_dns_cluster_ip": "not-an-ip"}, "app_dns_cluster_ip must be an IP address", id="app-dns-ip-not-an-ip"),
-        # The sample's pod_cidr is 10.42.0.0/16 and its service_cidr 10.43.0.0/16 (k3s's own).
-        pytest.param({"app_dns_cluster_ip": "10.42.0.53"}, "app_dns_cluster_ip must be a host address inside service_cidr",
-                     id="app-dns-ip-in-pod-cidr"),
-        pytest.param({"app_dns_cluster_ip": "10.43.0.0"}, "app_dns_cluster_ip must be a host address inside service_cidr",
-                     id="app-dns-ip-network-address"),
-        pytest.param({"app_dns_cluster_ip": "10.43.0.1"},
-                     "app_dns_cluster_ip must not be the first or tenth address of service_cidr", id="app-dns-ip-api"),
-        pytest.param({"app_dns_cluster_ip": "10.43.0.10"},
-                     "app_dns_cluster_ip must not be the first or tenth address of service_cidr", id="app-dns-ip-cluster-dns"),
         pytest.param({"lan_cidrs": ["10.200.0.1/24"]}, "lan_cidrs: '10.200.0.1/24' is not an IPv4 CIDR", id="lan-host-bits"),
         pytest.param({"lan_cidrs": ["198.51.100.0/24"]},
                      "lan_cidrs: 198.51.100.0/24 is outside the private ranges 10/8, 172.16/12 and 192.168/16", id="lan-public"),
@@ -99,8 +88,8 @@ def _no_match(key: str, value: str) -> str:
     ],
 )  # fmt: skip
 def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, problem: str) -> None:
-    """Rule: each cluster-vars rule refuses its value with its own message: data paths stay on their disk, CIDRs and
-    the App DNS address fit the cluster, LAN ranges stay private and clear of it, an ssh:// root's host has a key."""
+    """Rule: each cluster-vars rule refuses its value with its own message: data paths stay on their disk, CIDRs are
+    CIDRs, LAN ranges stay private and clear of the cluster's, an ssh:// root's host has a key."""
     _env_with(tmp_path, change)
     assert _problems(tmp_path) == [f"{CLUSTER_VARS}: {problem}"]
 
@@ -130,14 +119,45 @@ def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: d
     assert not set(OPTIONAL_KEYS) & (resolved["env-test"].keys() - cluster_vars.keys())
 
 
-def test_app_dns_cluster_ip_is_required_only_while_app_dns_is_listed(tmp_path: Path) -> None:
-    """Rule: app_dns_cluster_ip is optional, and required once values/switches.yaml lists app-dns."""
-    cluster_vars = _valid_cluster_vars()
-    cluster_vars.pop("app_dns_cluster_ip", None)
-    env = _write_env(tmp_path, cluster_vars=cluster_vars)
-    assert _problems(tmp_path) == []
-    set_switches(env, features=["app-dns"])
-    assert _problems(tmp_path) == [f"{CLUSTER_VARS}: app_dns_cluster_ip is required while values/switches.yaml lists app-dns"]
+@pytest.mark.parametrize(
+    ("service_cidr", "features", "problems"),
+    [
+        pytest.param("10.43.0.0/23", [], [], id="off-any-range"),
+        pytest.param("10.43.0.0/22", ["app-dns"], [], id="on-22"),
+        pytest.param("10.43.0.0/23", ["app-dns"], [
+            f"{CLUSTER_VARS}: service_cidr 10.43.0.0/23 is smaller than /22: App DNS takes its address 10.43.0.53, which must sit"
+            " in Kubernetes' static ClusterIP band"], id="on-23"),
+    ],
+)  # fmt: skip
+def test_app_dns_needs_a_service_range_that_holds_its_address(tmp_path: Path, service_cidr: str, features: list[str],
+                                                                problems: list[str]) -> None:
+    """Rule: with App DNS listed, service_cidr is /22 or larger, so App DNS's address, its 53rd, sits where Kubernetes
+    keeps static ClusterIPs; with it off, any range passes."""
+    env = _write_env(tmp_path, cluster_vars={**_valid_cluster_vars(), "service_cidr": service_cidr})
+    set_switches(env, features=features)
+    assert _problems(tmp_path) == problems
+
+
+@pytest.mark.parametrize(
+    ("text", "features", "problems"),
+    [
+        pytest.param("alerts_provider: discord\n", ["alerts"], [], id="listed-sound"),
+        pytest.param("[]\n", ["alerts"], ["envs/env-test/values/alerts.yaml: (top level): [] is not of type 'object'"],
+                     id="listed-a-list"),
+        pytest.param("provider: discord\n", ["alerts"], ["envs/env-test/values/alerts.yaml: (top level): Additional properties"
+                     " are not allowed ('provider' was unexpected)"], id="listed-unknown-key"),
+        pytest.param("provider: discord\n", [], [], id="unlisted-unread"),
+    ],
+)  # fmt: skip
+def test_a_feature_settings_file_is_held_to_its_schema_while_listed(tmp_path: Path, text: str, features: list[str],
+                                                                     problems: list[str]) -> None:
+    """Rule: a listed feature's settings file is held to the schema in the feature's folder; an unlisted feature's
+    file is not read."""
+    env = _write_env(tmp_path)
+    set_switches(env, features=features)
+    (env / "secrets" / "alerts-notify.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
+    (env / "values" / "alerts.yaml").write_text(text, encoding="utf-8")
+    assert _problems(tmp_path) == problems
 
 
 @pytest.mark.parametrize(
@@ -176,7 +196,7 @@ def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: s
                        f"env-test: values/switches.yaml lists {feature}, missing required file envs/env-test/secrets/{file};"
                        f" seal it with jarvis encrypt --env env-test --name {file.removesuffix('.sops.yaml')} <manifest>",
                        id=feature)
-          for feature, adds in FEATURE_COMPONENTS.items() for file in adds.get("sealed", ())),
+          for feature, row in ROWS.items() for file in row.sealed),
     ],
 )  # fmt: skip
 def test_an_env_holds_each_file_something_reads(tmp_path: Path, change: dict, features: list[str], rel: str, message: str) -> None:
@@ -201,6 +221,16 @@ def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
     (env / rel).parent.mkdir(exist_ok=True)
     (env / rel).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
     assert _problems(tmp_path) == [f"env-test: envs/env-test/{rel} is sealed but nothing reads it; delete it, or enable what uses it"]
+
+
+def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:
+    """Rule: a feature's sealed file stays in Git while the env doesn't list the feature, read by nothing and passing,
+    so switching it off is one edit and switching it back on needs no new seal (a file of no feature fails, above)."""
+    env = _write_env(tmp_path)
+    for row in ROWS.values():
+        for file in row.sealed:
+            (env / "secrets" / file).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
+    assert _problems(tmp_path) == []
 
 
 def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) -> None:
@@ -229,7 +259,7 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
                      id="rule-for-a-missing-env"),
         pytest.param({"creation_rules": [RULE, {**RULE, "path_regex": "^envs/(env-test|env-x)/secrets/"}]},
                      f"creation rule '^envs/(env-test|env-x)/secrets/' {NOT_JARVIS}", id="rule-edited-by-hand"),
-        pytest.param("{\n", "invalid YAML: " + _yaml_error("{\n"), id="invalid-yaml"),
+        pytest.param("{\n", "invalid YAML: " + yaml_error("{\n"), id="invalid-yaml"),
     ],
 )  # fmt: skip
 def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:

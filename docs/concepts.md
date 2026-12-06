@@ -6,26 +6,25 @@ The ideas behind Jarvis, one section each. For the commands, start with the [Qui
 
 | Repository | Holds | Trust |
 | --- | --- | --- |
-| **Core** (this one) | k3s and Flux setup, the platform, the features, the add-ons, the `jarvis` CLI and its checks | Trusted: the maintainer's |
+| **Core** (this one) | k3s and Flux setup, the platform, the features, the `jarvis` CLI and its checks | Trusted: the maintainer's |
 | **Instance** (yours, made by `jarvis init`) | One folder per cluster under `envs/`: its values, inventory and sealed secrets, plus the Flux wiring `jarvis render` writes from them | The owner's: every change is a decision they merge |
 | **Apps** (`jarvis-apps`, or your own) | Hosted apps: anyone's software, one folder per app, released by tag | Untrusted: held to its app file by admission policies |
 
 An instance repository can hold many clusters. Each cluster pins its own core release and its own app versions, and moves when its owner merges the pull request that bumps the pin.
 
-## Four layers
+## Three layers
 
 | Layer | Where | On when | Examples |
 | --- | --- | --- | --- |
 | Platform | `core/platform/` | Always | Flux, Traefik, cert-manager and the cluster CA, Kyverno, backups, the `testapp` canary |
-| Feature | `core/feature/` | The env lists it under `features` | App DNS, app hosting, the off-host backup copy, the apps backup server |
-| Add-on | `addons/` | The env lists it under `addons` | A service people use, namespaced, as its own tenant |
-| Hosted app | the apps repository | The env lists it under `apps` | Anything, held by admission |
+| Feature | `core/feature/` | The env lists it under `features` | Alerts, App DNS, app hosting, the off-host backup copy |
+| Hosted app | the apps repository | The env lists it in `values/apps.yaml` | Anything, held by admission |
 
-Dependencies point down only: a feature relies on the platform, an add-on on both, an app on all three. Turning a feature or add-on off leaves everything below it working.
+Dependencies point down only: a feature relies on the platform, an app on both. Flux applies them in that order: `platform-controllers`, `platform-configs`, then `features`, then each app. Turning a feature off removes it from the cluster and leaves everything below it working.
 
 ## An env is decisions only
 
-`envs/<env>/values/` holds what the owner decides: the cluster's DNS suffix, its features, add-ons and apps, and app grants. `inventory/hosts.yml` holds the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is `jarvis render` output: nobody edits it, and a render replaces it whole. `jarvis validate` checks the values against JSON Schema (`schema/`) and the rules that span files.
+`envs/<env>/values/` holds what the owner decides: the cluster's DNS suffix, its features and their settings, its apps, and app grants. `inventory/hosts.yml` holds the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is `jarvis render` output: nobody edits it, and a render replaces it whole. `jarvis validate` checks the values against JSON Schema (`schema/`) and the rules that span files.
 
 ## One release, everywhere
 

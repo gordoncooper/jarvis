@@ -18,7 +18,7 @@ from support import ExampleCopy, git, sample_root
 
 def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
     """Rule: the live ConfigMap is the allow-list, a list value JSON-encoded. Host-only keys stay in the values file."""
-    raw = load_cluster_vars(sample_root("app-dns"))
+    raw = load_cluster_vars(sample_root())
     data = cluster_vars_configmap(raw)["data"]
     listed = cluster_vars_configmap({**raw, "dns_suffix": ["a.example", "b.example"]})["data"]["dns_suffix"]
     assert set(data) == set(CLUSTER_VARS_PUBLISHED) and {"ssh_user", "ntp_pools"} <= set(raw) - set(data)

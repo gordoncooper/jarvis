@@ -8,7 +8,7 @@ inventory, .sops.yaml, a README, and unless --no-ci the Renovate config and the 
 creates the working age key if there is none, makes the offline recovery key and prints its
 private half once, mints the env's secrets (jarvis secrets), seals a read-only deploy key for an
 ssh:// --repo-url, renders the env and installs a pre-commit hook. The env passes jarvis validate
-as soon as init returns. env add does the same for one more env in an existing repo. Each env is
+as soon as init returns, once each listed feature's own sealed file is sealed (init names it). env add does the same for one more env in an existing repo. Each env is
 independent: its own working key (env add's default: ~/.config/sops/age/<env>.txt), its own
 recovery key and its own .sops.yaml rule, so no env's key opens another env's secrets.
 
@@ -28,8 +28,8 @@ from pathlib import Path
 
 import yaml
 
+from jarvis import features as _features
 from jarvis.env import scaffold
-from jarvis.env import switches as _switches
 from jarvis.secrets import age as _age
 from jarvis.secrets import recipients as _recipients
 
@@ -61,7 +61,7 @@ def parser(command: str) -> argparse.ArgumentParser:
     p.add_argument("--node", action="append", default=[], help="<host> or <host>:<role>,<role> (repeat per node)")
     p.add_argument("--ssh-user", help="The user Ansible logs in as on the nodes (asked for from a terminal; default: the schema's)")
     p.add_argument("--time-zone", default="Etc/UTC", help="The nodes' time zone (default: Etc/UTC)")
-    p.add_argument("--feature", action="append", default=[], choices=tuple(_switches.FEATURE_COMPONENTS), help="Turn a feature on (repeat)")
+    p.add_argument("--feature", action="append", default=[], choices=tuple(_features.ROWS), help="Turn a feature on (repeat)")
     p.add_argument("--apps-repo-url", default="", help="The hosted apps repository, if the env will host apps")
     p.add_argument(
         "--with-examples",
@@ -208,6 +208,12 @@ def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, s
     steps = []
     if deploy_public:
         steps.append(f"Add this read-only deploy key to the repository on your forge (write access off):\n       {deploy_public}")
+    steps += [
+        f"Seal envs/{spec.name}/secrets/{file}, as core/feature/{name}/CONTRACT.md says:"
+        f" jarvis encrypt --env {spec.name} --name {file.removesuffix('.sops.yaml')} <manifest>"
+        for name in spec.features
+        for file in _features.ROWS[name].sealed
+    ]
     others = " (and each other node)" if len(spec.nodes) > 1 else ""
     steps.append(f"Prepare the node: jarvis node prep {spec.nodes[0].name}{others}")
     steps.append(f"Commit and push: git add -A && git commit -m '{spec.name}: first cluster' && git push")

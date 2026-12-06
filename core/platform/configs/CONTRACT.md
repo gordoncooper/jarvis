@@ -12,7 +12,7 @@ The one list of core components on the `platform-configs` Flux stage, joined onc
 
 | What | From |
 | --- | --- |
-| Each env's `flux/platform-configs/kustomization.yaml` lists `core/platform/configs`, the env's SOPS secrets and its features, nothing else | `jarvis render` |
+| Each env's `flux/platform-configs/kustomization.yaml` lists `core/platform/configs`, the env's bootstrap secrets and each listed feature's `patches/` Component, nothing else; a feature's own objects are the `features` stage's ([features](../../feature/CONTRACT.md)) | `jarvis render` |
 | Kustomization `platform-configs` decrypts with `sops-age`, substitutes from `cluster-vars`, and depends on `platform-controllers`, which is Ready once everything it applies is (`wait: true`, 15m) | core's Flux layers |
 | The CRDs these objects use, from `platform-controllers`; nothing here is also on that path | `core/platform/kustomization.yaml` |
 

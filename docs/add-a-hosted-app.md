@@ -78,7 +78,7 @@ In the env's repository:
      - app-hosting
    ```
 
-   Without it, env-schema refuses an app list. The first time, `platform-configs` may fail one apply while the new App CRD becomes known to the API server and Kyverno; its next retry, about a minute later, passes on its own.
+   Without it, env-schema refuses an app list. The first time, `features` may fail one apply while the new App CRD becomes known to the API server and Kyverno; its next retry, about a minute later, passes on its own.
 2. Add the app's entry to `envs/<env>/values/apps.yaml`, pinned to a released tag, and `apps_git_repo_url` to `values/cluster-vars.yaml` if it is not there yet. The apps repository tags `<name>/v<VERSION>` from the app's `VERSION` file when a change merges, and the env runs that tag until `version` moves; the instance's Renovate preset opens a PR for each new tag:
 
    ```yaml
@@ -99,4 +99,4 @@ Changing the app later is a new tag in the apps repository; the env runs it once
 
 1. Remove its entry from `values/apps.yaml` and render again. Commit and push. Flux prunes the app's Kustomizations, which prune its objects, or its HelmRelease, which uninstalls the chart.
 2. Delete what `prune: disabled` kept, as the cluster admin: namespace `app-<name>` (its volumes go with it), ServiceAccount `flux-system/app-<name>` and GitRepositories `flux-system/app-<name>` and `app-<name>-file` (for a chart app, `app-<name>-file` and its chart source `app-<name>`). Retire its backup credential as the backups contract says.
-3. With no app left, the env may turn app hosting off: remove `app-hosting` from `values/switches.yaml` and render again. The CRD keeps `prune: disabled`; delete it by hand once no App is left.
+3. With no app left, the env may turn app hosting off: remove `app-hosting` from `values/switches.yaml` and render again. Its objects prune but the App CRD, which keeps `prune: disabled`: delete it by hand once no App is left ([Turn it off](../core/feature/app-hosting/CONTRACT.md#turn-it-off)).

@@ -9,7 +9,7 @@ The platform canary at `https://testapp.<dns_suffix>/`. It depends on no service
 | Namespace `platform-testapp` | Layer `platform`, Pod Security `restricted`. Deployment, ClusterIP Service on 8080 and HTTPRoute `testapp` |
 | `GET /` | ConfigMap `testapp` key `index.html`: `testapp` and a newline |
 | Image | `nginxinc/nginx-unprivileged` (uid 101), digest-pinned, read-only root, `/tmp` emptyDir |
-| HTTPRoute | Hostname `testapp.${dns_suffix}` on the core door (`parentRefs` Gateway `platform-gateway/jarvis`, `sectionName: core`), no certificate of its own: the pattern every core service and add-on follows; the core door's first user |
+| HTTPRoute | Hostname `testapp.${dns_suffix}` on the core door (`parentRefs` Gateway `platform-gateway/jarvis`, `sectionName: core`), no certificate of its own: the pattern every core service follows; the core door's first user |
 
 ## Expects
 

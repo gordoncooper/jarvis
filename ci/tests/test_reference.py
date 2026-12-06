@@ -1,5 +1,6 @@
 """docs/reference.md is the render of the env schemas: schema/cluster-vars.schema.json,
-schema/switches.schema.json, schema/apps.schema.json and schema/hosts.schema.json."""
+schema/switches.schema.json, schema/apps.schema.json, schema/hosts.schema.json and each feature's
+settings schema (core/feature/alerts/values.schema.json)."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from jarvis.schema import values as _values
 
 def _keys() -> list[tuple[str, str, dict[str, Any]]]:
     found = []
-    for name, title, path in reference.FILES:
+    for name, title, path in reference.files():
         node: Any = _values.schema(name)
         for key in path:
             node = node[key]
@@ -40,5 +41,5 @@ def test_every_key_says_what_it_means() -> None:
 def test_a_conditionally_required_key_says_when() -> None:
     """Rule: the page says when a conditionally required key is required, escapes <tag>, and shows a key's default."""
     page = reference.render()
-    assert "| `app_dns_cluster_ip` | no; yes when switches.yaml lists app-dns |" in page
+    assert "| `apps_git_repo_url` | no; yes when apps.yaml lists an app |" in page
     assert "refs/tags/&lt;tag&gt;" in page and "| `ssh_user` | no | string | `ubuntu` |" in page

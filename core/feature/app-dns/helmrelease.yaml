@@ -10,9 +10,6 @@ kind: HelmRelease
 metadata:
   name: k8s-gateway
   namespace: flux-system
-  # Prune stays off so a path move cannot uninstall the resolver.
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 30m
   releaseName: k8s-gateway

@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-_PRODUCT_ROOTS = ("infra/", "core/", "addons/", "apps/", "envs/", "schema/", "jarvis/")
+_PRODUCT_ROOTS = ("infra/", "core/", "apps/", "envs/", "schema/", "jarvis/")
 # The jarvis package is product code, except jarvis/checks/: CI's own code.
 _CI_ROOTS = ("jarvis/checks/",)
 

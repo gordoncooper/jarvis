@@ -1,4 +1,4 @@
-# restic 0.19.1. Version and digest pin; Renovate updates both (renovate.json).
+# restic, pinned by version and digest; Renovate updates both (renovate.json).
 # Weekly read of every repository on the backup disk. It never writes to a repository.
 apiVersion: batch/v1
 kind: CronJob

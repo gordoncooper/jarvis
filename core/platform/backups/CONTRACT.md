@@ -1,6 +1,6 @@
 # CONTRACT: platform-backups
 
-Every PVC is backed up by VolSync's restic mover to a rest-server on the backup-role node, and k3s's etcd snapshots are copied there too. Core (core namespaces, add-ons, `host-etcd-snapshots`) is one trusted zone with one credential. Hosted apps' volumes are app-hosting's, each on its own credential ([app-hosting](../../feature/app-hosting/CONTRACT.md)). Runbooks: [docs/backups.md](../../../docs/backups.md).
+Every PVC is backed up by VolSync's restic mover to a rest-server on the backup-role node, and k3s's etcd snapshots are copied there too. Core (core namespaces, `host-etcd-snapshots`) is one trusted zone with one credential. Hosted apps' volumes are app-hosting's, each on its own credential ([app-hosting](../../feature/app-hosting/CONTRACT.md)). Runbooks: [docs/backups.md](../../../docs/backups.md).
 
 ## Offers
 

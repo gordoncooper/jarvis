@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.env.switches import FEATURE_COMPONENTS
 from jarvis.render import env as render
 from support import copy_sample
 
@@ -61,7 +60,8 @@ def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
     ("rel", "text", "message"),
     [
         pytest.param("values/switches.yaml", "features: [no-such-feature]\n",
-                     f"envs/env-00/values/switches.yaml: features: unknown name 'no-such-feature' (known: {', '.join(FEATURE_COMPONENTS)})",
+                     "envs/env-00/values/switches.yaml: features: unknown name 'no-such-feature'"
+                     " (known: alerts, app-dns, app-hosting, offsite-backup-copy)",
                      id="switches"),
         pytest.param("values/apps.yaml", "notes: {version: v0.3.0}\n",
                      "envs/env-00/values/apps.yaml: lists apps, but app hosting is off; list app-hosting under features in values/switches.yaml",

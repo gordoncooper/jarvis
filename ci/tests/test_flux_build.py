@@ -72,7 +72,7 @@ def _digest(base: Path) -> str:
 def test_walking_the_sample_writes_nothing_to_the_repository(tmp_path: Path) -> None:
     """Rule: Flux builds in memory: the env and core's trees are byte-for-byte unchanged afterwards."""
     root = copy_sample(tmp_path / "instance")
-    trees = [root, REPO_ROOT / "core", REPO_ROOT / "addons"]
+    trees = [root, REPO_ROOT / "core"]
     before = [_digest(tree) for tree in trees]
     tree = env_tree(root, "envs/env-00/flux")
     assert tree.error is None and any(path.docs for path in tree.paths), tree.error
@@ -80,15 +80,15 @@ def test_walking_the_sample_writes_nothing_to_the_repository(tmp_path: Path) -> 
 
 
 def test_the_sample_tree_holds_every_layer_built() -> None:
-    """Rule: the root applies the stages, each built (the sample lists no add-on, so its services stage
-    applies nothing yet)."""
+    """Rule: the root applies the stages, each built (the sample lists no feature, so its features stage
+    applies nothing)."""
     tree = env_tree(sample_root(), "envs/env-00/flux")
     assert tree.error is None, tree.error
     built = {path.kustomization["metadata"]["name"]: path for path in tree.paths}
-    for stage in ("platform-controllers", "platform-configs", "services"):
+    for stage in ("platform-controllers", "platform-configs", "features"):
         assert stage in built and built[stage].parent is None
         assert built[stage].error is None, built[stage].error
-        assert bool(built[stage].docs) == (stage != "services")
+        assert bool(built[stage].docs) == (stage != "features")
 
 
 _FROM_GONE = {"substitute": {"jarvis_env": "env-test"}, "substituteFrom": [{"kind": "ConfigMap", "name": "gone"}]}

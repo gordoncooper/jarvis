@@ -115,7 +115,7 @@ def _write_env(
         hosts_yml if hosts_yml is not None else _default_hosts(),
         encoding="utf-8",
     )
-    (env / "values" / "switches.yaml").write_text("features: []\naddons: []\n", encoding="utf-8")
+    (env / "values" / "switches.yaml").write_text("features: []\n", encoding="utf-8")
     # The secrets jarvis init seals, as placeholders that name the rule's recipient.
     (env / "secrets").mkdir()
     for name in ("k3s-token", "cert-manager-ca", "backups-restic"):
@@ -177,7 +177,7 @@ def copy_sample(dest: Path, *features: str) -> Path:
 
 @contextlib.contextmanager
 def core_at(core: Path) -> Iterator[Path]:
-    """Read env trees against core (a folder holding core/ and/or addons/) instead of this
+    """Read env trees against core (a folder holding core/) instead of this
     checkout, for a test that ships its own core trees."""
     from jarvis import paths
 
@@ -313,6 +313,15 @@ def kyverno_generated(work: Path, policies: list[dict], triggers: list[dict], cl
         for doc in yaml.safe_load_all(path.read_text(encoding="utf-8"))
         if isinstance(doc, dict)
     ]
+
+
+def yaml_error(text: str) -> str:
+    """PyYAML's own message for text it cannot load."""
+    import yaml
+
+    with pytest.raises(yaml.YAMLError) as raised:
+        yaml.safe_load(text)
+    return str(raised.value)
 
 
 def yaml_docs(source: Path | str) -> list[dict]:
