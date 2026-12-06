@@ -28,7 +28,8 @@ if not os.environ.get("INSTANCE") and "APPS_REPO" not in os.environ:
 
 # The test files that prove the Ansible roles by running ansible-playbook, each in one of two halves
 # of about equal time. They are over half the suite's time, so CI runs each half (-m roles_k3s,
-# -m roles_others) beside the rest (-m "not roles"), each on its own runner; -m roles runs both.
+# -m "roles and not roles_k3s") beside the rest (-m "not roles"), each on its own runner; -m roles
+# runs both.
 ROLE_PROOFS = {
     "test_k3s.py": "roles_k3s",
     "test_preflight.py": "roles_k3s",
