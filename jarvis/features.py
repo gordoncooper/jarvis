@@ -106,7 +106,7 @@ _STATIC_BAND_PREFIX = 22
 
 def _service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
-        return ipaddress.ip_network(str(cluster_vars["service_cidr"]).strip(), strict=True)
+        return ipaddress.ip_network(str(cluster_vars.get("service_cidr", "")).strip(), strict=True)
     except ValueError:
         return None  # env-schema reports service_cidr
 
