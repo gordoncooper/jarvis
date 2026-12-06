@@ -33,6 +33,7 @@ The deny lists, `jarvis validate` (env schema, Flux identities, committed render
 - **Build for what exists.** Nothing for a consumer, adopter or feature that isn't here yet, unless the brief says it's planned. Hardening ideas and edge cases go in the PR body as notes.
 - **Prefer deleting.** The PR body says what you deleted and what else you looked at deleting.
 - **Contracts are tables.** A component's `CONTRACT.md` says what it offers, what it expects and how its health is checked, and changes with the component in the same PR. Rationale goes in a code comment or the PR, not the contract.
+- **Docstrings and comments are optional and short.** None is required. Where you write one, a docstring says in one line what the function does, or what breaks if the test fails, and a comment says why where the why isn't obvious. Don't list what the code already shows, and don't copy contract text: the contract and the docs are its one home. Keep a path a test's docstring names, since `ci/select-tests` reads the test's text.
 
 ## Safety values
 

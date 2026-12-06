@@ -13,7 +13,7 @@ For a session that did not build the PR. Read the brief or charter you were give
 9. **Deviation.** Does it depart from the brief or charter? If so, does the body say what was given up?
 10. **Deletion.** Could the same result come from deleting something? Name it.
 11. **Operator steps.** After this PR, does a new env, a node, or a Renovate merge take more steps than before?
-12. **Leftovers.** Plan or rule codes, env-specific literals, dead code, commented-out experiments.
+12. **Leftovers.** Plan or rule codes, env-specific literals, dead code, commented-out experiments, and docstrings or comments the PR adds or changes that restate the code or a contract.
 
 **Verdict.** APPROVE only when 2 to 8 are "no" and 1 and 9 are answered. A "yes" on 7 is fine only in a PR titled `Gate: …`. Otherwise CHANGES, in two parts:
 
