@@ -14,8 +14,9 @@ jobs:
   # leg covers it. Real envs live in instance repos, whose CI runs jarvis validate.
   # Three groups run side by side: "checks" (the rule checks, lint, every test but the Ansible role
   # proofs, the app-check Action), and the role proofs, over half the suite's time, in two halves of
-  # about equal time: "roles_k3s" and "roles_others" (ROLE_PROOFS in ci/tests/conftest.py, each
-  # group its pytest marker). The ci job below is the one check a merge waits on.
+  # about equal time: "roles_k3s" and "roles_others" (ROLE_PROOFS in ci/tests/conftest.py). The
+  # second runs every role proof but the first's, so a file ROLE_PROOFS puts in no known half still
+  # runs. The ci job below is the one check a merge waits on.
   suite:
     name: suite (${{ matrix.group }})
     runs-on: ubuntu-latest
@@ -106,7 +107,7 @@ jobs:
         if: steps.select.outputs.tests != 'none'
         env:
           TESTS: ${{ steps.select.outputs.tests }}
-          MARK: ${{ matrix.group == 'checks' && 'not roles' || matrix.group }}
+          MARK: ${{ matrix.group == 'checks' && 'not roles' || matrix.group == 'roles_k3s' && 'roles_k3s' || 'roles and not roles_k3s' }}
         run: |
           set +e
           if [[ "${TESTS}" == all ]]; then
