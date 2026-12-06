@@ -7,6 +7,8 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.7
+
 ### Changed
 
 - A feature's objects apply on a stage of their own: each env gets Flux Kustomization `features`,
@@ -44,13 +46,12 @@ the upgrade.
   certificate` always fetches the canary at Traefik's address; with App DNS listed, a new line,
   `App DNS names`, checks that the controller resolves `testapp.<dns_suffix>` there, as the LAN's
   DNS forwarding the zone makes it. The hosted-app lines follow app hosting's switch, so they
-  print with no app listed, and `--smoke` then WARNs that no app has a pod to copy. Core's backup check leaves only the listed apps' namespaces to them: a
-  volume with no ReplicationSource in any other `app-` namespace now fails.
+  print with no app listed, and `--smoke` then WARNs that no app has a pod to copy. Core's backup
+  check leaves only the listed apps' namespaces to them: a volume with no ReplicationSource in any
+  other `app-` namespace now fails.
 - App DNS's host step moves from base-os to `core/feature/app-dns/host.yml`, which `jarvis site`
   runs on every host, told whether the env lists App DNS. With it off, a host that ran it goes
-  back on the resolved stub. Its drop-in's comment line changes, so the first `jarvis site` after
-  the upgrade restarts systemd-resolved once on each edge host of an env with App DNS. App DNS's
-  contract gives the order to switch it on and off.
+  back on the resolved stub. App DNS's contract gives the order to switch it on and off.
 - `jarvis validate` has no `app-hosting` check: it compared each app's wiring with a Python copy of
   core's own template, which `jarvis render --check` already holds to the env's values. e2e now
   proves what that copy stood for, on a cluster: acting as each example app's tenant, its rights are
@@ -92,8 +93,8 @@ the upgrade.
   but not defined: -pq`), not only `age-keygen failed`.
 - `jarvis doctor` no longer requires `age`, which core never runs; `age-keygen` stays.
 - A `--core` checkout without its CLI names the fix with its venv in the checkout,
-  `UV_PROJECT_ENVIRONMENT=<core>/.venv mise -C <core> run deps`, so a shell that exports the variable
-  doesn't put it elsewhere.
+  `UV_PROJECT_ENVIRONMENT=<core>/.venv mise -C <core> run deps`, so a shell that exports the
+  variable doesn't put it elsewhere.
 - `jarvis node update`'s drain names each budget that allows no disruption without a space before
   the full stop.
 - An env that follows a core branch runs the branch's tip, fetched into the cache with its `WARN`,
@@ -103,29 +104,74 @@ the upgrade.
 
 ### Upgrading
 
-- Delete `app_dns_cluster_ip` from `values/cluster-vars.yaml`. If it isn't `service_cidr`'s
-  network address + 53 (`10.43.0.53` on k3s's default range), delete Service
-  `platform-app-dns/k8s-gateway` once after the move: a ClusterIP can't change in place.
-- Delete the `addons:` line from `values/switches.yaml`.
-- Move `alerts_provider`, if set, from `values/cluster-vars.yaml` to `values/alerts.yaml`.
-- A feature's sealed Secret (`alerts-notify`, `backups-offsite`) needn't carry
-  `kustomize.toolkit.fluxcd.io/prune: disabled`. One sealed with it stays on the cluster after its
-  feature is switched off, until deleted by hand.
-- Render, commit and push. Then the move: `platform-configs` keeps every feature object that
-  carries `prune: disabled` on the cluster (App DNS's, app hosting's, the App CRD, each sealed
-  Secret), and `features` takes them over and drops the annotation, so App DNS and the apps don't
-  restart. It deletes the rest once and `features` makes them again a moment later: the Provider
-  and the Alert, Certificate `wildcard-apps`, Service `restic-apps`, the revoker's ConfigMap and
-  CronJob, and CronJob `restic-offsite`, with a copy Job it is running: move outside its 04:00
-  run. In the first minute `platform-configs` may fail one build
-  (`core/feature/<name>/patches: no such file`) while the root source still includes the old
-  core; its retry passes.
-- A script that ran `jarvis site --tags base-os` to take edge hosts off the resolved stub runs
-  `--tags resolved`.
-- Until both the `jarvis` you run and the env's pin are at this release, commit to the instance
-  repository from the main checkout, with `git add` then `git commit` (no `-a`, no paths): the
-  pre-commit hook runs the `jarvis` on PATH, which hands `validate` to the pinned core, and an
-  older one of either still runs its git with the hook's `GIT_DIR` and `GIT_INDEX_FILE`.
+An env on v0.8.6 moves straight to this release. An env on v0.8.4 first applies v0.8.5's and then
+v0.8.6's **Upgrading** in this file, each release's steps in its own order (step 1 below holds for
+their commits too), and moves here once `jarvis verify` passes on v0.8.6. v0.8.6's k3s 1.37
+crossing is in `jarvis up`'s `site` step, and Flux applies HelmChartConfig `gateway-api-crd` only
+in the step after it, so expect a short run of failed `gateway-api-crd` installs in between, until
+Flux has applied it. If `k3s charts deployed` still reads one failed at the end of `up`, run
+`jarvis verify` again.
+
+In this order, in the instance repository. The move is the env's core PR (`docs/releasing.md`,
+"Move an env to a release"). Step 2's changes fail v0.8.6's `validate`, so make them on that PR's
+branch, not before it.
+
+1. **Committing:** until both the `jarvis` you run and the env's pin are at this release, commit to
+   the instance repository from the main checkout, with `git add` then `git commit` (no `-a`, no
+   paths): the pre-commit hook runs the `jarvis` on PATH, which hands `validate` to the pinned core,
+   and an older one of either still runs its git with the hook's `GIT_DIR` and `GIT_INDEX_FILE`.
+2. **On the core PR's branch:**
+   - Delete `app_dns_cluster_ip` from `values/cluster-vars.yaml`. App DNS's address is now
+     `service_cidr`'s network address + 53 (`10.43.0.53` on k3s's default range), and `validate`
+     and `render` need `service_cidr` of /22 or larger while App DNS is listed: with a smaller
+     range, switch App DNS off first ([Turn it off](core/feature/app-dns/CONTRACT.md#turn-it-off))
+     or rebuild the env with a larger one.
+   - Delete the `addons:` line from `values/switches.yaml`.
+   - Move `alerts_provider`, if set, from `values/cluster-vars.yaml` to `values/alerts.yaml`.
+   - A recipient on `.sops.yaml`'s rule that isn't an X25519 key (`age1…`) now fails `validate`,
+     such as a recovery key made with a bare `age-keygen`: replace it the way
+     [Recovery](docs/secrets.md#recovery) 5's last sentence replaces the recovery key.
+   - Run `jarvis render --env <env>`, commit and push.
+3. **Sealed Secrets:** the move keeps one on the cluster only if its file carries
+   `kustomize.toolkit.fluxcd.io/prune: disabled`, which v0.8.6's docs told you to put on the two
+   you seal yourself and `jarvis secrets` puts on what it makes. The annotation is in the clear:
+   `grep -L 'kustomize.toolkit.fluxcd.io/prune: disabled' <file>` lists a file without it. Check
+   `envs/<env>/secrets/alerts-notify.sops.yaml` and `backups-offsite.sops.yaml` while their
+   features are listed, and each app's
+   `envs/<env>/secrets/app-<name>/backups-restic-app-<name>.sops.yaml`. One without it is deleted
+   at the move and made again a moment later, which fails what reads it in between: step 4 says
+   when to move. None needs the annotation any more; one that carries it stays on the cluster
+   after its feature is switched off, until deleted by hand.
+4. **The move:** merge the core PR, then on the controller `git pull` and `jarvis up --env <env>`.
+   - With App DNS listed, `site` restarts systemd-resolved once on each edge host: App DNS's host
+     step moved out of base-os and its drop-in's comment line changed.
+   - `platform-configs` keeps every feature object that carries `prune: disabled` (App DNS's, app
+     hosting's, the App CRD and step 3's Secrets), and `features` takes them over and drops the
+     annotation, so App DNS and the apps don't restart. It deletes the rest once and `features`
+     makes them again a moment later: the Provider and the Alert, Certificate `wildcard-apps`,
+     Service `restic-apps`, the revoker's ConfigMap and CronJob, and CronJob `restic-offsite`.
+   - Service `restic-apps` comes back with a new ClusterIP, so a mover mid-backup fails one run,
+     and a copy Job running when its CronJob `restic-offsite` is deleted goes with it: move
+     outside `backup_schedule` (in `time_zone`) and the copy's 04:00 run.
+   - If your `app_dns_cluster_ip` wasn't that address, `HelmRelease/k8s-gateway` can't change its
+     Service's ClusterIP in place, and `up` waits on it: delete Service
+     `platform-app-dns/k8s-gateway` once, and the release makes it again.
+   - In the first minute `platform-configs` may fail one build (`core/feature/<name>/patches: no
+     such file or directory`) while the root source still includes the old core; its retry passes.
+5. **Once Flux has applied this release:** a hosted app's namespace that an earlier removal left
+   Terminating, once its App is gone, is freed by the `kubectl label namespace app-<name>
+   hosting.jarvis.io/app-` that [Turn it off](docs/add-a-hosted-app.md#turn-it-off)'s step 2 runs,
+   as the cluster admin. `up`'s `verify` fails `backup freshness` on such a namespace's volume
+   (`no ReplicationSource`) until it is freed: run `jarvis verify` again after.
+6. **Your own scripts and runbooks,** at any time:
+   - A script that ran `jarvis site --tags base-os` to take edge hosts off the resolved stub runs
+     `jarvis site --tags resolved`.
+   - A script that waits on Kustomization `services` waits on `features`.
+   - `python -m jarvis.env.validate --only app-hosting` is refused: the check is gone.
+   - A script that reads `jarvis verify`'s output: with App DNS listed there is a line `App DNS
+     names`, and the hosted-app lines print with no app listed. One that reads `jarvis up`'s
+     output: `PASS up: every Flux Kustomization is Ready at <revision>` now says `every Flux
+     Kustomization and HelmRelease`.
 
 ## v0.8.6
 
