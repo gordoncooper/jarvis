@@ -80,7 +80,7 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` checks this machine, the values and the render, and installs k3s and Flux on the node. It then waits for every Flux layer to be Ready, and ends with `jarvis verify`: `PASS` on every line, with a note in brackets for scheduled jobs that have not run yet. It takes about ten to twenty minutes. `jarvis verify --smoke` then uses each capability once (a certificate from the cluster's CA, plus App DNS and app admission when they are on) and cleans up after itself.
+`jarvis up` checks this machine, the values and the render, and installs k3s and Flux on the node. It then waits for every Flux Kustomization and HelmRelease to be Ready, and ends with `jarvis verify`: `PASS` on every line, with a note in brackets for scheduled jobs that have not run yet. It takes about ten to twenty minutes. `jarvis verify --smoke` then uses each capability once (a certificate from the cluster's CA, plus App DNS and app admission when they are on) and cleans up after itself.
 
 ## 7. Reach it
 

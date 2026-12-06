@@ -31,7 +31,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 
 1. Add `app-dns` to `features`, render and commit.
 2. `jarvis site --env <env> --tags resolved`: edge hosts leave the stub while nothing holds port 53 yet.
-3. Push, then `jarvis up`. It waits on Flux's Kustomizations, not on HelmRelease `k8s-gateway`: if its verify meets that install still running (`Flux Ready` fails), run `jarvis verify` again once it is done.
+3. Push, then `jarvis up`.
 
 ## Turn it off
 

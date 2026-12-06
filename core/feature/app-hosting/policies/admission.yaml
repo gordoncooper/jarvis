@@ -3,7 +3,10 @@
 #
 # app-identity: a namespace is an app's namespace exactly when it is named app-<name> and
 # labelled hosting.jarvis.io/app: <name>; an App lives only in its own namespace and is named
-# after it.
+# after it. A namespace already being deleted may lose that label: app-file refuses every write
+# in a labelled namespace whose App is gone, the API server deciding before any match condition,
+# so a removed app's claims could never drop their PVC protection finalizer. Unlabelled, the
+# namespace leaves the app bindings, and its delete finishes.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -20,6 +23,11 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [apps]
+  matchConditions:
+    - name: not-unlabelling-a-namespace-being-deleted
+      expression: >-
+        !(object.kind == 'Namespace' && request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp) &&
+          !('hosting.jarvis.io/app' in (has(object.metadata.labels) ? object.metadata.labels : {})))
   variables:
     - name: labels
       expression: "has(object.metadata.labels) ? object.metadata.labels : {}"

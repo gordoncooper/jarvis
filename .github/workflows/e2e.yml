@@ -4,7 +4,7 @@ name: e2e
 # applied by the flux-operator role, every Kustomization and HelmRelease Ready, the sample hosted
 # apps running at their pinned tags from the apps repository, an app kept off core's door and
 # core's backups, one app's lost volume restored, then jarvis verify --smoke, one alert delivered,
-# and jarvis drill.
+# jarvis drill, and two apps turned off.
 # The env is a throwaway one written by jarvis init's code (ci/e2e/make-env), whose root source is
 # a temporary branch of this repository; its core source is that branch too, or on a release tag
 # push the tag itself. The job deletes the branch.
@@ -552,6 +552,52 @@ jobs:
 
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
+
+      # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose claim the PVC protection
+      # controller holds, and lan-demo, whose LoadBalancer the cloud controller's cleanup holds.
+      # With each App gone, only its namespace's label coming off lets those last writes through.
+      - name: Two apps turned off as the docs say, and their namespaces go
+        run: |
+          set -euo pipefail
+          env_dir="envs/${E2E_ENV}"
+          gone=(notes lan-demo)
+          # Step 1: out of values/apps.yaml, with notes' backup credential retired as the backups docs say.
+          .venv/bin/python -c '
+          import sys, yaml
+          path, gone = sys.argv[1], sys.argv[2:]
+          apps = yaml.safe_load(open(path))
+          open(path, "w").write(yaml.safe_dump({name: entry for name, entry in apps.items() if name not in gone}, sort_keys=False))
+          ' "${env_dir}/values/apps.yaml" "${gone[@]}"
+          git rm -rq "${env_dir}/secrets/app-notes"
+          .venv/bin/jarvis --env "${E2E_ENV}" render
+          git add -f "${env_dir}"
+          git commit -q -m "e2e: turn off ${gone[*]}"
+          for try in 1 2 3 4; do
+            git push -q origin "${E2E_BRANCH}" && break
+            (( try < 4 )) || exit 1
+            sleep 10
+          done
+          kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
+          for app in "${gone[@]}"; do
+            kubectl -n "app-${app}" wait --for=delete "apps.hosting.jarvis.io/${app}" --timeout=10m
+          done
+          # Step 2: what prune: disabled kept, as the cluster admin.
+          for app in "${gone[@]}"; do
+            kubectl delete namespace "app-${app}" --wait=false
+            kubectl label namespace "app-${app}" hosting.jarvis.io/app- || ! kubectl get namespace "app-${app}" >/dev/null 2>&1
+            kubectl -n flux-system delete serviceaccount "app-${app}" --ignore-not-found
+            kubectl -n flux-system delete gitrepositories.source.toolkit.fluxcd.io "app-${app}" "app-${app}-file" --ignore-not-found
+            kubectl -n flux-system delete ocirepositories.source.toolkit.fluxcd.io "app-${app}" --ignore-not-found
+          done
+          kubectl -n platform-backups delete secret backups-restic-app-notes
+          for app in "${gone[@]}"; do
+            kubectl wait --for=delete "namespace/app-${app}" --timeout=5m || {
+              kubectl get namespace "app-${app}" -o yaml || true
+              kubectl -n "app-${app}" get all,pvc -o wide || true
+              exit 1
+            }
+          done
+          echo "turned off ${gone[*]}: each namespace finished deleting" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Show Flux state
         if: failure()
