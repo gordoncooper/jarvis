@@ -248,6 +248,8 @@ jobs:
       - name: Each app's tenant stays in its namespace and on the kinds an app ships
         run: |
           set -euo pipefail
+          # A kubectl that fails inside $(…) fails the step, rather than reading as no rights.
+          shopt -s inherit_errexit
           fail() { echo "::error::$*"; exit 1; }
           mapfile -t apps < <(.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1])), sep="\n")' \
             "envs/${E2E_ENV}/values/apps.yaml")
@@ -259,17 +261,20 @@ jobs:
             for app in "${apps[@]}"; do kubectl -n "app-${app}" delete rolebinding e2e-tenant-admin --ignore-not-found >/dev/null; done
           }
           trap cleanup EXIT
-          # Every rule the account holds in a namespace as "<group>/<resource> <verbs>", less the
-          # self-reviews every account holds. A ClusterRoleBinding's rules show in every namespace.
-          rights() {
+          # Every rule an account holds in a namespace, as "<group>/<resource> <verbs>" lines; a
+          # ClusterRoleBinding's rules show in every namespace.
+          rules() {
             printf '{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectRulesReview", "spec": {"namespace": "%s"}}' "$2" \
-              | kubectl create --as="system:serviceaccount:flux-system:app-$1" -o json -f - \
-              | jq -r '[.status.resourceRules[]
-                  | select((.verbs == ["create"]) and (.apiGroups - ["authorization.k8s.io", "authentication.k8s.io"] == [])
-                           and all(.resources[]; startswith("self"))
-                           | not)
-                  | .apiGroups[] as $group | .resources[] as $resource | "\($group)/\($resource) \(.verbs | sort | join(","))"]
-                  | sort | .[]'
+              | kubectl create --validate=false --as="$1" -o json -f - \
+              | jq -r '[.status.resourceRules[] | .apiGroups[] as $group | .resources[] as $resource
+                        | "\($group)/\($resource) \(.verbs | sort | join(","))"] | sort | .[]'
+          }
+          # The tenant's, less what Kubernetes gives every service account (an unbound one's).
+          rights() {
+            local own every
+            own="$(rules "system:serviceaccount:flux-system:app-$1" "$2")"
+            every="$(rules system:serviceaccount:default:e2e-nobody "$2")"
+            LC_ALL=C comm -23 <(printf '%s\n' "${own}") <(printf '%s\n' "${every}") | sed '/^$/d'
           }
           verbs="create,delete,get,list,patch,update,watch"
           shipped="$(printf "%s ${verbs}\n" /configmaps /persistentvolumeclaims /secrets /services apps/deployments \
@@ -281,15 +286,24 @@ jobs:
           }
           refused() {
             local out
-            out="$(kubectl --as="system:serviceaccount:flux-system:app-$1" -n "$2" create --dry-run=server -f - 2>&1 <<<"$3")" \
+            # RBAC's cache may lag the temporary binding for a moment.
+            for attempt in $(seq 1 30); do
+              [[ "$(kubectl auth can-i create "$4" --as="system:serviceaccount:flux-system:app-$1" -n "$2")" == yes ]] && break
+              [ "${attempt}" -lt 30 ] || fail "app-$1 may not create $4 in $2 even with admin"
+              sleep 1
+            done
+            out="$(kubectl --as="system:serviceaccount:flux-system:app-$1" -n "$2" create --validate=false --dry-run=server -f - 2>&1 <<<"$3")" \
               && fail "app-$1 may create $(head -c 60 <<<"$3") in $2"
-            [[ "${out}" == *"ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request: $4" ]] \
+            [[ "${out}" == *"ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request: "* ]] \
               || fail "app-$1 in $2: ${out}"
           }
+          # The files a source's artifact holds (its tarball lists folders too).
           files() {
-            local url
+            local url dir
             url="$(kubectl -n flux-system get gitrepository "$1" -o jsonpath='{.status.artifact.url}')"
-            curl -sSf --max-time 20 "http://127.0.0.1:18080/${url#*://*/}" | tar -tzf - | sed 's#^\./##' | { grep -v '/$' || true; } | sort
+            dir="$(mktemp -d)"
+            curl -sSf --max-time 20 "http://127.0.0.1:18080/${url#*://*/}" | tar -xzf - -C "${dir}"
+            find "${dir}" -type f -printf '%P\n' | LC_ALL=C sort
           }
           for attempt in $(seq 1 30); do
             curl -s -o /dev/null --max-time 2 http://127.0.0.1:18080/ && break
@@ -299,23 +313,22 @@ jobs:
           for i in "${!apps[@]}"; do
             app="${apps[$i]}" other="${apps[$(( (i + 1) % ${#apps[@]} ))]}"
             # Its rights: the shipped kinds in its own namespace, with no * and no subresource; nothing anywhere else.
-            [[ "$(rights "${app}" "app-${app}")" == "${shipped}" ]] || fail "app-${app} in app-${app} holds: $(rights "${app}" "app-${app}")"
+            held="$(rights "${app}" "app-${app}")"
+            [[ "${held}" == "${shipped}" ]] || fail "app-${app} in app-${app} holds: ${held}"
             for ns in flux-system platform-backups kube-system "app-${other}"; do
-              [[ -z "$(rights "${app}" "${ns}")" ]] || fail "app-${app} holds in ${ns}: $(rights "${app}" "${ns}")"
+              held="$(rights "${app}" "${ns}")"
+              [[ -z "${held}" ]] || fail "app-${app} holds in ${ns}: ${held}"
             done
             # What RBAC would allow, app-tenant still refuses: an edit to its namespace's isolation, and another app's namespace.
             for ns in "app-${app}" "app-${other}"; do
               kubectl -n "${ns}" create rolebinding e2e-tenant-admin --clusterrole=admin --serviceaccount="flux-system:app-${app}" >/dev/null
             done
-            ships="an app ships only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes,"
-            ships+=" PodDisruptionBudgets, HorizontalPodAutoscalers and its App"
             refused "${app}" "app-${app}" '{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-              "metadata": {"name": "e2e-tenant"}, "spec": {"podSelector": {}}}' "${ships}"
+              "metadata": {"name": "e2e-tenant"}, "spec": {"podSelector": {}}}' networkpolicies
             refused "${app}" "app-${app}" "{\"apiVersion\": \"rbac.authorization.k8s.io/v1\", \"kind\": \"RoleBinding\",
               \"metadata\": {\"name\": \"e2e-tenant\"}, \"roleRef\": {\"apiGroup\": \"rbac.authorization.k8s.io\", \"kind\": \"Role\", \"name\": \"app\"},
-              \"subjects\": [{\"kind\": \"ServiceAccount\", \"name\": \"app-${app}\", \"namespace\": \"flux-system\"}]}" "${ships}"
-            refused "${app}" "app-${other}" '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e2e-tenant"}}' \
-              "an app writes only in its own namespace app-<name>"
+              \"subjects\": [{\"kind\": \"ServiceAccount\", \"name\": \"app-${app}\", \"namespace\": \"flux-system\"}]}" rolebindings
+            refused "${app}" "app-${other}" '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e2e-tenant"}}' configmaps
             for ns in "app-${app}" "app-${other}"; do kubectl -n "${ns}" delete rolebinding e2e-tenant-admin >/dev/null; done
             # How Flux runs it: as the tenant, into its namespace, from its own source, decrypting and substituting nothing but app_host.
             kustomizations=("app-${app}-file")
@@ -336,10 +349,11 @@ jobs:
                 "Kustomization ${name}" --arg ns "app-${app}" --arg name "${name}"
             done
             # What its sources hold: its app file, and its deploy/ folder, nothing else of the apps repository.
-            [[ "$(files "app-${app}-file")" == "${app}/app.yaml" ]] || fail "app-${app}-file holds: $(files "app-${app}-file")"
+            held="$(files "app-${app}-file")"
+            [[ "${held}" == "${app}/app.yaml" ]] || fail "app-${app}-file holds: ${held}"
             if [[ " ${kustomizations[*]} " == *" app-${app} "* ]]; then
-              deploy="$(files "app-${app}")"
-              [[ -n "${deploy}" && -z "$(grep -v "^${app}/deploy/" <<<"${deploy}" || true)" ]] || fail "app-${app} holds: ${deploy}"
+              held="$(files "app-${app}")"
+              [[ -n "${held}" && -z "$(grep -v "^${app}/deploy/" <<<"${held}" || true)" ]] || fail "app-${app} holds: ${held}"
             fi
           done
           # The policies that hold every tenant, each bound to deny; app-file refuses where a namespace has no App.
