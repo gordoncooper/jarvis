@@ -7,6 +7,8 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.6
+
 ### Changed
 
 - The rules for agents working on core (`agents/coding-agents.md`, `agents/review.md`) say what the
@@ -93,9 +95,9 @@ the upgrade.
 - `jarvis up` asks Flux to reconcile a Kustomization that is Ready but hasn't applied its source's
   newest artifact, once each time the source archives one, the root first, rather than waiting up
   to its 10-minute interval. Its wait prints `up: waiting on <names>` whenever that set changes,
-  stops after three failed kubectl reads in a row (`FAIL up: kubectl with <kubeconfig> cannot read Flux's objects at <server>, 3 times in
-  a row: <kubectl's reason>`), and its timeout line ends with kubectl's last error when its last
-  read failed.
+  stops after three failed kubectl reads in a row (`FAIL up: kubectl with <kubeconfig> cannot
+  read Flux's objects at <server>, 3 times in a row: <kubectl's reason>`), and its timeout line
+  ends with kubectl's last error when its last read failed.
 - `platform-controllers` sets `wait: true` in place of its list of three health checks, so it is
   Ready only once everything it applies is, the Flux Operator's HelmRelease included.
 - age is 1.4.0, whose `age-keygen` makes a post-quantum hybrid key (`age1pq1…`) unless told
@@ -225,21 +227,41 @@ the upgrade.
   fails. Core's own `ci/checks/secret-scan` also scans a folder git cannot read as its files
   (`WARN secret-scan: only the files in <folder> were scanned, not its history or what is staged,
   since git cannot read it: <git's line>`), as `jarvis validate` now does too.
+- A run of Ansible (`jarvis site`, which `jarvis up` runs) prints `CryptographyDeprecationWarning:
+  DSA is deprecated and support will be removed in a future release` once, from Ansible's own
+  ssh-agent module under cryptography 51.0.0. Core uses no DSA key, and the run is unchanged.
 
 ### Upgrading
 
-- A script that reads `jarvis verify`'s output: a first run's line is `PASS <check> (<note>)`, not
-  `WARN`, and a backup `FAIL` line carries its next step after a semicolon. A `k3s charts deployed`
-  line follows `core workloads available`, and the HTTPS line has one `issuer=`.
-- Move each env with the new step: once the move merges, `git pull` on the controller, then
-  `jarvis up --env <env>`.
-- `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
-  `/usr/bin` on Ubuntu and on macOS), and names either one that is missing before it changes
-  anything.
-- An env recovered with its recovery key (Recovery 1 in `docs/secrets.md`) holds that key in
-  `flux-system/sops-age` too, and `jarvis site` warns of it: Recovery 5 there takes it out.
-- The first control-plane node's `/usr/local/bin/helm` is no longer used; `sudo rm
-  /usr/local/bin/helm` there removes it.
+An env on v0.8.5 moves straight to this release. In this order, in the instance repository; the
+move is the env's core PR (`docs/releasing.md`, "Move an env to a release").
+
+1. **Before the move:** a recovery key you make by hand takes `age-keygen -pq=false`. v0.8.5's
+   step 5 below says bare `age-keygen`, which from age 1.4.0 (core's pin) makes a post-quantum key
+   (`age1pq1…`), the kind core doesn't read: `--recovery-recipient` refuses it. One already on
+   `.sops.yaml`'s rule is replaced the way [Recovery](docs/secrets.md#recovery) 5's last
+   sentence replaces the recovery key.
+2. **The move:** merge the env's core PR, then on the controller `git pull` and
+   `jarvis up --env <env>`. It crosses k3s 1.36 to 1.37 on each node that doesn't set its own
+   `k3s_version`, after the etcd snapshot `pre-v1.37.3-k3s1-<node>-<time>` (the way back is
+   [Roll back k3s](docs/backups.md#roll-back-k3s)), and ends with `jarvis verify`. An env that
+   sets `k3s_version` with `k3s_sha256` stays on its own: move it one minor at a time, since a
+   pin that skips one gets a `WARN`.
+3. **Once `jarvis up` passes:**
+   - An env recovered with its recovery key (Recovery 1 in `docs/secrets.md`) holds that key in
+     `flux-system/sops-age` too, and `jarvis site` warns of it: Recovery 5 there takes it out.
+   - The first control-plane node's `/usr/local/bin/helm` is no longer used; `sudo rm
+     /usr/local/bin/helm` there removes it.
+4. **Your own scripts and runbooks,** at any time:
+   - A script that reads `jarvis verify`'s output: a first run's line is `PASS <check> (<note>)`,
+     not `WARN`, and a backup `FAIL` line carries its next step after a semicolon. A
+     `k3s charts deployed` line follows `core workloads available`, the HTTPS line has one
+     `issuer=`, and `kubelets reporting` and `FAIL too freshly started to judge` are gone. A
+     script that reads `jarvis up`'s output no longer sees `PASS up: Flux reads what this
+     checkout holds`.
+   - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in
+     `/usr/bin` on Ubuntu and on macOS), and names either one that is missing before it changes
+     anything.
 
 ## v0.8.5
 
