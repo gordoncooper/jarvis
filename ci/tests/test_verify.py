@@ -166,6 +166,8 @@ class Cluster:
     chart_jobs: bool = True
     chart_target: str | None = None
     charts_rc: int = 0
+    releases_rc: int = 0
+    workloads_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
@@ -231,7 +233,8 @@ class Cluster:
             return completed(argv, {"items": names}, returncode=self.namespaces_rc, stderr="forbidden")
         if read == "get deployments,statefulsets,daemonsets -A -o json":
             return completed(argv, {"items": [{"kind": kind, "metadata": {"namespace": namespace, "name": name}}
-                                              for name, (kind, namespace, _) in self.workloads.items()]})  # fmt: skip
+                                              for name, (kind, namespace, _) in self.workloads.items()]},
+                             returncode=self.workloads_rc, stderr="forbidden")  # fmt: skip
         rollout = {f"rollout status {kind.lower()}/{name} -n {namespace} --timeout=5s": answer
                    for name, (kind, namespace, answer) in self.workloads.items()}  # fmt: skip
         if read in rollout:
@@ -249,7 +252,7 @@ class Cluster:
             records = [{"metadata": {"name": f"sh.helm.release.v1.{name}.v{version}",
                                      "labels": {"name": name, "owner": "helm", "status": status, "version": version}}}
                        for version, status in self.charts[name]]  # fmt: skip
-            return completed(argv, {"items": records})
+            return completed(argv, {"items": records}, returncode=self.releases_rc, stderr="forbidden")
         if read == "get pods -A -o json":
             if self.pods_rc:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
@@ -282,8 +285,9 @@ class Cluster:
         return completed(argv, "", returncode=1, stderr=f"unexpected {argv}")
 
 
-def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None) -> int:
-    """jarvis verify of env-test, its files written as the cluster's fields say."""
+def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None,
+         smoke: bool = False) -> int:
+    """jarvis verify (--smoke if smoke) of env-test, its files written as the cluster's fields say."""
     # The kubeconfig a printed next step names is the env's own, under this home.
     monkeypatch.setenv("HOME", "/home/op")
     env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example")
@@ -303,7 +307,7 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
 
     monkeypatch.setattr(verify_platform.socket, "getaddrinfo", getaddrinfo)
     return verify_tool.run(root, "env-test", kubectl or cluster.kubectl, fetch or cluster.fetch, issuer or cluster.issuer,
-                           now=NOW)
+                           now=NOW, smoke=smoke)
 
 
 # The line each check prints for a sound env, in verify's order; None: a check such an env does not run.
@@ -322,6 +326,19 @@ _KUBECTL = "kubectl --kubeconfig /home/op/.kube/jarvis-env-test.yaml"
 def _out(**lines: str) -> str:
     """verify's whole output: each check's line for a sound env, or the line given in its place."""
     return "".join(f"{line}\n" for key, sound in _LINES.items() if (line := lines.get(key, sound)))
+
+
+def test_smoke_runs_the_probes_of_each_feature_the_env_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: jarvis verify --smoke runs core's probes, then each probe of a feature the env's switches list, the list
+    verify read for its own checks."""
+    reported: list[list[str]] = []
+    monkeypatch.setattr(verify_tool, "_report", lambda checks: reported.append([label for label, _ in checks]) or 0)
+    monkeypatch.setattr(verify_tool._smoke, "open_scratch", lambda ctx: None)
+    monkeypatch.setattr(verify_tool._smoke, "close_scratch", lambda ctx: None)
+    assert _run(tmp_path, Cluster(switches="features: [app-dns]\n"), monkeypatch, smoke=True) == 0
+    assert reported[-1] == ["smoke: Certificate from internal-ca Ready",
+                            "smoke: core admission admits testapp's copy and refuses it unpinned or privileged",
+                            "smoke: a new HTTPRoute name answers at App DNS"]
 
 
 def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -471,6 +488,8 @@ _STATES = {
                                                       "Helm release's revision 2 is failed; read its Job's logs: "
                                                       f"{_KUBECTL} logs job/helm-install-traefik -n kube-system")),
     "k3s-charts-unreadable": ({"charts_rc": 1}, _out(charts="FAIL k3s charts deployed: list HelmCharts: forbidden")),
+    "k3s-chart-releases-unreadable": ({"releases_rc": 1}, _out(charts="FAIL k3s charts deployed: list kube-system/traefik-crd's Helm releases: forbidden")),
+    "workloads-unreadable": ({"workloads_rc": 1}, _out(workloads="FAIL core workloads available: list deployments,statefulsets,daemonsets: forbidden")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
     # A pod's spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: app/web: CrashLoopBackOff")),

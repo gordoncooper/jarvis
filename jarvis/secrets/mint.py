@@ -35,7 +35,7 @@ from cryptography.x509.oid import NameOID
 from jarvis.apps import backups as _app_backups
 from jarvis.apps import values as _apps
 from jarvis.env.runtime import instance_root, kubeconfig_for
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 from jarvis.secrets import age as _age
 from jarvis.secrets import sops as _sops
@@ -293,11 +293,9 @@ def _secret_name(filename: str) -> str:
 
 
 def _git_env() -> dict[str, str]:
-    """Environment for a git read. Git-location variables are not passed on; messages are
-    in C so the stderr checks below do not depend on the operator's locale."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env["LC_ALL"] = "C"
-    return env
+    """Environment for a git read: git_env's, with messages in C so the stderr checks below do not
+    depend on the operator's locale."""
+    return {**git_env(), "LC_ALL": "C"}
 
 
 def _git_unavailable(result: subprocess.CompletedProcess[str], rel: str) -> None:

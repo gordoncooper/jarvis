@@ -271,6 +271,22 @@ def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml
     assert _problems(tmp_path) == _problems(tmp_path, "env-test") == [f".sops.yaml: {message}"]
 
 
+def test_an_envs_rule_encrypts_only_to_cores_kind_of_key(tmp_path: Path) -> None:
+    """Rule: every recipient on an env's rule is an X25519 age key, the kind jarvis secrets --rotate age reads: one of
+    another kind (a post-quantum key set by hand with sops --update-recipients, its files sealed to it) fails."""
+    _write_env(tmp_path)
+    quantum = f"age1pq1{'q' * 1900}"
+    for sealed in (tmp_path / "envs" / "env-test" / "secrets").glob("*.sops.yaml"):
+        doc = yaml.safe_load(sealed.read_text(encoding="utf-8"))
+        doc["sops"]["age"].append({"recipient": quantum, "enc": "x"})
+        sealed.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    rule = {**RULE, "age": f"{FIXTURE_RECIPIENT},{quantum}"}
+    (tmp_path / ".sops.yaml").write_text(yaml.safe_dump({"creation_rules": [rule]}, sort_keys=False), encoding="utf-8")
+    assert _problems(tmp_path) == _problems(tmp_path, "env-test") == [
+        ".sops.yaml: the rule for envs/env-test/secrets/ encrypts to age1pq1qqqqqqqqq..., not an X25519 age public key"
+        " (age1...), the kind core reads; age-keygen -pq=false makes one"]
+
+
 def test_envs_limits_the_env_checks_to_the_named_envs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Rule: ENVS names the envs validate_env_tree checks, so an instance CI leg checks one env
     against its own core pin; .sops.yaml rules still see every env folder."""

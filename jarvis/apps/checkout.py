@@ -26,7 +26,7 @@ import yaml
 
 from jarvis.apps import values as _apps
 from jarvis.env.runtime import instance_root
-from jarvis.paths import PRODUCT_ROOT, cache_dir
+from jarvis.paths import PRODUCT_ROOT, cache_dir, git_env
 
 REPO_ROOT = PRODUCT_ROOT
 
@@ -64,7 +64,7 @@ def _fetch_now() -> str | None:
         raise AppsRepoError(str(exc)) from exc
     if checkout is None:
         return None
-    head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True)
+    head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True, env=git_env())
     print(f"jarvis: apps repository at {head.stdout.strip()}", file=sys.stderr)
     os.environ[_APPS_REPO_ENV] = str(checkout)
     return str(checkout)
@@ -75,7 +75,7 @@ _PINNED_VIEWS: dict[tuple[Path, tuple[tuple[str, str], ...]], Path] = {}
 
 def _archive(checkout: Path, tag: str, app: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(["git", "-C", str(checkout), "archive", "--format=tar", tag, app],
-                          capture_output=True, check=False)
+                          capture_output=True, check=False, env=git_env())
 
 
 def _pinned_view(checkout: Path, env_dir: Path) -> Path:
@@ -94,7 +94,7 @@ def _pinned_view(checkout: Path, env_dir: Path) -> Path:
         if archive.returncode and not fetched:
             # A pin newer than the checkout's last fetch: fetch its tags once (it moves no branch).
             fetched = True
-            subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "--tags"], capture_output=True, check=False)
+            subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "--tags"], capture_output=True, check=False, env=git_env())
             archive = _archive(checkout, tag, app)
         if archive.returncode:
             raise AppsRepoError(f"{checkout}: no tag {app}/{version} with an {app}/ folder, even after fetching "
@@ -171,7 +171,7 @@ def require(instance: Path) -> None:
 
 
 def _git(dest: Path, *args: str) -> None:
-    proc = subprocess.run(["git", "-C", str(dest), *args], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["git", "-C", str(dest), *args], capture_output=True, text=True, check=False, env=git_env())
     if proc.returncode:
         raise AppsCheckoutError(f"git {' '.join(args[:2])} failed: {(proc.stderr or proc.stdout).strip()}")
 

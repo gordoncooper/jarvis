@@ -1,11 +1,16 @@
 """jarvis node's plays: prep.yml shows the node's address, and update.yml's steps warn of what they can go on with: a
-reboot of this controller among other nodes, left for after the run, and a jarvis verify FAIL from before the first node."""
+reboot of this controller among other nodes, left for after the run, and a jarvis verify FAIL from before the first node.
+Its wait for a node to be back (roles/k3s/tasks/ready.yml) and its drain (tasks/drain.yml) run against a loopback API
+server."""
 
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 
+import apiserver
 import pytest
 from ansible_role_proof import LOCALHOST, failed_task, load_ansible, local_play, playbook, said
 from conftest import require_cli
@@ -136,3 +141,113 @@ def test_prep_shows_the_nodes_address_and_warns_without_one(tmp_path: Path, addr
     assert (run.returncode, failed_task(run)) == (0, None), run.output
     assert (said(run, "Report the node's address"), said(run, "Warn of a node with no primary address")) == (
         {"node-1": reported}, {"node-1": warned}), run.output
+
+
+def _write(api: apiserver.Api, method: str, path: str, doc: dict) -> dict:
+    status, answer = api.request(method, path, doc)
+    assert status in (200, 201), answer
+    return json.loads(answer)
+
+
+@pytest.fixture(scope="module")
+def cluster():
+    """A loopback API server holding Node cp-1, with a kubeconfig for it alone."""
+    admin = apiserver.token()
+    with apiserver.serve({admin: "proof,proof,system:masters"}) as (port, work):
+        api = apiserver.Api(port, admin)
+        api.config = api.kubeconfig(work / "kubeconfig")
+        _write(api, "POST", "/api/v1/nodes", {"apiVersion": "v1", "kind": "Node", "metadata": {"name": "cp-1"}})
+        apiserver.eventually(lambda: api.request("GET", "/api/v1/namespaces/default")[0] == 200, "namespace default")
+        yield api
+
+
+def _on_cp_1(tmp_path: Path, cluster: apiserver.Api, tasks: list[dict], extra: dict) -> object:
+    """tasks on cp-1, the control plane, with the venv's Python (kubernetes.core's client) reaching only cluster."""
+    require_cli("ansible-playbook")
+    play = local_play(tmp_path, "".join(f"    - {json.dumps(task)}\n" for task in tasks), hosts="all")
+    inventory = tmp_path / "hosts.yml"
+    inventory.write_text(json.dumps({"all": {"children": {"control_plane": {"hosts": {
+        "cp-1": {"ansible_connection": "local", "ansible_python_interpreter": sys.executable}}}}}}), encoding="utf-8")
+    reach = {"K8S_AUTH_KUBECONFIG": str(cluster.config), "KUBECONFIG": str(cluster.config),
+             **{key: None for key in os.environ if key.lower() in ("https_proxy", "http_proxy", "all_proxy")}}
+    return playbook(play, "-i", inventory, "-e", json.dumps({"k3s_kubeconfig_path": str(cluster.config), **extra}),
+                    json=True, env=reach)
+
+
+# One retry, at once: the waits' own delays are for a real node.
+_READY = load_ansible("roles/k3s/tasks/ready.yml")
+_READY[0]["block"][0]["delay"] = 0
+
+
+@pytest.mark.parametrize(("boot", "kubelet", "ready", "extra", "stopped"), [
+    pytest.param("boot-2", "v1.36.5+k3s1", "True", {"k3s_ready_boot_id": "boot-2"}, "", id="this-boot"),
+    pytest.param("boot-1", "v1.36.5+k3s1", "True", {"k3s_ready_boot_id": "boot-2"}, "from this boot", id="the-boot-before"),
+    pytest.param("boot-2", "v1.36.5+k3s1", "False", {"k3s_ready_boot_id": "boot-2"}, "from this boot", id="this-boot-not-ready"),
+    pytest.param("boot-1", "v1.37.3+k3s1", "True", {}, "", id="the-pinned-release"),
+    pytest.param("boot-1", "v1.36.5+k3s1", "True", {}, "on k3s v1.37.3+k3s1", id="the-release-before"),
+])
+def test_a_node_is_back_only_when_ready_from_this_boot_or_on_the_pinned_release(
+    cluster: apiserver.Api, tmp_path: Path, boot: str, kubelet: str, ready: str, extra: dict, stopped: str
+) -> None:
+    """Rule: the wait after a restart passes only for a Ready node whose kubelet started since: from this boot where jarvis
+    node update gives its boot id, on any release, else on the pinned k3s release; otherwise it stops the run, saying which."""
+    node = json.loads(cluster.request("GET", "/api/v1/nodes/cp-1")[1])
+    node["status"] = {"nodeInfo": {"bootID": boot, "kubeletVersion": kubelet, "machineID": "", "systemUUID": "", "kernelVersion": "",
+                                   "osImage": "", "containerRuntimeVersion": "", "kubeProxyVersion": "", "operatingSystem": "linux",
+                                   "architecture": "amd64"},
+                      "conditions": [{"type": "Ready", "status": ready}]}
+    _write(cluster, "PUT", "/api/v1/nodes/cp-1/status", node)
+    run = _on_cp_1(tmp_path, cluster, _READY, {"k3s_ready_timeout": 5, "k3s_version": "v1.37.3+k3s1", "k3s_service_name": "k3s", **extra})
+    assert said(run, "Stop when this node is not Ready") == ({"cp-1": (
+        f"cp-1 is not Ready {stopped} 5 s after k3s started, so no later host was changed. Read journalctl -u k3s on it. "
+    )} if stopped else {}), run.output
+
+
+_DRAIN = load_ansible("tasks/drain.yml")
+_DRAIN[0]["block"][0]["delay"] = 0
+_DRAIN[0]["block"][0]["kubernetes.core.k8s_drain"]["delete_options"]["wait_timeout"] = 1
+_REPLICA_SET = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-1", "uid": "a1111111-1111-1111-1111-111111111111",
+                "controller": True}
+
+
+@pytest.fixture
+def default(cluster: apiserver.Api):
+    """cluster, with the pods and budgets a test leaves in namespace default gone after it."""
+    yield cluster
+    for path in ("/api/v1/namespaces/default/pods?gracePeriodSeconds=0", "/apis/policy/v1/namespaces/default/poddisruptionbudgets"):
+        assert cluster.request("DELETE", path)[0] == 200
+
+
+@pytest.mark.parametrize(("grace", "running", "budgets", "stopped"), [
+    pytest.param(0, False, {}, "", id="drains"),
+    pytest.param(30, False, {}, "timeout reached while pods were still running. PodDisruptionBudgets that allow no disruption:"
+                 " none.", id="a-pod-still-terminating"),
+    pytest.param(0, True, {"held": 0, "spare": 1}, "Failed to delete pod default/web due to: Cannot evict pod as it would violate"
+                 " the pod's disruption budget. PodDisruptionBudgets that allow no disruption: default/held.", id="a-budget-allowing-none"),
+])
+def test_a_drain_that_does_not_finish_stops_the_run_naming_each_budget_that_allows_none(
+    default: apiserver.Api, tmp_path: Path, grace: int, running: bool, budgets: dict[str, int], stopped: str
+) -> None:
+    """Rule: jarvis node update's drain stops the run when a pod is still terminating at its timeout (k8s_drain only warns)
+    or an eviction is refused, naming each PodDisruptionBudget that allows no disruption and none that allows one."""
+    pod = _write(default, "POST", "/api/v1/namespaces/default/pods", {
+        "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web", "labels": {"app": "web"}, "ownerReferences": [_REPLICA_SET]},
+        "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": grace, "containers": [{"name": "c", "image": "x"}]}})
+    if running:
+        # A Pending pod's eviction passes whatever its budget says.
+        pod["status"] = {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}
+        _write(default, "PUT", "/api/v1/namespaces/default/pods/web/status", pod)
+    for name, allowed in budgets.items():
+        budget = _write(default, "POST", "/apis/policy/v1/namespaces/default/poddisruptionbudgets", {
+            "apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": {"name": name},
+            "spec": {"maxUnavailable": allowed, "selector": {"matchLabels": {"app": "web" if allowed == 0 else name}}}})
+        # What the disruption controller would say, which this server runs none of.
+        budget["status"] = {"observedGeneration": budget["metadata"]["generation"], "disruptionsAllowed": allowed,
+                            "currentHealthy": 1, "desiredHealthy": 1 - allowed, "expectedPods": 1}
+        _write(default, "PUT", f"/apis/policy/v1/namespaces/default/poddisruptionbudgets/{name}/status", budget)
+    # No retries left: ansible-core runs the task once, and does not read its until.
+    run = _on_cp_1(tmp_path, default, _DRAIN, {"update_drain_timeout": 0})
+    assert said(run, "Stop when this node does not drain") == ({"cp-1": (
+        f"cp-1 did not drain in 0 s, and no later host was changed: {stopped} Once the budget allows one, run jarvis node"
+        " update again; until then the node may stay cordoned (kubectl uncordon cp-1)."
+    )} if stopped else {}), run.output

@@ -76,6 +76,23 @@ the upgrade.
   Flux Ready`). App DNS's **Turn it on** no longer says to run `jarvis verify` again.
 - App DNS's host step restarts systemd-resolved after it points `resolv.conf` at resolved's upstream
   list, not before, so an edge host resolves throughout the switch.
+- A commit in a linked worktree of an instance repository no longer re-makes the repository bare:
+  the pre-commit hook's `jarvis validate` inherited git's `GIT_DIR` and `GIT_INDEX_FILE` for the
+  worktree, so its `git init` of core's cached checkout, and of the apps checkout, acted on the
+  instance's own repository. Every git call the CLI makes in a repository of its own now drops the
+  variables `git rev-parse --local-env-vars` names but the config ones; the secret scan keeps the
+  hook's, so `--staged` still reads the index the commit makes.
+- `jarvis validate` fails a recipient on an env's `.sops.yaml` rule that isn't an X25519 age key
+  (`age1…`), such as a post-quantum key set by hand with `sops --update-recipients`, which `jarvis
+  secrets --rotate age` would refuse on the day the working key is lost.
+- Making an age key with an `age-keygen` older than 1.3.0 fails with its own words (`flag provided
+  but not defined: -pq`), not only `age-keygen failed`.
+- `jarvis doctor` no longer requires `age`, which core never runs; `age-keygen` stays.
+- A `--core` checkout without its CLI names the fix with its venv in the checkout,
+  `UV_PROJECT_ENVIRONMENT=<core>/.venv mise -C <core> run deps`, so a shell that exports the variable
+  doesn't put it elsewhere.
+- `jarvis node update`'s drain names each budget that allows no disruption without a space before
+  the full stop.
 - An env that follows a core branch runs the branch's tip, fetched into the cache with its `WARN`,
   also when `jarvis` runs from a core checkout on a branch of that name, which ran itself as it
   was, however far behind the tip; `--core` still runs its checkout, now always with `WARN jarvis:

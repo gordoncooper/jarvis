@@ -159,6 +159,17 @@ def test_the_features_stage_substitutes_only_the_listed_features_values(tmp_path
     assert "substitute" not in stage["spec"]["postBuild"]
 
 
+def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> None:
+    """Rule: with App DNS listed and service_cidr unset, the render has no address to give App DNS and writes the rest,
+    and validate says the key is required, rather than the render failing on a missing key."""
+    copy = _copy(tmp_path, "app-dns")
+    _edit(copy.env_dir, "cluster-vars", {"service_cidr": None})
+    render_switches(copy.env_dir, copy.root)
+    with pytest.raises(ValidationError) as caught:
+        validate_one_env(copy.root, copy.name)
+    assert caught.value.messages == [f"envs/{copy.name}/values/cluster-vars.yaml: (top level): 'service_cidr' is a required property"]
+
+
 def test_every_feature_hook_resolves() -> None:
     """Rule: every hook a feature's row names resolves to a function, so a renamed one fails here, not in an env."""
     hooks = [(name, field.name) for name, row in _features.ROWS.items() for field in dataclasses.fields(row)

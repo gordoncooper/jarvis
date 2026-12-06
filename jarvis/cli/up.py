@@ -22,7 +22,7 @@ from jarvis.cli import doctor
 from jarvis.env import flux_state, validate
 from jarvis.env.runtime import kubeconfig_for, kubectl, reason
 from jarvis.node import site
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema.env import ROOT_SOURCE
 from jarvis.secrets import mint
 from jarvis.verify import run as verify
@@ -41,7 +41,7 @@ _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
 def _git(instance: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False)
+    return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False, env=git_env())
 
 
 def flux_source(instance: Path, env: str) -> tuple[str, str]:
