@@ -16,6 +16,8 @@ from support import (
     REPO_ROOT,
     RUN_MODULE,
     copy_sample,
+    git,
+    hook_in_linked_worktree,
     render_switches,
 )
 
@@ -119,25 +121,13 @@ def test_fetch_checks_out_the_default_branch_with_every_tag(tmp_path: Path) -> N
 def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: the checkout is a repository of its own also from a git hook in a linked worktree of the instance (the
     pre-commit hook's validate fetches it for an env with apps), whose GIT_DIR and GIT_INDEX_FILE git exports: the
-    instance stays a work tree with its index, and the checkout holds the apps' default branch."""
+    instance stays a work tree with its index and no remote, and the checkout holds the apps' default branch."""
     sha = _apps_remote(tmp_path / "remote")
-    instance, worktree = tmp_path / "instance", tmp_path / "worktree"
+    instance = tmp_path / "instance"
     _write_env(instance, "env-b", f"file://{tmp_path / 'remote'}", ["notes"])
-
-    def git(repo: Path, *args: str) -> str:
-        return subprocess.run([*_GIT, "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
-
-    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "envs"), ("worktree", "add", "-q", "-b", "wt", str(worktree))):
-        git(instance, *args)
-    gitdir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
-    index = (gitdir / "index").read_bytes()
-    monkeypatch.setenv("GIT_DIR", str(gitdir))
-    monkeypatch.setenv("GIT_INDEX_FILE", str(gitdir / "index"))
-    checkout = _fetch(tmp_path, worktree)
-    monkeypatch.delenv("GIT_DIR")
-    monkeypatch.delenv("GIT_INDEX_FILE")
+    with hook_in_linked_worktree(instance, monkeypatch) as worktree:
+        checkout = _fetch(tmp_path, worktree)
     assert checkout is not None
-    assert (git(instance, "config", "--get", "core.bare"), (gitdir / "index").read_bytes()) == ("false", index)
     assert git(checkout, "rev-parse", "HEAD") == sha
 
 

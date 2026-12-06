@@ -41,6 +41,7 @@ from support import (
     app_pod,
     app_route,
     app_wiring,
+    hook_in_linked_worktree,
     kyverno_generated,
     run_admission,
     yaml_docs,
@@ -474,26 +475,14 @@ def test_app_check_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_wa
     """Rule: kustomize's own git runs in a repository of its own, also from a git hook in a linked worktree of the
     instance (the pre-commit hook's validate checks each listed app), whose GIT_DIR and GIT_INDEX_FILE git exports: an
     app's remote resource leaves the instance a work tree, with its index and no remote of the app's."""
-    instance, worktree = tmp_path / "instance", tmp_path / "worktree"
+    instance = tmp_path / "instance"
     instance.mkdir()
     (instance / "README.md").write_text("instance\n", encoding="utf-8")
-
-    def git(repo: Path, *args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False).stdout.strip()
-
-    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "instance"), ("worktree", "add", "-q", str(worktree))):
-        git(instance, *args)
-    gitdir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
-    index = (gitdir / "index").read_bytes()
     folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
     (folder / "deploy" / "kustomization.yaml").write_text("resources:\n  - web.yaml\n  - https://example.invalid/owner/repo//deploy?ref=v1\n")
-    monkeypatch.setenv("GIT_DIR", str(gitdir))
-    monkeypatch.setenv("GIT_INDEX_FILE", str(gitdir / "index"))
-    (problem,) = check_folder(folder)
-    monkeypatch.delenv("GIT_DIR")
-    monkeypatch.delenv("GIT_INDEX_FILE")
+    with hook_in_linked_worktree(instance, monkeypatch):
+        (problem,) = check_folder(folder)
     assert problem.startswith("web-demo/deploy: kustomize build failed (remote resources are off, as on the cluster): "), problem
-    assert (git(instance, "config", "--get", "core.bare"), (gitdir / "index").read_bytes(), git(instance, "remote")) == ("false", index, "")
 
 
 def _edit_app(folder: Path, edit) -> None:
