@@ -92,6 +92,12 @@ the upgrade.
   read failed.
 - `platform-controllers` sets `wait: true` in place of its list of three health checks, so it is
   Ready only once everything it applies is, the Flux Operator's HelmRelease included.
+- age is 1.4.0, whose `age-keygen` makes a post-quantum hybrid key (`age1pq1…`) unless told
+  otherwise. Core's key checks and the Flux Operator role read only the X25519 kind (`age1…`), so
+  `jarvis init`, `env add`, `secrets --add-recovery-key` and `--rotate age` ask for it
+  (`age-keygen -pq=false`), as they got it before. A key made by hand for `--recovery-recipient`
+  or [Recovery](docs/secrets.md#recovery) step 3 takes the same flag, and a refusal of another
+  kind of key says so.
 - A k3s pin more than one minor above a node's k3s, or below its minor, gets a `WARN` from
   `site.yml`'s opening play, in check mode too, that names the risk and the new runbook
   [Roll back k3s](docs/backups.md#roll-back-k3s), and the run goes on: `WARN <node> runs k3s

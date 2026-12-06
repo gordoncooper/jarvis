@@ -12,6 +12,7 @@ from ansible_role_proof import load_cluster_vars
 from jarvis.checks.flux_build import env_tree
 from jarvis.env.validate import CHECKS
 from jarvis.render.cluster_vars import CLUSTER_VARS_PUBLISHED, cluster_vars_configmap
+from jarvis.secrets.age import create_key
 from support import ExampleCopy, git, sample_root
 
 
@@ -44,7 +45,7 @@ def test_secret_scan_rejects_planted_age_key(tmp_path: Path, monkeypatch: pytest
     git(tmp_path, "init", "-q")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
     clean = CHECKS["secret-scan"](tmp_path)
-    subprocess.run(["age-keygen", "-o", str(tmp_path / "key.txt")], check=True, capture_output=True)
+    create_key(tmp_path / "key.txt")
     git(tmp_path, "add", "key.txt")
     git(tmp_path, "commit", "-q", "-m", "plant")
     git(tmp_path, "rm", "-q", "key.txt")
@@ -60,15 +61,11 @@ def test_secret_scan_reads_what_is_staged(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("NO_COLOR", "1")
     git(tmp_path, "init", "-q")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
-    subprocess.run(["age-keygen", "-o", str(tmp_path / "key.txt")], check=True, capture_output=True)
+    create_key(tmp_path / "key.txt")
     git(tmp_path, "add", "key.txt")
     found = CHECKS["secret-scan"](tmp_path)
     # Each finding names its file; gitleaks's last line, after the time, counts them.
     assert "File:        key.txt" in found and found[-1].split(" ", 1)[1].startswith("WRN leaks found: "), found
-
-
-def _age_key(path: Path) -> None:
-    subprocess.run(["age-keygen", "-o", str(path)], check=True, capture_output=True)
 
 
 def _plain(tmp_path: Path, key: bool) -> Path:
@@ -77,7 +74,7 @@ def _plain(tmp_path: Path, key: bool) -> Path:
     path.mkdir()
     (path / "notes.txt").write_text("nothing to hide\n", encoding="utf-8")
     if key:
-        _age_key(path / "key.txt")
+        create_key(path / "key.txt")
     return path
 
 
@@ -88,7 +85,7 @@ def _shallow(tmp_path: Path, key: str | None) -> Path:
     git(tmp_path, "init", "-q", str(source))
     for step in ("one", "two", "three"):
         if (key, step) in {("before", "one"), ("last", "three")}:
-            _age_key(source / "key.txt")
+            create_key(source / "key.txt")
             git(source, "add", "key.txt")
         if (key, step) == ("before", "two"):
             git(source, "rm", "-q", "key.txt")
