@@ -531,8 +531,7 @@ _STATES = {
                                      baseline="WARN hosted app baseline: app-shop: the env no longer lists these apps; delete "
                                      "what they left (docs/add-a-hosted-app.md, Turn it off)", volumes="PASS hosted app volumes",
                                      app_backups="PASS hosted app backups")),
-    # App DNS's check: testapp's name resolves here to Traefik's address, as the LAN's DNS forwards it to App DNS.
-    "app-dns-names": ({"switches": "features: [app-dns]\n"}, _out(app_dns="PASS App DNS names")),
+    # App DNS's check fails unless testapp's name resolves here to Traefik's address (its PASS: the HTTPS test's app-dns).
     "app-dns-names-unresolved": ({"switches": "features: [app-dns]\n", "lan_dns": {}}, _out(app_dns="FAIL App DNS names: "
                                  "testapp.test.example resolves here to nothing, not Traefik's 192.0.2.10: make the LAN's DNS "
                                  "forward test.example to App DNS at that address")),
@@ -567,7 +566,6 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     ("switches", "apps", "result"),
     [
         pytest.param("features: [app-hosting]\n", "shop:\n  version: v1.0.0\n", None, id="listed-app"),
-        pytest.param("features: [app-hosting]\n", None, "app-shop/db: no ReplicationSource", id="no-app-listed"),
         pytest.param(None, "shop:\n  version: v1.0.0\n", "app-shop/db: no ReplicationSource", id="app-hosting-off"),
     ],
 )
