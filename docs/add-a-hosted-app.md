@@ -98,5 +98,12 @@ Changing the app later is a new tag in the apps repository; the env runs it once
 ## Turn it off
 
 1. Remove its entry from `values/apps.yaml` and render again. Commit and push. Flux prunes the app's Kustomizations, which prune its objects, or its HelmRelease, which uninstalls the chart.
-2. Delete what `prune: disabled` kept, as the cluster admin: namespace `app-<name>` (its volumes go with it), ServiceAccount `flux-system/app-<name>` and GitRepositories `flux-system/app-<name>` and `app-<name>-file` (for a chart app, `app-<name>-file` and its chart source `app-<name>`). Retire its backup credential as the backups contract says.
+2. Delete what `prune: disabled` kept, as the cluster admin. First namespace `app-<name>` (its volumes go with it), then its label, since with the App gone `app-file` refuses every write there, the last ones that let its volumes and LoadBalancers go included:
+
+   ```bash
+   kubectl delete namespace app-<name> --wait=false
+   kubectl label namespace app-<name> hosting.jarvis.io/app-
+   ```
+
+   Then ServiceAccount `flux-system/app-<name>` and GitRepositories `flux-system/app-<name>` and `app-<name>-file` (for a chart app, `app-<name>-file` and its chart source `app-<name>`). Retire its backup credential as the backups contract says.
 3. With no app left, the env may turn app hosting off: remove `app-hosting` from `values/switches.yaml` and render again. Its objects prune but the App CRD, which keeps `prune: disabled`: delete it by hand once no App is left ([Turn it off](../core/feature/app-hosting/CONTRACT.md#turn-it-off)).
