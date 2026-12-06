@@ -136,7 +136,7 @@ def run(
         _line(f"FAIL LAN HTTPS and certificate: {exc}")
         failed += 1
     else:
-        _line(f"PASS LAN HTTPS and certificate issuer={cert_issuer}")
+        _line(f"PASS LAN HTTPS and certificate {cert_issuer}")
     if smoke:
         failed += _run_smoke(ctx, (*names, _switches.APP_DNS) if app_dns else names)
     return int(bool(failed))

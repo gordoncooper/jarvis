@@ -1,6 +1,6 @@
 // A controller in a container: open this repository in it and every jarvis command works, with
 // nothing installed on the machine but a container runtime. setup.sh installs mise, uv and the
-// jarvis CLI; each command then installs the tools its env's core release pins. The age key,
+// jarvis CLI; each command then installs the tools its env's core release pins. The age keys,
 // kubeconfigs and SSH keys stay on the machine and are mounted in, never copied.
 {
   "name": "jarvis",

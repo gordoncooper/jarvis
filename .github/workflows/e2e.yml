@@ -107,8 +107,6 @@ jobs:
           APP_DNS_FLAG: ${{ matrix.app_dns == 'on' && '--app-dns' || '' }}
         run: |
           set -euo pipefail
-          age-keygen -o "${RUNNER_TEMP}/age.key" 2>/dev/null
-          chmod 600 "${RUNNER_TEMP}/age.key"
           # Core at the commit under test, on its own temporary branch; a release tag push reads the tag.
           core_ref="refs/heads/${E2E_BRANCH}-core"
           [[ "${GITHUB_REF}" == refs/tags/v* ]] && core_ref="${GITHUB_REF}"
@@ -116,7 +114,7 @@ jobs:
           .venv/bin/python ci/e2e/make-env --env "${E2E_ENV}" \
             --repo-url "https://github.com/${GITHUB_REPOSITORY}" \
             --ref "refs/heads/${E2E_BRANCH}" --core-ref "${core_ref}" \
-            --apps-url "${APPS_URL}" --key-file "${RUNNER_TEMP}/age.key" \
+            --apps-url "${APPS_URL}" --key-file "${RUNNER_TEMP}/age/keys.txt" \
             --node "k3d-${E2E_ENV}-server-0" ${APP_DNS_FLAG}
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git config user.name "e2e"

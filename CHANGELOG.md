@@ -37,6 +37,12 @@ the upgrade.
   now warns only of what a hosted app the env no longer lists left behind.
 - `jarvis verify` reads the rebuild hold first, and its line, like the drill's refusal, says to
   run `jarvis restore --all --env <env>`.
+- `jarvis verify` has a new check, `k3s charts deployed`: it fails each chart k3s installs (Traefik,
+  its CRDs) whose latest Helm release isn't `deployed`, and names the chart's Job, whose logs say
+  why. Under `failurePolicy: retry`, which core's HelmChartConfigs keep, a failed upgrade's Job
+  completes and the HelmChart doesn't read Failed, so verify passed while k3s retried it every few
+  seconds. Its HTTPS line prints openssl's `issuer=` once: `PASS LAN HTTPS and certificate
+  issuer=…`.
 - `jarvis restore` runs no pod of its own to bind an unbound PVC: its ReplicationDestination
   places VolSync's mover where the PVC's workloads run, or on `--node`, and the mover, the claim's
   first consumer, binds the volume there. A workload's `nodeSelector` becomes a node-affinity term,
@@ -92,6 +98,12 @@ the upgrade.
   read failed.
 - `platform-controllers` sets `wait: true` in place of its list of three health checks, so it is
   Ready only once everything it applies is, the Flux Operator's HelmRelease included.
+- age is 1.4.0, whose `age-keygen` makes a post-quantum hybrid key (`age1pq1…`) unless told
+  otherwise. Core's key checks and the Flux Operator role read only the X25519 kind (`age1…`), so
+  `jarvis init`, `env add`, `secrets --add-recovery-key` and `--rotate age` ask for it
+  (`age-keygen -pq=false`), as they got it before. A key made by hand for `--recovery-recipient`
+  or [Recovery](docs/secrets.md#recovery) step 3 takes the same flag, and a refusal of another
+  kind of key says so.
 - A k3s pin more than one minor above a node's k3s, or below its minor, gets a `WARN` from
   `site.yml`'s opening play, in check mode too, that names the risk and the new runbook
   [Roll back k3s](docs/backups.md#roll-back-k3s), and the run goes on: `WARN <node> runs k3s
@@ -188,6 +200,9 @@ the upgrade.
   stops in that release's CLI, as does a branch whose tip predates them.
 - `jarvis --version` names an env that follows a branch as `<env> follows <ref>`, where it printed
   the refusal.
+- `jarvis --core <checkout>` on a checkout that isn't set up says to run its deps task, `mise -C
+  <checkout> run deps`, where it said to delete the checkout and run again, which suits only the
+  cache's.
 - Core's k3s is v1.37.3+k3s1 (Kubernetes 1.37), the next minor from v1.36.5+k3s1, so `jarvis up`
   moves each env that doesn't set its own `k3s_version`, taking the etcd snapshot
   `pre-v1.37.3-k3s1-<node>-<time>` first. v1.37.3 bundles Traefik 3.7.19 (chart 42.4.1), and
@@ -214,7 +229,8 @@ the upgrade.
 ### Upgrading
 
 - A script that reads `jarvis verify`'s output: a first run's line is `PASS <check> (<note>)`, not
-  `WARN`, and a backup `FAIL` line carries its next step after a semicolon.
+  `WARN`, and a backup `FAIL` line carries its next step after a semicolon. A `k3s charts deployed`
+  line follows `core workloads available`, and the HTTPS line has one `issuer=`.
 - Move each env with the new step: once the move merges, `git pull` on the controller, then
   `jarvis up --env <env>`.
 - `jarvis node prep` needs `ssh-copy-id` and `ssh-keyscan` on the controller (OpenSSH's, in

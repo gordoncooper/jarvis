@@ -17,7 +17,6 @@ import atexit
 import dataclasses
 import functools
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -106,14 +105,10 @@ def fixture_apps_checkout() -> Path:
 
 
 def throwaway_key(root: Path) -> str:
-    """A new age key in root/.age/keys.txt; returns its public half."""
-    folder = root / ".age"
-    folder.mkdir(mode=0o700, exist_ok=True)
-    proc = subprocess.run(["age-keygen", "-o", str(folder / "keys.txt")], check=True, capture_output=True, text=True)
-    found = re.search(r"age1[0-9a-z]+", proc.stderr)
-    if found is None:
-        raise RuntimeError("age-keygen did not produce a public key")
-    return found.group(0)
+    """A new age key in root/.age/keys.txt, made as jarvis init makes one; returns its public half."""
+    from jarvis.secrets.age import create_key
+
+    return create_key(root / ".age" / "keys.txt")
 
 
 def _seal(root: Path, env: str, name: str, namespace: str, data: dict[str, str]) -> None:
