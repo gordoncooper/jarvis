@@ -7,6 +7,12 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- A review of a core PR (`agents/review.md`) approves when its only asks are about the PR's
+  description, and runs the tests the PR touches rather than the whole suite again when CI is
+  green at the head.
+
 ### Fixed
 
 - An env that follows a core branch runs the branch's tip, fetched into the cache with its `WARN`,
