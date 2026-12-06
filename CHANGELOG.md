@@ -40,6 +40,17 @@ the upgrade.
   every chart released as `flux-platform`, where they recognised an app's release by its shape.
 - `jarvis init --feature` names each feature's file the owner seals, with its `jarvis encrypt`
   line, among the next steps.
+- `jarvis verify` runs core's checks, then each listed feature's through its row. `LAN HTTPS and
+  certificate` always fetches the canary at Traefik's address; with App DNS listed, a new line,
+  `App DNS names`, checks that the controller resolves `testapp.<dns_suffix>` there, as the LAN's
+  DNS forwarding the zone makes it. The hosted-app lines follow app hosting's switch, so they
+  print with no app listed. Core's backup check leaves only the listed apps' namespaces to them: a
+  volume with no ReplicationSource in any other `app-` namespace now fails.
+- App DNS's host step moves from base-os to `core/feature/app-dns/host.yml`, which `jarvis site`
+  runs on every host, told whether the env lists App DNS. With it off, a host that ran it goes
+  back on the resolved stub. Its drop-in's comment line changes, so the first `jarvis site` after
+  the upgrade restarts systemd-resolved once on each edge host of an env with App DNS. App DNS's
+  contract gives the order to switch it on and off.
 - `jarvis validate` has no `app-hosting` check: it compared each app's wiring with a Python copy of
   core's own template, which `jarvis render --check` already holds to the env's values. e2e now
   proves what that copy stood for, on a cluster: acting as each example app's tenant, its rights
@@ -78,6 +89,8 @@ the upgrade.
   run. In the first minute `platform-configs` may fail one build
   (`core/feature/<name>/patches: no such file`) while the root source still includes the old
   core; its retry passes.
+- A script that ran `jarvis site --tags base-os` to take edge hosts off the resolved stub runs
+  `--tags resolved`.
 
 ## v0.8.6
 
