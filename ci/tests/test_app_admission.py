@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from jarvis.apps.app_file import check_folder, stand_in_crd, userinfo
+from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from support import (
     BOTH_FAIL,
@@ -470,19 +471,32 @@ def test_app_check_builds_deploy_with_remote_resources_off(tmp_path: Path, resou
     assert [refusal for refusal in refusals(url) if refusal not in problem] == [], problem
 
 
-def test_app_check_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path,
-                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: kustomize's own git runs in a repository of its own, also from a git hook in a linked worktree of the
-    instance (the pre-commit hook's validate checks each listed app), whose GIT_DIR and GIT_INDEX_FILE git exports: an
-    app's remote resource leaves the instance a work tree, with its index and no remote of the app's."""
+_APP_KUSTOMIZATION = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
+                      "metadata": {"name": "app", "namespace": "flux-system"}, "spec": {"path": "./deploy"}}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("build", "failed"),
+    [
+        pytest.param(check_folder, "web-demo/deploy: kustomize build failed (remote resources are off, as on the cluster): ",
+                     id="kustomize"),
+        pytest.param(lambda folder: [flux_build.build(folder, _APP_KUSTOMIZATION, {})[1]], "flux build app failed: ", id="flux-build"),
+    ],
+)  # fmt: skip
+def test_a_build_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                                 build, failed: str) -> None:
+    """Rule: kustomize's own git, and flux build's, run in a repository of their own, also from a git hook in a linked
+    worktree of the instance (the pre-commit hook's validate builds each listed app and the env's tree), whose GIT_DIR
+    and GIT_INDEX_FILE git exports: a remote base leaves the instance a work tree, with its index and no remote."""
     instance = tmp_path / "instance"
     instance.mkdir()
     (instance / "README.md").write_text("instance\n", encoding="utf-8")
     folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
-    (folder / "deploy" / "kustomization.yaml").write_text("resources:\n  - web.yaml\n  - https://example.invalid/owner/repo//deploy?ref=v1\n")
+    # A repository on this machine that isn't there: git runs (init, remote add, fetch) and fails, with no network.
+    (folder / "deploy" / "kustomization.yaml").write_text(f"resources:\n  - web.yaml\n  - file://{tmp_path / 'absent'}//base?ref=main\n")
     with hook_in_linked_worktree(instance, monkeypatch):
-        (problem,) = check_folder(folder)
-    assert problem.startswith("web-demo/deploy: kustomize build failed (remote resources are off, as on the cluster): "), problem
+        (problem,) = build(folder)
+    assert problem.startswith(failed), problem
 
 
 def _edit_app(folder: Path, edit) -> None:
