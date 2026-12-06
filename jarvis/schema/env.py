@@ -139,8 +139,8 @@ def _sops_problems(root: Path, checked: list[str]) -> list[str]:
         if count != 1:
             errors.append(f".sops.yaml: expected exactly one creation rule for envs/{name}/secrets/, found {count}")
             continue
-        # A key of another kind (one set by hand with sops --update-recipients) seals, but jarvis secrets --rotate age
-        # refuses it on the day the working key is lost.
+        # A key of another kind (set on the rule by hand, the files re-sealed with jarvis secrets --update-recipients)
+        # seals, but jarvis secrets --rotate age refuses it on the day the working key is lost.
         errors.extend(f".sops.yaml: the rule for envs/{name}/secrets/ encrypts to {key[:16]}..., not an X25519 age public"
                       f" key (age1...), the kind core reads; {_age.KIND}"
                       for key in _age.recipients(path, name) if not _age.PUBLIC_KEY.fullmatch(key))

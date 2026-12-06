@@ -273,7 +273,7 @@ def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml
 
 def test_an_envs_rule_encrypts_only_to_cores_kind_of_key(tmp_path: Path) -> None:
     """Rule: every recipient on an env's rule is an X25519 age key, the kind jarvis secrets --rotate age reads: one of
-    another kind (a post-quantum key set by hand with sops --update-recipients, its files sealed to it) fails."""
+    another kind (a post-quantum key set on the rule by hand, its files re-sealed to it) fails."""
     _write_env(tmp_path)
     quantum = f"age1pq1{'q' * 1900}"
     for sealed in (tmp_path / "envs" / "env-test" / "secrets").glob("*.sops.yaml"):

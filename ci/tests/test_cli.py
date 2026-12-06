@@ -504,7 +504,8 @@ def test_the_hook_in_a_linked_worktree_checks_out_core_beside_the_instance(tmp_p
     committed = subprocess.run(["git", "-C", str(worktree), "commit", "-q", "-m", "home: no apps"], capture_output=True, text=True,
                                env={**environment, "PATH": f"{bin_dir}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")})
     cached = tmp_path / "cache" / "jarvis" / "core" / "v9.9.9"
-    assert (committed.returncode, ran.read_text(encoding="utf-8")) == (0, "--env home validate\n"), committed.stderr
+    assert committed.returncode == 0, committed.stderr
+    assert ran.read_text(encoding="utf-8") == "--env home validate\n"
     assert git(instance, "config", "--get", "core.bare") == "false"
     assert git(cached, "rev-parse", "--absolute-git-dir") == str(cached / ".git")
     assert git(cached, "rev-parse", "HEAD") == git(core, "rev-parse", "HEAD")

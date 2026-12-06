@@ -60,6 +60,10 @@ the upgrade.
   app's namespace even where RBAC would allow them; its Kustomizations and chart release run as it
   from its own sources with no decryption and no substitution but `app_host`; those sources hold
   only its app file and `deploy/`; and the four app policies are bound to deny.
+- `jarvis validate` fails a recipient on an env's `.sops.yaml` rule that isn't an X25519 age key
+  (`age1…`), such as a post-quantum or plugin key set on the rule by hand and sealed to with `jarvis
+  secrets --update-recipients`, which `jarvis secrets --rotate age` would refuse on the day the
+  working key is lost.
 - A review of a core PR (`agents/review.md`) approves when its only asks are about the PR's
   description, and runs the tests the PR touches rather than the whole suite again when CI is
   green at the head.
@@ -79,12 +83,10 @@ the upgrade.
 - A commit in a linked worktree of an instance repository no longer re-makes the repository bare:
   the pre-commit hook's `jarvis validate` inherited git's `GIT_DIR` and `GIT_INDEX_FILE` for the
   worktree, so its `git init` of core's cached checkout, and of the apps checkout, acted on the
-  instance's own repository. Every git call the CLI makes in a repository of its own now drops the
-  variables `git rev-parse --local-env-vars` names but the config ones; the secret scan keeps the
-  hook's, so `--staged` still reads the index the commit makes.
-- `jarvis validate` fails a recipient on an env's `.sops.yaml` rule that isn't an X25519 age key
-  (`age1…`), such as a post-quantum key set by hand with `sops --update-recipients`, which `jarvis
-  secrets --rotate age` would refuse on the day the working key is lost.
+  instance's own repository, as did kustomize's for an app's remote resource. Every git call the
+  CLI makes in a repository of its own, and the git kustomize and `flux build` run, now go without
+  the variables `git rev-parse --local-env-vars` names but the config ones; the secret scan keeps
+  the hook's, so `--staged` still reads the index the commit makes.
 - Making an age key with an `age-keygen` older than 1.3.0 fails with its own words (`flag provided
   but not defined: -pq`), not only `age-keygen failed`.
 - `jarvis doctor` no longer requires `age`, which core never runs; `age-keygen` stays.
@@ -119,6 +121,9 @@ the upgrade.
   core; its retry passes.
 - A script that ran `jarvis site --tags base-os` to take edge hosts off the resolved stub runs
   `--tags resolved`.
+- Until an env pins this release, commit to its instance repository from the main checkout, not a
+  linked worktree (`git worktree add`): the pre-commit hook hands `jarvis validate` to the pinned
+  core, and an older one's apps checkout still runs git in the hook's repository.
 
 ## v0.8.6
 

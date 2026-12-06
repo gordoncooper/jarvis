@@ -198,7 +198,7 @@ def test_a_node_is_back_only_when_ready_from_this_boot_or_on_the_pinned_release(
                       "conditions": [{"type": "Ready", "status": ready}]}
     _write(cluster, "PUT", "/api/v1/nodes/cp-1/status", node)
     run = _on_cp_1(tmp_path, cluster, _READY, {"k3s_ready_timeout": 5, "k3s_version": "v1.37.3+k3s1", "k3s_service_name": "k3s", **extra})
-    assert said(run, "Stop when this node is not Ready") == ({"cp-1": (
+    assert (run.returncode == 0, said(run, "Stop when this node is not Ready")) == (not stopped, {"cp-1": (
         f"cp-1 is not Ready {stopped} 5 s after k3s started, so no later host was changed. Read journalctl -u k3s on it. "
     )} if stopped else {}), run.output
 
@@ -222,8 +222,9 @@ def default(cluster: apiserver.Api):
     pytest.param(0, False, {}, "", id="drains"),
     pytest.param(30, False, {}, "timeout reached while pods were still running. PodDisruptionBudgets that allow no disruption:"
                  " none.", id="a-pod-still-terminating"),
-    pytest.param(0, True, {"held": 0, "spare": 1}, "Failed to delete pod default/web due to: Cannot evict pod as it would violate"
-                 " the pod's disruption budget. PodDisruptionBudgets that allow no disruption: default/held.", id="a-budget-allowing-none"),
+    pytest.param(0, True, {"held": 0, "idle": 0, "spare": 1}, "Failed to delete pod default/web due to: Cannot evict pod as it"
+                 " would violate the pod's disruption budget. PodDisruptionBudgets that allow no disruption: default/held"
+                 " default/idle.", id="a-budget-allowing-none"),
 ])
 def test_a_drain_that_does_not_finish_stops_the_run_naming_each_budget_that_allows_none(
     default: apiserver.Api, tmp_path: Path, grace: int, running: bool, budgets: dict[str, int], stopped: str
@@ -240,14 +241,14 @@ def test_a_drain_that_does_not_finish_stops_the_run_naming_each_budget_that_allo
     for name, allowed in budgets.items():
         budget = _write(default, "POST", "/apis/policy/v1/namespaces/default/poddisruptionbudgets", {
             "apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": {"name": name},
-            "spec": {"maxUnavailable": allowed, "selector": {"matchLabels": {"app": "web" if allowed == 0 else name}}}})
+            "spec": {"maxUnavailable": allowed, "selector": {"matchLabels": {"app": "web" if name == "held" else name}}}})
         # What the disruption controller would say, which this server runs none of.
         budget["status"] = {"observedGeneration": budget["metadata"]["generation"], "disruptionsAllowed": allowed,
                             "currentHealthy": 1, "desiredHealthy": 1 - allowed, "expectedPods": 1}
         _write(default, "PUT", f"/apis/policy/v1/namespaces/default/poddisruptionbudgets/{name}/status", budget)
     # No retries left: ansible-core runs the task once, and does not read its until.
     run = _on_cp_1(tmp_path, default, _DRAIN, {"update_drain_timeout": 0})
-    assert said(run, "Stop when this node does not drain") == ({"cp-1": (
+    assert (run.returncode == 0, said(run, "Stop when this node does not drain")) == (not stopped, {"cp-1": (
         f"cp-1 did not drain in 0 s, and no later host was changed: {stopped} Once the budget allows one, run jarvis node"
         " update again; until then the node may stay cordoned (kubectl uncordon cp-1)."
     )} if stopped else {}), run.output
