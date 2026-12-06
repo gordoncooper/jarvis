@@ -19,6 +19,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from jarvis import features as _features
+from jarvis.env import switches as _switches
 from jarvis.env.runtime import instance_root, kubeconfig_for
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, validate_one_env
@@ -28,13 +30,17 @@ from jarvis.secrets import age
 def site_vars(instance: Path, env: str, cluster_vars: dict[str, Any]) -> dict[str, Any]:
     """What every play reads of the env, resolved once: its cluster-vars with the schema's
     defaults (validate_one_env's result), the instance, the controller's kubeconfig for the env,
-    the working age key's path, and the age recipients of the env's .sops.yaml rule."""
+    the working age key's path, the age recipients of the env's .sops.yaml rule, and each known
+    feature's host step with whether the env lists it, so a step undoes itself once its feature is off."""
+    listed = _switches.listed(instance / "envs" / env)
     return {
         **cluster_vars,
         "jarvis_instance_root": str(instance),
         "controller_kubeconfig_path": str(kubeconfig_for(env)),
         "sops_age_key_file": str(age.key_path(cluster_vars["age_key_file"])),
         "sops_age_recipients": age.recipients(instance / ".sops.yaml", env),
+        "jarvis_feature_hosts": [{"path": str(_features.folder(name) / _features.HOST), "listed": name in listed}
+                                 for name in _features.known() if (_features.folder(name) / _features.HOST).is_file()],
     }
 
 

@@ -1,4 +1,5 @@
-"""base-os Ansible role: chrony's NTS switch and restart, the pending-reboot warning, and the edge resolv.conf link."""
+"""base-os Ansible role: chrony's NTS switch and restart and the pending-reboot warning; and App DNS's host step
+(core/feature/app-dns/host.yml): its resolv.conf link and its undo's guard."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from ansible_role_proof import (
 from conftest import require_cli
 
 ROLE_DIR = ANSIBLE_DIR / "roles" / "base-os"
+APP_DNS_HOST = ANSIBLE_DIR.parents[1] / "core" / "feature" / "app-dns" / "host.yml"
 
 
 def _chrony(nts: bool | str) -> str:
@@ -87,11 +89,22 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
     assert "REBOOT PENDING on stale-node:" in run.output and "REBOOT PENDING on fresh-node" not in run.output, run.output
 
 
+def test_app_dns_undo_touches_only_a_host_that_ran_it() -> None:
+    """Rule: App DNS's host step goes back on the resolved stub on exactly the hosts where it doesn't keep it off (App DNS
+    off, or the host not edge), and each change of that undo needs the drop-in the step wrote: a host that never ran
+    it keeps its own resolver."""
+    off, undo = yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))
+    assert undo["when"] == f"not ({off['when']})", undo["when"]
+    stat, *changes = undo["block"]
+    assert stat["ansible.builtin.stat"]["path"] == "/etc/systemd/resolved.conf.d/jarvis.conf"
+    assert [(task["name"], task.get("when")) for task in changes] == [
+        (task["name"], f"{stat['register']}.stat.exists") for task in changes], changes
+
+
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
     """Rule: the edge block that turns resolved's stub off holds one link, resolv.conf to resolved's upstream list
     (follow false), with no owner, group or mode: resolved replaces that file, so touching it leaves every run changed."""
-    tasks = yaml.safe_load((ROLE_DIR / "tasks" / "main.yml").read_text(encoding="utf-8"))
-    [edge] = [task["block"] for task in tasks if "edge" in str(task.get("when")) and "resolved-stub.conf.j2" in str(task.get("block"))]
+    edge = yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))[0]["block"]
     [link] = [task["ansible.builtin.file"] for task in edge if task.get("ansible.builtin.file", {}).get("state") == "link"]
     assert link.get("src") == "/run/systemd/resolve/resolv.conf" and link.get("follow") is False, link
     assert not link.keys() & {"owner", "group", "mode"}, link

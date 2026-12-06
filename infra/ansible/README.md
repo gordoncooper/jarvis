@@ -21,7 +21,7 @@ The host name must be an inventory key and resolve on the controller. It settles
 
 | Tag | Purpose | Example |
 | --- | --- | --- |
-| `base-os` | Packages, journald, chrony, apt policy, timezone; edge hosts turn off the resolved stub | `jarvis site --env <env> --tags base-os` |
+| `base-os` | Packages, journald, chrony, apt policy, timezone | `jarvis site --env <env> --tags base-os` |
 | `node-disk` | Check a declared data disk. Never partitions, formats, wipes or mounts | `jarvis site --env <env> --tags node-disk` |
 | `k3s` | k3s server, agents, node role labels, the dedicated taint | `jarvis site --env <env> --tags k3s` |
 | `labels` | Only the node role labels and the taint; reads no sealed token | `jarvis site --env <env> --tags labels` |
@@ -30,7 +30,8 @@ The host name must be an inventory key and resolve on the controller. It settles
 | `time` | Chrony and timezone (after `base-os`) | `jarvis site --env <env> --tags time` |
 | `apt-policy` | Apt refresh, upgrade timers, security-only unattended-upgrades | `jarvis site --env <env> --tags apt-policy` |
 | `journald` | journald drop-in and restart | `jarvis site --env <env> --tags journald` |
-| `resolved` | Edge hosts: stub listener off, `/etc/resolv.conf` → resolved's upstream list | `jarvis site --env <env> --tags resolved` |
+| `feature-hosts` | Each feature's host step (`core/feature/<name>/host.yml`), told whether the env lists it | `jarvis site --env <env> --tags feature-hosts` |
+| `resolved` | The same play: App DNS's, edge hosts off the resolved stub while it is listed, back on once it is off | `jarvis site --env <env> --tags resolved` |
 
 The opening play checks every host, so a narrow run while a node is down needs `--limit` with the control plane or the target hosts.
 
@@ -38,7 +39,7 @@ The opening play checks every host, so a narrow run while a node is down needs `
 
 **k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700` on every host, with a `RequiresMountsFor=` drop-in on its unit. It restarts k3s only when it was already running and its config, binary or unit changed. The server gets `token` and `agent-token` from the sealed file, agents the agent token only. A server whose token differs from the sealed one stops before its config changes, printing neither value.
 
-**Edge hosts** (`base-os`): `DNSStubListener=no` and `/etc/resolv.conf` → `/run/systemd/resolve/resolv.conf`. On an existing cluster, run `jarvis site --env <env> --tags resolved --limit edge` before App DNS is applied, and again after adding a host to `edge`.
+**Feature host steps:** a feature that changes hosts keeps its tasks in its folder's `host.yml`. `jarvis site` includes each on every host with `feature_listed`, so a change undoes itself on a host that ran it once the feature is off. App DNS's turns edge hosts' stub listener off (`DNSStubListener=no`, `/etc/resolv.conf` → `/run/systemd/resolve/resolv.conf`); its contract gives the order to switch it on and off ([CONTRACT.md](../../core/feature/app-dns/CONTRACT.md)).
 
 A `#` comment in a host template reaches the node, so rewording it restarts the service; explain in a Jinja `{# #}` comment.
 

@@ -7,14 +7,6 @@
     - base-os
     - journald
 
-- name: Restart systemd-resolved
-  ansible.builtin.systemd:
-    name: systemd-resolved
-    state: restarted
-  tags:
-    - base-os
-    - resolved
-
 - name: Restart chrony
   ansible.builtin.systemd:
     name: chrony

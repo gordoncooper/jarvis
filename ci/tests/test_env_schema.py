@@ -18,7 +18,15 @@ from jarvis.render import env as render
 from jarvis.schema import values as _values
 from jarvis.schema.env import ValidationError, validate_env_tree, validate_one_env
 from jarvis.secrets import age, encrypt, mint
-from support import FIXTURE_RECIPIENT, SEALED_PLACEHOLDER, _valid_cluster_vars, _write_env, copy_sample, set_switches
+from support import (
+    FIXTURE_RECIPIENT,
+    REPO_ROOT,
+    SEALED_PLACEHOLDER,
+    _valid_cluster_vars,
+    _write_env,
+    copy_sample,
+    set_switches,
+)
 
 CLUSTER_VARS = "envs/env-test/values/cluster-vars.yaml"
 DEFAULTS = _values.defaults(_values.CLUSTER_VARS)
@@ -322,19 +330,24 @@ def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=
 
 def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: jarvis site runs site.yml on the env's hosts then the role groups, with the env's values (the schema's
-    defaults filled in) and what the plays no longer work out as one extra-vars file; --check adds --diff."""
+    defaults filled in) and what the plays no longer work out as one extra-vars file: among them each known feature's
+    host step, listed or not; --check adds --diff."""
     root = copy_sample(tmp_path / "instance")
     command = ["site.yml", "-i", f"{root}/envs/env-00/inventory/hosts.yml", "-i", "../inventory/roles", "-e", "@vars"]
     assert _run_site(tmp_path, monkeypatch) == (0, command)
     cluster_vars = yaml.safe_load((root / "envs/env-00/values/cluster-vars.yaml").read_text(encoding="utf-8"))
+    app_dns = {"path": str(REPO_ROOT / "core/feature/app-dns/host.yml"), "listed": False}
     assert json.loads((tmp_path / "ap.log.vars").read_text(encoding="utf-8")) == {
         **DEFAULTS, **cluster_vars, "jarvis_instance_root": str(root),
         "controller_kubeconfig_path": str(Path.home() / ".kube" / "jarvis-env-00.yaml"),
         "sops_age_key_file": str(age.key_path(cluster_vars["age_key_file"])),
-        "sops_age_recipients": [age.public_key(root / ".age" / "keys.txt")],
+        "sops_age_recipients": [age.public_key(root / ".age" / "keys.txt")], "jarvis_feature_hosts": [app_dns],
     }  # fmt: skip
     flags = ["--tags", "base-os,k3s", "--limit", "cp-1", "--check"]
     assert _run_site(tmp_path, monkeypatch, *flags) == (0, [*command, *flags, "--diff"])
+    set_switches(root / "envs/env-00", features=["app-dns"])
+    assert _run_site(tmp_path, monkeypatch) == (0, command)
+    assert json.loads((tmp_path / "ap.log.vars").read_text(encoding="utf-8"))["jarvis_feature_hosts"] == [{**app_dns, "listed": True}]
 
 
 def _invalid(root: Path, name: str) -> dict:

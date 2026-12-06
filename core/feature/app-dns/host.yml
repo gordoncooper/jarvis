@@ -1,0 +1,74 @@
+# App DNS's host step (CONTRACT.md). jarvis site includes it on every host with feature_listed,
+# whether the env lists app-dns. ServiceLB requests hostPort 53 with no hostIP, and the portmap DNAT
+# sends locally generated traffic for the stub at 127.0.0.53 to App DNS, so an edge host takes its
+# own DNS off the stub while App DNS is on (systemd-resolved.service(8): with the stub off,
+# resolv.conf points at the upstream list resolved already uses). Once it is off, or the host leaves
+# edge, the host goes back on the stub; a host that never ran this is left as it is. A task file
+# holds no handlers, so the restart is a task.
+- name: Keep edge host DNS off the resolved stub
+  when: "'edge' in group_names and feature_listed | bool"
+  block:
+    - name: Ensure resolved drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install resolved stub listener drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/jarvis.conf
+        content: |
+          # Managed by jarvis site (App DNS's host step): no stub listener on this edge host.
+          [Resolve]
+          DNSStubListener=no
+        owner: root
+        group: root
+        mode: "0644"
+      register: app_dns_stub_off
+
+    - name: Restart systemd-resolved
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: restarted
+      when: app_dns_stub_off is changed
+
+    - name: Point resolv.conf at resolved's upstream list
+      ansible.builtin.file:
+        src: /run/systemd/resolve/resolv.conf
+        dest: /etc/resolv.conf
+        state: link
+        force: true
+        # Link only. follow true with owner or group chowns the target, and
+        # resolved replaces that file, so the next run stays changed.
+        follow: false
+
+- name: Put host DNS back on the resolved stub
+  when: "not ('edge' in group_names and feature_listed | bool)"
+  block:
+    - name: Find the stub listener drop-in
+      ansible.builtin.stat:
+        path: /etc/systemd/resolved.conf.d/jarvis.conf
+      register: app_dns_stub_dropin
+
+    - name: Remove the stub listener drop-in
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d/jarvis.conf
+        state: absent
+      when: app_dns_stub_dropin.stat.exists
+
+    - name: Restart systemd-resolved with its stub
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: restarted
+      when: app_dns_stub_dropin.stat.exists
+
+    - name: Point resolv.conf at the resolved stub, as Ubuntu ships it
+      ansible.builtin.file:
+        src: ../run/systemd/resolve/stub-resolv.conf
+        dest: /etc/resolv.conf
+        state: link
+        force: true
+        follow: false
+      when: app_dns_stub_dropin.stat.exists

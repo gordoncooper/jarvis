@@ -41,6 +41,25 @@
   roles:
     - base-os
 
+# Each known feature's host step (core/feature/<name>/host.yml), told whether the env lists it, so
+# a step undoes itself once its feature is off. jarvis site passes the list (site_vars).
+- name: Feature host steps
+  hosts: all
+  become: true
+  gather_facts: false
+  tags: [feature-hosts, resolved]
+  tasks:
+    - name: Run a feature's host step
+      ansible.builtin.include_tasks:
+        file: "{{ item.path }}"
+        apply:
+          tags: [feature-hosts, resolved]
+      vars:
+        feature_listed: "{{ item.listed }}"
+      loop: "{{ jarvis_feature_hosts }}"
+      loop_control:
+        label: "{{ item.path | dirname | basename }}"
+
 - name: Install k3s server
   hosts: control_plane
   become: true
