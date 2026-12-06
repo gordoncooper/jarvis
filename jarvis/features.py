@@ -103,17 +103,21 @@ _APP_DNS_HOST = 53
 _STATIC_BAND_PREFIX = 22
 
 
+def _service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        return ipaddress.ip_network(str(cluster_vars["service_cidr"]).strip(), strict=True)
+    except ValueError:
+        return None  # env-schema reports service_cidr
+
+
 def app_dns_address(cluster_vars: dict[str, Any]) -> dict[str, str]:
-    network = ipaddress.ip_network(str(cluster_vars["service_cidr"]).strip(), strict=True)
-    return {"app_dns_cluster_ip": str(network.network_address + _APP_DNS_HOST)}
+    network = _service_range(cluster_vars)
+    return {"app_dns_cluster_ip": str(network.network_address + _APP_DNS_HOST)} if network else {}
 
 
 def app_dns_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    try:
-        network = ipaddress.ip_network(str(cluster_vars["service_cidr"]).strip(), strict=True)
-    except ValueError:
-        return []  # env-schema reports service_cidr
-    if network.prefixlen <= _STATIC_BAND_PREFIX:
+    network = _service_range(cluster_vars)
+    if network is None or network.prefixlen <= _STATIC_BAND_PREFIX:
         return []
     return [
         f"envs/{env_dir.name}/values/cluster-vars.yaml: service_cidr {network} is smaller than /{_STATIC_BAND_PREFIX}: App DNS"

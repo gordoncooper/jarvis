@@ -83,7 +83,7 @@ def render() -> str:
     lines = [
         "# Reference: an env's values",
         "",
-        "Generated from the JSON Schemas in `schema/` by `python -m jarvis.schema.reference`; edit the schemas, not this page.",
+        "Generated from the JSON Schemas in `schema/` and the features' folders by `python -m jarvis.schema.reference`; edit the schemas, not this page.",
         "Rules that span keys or files are in [schema/CONTRACT.md](../schema/CONTRACT.md), and `jarvis validate` checks them all.",
     ]
     for name, title, path in files():

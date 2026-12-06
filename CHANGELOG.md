@@ -18,8 +18,8 @@ the upgrade.
   and App DNS's 4 objects and app hosting's 21 drop the annotation. Only the App CRD stays (each
   feature's contract says what stays under **Turn it off**). Each app's wiring, and each app
   credential's half that mounts it in `restic-apps` and `restic-offsite`, follow `features`;
-  `restic-check`'s half stays on `platform-configs`. `jarvis up` and `verify` wait on one more
-  Kustomization.
+  `restic-check`'s half stays on `platform-configs`. `jarvis up` and `verify` wait on `features`
+  where they waited on `services`.
 - `jarvis/features.py` is the one place core's Python names a feature: its sealed files, its
   settings file and the hooks core calls while an env lists it. A feature is known while its
   folder holds a `kustomization.yaml`: with one deleted, an env that lists it gets one line,
@@ -74,7 +74,8 @@ the upgrade.
   Secret), and `features` takes them over and drops the annotation, so App DNS and the apps don't
   restart. It deletes the rest once and `features` makes them again a moment later: the Provider
   and the Alert, Certificate `wildcard-apps`, Service `restic-apps`, the revoker's ConfigMap and
-  CronJob, and CronJob `restic-offsite`. In the first minute `platform-configs` may fail one build
+  CronJob, and CronJob `restic-offsite`, with a copy Job it is running: move outside its 04:00
+  run. In the first minute `platform-configs` may fail one build
   (`core/feature/<name>/patches: no such file`) while the root source still includes the old
   core; its retry passes.
 

@@ -22,9 +22,10 @@ KUSTOMIZATION, RBAC = "kustomize.toolkit.fluxcd.io/v1", "rbac.authorization.k8s.
 
 
 def _applied(kind: str, name: str, *, api: str = "v1", namespace: str | None = None, flux: bool = True, by: str = "platform-configs",
-             annotations: dict | None = None, spec: dict | None = None) -> dict:
-    """An object as Flux's build gives it (the name label of the Kustomization by), or as a chart renders it (flux=False)."""
-    labels = {"kustomize.toolkit.fluxcd.io/name": by, "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
+             by_namespace: str = "flux-system", annotations: dict | None = None, spec: dict | None = None) -> dict:
+    """An object as Flux's build gives it (the labels of the Kustomization by_namespace/by), or as a chart renders it
+    (flux=False)."""
+    labels = {"kustomize.toolkit.fluxcd.io/name": by, "kustomize.toolkit.fluxcd.io/namespace": by_namespace}
     meta = {"name": name, **({"namespace": namespace} if namespace else {}),
             **({"labels": labels} if flux else {}), **({"annotations": annotations} if annotations else {})}
     return {"apiVersion": api, "kind": kind, "metadata": meta, **({"spec": spec} if spec else {})}
@@ -97,6 +98,7 @@ SEEDED = [
     (_applied("CustomResourceDefinition", "gadgets.example.io", api=CRD), f"flux-prune: CustomResourceDefinition/gadgets.example.io: {PRUNED}"),
     (_applied("CustomResourceDefinition", "gizmos.example.io", api=CRD, by="features"),
      f"flux-prune: CustomResourceDefinition/gizmos.example.io: {PRUNED}"),
+    (_applied("Namespace", "tenant-features", by="features", by_namespace="app-web"), f"flux-prune: Namespace/tenant-features: {PRUNED}"),
     (_applied("HelmRelease", "kyverno", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "flux-platform"}),
      f"flux-prune: flux-system/HelmRelease/kyverno: {PRUNED}"),
     (_applied("Namespace", "platform-demo"), f"flux-prune: Namespace/platform-demo: {PRUNED}"),

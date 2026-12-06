@@ -125,7 +125,7 @@ def run(
         return 1
 
     failed = _report(checks)
-    app_dns = _switches.APP_DNS in _switches.names(switches, _switches.FEATURES)
+    app_dns = _switches.APP_DNS in _switches.names(switches)
     try:
         # With App DNS off, the LAN's own DNS names apps; verify reaches Traefik's address directly.
         address = None if app_dns else traefik_address(kubectl)

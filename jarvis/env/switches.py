@@ -59,8 +59,8 @@ def load(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
     return data, []
 
 
-def names(data: dict[str, Any], section: str = FEATURES) -> list[str]:
-    value = data.get(section)
+def names(data: dict[str, Any]) -> list[str]:
+    value = data.get(FEATURES)
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
