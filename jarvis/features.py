@@ -1,4 +1,4 @@
-"""Core's features, one row each: the one place core's Python names a feature (core/feature/CONTRACT.md).
+"""Core's features, one row each, which core's generic code reads (core/feature/CONTRACT.md).
 
 A row is what a feature brings beyond its folder: the sealed files it applies, its settings file
 and the keys of it the features stage substitutes, and the hooks core calls while an env lists

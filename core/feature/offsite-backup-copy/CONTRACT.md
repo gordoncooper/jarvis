@@ -23,7 +23,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 ## Turn it off
 
-Take `offsite-backup-copy` out of `features` and render. CronJob `restic-offsite` and Secret `backups-offsite` prune; a Secret sealed with `prune: disabled` (as these docs once said) stays until deleted by hand. `secrets/backups-offsite.sops.yaml` stays in Git, unread. The off-host repositories stay where they are.
+Take `offsite-backup-copy` out of `features` and render. CronJob `restic-offsite` and Secret `backups-offsite` prune; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/backups-offsite.sops.yaml` stays in Git, unread. The off-host repositories stay where they are.
 
 ## Limits
 

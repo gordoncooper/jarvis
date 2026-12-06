@@ -20,11 +20,11 @@ the upgrade.
   credential's half that mounts it in `restic-apps` and `restic-offsite`, follow `features`;
   `restic-check`'s half stays on `platform-configs`. `jarvis up` and `verify` wait on `features`
   where they waited on `services`.
-- `jarvis/features.py` is the one place core's Python names a feature: its sealed files, its
-  settings file and the hooks core calls while an env lists it. A feature is known while its
-  folder holds a `kustomization.yaml`: with one deleted, an env that lists it gets one line,
-  `unknown name`. A feature's sealed file counts as read whether or not it is listed, so switching
-  alerts or the off-host copy off is one edit, and back on needs no new seal.
+- Each feature has a row in `jarvis/features.py`: its sealed files, its settings file and the hooks
+  core calls while an env lists it. A feature is known while its folder holds a
+  `kustomization.yaml`: with one deleted, an env that lists it gets one line, `unknown name`. A
+  feature's sealed file counts as read whether or not it is listed, so switching alerts or the
+  off-host copy off is one edit, and back on needs no new seal.
 - A feature's settings live in its own file: alerts' `alerts_provider` moves from
   `values/cluster-vars.yaml` to `values/alerts.yaml` (optional; default `generic`), held to
   `core/feature/alerts/values.schema.json`. App DNS needs none: its address is `service_cidr`'s
