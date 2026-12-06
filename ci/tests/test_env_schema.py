@@ -142,8 +142,8 @@ def test_app_dns_needs_a_service_range_that_holds_its_address(tmp_path: Path, se
     ("text", "features", "problems"),
     [
         pytest.param("alerts_provider: discord\n", ["alerts"], [], id="listed-sound"),
-        pytest.param("alerts_provider: ''\n", ["alerts"],
-                     ["envs/env-test/values/alerts.yaml: alerts_provider: '' does not match '\\\\S'"], id="listed-empty"),
+        pytest.param("[]\n", ["alerts"], ["envs/env-test/values/alerts.yaml: (top level): [] is not of type 'object'"],
+                     id="listed-a-list"),
         pytest.param("provider: discord\n", ["alerts"], ["envs/env-test/values/alerts.yaml: (top level): Additional properties"
                      " are not allowed ('provider' was unexpected)"], id="listed-unknown-key"),
         pytest.param("provider: discord\n", [], [], id="unlisted-unread"),
