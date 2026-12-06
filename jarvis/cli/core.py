@@ -1,10 +1,10 @@
 """Which core checkout runs a command: the core the env pins.
 
 An env pins core with core_git_ref (refs/tags/<tag>, or a branch it follows) and core_git_repo_url
-in its values/cluster-vars.yaml. A command runs here when this checkout is exactly that ref.
-Otherwise it runs from a checkout of the tag, or of the branch's tip, in the user's cache, set up
-from that checkout's own mise.lock and uv.lock. So the CLI, the checks and the cluster run the same
-core, and two envs in one repo can pin different releases.
+in its values/cluster-vars.yaml. A command runs here when this checkout is exactly that tag.
+Otherwise, and always for a branch, it runs from a checkout of the tag, or of the branch's tip, in
+the user's cache, set up from that checkout's own mise.lock and uv.lock. So the CLI, the checks and
+the cluster run the same core, and two envs in one repo can pin different releases.
 """
 
 from __future__ import annotations
@@ -50,6 +50,9 @@ def runs_here(instance: Path, env: str, ref: str) -> bool:
     if os.environ.get(UNPINNED_VAR) or instance == PRODUCT_ROOT:
         # --core, or core's own envs: the checkout is the code under test.
         return True
+    if not ref.startswith(TAG_PREFIX):
+        # A branch's tip runs from the cache: this checkout once checkout() has fetched it and handed off.
+        return bool(os.environ.get(DELEGATED_VAR))
     return pin_problem(PRODUCT_ROOT, env, ref) is None
 
 

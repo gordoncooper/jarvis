@@ -31,8 +31,6 @@ def controller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CACHE_HOME", os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache"))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("SOPS_AGE_KEY_FILE", raising=False)
-    for name in ("INSTANCE", "ENVS"):
-        monkeypatch.setenv(name, os.environ.get(name, ""))
     monkeypatch.chdir(tmp_path)
     return home
 
@@ -48,7 +46,7 @@ def _init(tmp_path: Path, *extra: str) -> tuple[int, Path]:
 
 
 def _validate(instance: Path, env: str, *, charts: bool = True) -> int:
-    """jarvis validate's checks of one env, in this process (the controller fixture restores both variables)."""
+    """jarvis validate's checks of one env, in this process."""
     os.environ.update(INSTANCE=str(instance), ENVS=env)
     return validate.main([] if charts else [f"--only={name}" for name in checks_without_charts()])
 

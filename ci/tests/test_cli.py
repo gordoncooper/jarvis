@@ -51,16 +51,6 @@ def _instance(tmp_path: Path, *envs: str) -> Path:
 
 
 @pytest.fixture
-def cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The variables a run of the CLI sets in place, registered so they are restored after the test."""
-    for name in ("PATH", "INSTANCE", cli_core.UNPINNED_VAR):
-        monkeypatch.setenv(name, os.environ.get(name, ""))
-    # Set, then unset, so what a run sets in place is undone too.
-    monkeypatch.setenv(cli.WALKED_VAR, "")
-    monkeypatch.delenv(cli.WALKED_VAR)
-
-
-@pytest.fixture
 def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, list[str]]]:
     """An installed CLI's hand-offs to a core checkout, each recorded (checkout, argv) and ending the run."""
     handed: list[tuple[Path, list[str]]] = []
@@ -129,7 +119,6 @@ def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path, capsys)
         assert str(raised.value) == "run jarvis from inside an instance repo (a git repository that holds envs/)"
 
 
-@pytest.mark.usefixtures("cli_env")
 def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: Path, monkeypatch, capsys, handed) -> None:
     """Rule: where git cannot read the folder a command runs in, or it is in no repository, the nearest folder at or above
     it that holds envs/ is the instance, with one WARN a run of what git said, help and --core included, and the command
@@ -205,7 +194,6 @@ def test_every_command_names_a_module_that_has_its_entry(tmp_path: Path) -> None
         assert hasattr(module, "main" if command.takes_options else "run"), name
 
 
-@pytest.mark.usefixtures("cli_env")
 def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: --core <this checkout> runs it for an env pinned elsewhere, with a warning."""
     instance = _repo(copy_sample(tmp_path / "instance"))
@@ -216,7 +204,6 @@ def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatc
     assert os.environ["INSTANCE"] == str(instance)
 
 
-@pytest.mark.usefixtures("cli_env")
 def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_path: Path, monkeypatch, capsys) -> None:
     """Rule: every command whose run reads app files gets the apps checkout, with no APPS_REPO set:
     jarvis site validates an env that lists apps, at their pinned tags, then runs the playbook."""
@@ -240,7 +227,6 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
     """Rule: jarvis validate limits the schema to its env, so each env is checked by the core it pins."""
     seen: list[str | None] = []
     monkeypatch.setattr(validate, "run", lambda instance: seen.append(os.environ.get("ENVS")) or 0)
-    monkeypatch.setenv("ENVS", "")  # restored after the test, as the CLI sets it in place
     assert cli.COMMANDS["validate"].run(tmp_path, "lab", []) == 0
     assert seen == ["lab"]
     with pytest.raises(cli.UsageError) as raised:
@@ -395,7 +381,6 @@ def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         1, 1, "kubectl is not on PATH (run jarvis doctor)\ncurl is not on PATH (run jarvis doctor)\n")
 
 
-@pytest.mark.usefixtures("cli_env")
 def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: a command whose sops run fails prints one FAIL line with sops's own reason and exits 4, with no
     traceback, and writes nothing."""
@@ -557,7 +542,6 @@ def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.
     def step(name: str, code: int = 0):
         return lambda *args, **kwargs: ran.append(name) or code
 
-    monkeypatch.setenv("ENVS", "")  # restored after the test, as up sets it in place
     monkeypatch.setattr(up.doctor, "run", step("doctor"))
     monkeypatch.setattr(up.validate, "run", lambda instance: ran.append(f"validate {os.environ['ENVS']}") or 0)
     monkeypatch.setattr(up.mint, "main", step("secrets"))
@@ -799,14 +783,16 @@ def test_help_outside_an_instance_says_where_to_ask_when_this_cli_cannot_load_it
                      id="another-commit"),
         pytest.param("refs/tags/v1.0.0", "edit", "this checkout has uncommitted changes to tracked files, so it is not v1.0.0",
                      id="uncommitted"),
-        pytest.param("refs/heads/main", None, None, id="the-branch-tip"),
+        pytest.param("refs/heads/main", None, "env-x follows refs/heads/main, whose tip this checkout may not be",
+                     id="a-branch-at-its-local-tip"),
         pytest.param("refs/tags/v9.9.9", None, "env-x pins core v9.9.9, which this checkout does not have", id="missing-tag"),
     ],
 )  # fmt: skip
 def test_only_a_clean_checkout_at_the_envs_tag_is_its_pin(tmp_path: Path, core: Path, ref: str, edit: str | None,
                                                           message: str | None) -> None:  # fmt: skip
-    """Rule: a clean checkout at the env's tag, or at the tip of the branch it follows, is its pin, annotated or with
-    untracked files; another commit, a changed tracked file or a tag the checkout lacks is not."""
+    """Rule: a clean checkout at the env's tag is its pin, annotated or with untracked files; another commit, a changed
+    tracked file, a tag the checkout lacks, or a branch the env follows, even at the tip of the checkout's own branch of
+    that name, is not: a branch moves, so only its tip fetched into the cache runs."""
     if edit:
         (core / ("new" if edit == "untracked" else "file")).write_text("two\n", encoding="utf-8")
     if edit == "commit":
@@ -858,7 +844,8 @@ def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
     tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed
 ) -> None:
     """Rule: an env that follows a branch runs as a tag does, from a cached checkout of the branch's tip, set up once per
-    tip, with a WARN naming the tip; that checkout is the env's pin, so the command runs there without handing off again."""
+    tip, with a WARN naming the tip, whatever this checkout's own branch of that name holds; handed off to, that checkout
+    runs the command without handing off again."""
     _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/heads/main", f"file://{core}")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     # As on a machine whose git names a new repository's branch main: the cache's clone then starts on the branch it fetches.
@@ -882,7 +869,8 @@ def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
     assert handed == [(checkout, ["render", "--check"]) for checkout in cached]
     assert set_up == [cached[0], cached[2]]
     assert [(checkout / "file").read_text(encoding="utf-8") for checkout in cached] == ["one\n", "one\n", "two\n"]
-    assert [pin_problem(checkout, "env-x", "refs/heads/main") for checkout in cached] == [None] * 3
+    monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
+    assert cli_core.runs_here(instance, "env-x", "refs/heads/main")
 
 
 @pytest.mark.parametrize(
@@ -913,7 +901,6 @@ def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: 
     assert handed == ([(tmp_path / "cache" / "jarvis" / "core" / "v1.0.0", ["render", "--check"])] if status == 0 else [])
 
 
-@pytest.mark.usefixtures("cli_env")
 @pytest.mark.parametrize(
     ("where", "fix"),
     [

@@ -3,7 +3,8 @@
 An env pins core with core_git_ref in values/cluster-vars.yaml: a tag (refs/tags/<tag>), or a
 branch it follows. A checkout at another commit, or with uncommitted changes to tracked files,
 would act with code the cluster does not run, so the jarvis CLI runs the pinned ref instead
-(jarvis/cli/core.py) and says why when --core runs another checkout.
+(jarvis/cli/core.py) and says why when --core runs another checkout. A branch moves, so no
+checkout is its pin by a local branch of its name: the CLI fetches its tip.
 """
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ def core_pin(env_dir: Path) -> tuple[str, str | None]:
 
 def pin_problem(core_root: Path, env: str, ref: str) -> str | None:
     """Why the core checkout is not the env's pin (ref), or None when it is."""
+    if not ref.startswith(TAG_PREFIX):
+        return f"{env} follows {ref}, whose tip this checkout may not be"
     name = ref.removeprefix(TAG_PREFIX)
     pinned = _git(core_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     if pinned is None:
