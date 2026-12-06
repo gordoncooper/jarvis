@@ -94,10 +94,15 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
     """Rule: site.yml's feature play (--tags resolved), with App DNS listed, takes an edge host off the resolved stub (drop-in, one
     restart, resolv.conf to resolved's upstream list), and puts a host that left edge back on it; unlisted, it puts the
     edge host back on the stub as Ubuntu ships it, with one restart; a second run changes nothing; a host that never ran
-    it is left as it is."""
+    it is left as it is. resolved restarts only once resolv.conf names its upstream list, so the host resolves throughout."""
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     log = fake_systemctl(bin_dir)
+    # At each restart, where edge-1's resolv.conf points.
+    links = tmp_path / "links-at-restart"
+    (bin_dir / "systemctl").rename(bin_dir / "systemctl.fake")
+    fake_tool(bin_dir, "systemctl", f'#!/bin/sh\n[ "$1" = restart ] && readlink {tmp_path}/edge-1/etc/resolv.conf >> {links}\n'
+                                    f'exec {bin_dir}/systemctl.fake "$@"\n')
     # The step on a copy whose /etc is each host's folder here, owned by this user (root:root needs become).
     step = tmp_path / "host.yml"
     step.write_text(APP_DNS_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/")
@@ -132,6 +137,7 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
         assert (dropin.exists() and "DNSStubListener=no" in dropin.read_text(encoding="utf-8"), os.readlink(resolv)) == (listed, link)
         assert site(listed) == {"edge-1": 0, "worker-1": 0, "left-edge": 0} and restarts() == 2 + (not listed)
     assert (left_dropin.exists(), os.readlink(left_resolv)) == (False, "../run/systemd/resolve/stub-resolv.conf")
+    assert links.read_text(encoding="utf-8").splitlines() == ["/run/systemd/resolve/resolv.conf"] * 3
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
