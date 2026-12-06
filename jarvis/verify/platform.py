@@ -1,4 +1,5 @@
-"""Always-on platform standing checks: Flux, nodes, core's workloads, pods, and LAN HTTPS."""
+"""Always-on platform standing checks: Flux, nodes, core's workloads, k3s's charts, pods, and LAN
+HTTPS."""
 
 from __future__ import annotations
 
@@ -12,9 +13,10 @@ from subprocess import CompletedProcess
 import yaml
 
 from jarvis import paths as _paths
+from jarvis.backups.restore import kubectl_command
 from jarvis.env import flux_state
 from jarvis.env.k3s import release
-from jarvis.env.runtime import EnvError, json_object, reason, tool_env
+from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.verify.common import CheckError, Context, Fetch, Issuer, Kubectl, items
 from jarvis.verify.registry import Check, register
@@ -37,6 +39,9 @@ WORKLOADS = "deployments,statefulsets,daemonsets"
 # How long kubectl rollout status waits on a workload that isn't there yet. Verify judges the
 # state now, so only long enough for a busy API server to answer; one there passes at once.
 ROLLOUT_TIMEOUT = "5s"
+# The charts k3s's helm-controller installs (Traefik and its CRDs), and Helm's record of a release.
+HELM_CHARTS = "helmcharts.helm.cattle.io"
+HELM_RELEASE = "helm.sh/release.v1"
 
 
 def role_label_prefix() -> str:
@@ -282,6 +287,33 @@ def check_workloads(kubectl: Kubectl) -> None:
         raise CheckError("; ".join(waiting))
 
 
+def check_k3s_charts(kubectl: Kubectl, kubectl_line: str) -> None:
+    """Each HelmChart's latest Helm release is deployed: the release Secret with the highest version
+    label, which helm-controller itself reads to judge a chart installed. Under failurePolicy retry,
+    a failed upgrade's Job still completes and the HelmChart's Failed condition stays False, so
+    neither says so, and helm-controller runs the Job again every few seconds."""
+    failing = []
+    for chart in items(kubectl(["get", HELM_CHARTS, "-A", "-o", "json"]), "list HelmCharts"):
+        meta, spec = chart.get("metadata") or {}, chart.get("spec") or {}
+        namespace, name = str(meta.get("namespace")), str(meta.get("name"))
+        target = str(spec.get("targetNamespace") or namespace)
+        records = items(kubectl(["get", "secrets", "-n", target, "-l", f"owner=helm,name={name}", "--field-selector",
+                                 f"type={HELM_RELEASE}", "-o", "json"]), f"list {target}/{name}'s Helm releases")
+        labels = [(record.get("metadata") or {}).get("labels") or {} for record in records]
+        versions = {int(found["version"]): found.get("status") for found in labels if str(found.get("version")).isdigit()}
+        if not versions:
+            why = "no Helm release yet"
+        elif versions[latest := max(versions)] != "deployed":
+            why = f"its Helm release's revision {latest} is {versions[latest]}"
+        else:
+            continue
+        job = (chart.get("status") or {}).get("jobName")
+        logs = f"; read its Job's logs: {kubectl_line} logs job/{job} -n {namespace}" if job else ""
+        failing.append(f"HelmChart {namespace}/{name}: {why}{logs}")
+    if failing:
+        raise CheckError("; ".join(failing))
+
+
 def _crash_loop(status: dict) -> bool:
     for key in ("containerStatuses", "initContainerStatuses"):
         for container in status.get(key) or []:
@@ -376,5 +408,6 @@ def platform_checks(ctx: Context) -> list[Check]:
         ),
         (40, "nodes Ready", lambda: check_nodes_ready(ctx.kubectl, env=ctx.env, k3s_version=release(ctx.values)[0])),
         (45, "core workloads available", lambda: check_workloads(ctx.kubectl)),
+        (47, "k3s charts deployed", lambda: check_k3s_charts(ctx.kubectl, kubectl_command(kubeconfig_for(ctx.env)))),
         (50, "pod health", lambda: check_pods(ctx.kubectl, ctx.now)),
     ]

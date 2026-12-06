@@ -139,7 +139,7 @@ def _refuse_shared_keys(instance: Path, spec: scaffold.EnvSpec, given_recovery: 
             f"pass another --age-key-file (default {scaffold.env_key_file(spec.name)})"
         )
     if given_recovery and not _age.PUBLIC_KEY.fullmatch(given_recovery):
-        raise scaffold.ScaffoldError(f"--recovery-recipient {given_recovery!r} is not an age public key")
+        raise scaffold.ScaffoldError(f"--recovery-recipient {given_recovery!r} is not an X25519 age public key (age1...); {_age.KIND}")
     if given_recovery in taken:
         raise scaffold.ScaffoldError(f"--recovery-recipient {given_recovery} is another env's recipient in .sops.yaml; each env has its own")
 
