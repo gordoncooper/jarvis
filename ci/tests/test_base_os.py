@@ -1,5 +1,5 @@
 """base-os Ansible role: chrony's NTS switch and restart and the pending-reboot warning; and App DNS's host step
-(core/feature/app-dns/host.yml), as site.yml's feature play runs it: the stub off and back on, and its resolv.conf link."""
+(core/feature/app-dns/host.yml), as site.yml's feature play runs it: the stub off and back on, and its resolv.conf links."""
 
 from __future__ import annotations
 
@@ -135,18 +135,20 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
-    """Rule: the edge block that turns resolved's stub off holds one link, resolv.conf to resolved's upstream list
-    (follow false), with no owner, group or mode: resolved replaces that file, so touching it leaves every run changed."""
-    edge = yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))[0]["block"]
-    [link] = [task["ansible.builtin.file"] for task in edge if task.get("ansible.builtin.file", {}).get("state") == "link"]
-    assert link.get("src") == "/run/systemd/resolve/resolv.conf" and link.get("follow") is False, link
-    assert not link.keys() & {"owner", "group", "mode"}, link
+    """Rule: each block of the step holds one link of resolv.conf, to resolved's upstream list when the stub goes off and
+    back to its stub after, each with follow false and no owner, group or mode: resolved replaces those files, so
+    touching one leaves every run changed."""
+    links = [task["ansible.builtin.file"] for step in yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))
+             for task in step["block"] if task.get("ansible.builtin.file", {}).get("state") == "link"]
+    assert [(link["src"], link.get("follow")) for link in links] == [
+        ("/run/systemd/resolve/resolv.conf", False), ("../run/systemd/resolve/stub-resolv.conf", False)], links
+    assert not [link for link in links if link.keys() & {"owner", "group", "mode"}], links
 
     # The task's own params on a temp link: a first run, and one after resolved replaces its file by rename.
     target, dest = tmp_path / "resolv.conf", tmp_path / "resolv.conf.link"
     target.write_text("nameserver upstream\n", encoding="utf-8")
     dest.symlink_to(target)
-    task = {"name": "Link", "ansible.builtin.file": {**link, "src": str(target), "dest": str(dest)}}
+    task = {"name": "Link", "ansible.builtin.file": {**links[0], "src": str(target), "dest": str(dest)}}
     play = local_play(tmp_path, f"    - {json.dumps(task)}\n")
     kept = ("st_ino", "st_uid", "st_gid", "st_mode", "st_mtime_ns")
     for replacement in (None, tmp_path / "resolv.conf.new"):
