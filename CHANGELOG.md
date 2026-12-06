@@ -227,6 +227,9 @@ the upgrade.
   fails. Core's own `ci/checks/secret-scan` also scans a folder git cannot read as its files
   (`WARN secret-scan: only the files in <folder> were scanned, not its history or what is staged,
   since git cannot read it: <git's line>`), as `jarvis validate` now does too.
+- A run of Ansible (`jarvis site`, which `jarvis up` runs) prints `CryptographyDeprecationWarning:
+  DSA is deprecated and support will be removed in a future release` once, from Ansible's own
+  ssh-agent module under cryptography 51.0.0. Core uses no DSA key, and the run is unchanged.
 
 ### Upgrading
 
