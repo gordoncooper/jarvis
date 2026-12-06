@@ -80,13 +80,14 @@ the upgrade.
   Flux Ready`). App DNS's **Turn it on** no longer says to run `jarvis verify` again.
 - App DNS's host step restarts systemd-resolved after it points `resolv.conf` at resolved's upstream
   list, not before, so an edge host resolves throughout the switch.
-- A commit in a linked worktree of an instance repository no longer re-makes the repository bare:
-  the pre-commit hook's `jarvis validate` inherited git's `GIT_DIR` and `GIT_INDEX_FILE` for the
-  worktree, so its `git init` of core's cached checkout, and of the apps checkout, acted on the
-  instance's own repository, as did kustomize's for an app's remote resource. Every git call the
-  CLI makes in a repository of its own, and the git kustomize and `flux build` run, now go without
-  the variables `git rev-parse --local-env-vars` names but the config ones; the secret scan keeps
-  the hook's, so `--staged` still reads the index the commit makes.
+- A commit in a linked worktree of an instance repository no longer re-makes the repository bare,
+  and a partial or `-a` commit in its main checkout no longer fails: the pre-commit hook's `jarvis
+  validate` inherited git's `GIT_DIR` and `GIT_INDEX_FILE` for the commit, so its git for core's
+  cached checkout and the apps checkout acted on the instance's own repository and the index the
+  commit makes, as did kustomize's for an app's remote resource. Every git call the CLI makes in a
+  repository of its own, and the git kustomize and `flux build` run, now go without the variables
+  `git rev-parse --local-env-vars` names but the config ones; the secret scan keeps the hook's, so
+  `--staged` still reads the index the commit makes.
 - Making an age key with an `age-keygen` older than 1.3.0 fails with its own words (`flag provided
   but not defined: -pq`), not only `age-keygen failed`.
 - `jarvis doctor` no longer requires `age`, which core never runs; `age-keygen` stays.
@@ -121,9 +122,10 @@ the upgrade.
   core; its retry passes.
 - A script that ran `jarvis site --tags base-os` to take edge hosts off the resolved stub runs
   `--tags resolved`.
-- Until an env pins this release, commit to its instance repository from the main checkout, not a
-  linked worktree (`git worktree add`): the pre-commit hook hands `jarvis validate` to the pinned
-  core, and an older one's apps checkout still runs git in the hook's repository.
+- Until both the `jarvis` you run and the env's pin are at this release, commit to the instance
+  repository from the main checkout, with `git add` then `git commit` (no `-a`, no paths): the
+  pre-commit hook runs the `jarvis` on PATH, which hands `validate` to the pinned core, and an
+  older one of either still runs its git with the hook's `GIT_DIR` and `GIT_INDEX_FILE`.
 
 ## v0.8.6
 
