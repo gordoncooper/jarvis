@@ -66,6 +66,16 @@ the upgrade.
 
 ### Fixed
 
+- A hosted app turned off as `docs/add-a-hosted-app.md` says no longer leaves its namespace
+  Terminating: with its App gone, `app-file` refused every write there, the PVC protection
+  controller's and the load balancer's cleanup included. **Turn it off**'s step 2 now takes the
+  namespace's label off once its delete has begun, which `app-identity` allows only for a
+  namespace being deleted, so the app policies let it go.
+- `jarvis up` waits for every HelmRelease in the env's tree to be Ready, a feature's chart and a
+  chart app's included, so its `verify` no longer meets App DNS's chart still installing (`FAIL
+  Flux Ready`). App DNS's **Turn it on** no longer says to run `jarvis verify` again.
+- App DNS's host step restarts systemd-resolved after it points `resolv.conf` at resolved's upstream
+  list, not before, so an edge host resolves throughout the switch.
 - An env that follows a core branch runs the branch's tip, fetched into the cache with its `WARN`,
   also when `jarvis` runs from a core checkout on a branch of that name, which ran itself as it
   was, however far behind the tip; `--core` still runs its checkout, now always with `WARN jarvis:

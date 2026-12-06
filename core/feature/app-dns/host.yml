@@ -28,12 +28,6 @@
         mode: "0644"
       register: app_dns_stub_off
 
-    - name: Restart systemd-resolved
-      ansible.builtin.systemd:
-        name: systemd-resolved
-        state: restarted
-      when: app_dns_stub_off is changed
-
     - name: Point resolv.conf at resolved's upstream list
       ansible.builtin.file:
         src: /run/systemd/resolve/resolv.conf
@@ -43,6 +37,14 @@
         # Link only. follow true with owner or group chowns the target, and
         # resolved replaces that file, so the next run stays changed.
         follow: false
+
+    # After the link: resolv.conf already names the upstream list, which resolved keeps whether its
+    # stub listens, so the host resolves throughout the restart.
+    - name: Restart systemd-resolved
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: restarted
+      when: app_dns_stub_off is changed
 
 - name: Put host DNS back on the resolved stub
   when: "not ('edge' in group_names and feature_listed | bool)"
