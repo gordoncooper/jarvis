@@ -26,8 +26,6 @@ from jarvis.env.pin import pin_problem
 from jarvis.node import site
 from support import REPO_ROOT, copy_sample, git, sample_root
 
-_BRANCH_PIN = "follows refs/heads/main, not a tag; pin core_git_ref to refs/tags/<tag>"
-
 
 def _repo(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
@@ -57,6 +55,9 @@ def cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """The variables a run of the CLI sets in place, registered so they are restored after the test."""
     for name in ("PATH", "INSTANCE", cli_core.UNPINNED_VAR):
         monkeypatch.setenv(name, os.environ.get(name, ""))
+    # Set, then unset, so what a run sets in place is undone too.
+    monkeypatch.setenv(cli.WALKED_VAR, "")
+    monkeypatch.delenv(cli.WALKED_VAR)
 
 
 @pytest.fixture
@@ -114,17 +115,54 @@ def test_a_missing_or_repeated_global_is_a_usage_error(argv: list[str], message:
     assert str(raised.value) == message
 
 
-def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path) -> None:
-    """Rule: the instance is the git repository the command runs in, not any folder above it that
+def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path, capsys) -> None:
+    """Rule: the instance is the git repository the command runs in, with nothing said, not any folder above it that
     holds envs/."""
     root = _instance(tmp_path, "home")
     assert cli.find_instance(root / "envs" / "home" / "values") == root
+    assert capsys.readouterr() == ("", "")
     other = _repo(tmp_path / "project")
     (other / "tools" / "envs").mkdir(parents=True)
     for start in (tmp_path, other / "tools"):
         with pytest.raises(cli.UsageError) as raised:
             cli.find_instance(start)
         assert str(raised.value) == "run jarvis from inside an instance repo (a git repository that holds envs/)"
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: Path, monkeypatch, capsys, handed) -> None:
+    """Rule: where git cannot read the folder a command runs in, or it is in no repository, the nearest folder at or above
+    it that holds envs/ is the instance, with one WARN a run of what git said, help and --core included, and the command
+    goes on; the checkout it hands off to inherits that it was said, and says nothing more."""
+    plain = tmp_path / "plain"
+    _env(plain, "home", "refs/tags/v9.9.9", "https://github.com/example/jarvis")
+    broken = _env(tmp_path / "broken", "home")
+    (broken.parent.parent / ".git").write_text(f"gitdir: {tmp_path / 'gone'}\n", encoding="utf-8")
+    monkeypatch.setattr(cli_core, "checkout", lambda env_dir, ref, url: tmp_path / "cached")
+
+    def warned(instance: Path, start: Path) -> str:
+        said = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True).stderr
+        return f"WARN jarvis: git cannot read {start} ({said.splitlines()[0]}); going on in {instance}, which holds envs/\n"
+
+    # Each run is a process of its own, which starts with nothing said.
+    for instance, start in ((plain, plain / "envs" / "home"), (broken.parent.parent, broken / "values")):
+        monkeypatch.delenv(cli.WALKED_VAR, raising=False)
+        assert cli.find_instance(start) == instance
+        assert capsys.readouterr() == ("", warned(instance, start))
+    monkeypatch.chdir(plain / "envs")
+    for argv in (["render", "--check"], ["render", "--help"], ["--core", str(tmp_path / "other-core"), "render", "--check"]):
+        monkeypatch.delenv(cli.WALKED_VAR, raising=False)
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+        assert capsys.readouterr() == ("", warned(plain, plain / "envs"))
+        # The checkout it hands off to, with what it inherits.
+        assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", ""))
+    # A parent of an older release hands off having said nothing and set nothing, so the checkout says it.
+    monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
+    monkeypatch.delenv(cli.WALKED_VAR)
+    assert (cli.find_instance(plain / "envs"), capsys.readouterr()) == (plain, ("", warned(plain, plain / "envs")))
+    assert handed == [(tmp_path / "cached", ["render", "--check"]), (tmp_path / "cached", ["--env", "home", "render", "--help"]),
+                      (tmp_path / "other-core", ["render", "--check"])]
 
 
 def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
@@ -294,7 +332,8 @@ def test_a_core_that_cannot_be_fetched_names_its_pin(tmp_path: Path, monkeypatch
     # The same fetch the cache makes, from a remote named origin.
     oracle = _repo(tmp_path / "oracle")
     git(oracle, "remote", "add", "origin", url)
-    reason = _git_reason("-C", str(oracle), "fetch", "--quiet", "--depth", "1", "--no-tags", "origin", "refs/tags/v9.9.9:refs/tags/v9.9.9")
+    reason = _git_reason("-C", str(oracle), "fetch", "--quiet", "--update-head-ok", "--depth", "1", "--no-tags", "origin",
+                         "refs/tags/v9.9.9:refs/tags/v9.9.9")
     with pytest.raises(cli_core.CoreError) as failed:
         cli_core.checkout_tag(url, "v9.9.9")
     assert str(failed.value) == f"core v9.9.9: cannot fetch refs/tags/v9.9.9 from {url}: {reason}; check core_git_ref and core_git_repo_url"
@@ -720,7 +759,7 @@ def test_version_names_this_release_and_each_envs_pin(tmp_path: Path, monkeypatc
     _env(tmp_path, "home", "refs/tags/v9.9.8")
     _env(tmp_path, "lab", "refs/heads/main")
     assert cli.main(["--version"]) == 0
-    assert capsys.readouterr().out == f"jarvis v9.9.9 (https://github.com/example/jarvis)\nhome pins v9.9.8\nlab: lab {_BRANCH_PIN}\n"
+    assert capsys.readouterr().out == "jarvis v9.9.9 (https://github.com/example/jarvis)\nhome pins v9.9.8\nlab follows refs/heads/main\n"
 
 
 def test_help_in_an_instance_is_the_pinned_releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handed) -> None:
@@ -729,7 +768,7 @@ def test_help_in_an_instance_is_the_pinned_releases(tmp_path: Path, monkeypatch:
     for env in ("home", "lab"):
         _env(tmp_path, env, "refs/tags/v9.9.9", "https://github.com/example/jarvis")
     monkeypatch.chdir(_repo(tmp_path))
-    monkeypatch.setattr(cli_core, "checkout", lambda env_dir: tmp_path / "cached")
+    monkeypatch.setattr(cli_core, "checkout", lambda env_dir, ref, url: tmp_path / "cached")
     with pytest.raises(SystemExit):
         cli.main(["validate", "--help"])
     assert handed == [(tmp_path / "cached", ["--env", "home", "validate", "--help"])]
@@ -760,20 +799,20 @@ def test_help_outside_an_instance_says_where_to_ask_when_this_cli_cannot_load_it
                      id="another-commit"),
         pytest.param("refs/tags/v1.0.0", "edit", "this checkout has uncommitted changes to tracked files, so it is not v1.0.0",
                      id="uncommitted"),
-        pytest.param("refs/heads/main", None, f"env-x {_BRANCH_PIN}", id="branch"),
+        pytest.param("refs/heads/main", None, None, id="the-branch-tip"),
         pytest.param("refs/tags/v9.9.9", None, "env-x pins core v9.9.9, which this checkout does not have", id="missing-tag"),
     ],
 )  # fmt: skip
 def test_only_a_clean_checkout_at_the_envs_tag_is_its_pin(tmp_path: Path, core: Path, ref: str, edit: str | None,
                                                           message: str | None) -> None:  # fmt: skip
-    """Rule: a clean checkout at the env's tag is its pin, annotated or with untracked files; another
-    commit, a changed tracked file, a branch (even at its tip) or a tag the checkout lacks is not."""
+    """Rule: a clean checkout at the env's tag, or at the tip of the branch it follows, is its pin, annotated or with
+    untracked files; another commit, a changed tracked file or a tag the checkout lacks is not."""
     if edit:
         (core / ("new" if edit == "untracked" else "file")).write_text("two\n", encoding="utf-8")
     if edit == "commit":
         git(core, "commit", "-q", "-am", "two")
     expected = message and message.format(tagged=git(core, "rev-parse", "v1.0.0^{commit}")[:12], head=git(core, "rev-parse", "HEAD")[:12])
-    assert pin_problem(core, _env(tmp_path / "instance", "env-x", ref)) == expected
+    assert pin_problem(core, "env-x", ref) == expected
 
 
 def test_an_env_pinned_elsewhere_runs_from_a_cached_checkout_of_its_tag(
@@ -815,13 +854,63 @@ def test_a_tag_with_slashes_has_its_own_cached_checkout(tmp_path: Path, core: Pa
     assert not cli_core.at_tag(first, "release/1.0")
 
 
-def test_a_branch_pin_is_refused_before_anything_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed) -> None:
-    """Rule: an env that follows a branch is refused (exit 3): there is no release to run."""
-    _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/heads/main")
+def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
+    tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed
+) -> None:
+    """Rule: an env that follows a branch runs as a tag does, from a cached checkout of the branch's tip, set up once per
+    tip, with a WARN naming the tip; that checkout is the env's pin, so the command runs there without handing off again."""
+    _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/heads/main", f"file://{core}")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # As on a machine whose git names a new repository's branch main: the cache's clone then starts on the branch it fetches.
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    for name, value in ((f"GIT_CONFIG_KEY_{count}", "init.defaultBranch"), (f"GIT_CONFIG_VALUE_{count}", "main"),
+                        ("GIT_CONFIG_COUNT", str(count + 1))):
+        monkeypatch.setenv(name, value)
     monkeypatch.chdir(instance)
-    assert cli.main(["render"]) == 3
-    assert capsys.readouterr() == ("", f"REFUSE jarvis: env-x {_BRANCH_PIN}\n")
-    assert handed == []
+    set_up: list[Path] = []
+    monkeypatch.setattr(cli_core, "setup", lambda checkout: set_up.append(checkout) or (checkout / ".jarvis-ready").touch())
+    tips: list[str] = []
+    for text in ("one\n", "one\n", "two\n"):
+        if (core / "file").read_text(encoding="utf-8") != text:
+            (core / "file").write_text(text, encoding="utf-8")
+            git(core, "commit", "-qam", "two")
+        tips.append(git(core, "rev-parse", "HEAD")[:12])
+        with pytest.raises(SystemExit):
+            cli.main(["render", "--check"])
+        assert capsys.readouterr() == ("", f"WARN jarvis: env-x follows refs/heads/main, not a tag: running its tip, {tips[-1]}\n")
+    cached = [tmp_path / "cache" / "jarvis" / "core" / tip for tip in tips]
+    assert handed == [(checkout, ["render", "--check"]) for checkout in cached]
+    assert set_up == [cached[0], cached[2]]
+    assert [(checkout / "file").read_text(encoding="utf-8") for checkout in cached] == ["one\n", "one\n", "two\n"]
+    assert [pin_problem(checkout, "env-x", "refs/heads/main") for checkout in cached] == [None] * 3
+
+
+@pytest.mark.parametrize(
+    ("ref", "cached", "out"),
+    [
+        pytest.param("refs/tags/v1.0.0", True, (0, "WARN jarvis: {values}: core_git_repo_url is not set; core v1.0.0 runs from"
+                     " its cached checkout\n"), id="a-cached-tag"),
+        pytest.param("refs/tags/v1.0.0", False, (3, "REFUSE jarvis: {values}: core_git_repo_url is not set\n"), id="a-tag-to-fetch"),
+        pytest.param("refs/heads/main", True, (3, "REFUSE jarvis: {values}: core_git_repo_url is not set\n"), id="a-branch"),
+    ],
+)
+def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
+                                                         capsys, handed, ref: str, cached: bool, out: tuple[int, str]) -> None:
+    """Rule: an env with no core_git_repo_url runs its tag from the cache with a WARN; with nothing to fetch from, a tag
+    the cache lacks or a branch's tip is refused (exit 3) before anything runs."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
+    if cached:
+        cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    env_dir = _env(instance := _repo(tmp_path / "instance"), "env-x", ref)
+    monkeypatch.chdir(instance)
+    try:
+        code = cli.main(["render", "--check"])
+    except SystemExit as stop:
+        code = stop.code
+    status, err = out
+    assert (code, capsys.readouterr()) == (status, ("", err.format(values=env_dir / "values" / "cluster-vars.yaml")))
+    assert handed == ([(tmp_path / "cache" / "jarvis" / "core" / "v1.0.0", ["render", "--check"])] if status == 0 else [])
 
 
 def test_release_notes_are_the_tags_changelog_section() -> None:

@@ -4,11 +4,11 @@ The [Quickstart](quickstart.md) is the same path in seven steps; this page is th
 
 ## Prerequisites
 
-- amd64 Ubuntu Server nodes on a release core supports (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04), exactly one with the `control_plane` role; a `gpu` host has an NVIDIA device. `site.yml`'s opening play checks this before it changes a node.
+- amd64 Ubuntu Server nodes, exactly one with the `control_plane` role, which `site.yml`'s opening play checks before it changes a node. It warns of a release core doesn't support (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04) or a `gpu` host with no NVIDIA device, and goes on.
 - Internet on the nodes and the controller (Linux or macOS, amd64 or arm64) with [mise](https://mise.jdx.dev/getting-started.html).
 - Inventory hostnames resolve from the controller and every node.
 - An empty private instance repository. Flux reads it over `ssh://` with a read-only deploy key, or `https://` with no credential (`flux_git_repo_url`), and reads core over `https://` (`core_git_repo_url`).
-- The age private key on the controller (`age_key_file`, one per env, which `jarvis init` and `jarvis env add` write; `SOPS_AGE_KEY_FILE` overrides) for any `jarvis site` that touches k3s, mode `0600` and yours. A label-only run (`--tags labels`) needs none. Keep it offline otherwise.
+- The age private key on the controller (`age_key_file`, one per env, which `jarvis init` and `jarvis env add` write; `SOPS_AGE_KEY_FILE` overrides) for any `jarvis site` that touches k3s, mode `0600` and yours (it warns otherwise). A label-only run (`--tags labels`) needs none. Keep it offline otherwise.
 - k3s: core's release (`infra/ansible/group_vars/all.yml`) unless the env sets both `k3s_version` and `k3s_sha256` (the `k3s` line of `https://github.com/k3s-io/k3s/releases/download/<k3s_version>/sha256sum-amd64.txt`, `+` as `%2B`), `k3s_sha256` after `k3s_version`: Renovate's k3s PR moves both.
 - With App DNS, the router or LAN DNS forwards `dns_suffix` to an edge node ([app-dns](../core/feature/app-dns/CONTRACT.md)).
 

@@ -34,5 +34,6 @@ Core ships as tags (`v<major>.<minor>.<patch>`). An env runs exactly one: `core_
    `jarvis verify`. An **Upgrading** step on the cluster comes after it.
 
 Every jarvis command runs the release the env pins, from a cached checkout of the tag when the
-installed CLI is not it, and refuses an env that follows a branch. `jarvis --core <path>` runs a
-local checkout anyway, with a warning, for a deliberate run of unreleased core.
+installed CLI is not it. An env that follows a branch runs the branch's tip the same way, with a
+warning. `jarvis --core <path>` runs a local checkout anyway, with a warning, for a deliberate run
+of unreleased core.

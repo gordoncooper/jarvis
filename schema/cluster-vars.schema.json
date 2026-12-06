@@ -96,7 +96,7 @@
       "type": "boolean"
     },
     "core_git_ref": {
-      "description": "The core release the env runs: refs/tags/<tag>. Every jarvis command runs that release, and refuses a branch ref.",
+      "description": "The core release the env runs: refs/tags/<tag>. Every jarvis command runs that release; for a branch the env follows, its tip, with a warning.",
       "type": "string",
       "pattern": "\\S"
     },

@@ -27,12 +27,12 @@
     that: ansible_facts['architecture'] == 'x86_64'
     fail_msg: k3s role supports only amd64 hosts.
 
-- name: Require an Ubuntu release core supports
-  ansible.builtin.assert:
-    that: ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] in ubuntu_releases
-    fail_msg: >-
-      {{ inventory_hostname }} runs {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }};
-      core supports Ubuntu {{ ubuntu_releases | join(', ') }}. Install one of those on it.
+- name: Warn of a release core does not support
+  ansible.builtin.debug:
+    msg: >-
+      WARN {{ inventory_hostname }} runs {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }};
+      core supports Ubuntu {{ ubuntu_releases | join(', ') }}. Going on.
+  when: not (ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] in ubuntu_releases)
 
 # The k3s role compares this host's memory.available threshold with the reserve; its config
 # task logs nothing, so a threshold it cannot read stops here, before any change.
@@ -55,20 +55,3 @@
     fail_msg: >-
       jarvis_instance_root is not set: run jarvis site --env <env> from the instance repository,
       which passes it.
-
-# flux-operator applies both on a new cluster.
-- name: Require core's FluxInstance
-  ansible.builtin.assert:
-    that:
-      - flux_instance_file is file
-    fail_msg: >-
-      {{ flux_instance_file }} is missing: the core checkout jarvis site runs from has no
-      core/flux/flux-instance.yaml.
-
-- name: Require the env's Flux sources in Git
-  ansible.builtin.assert:
-    that:
-      - flux_sync_file is file
-    fail_msg: >-
-      envs/{{ jarvis_env }}/flux/sync.yaml is missing: run jarvis render --env {{ jarvis_env }},
-      then commit and push.
