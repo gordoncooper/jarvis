@@ -1,4 +1,4 @@
-"""Core's features, one row each: the one place core's Python names a feature (core/feature/CONTRACT.md).
+"""Core's features, one row each, which core's generic code reads (core/feature/CONTRACT.md).
 
 A row is what a feature brings beyond its folder: the sealed files it applies, its settings file
 and the keys of it the features stage substitutes, and the hooks core calls while an env lists
@@ -77,13 +77,14 @@ def hook(name: str, field: str) -> Callable[..., Any] | None:
 
 def settings(env_dir: Path, name: str) -> tuple[dict[str, Any], list[str]]:
     """A listed feature's settings with its schema's defaults, or the file's problems. A missing
-    file holds no setting."""
+    or empty file holds no setting."""
     path = env_dir / "values" / ROWS[name].settings
     rel = f"envs/{env_dir.name}/values/{ROWS[name].settings}"
     try:
-        data = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None) or {}
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
     except yaml.YAMLError as exc:
         return {}, [f"{rel}: invalid YAML: {exc}"]
+    data = {} if data is None else data
     schema = folder(name) / SETTINGS_SCHEMA
     problems = _values.problems(schema, data, rel)
     return ({} if problems else {**_values.defaults(schema), **data}), problems
@@ -111,7 +112,7 @@ _STATIC_BAND_PREFIX = 22
 
 def _service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
-        return ipaddress.ip_network(str(cluster_vars["service_cidr"]).strip(), strict=True)
+        return ipaddress.ip_network(str(cluster_vars.get("service_cidr", "")).strip(), strict=True)
     except ValueError:
         return None  # env-schema reports service_cidr
 

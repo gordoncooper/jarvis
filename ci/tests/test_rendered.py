@@ -114,6 +114,7 @@ SEEDED = [
     (_flux("Kustomization", "tenant", "flux-platform", by="app-web"), f"flux-identity: flux-system/Kustomization/tenant: {PLATFORM_ONLY}"),
     (_flux("HelmRelease", "on-a-tenant-path", "flux-platform", by="app-web-wiring"),
      f"flux-identity: flux-system/HelmRelease/on-a-tenant-path: {PLATFORM_ONLY}"),
+    (_flux("HelmRelease", "from-the-root", "flux-platform", by="flux-system"), f"flux-identity: flux-system/HelmRelease/from-the-root: {PLATFORM_ONLY}"),
     (_flux("Kustomization", "decrypts", "app-web", namespace="app-web", decryption={"provider": "sops"}),
      "flux-identity: app-web/Kustomization/decrypts: sets spec.decryption outside flux-system; only flux-system decrypts with the env key"),
     (_flux("Kustomization", "source-elsewhere", "app-web", sourceRef=OTHER), f"flux-identity: flux-system/Kustomization/source-elsewhere: {OWN_NAMESPACE}"),

@@ -31,7 +31,7 @@ FILES: tuple[tuple[str | Path, str, tuple[str, ...]], ...] = (
 def files() -> tuple[tuple[str | Path, str, tuple[str, ...]], ...]:
     """Core's files, then each feature's settings file, with its schema from the feature's folder."""
     return (*FILES, *((_features.folder(name) / _features.SETTINGS_SCHEMA, f"values/{row.settings}", ())
-                      for name, row in _features.ROWS.items() if row.settings))
+                      for name in _features.known() if (row := _features.ROWS[name]).settings))
 
 
 def _type(spec: dict[str, Any]) -> str:

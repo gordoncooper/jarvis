@@ -21,7 +21,10 @@ from support import (
     flux_built,
     render_switches,
     set_switches,
+    yaml_error,
 )
+
+_MALFORMED = "alerts_provider: [discord\n"
 
 
 def _copy(tmp_path: Path, *features: str) -> ExampleCopy:
@@ -43,9 +46,13 @@ def _objects(copy: ExampleCopy, rel: str) -> set[tuple[str, str]]:
     return {(doc["kind"], doc["metadata"]["name"]) for doc in flux_built(copy.root, copy.name, rel)}
 
 
-def _edit(env_dir: Path, values: str, change: dict) -> None:
-    """values/<values>.yaml with change made to its top-level keys, as an owner edits it; None removes a key."""
+def _edit(env_dir: Path, values: str, change: dict | str) -> None:
+    """values/<values>.yaml with change made to its top-level keys, as an owner edits it; None removes a key. A str is
+    the file's whole text."""
     path = env_dir / "values" / f"{values}.yaml"
+    if isinstance(change, str):
+        path.write_text(change, encoding="utf-8")
+        return
     data = {**(yaml.safe_load(path.read_text(encoding="utf-8")) or {}), **change}
     path.write_text(yaml.safe_dump({key: value for key, value in data.items() if value is not None}, sort_keys=False), encoding="utf-8")
 
@@ -82,12 +89,16 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
         pytest.param(("app-hosting",), "apps", {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}},
                      "hello-web: grants: trust: unknown grant (known: privileged, root, host-network, host-path, lan-all,"
                      " hostname <value>, lan-port <value>, lan-target <value>)", id="unknown-grant"),
+        pytest.param(("alerts",), "alerts", _MALFORMED, f"invalid YAML: {yaml_error(_MALFORMED)}", id="malformed-settings"),
+        pytest.param(("alerts",), "alerts", "provider: discord\n",
+                     "(top level): Additional properties are not allowed ('provider' was unexpected)", id="unknown-settings-key"),
     ],
 )  # fmt: skip
-def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: tuple, values: str, change: dict,
+def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: tuple, values: str, change: dict | str,
                                                       problem: str) -> None:
     """Rule: validate refuses a feature core does not hold, app names in the switches (the apps an env runs are
-    values/apps.yaml's entries only) and an unknown grant; the render refuses each with that message before it writes."""
+    values/apps.yaml's entries only), a listed feature's settings its schema refuses and an unknown grant; the render
+    refuses each with that message before it writes."""
     copy = _copy(tmp_path, *features)
     _edit(copy.env_dir, values, change)
     message = f"envs/{copy.name}/values/{values}.yaml: {problem}"

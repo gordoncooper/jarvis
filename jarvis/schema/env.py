@@ -198,7 +198,7 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     switches = switches_problems(env_dir, repo_root)
     errors.extend(switches)
     if not switches:
-        errors.extend(_feature_problems(env_dir, cluster_vars))
+        errors.extend(feature_problems(env_dir, cluster_vars))
     errors.extend(_apps_problems(env_dir, repo_root, cluster_vars))
     errors.extend(_sealed_problems(env_dir, repo_root, cluster_path))
     # Every sealed file opens for exactly the env's recipients: the working and recovery keys.
@@ -291,7 +291,7 @@ def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
     ]
 
 
-def _feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
+def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
     """Each listed feature's settings against its schema, then its own rules across the env's files."""
     errors = []
     for name in _switches.listed(env_dir):

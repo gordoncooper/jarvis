@@ -20,18 +20,18 @@ the upgrade.
   credential's half that mounts it in `restic-apps` and `restic-offsite`, follow `features`;
   `restic-check`'s half stays on `platform-configs`. `jarvis up` and `verify` wait on `features`
   where they waited on `services`.
-- `jarvis/features.py` is the one place core's Python names a feature: its sealed files, its
-  settings file and the hooks core calls while an env lists it. A feature is known while its
-  folder holds a `kustomization.yaml`: with one deleted, an env that lists it gets one line,
-  `unknown name`. A feature's sealed file counts as read whether or not it is listed, so switching
-  alerts or the off-host copy off is one edit, and back on needs no new seal.
+- Each feature has a row in `jarvis/features.py`: its sealed files, its settings file and the hooks
+  core calls while an env lists it. A feature is known while its folder holds a
+  `kustomization.yaml`: with one deleted, an env that lists it gets one line, `unknown name`. A
+  feature's sealed file counts as read whether or not it is listed, so switching alerts or the
+  off-host copy off is one edit, and back on needs no new seal.
 - A feature's settings live in its own file: alerts' `alerts_provider` moves from
   `values/cluster-vars.yaml` to `values/alerts.yaml` (optional; default `generic`), held to
-  `core/feature/alerts/values.schema.json`. App DNS needs none: its address is `service_cidr`'s
-  53rd, and validate requires `service_cidr` of /22 or larger while it is listed, so that address
-  sits in Kubernetes' static ClusterIP band. Neither key is in the `cluster-vars` ConfigMap: only
-  the features stage substitutes them, so a platform manifest that names one fails Flux's strict
-  substitution.
+  `core/feature/alerts/values.schema.json` by validate and render. App DNS needs none: its address
+  is `service_cidr`'s 53rd, and validate and render require `service_cidr` of /22 or larger while it
+  is listed, so that address sits in Kubernetes' static ClusterIP band. Neither key is in the
+  `cluster-vars` ConfigMap: only the features stage substitutes them, so a platform manifest that
+  names one fails Flux's strict substitution.
 - The add-on stage is gone: the `services` Kustomization, the `addons:` switch, `addons/` and the
   root source's include of it. User-facing services are hosted apps.
 - `flux-identity` lets the Kustomizations the root applies (its tree is render output) and what
@@ -53,9 +53,10 @@ the upgrade.
   contract gives the order to switch it on and off.
 - `jarvis validate` has no `app-hosting` check: it compared each app's wiring with a Python copy of
   core's own template, which `jarvis render --check` already holds to the env's values. e2e now
-  proves what that copy stood for, on a cluster: acting as each example app's tenant, its rights
-  are the kinds an app ships in its own namespace, and elsewhere nothing beyond what Kubernetes
-  gives every service account; `app-tenant` refuses a NetworkPolicy, a RoleBinding and another
+  proves what that copy stood for, on a cluster: acting as each example app's tenant, its rights are
+  the kinds an app ships in its own namespace, and in `flux-system`, `platform-backups`,
+  `kube-system` and another app's namespace (where any ClusterRoleBinding shows) nothing beyond what
+  an unbound service account holds; `app-tenant` refuses a NetworkPolicy, a RoleBinding and another
   app's namespace even where RBAC would allow them; its Kustomizations and chart release run as it
   from its own sources with no decryption and no substitution but `app_host`; those sources hold
   only its app file and `deploy/`; and the four app policies are bound to deny.

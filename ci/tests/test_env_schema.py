@@ -18,7 +18,15 @@ from jarvis.render import env as render
 from jarvis.schema import values as _values
 from jarvis.schema.env import ValidationError, validate_env_tree, validate_one_env
 from jarvis.secrets import age, encrypt, mint
-from support import FIXTURE_RECIPIENT, SEALED_PLACEHOLDER, _valid_cluster_vars, _write_env, copy_sample, set_switches
+from support import (
+    FIXTURE_RECIPIENT,
+    SEALED_PLACEHOLDER,
+    _valid_cluster_vars,
+    _write_env,
+    copy_sample,
+    set_switches,
+    yaml_error,
+)
 
 CLUSTER_VARS = "envs/env-test/values/cluster-vars.yaml"
 DEFAULTS = _values.defaults(_values.CLUSTER_VARS)
@@ -37,14 +45,6 @@ def _problems(root: Path, env: str | None = None) -> list[str]:
     except ValidationError as error:
         return error.messages
     return []
-
-
-def _yaml_error(text: str) -> str:
-    try:
-        yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        return str(error)
-    raise AssertionError(f"{text!r} is valid YAML")
 
 
 def _env_with(root: Path, change: dict) -> dict:
@@ -142,8 +142,8 @@ def test_app_dns_needs_a_service_range_that_holds_its_address(tmp_path: Path, se
     ("text", "features", "problems"),
     [
         pytest.param("alerts_provider: discord\n", ["alerts"], [], id="listed-sound"),
-        pytest.param("alerts_provider: ''\n", ["alerts"],
-                     ["envs/env-test/values/alerts.yaml: alerts_provider: '' does not match '\\\\S'"], id="listed-empty"),
+        pytest.param("[]\n", ["alerts"], ["envs/env-test/values/alerts.yaml: (top level): [] is not of type 'object'"],
+                     id="listed-a-list"),
         pytest.param("provider: discord\n", ["alerts"], ["envs/env-test/values/alerts.yaml: (top level): Additional properties"
                      " are not allowed ('provider' was unexpected)"], id="listed-unknown-key"),
         pytest.param("provider: discord\n", [], [], id="unlisted-unread"),
@@ -259,7 +259,7 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
                      id="rule-for-a-missing-env"),
         pytest.param({"creation_rules": [RULE, {**RULE, "path_regex": "^envs/(env-test|env-x)/secrets/"}]},
                      f"creation rule '^envs/(env-test|env-x)/secrets/' {NOT_JARVIS}", id="rule-edited-by-hand"),
-        pytest.param("{\n", "invalid YAML: " + _yaml_error("{\n"), id="invalid-yaml"),
+        pytest.param("{\n", "invalid YAML: " + yaml_error("{\n"), id="invalid-yaml"),
     ],
 )  # fmt: skip
 def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:
