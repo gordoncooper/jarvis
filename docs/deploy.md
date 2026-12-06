@@ -19,7 +19,7 @@ mise exec uv -- uv tool install git+https://github.com/<owner>/jarvis@<core tag>
 jarvis --help
 ```
 
-Each command runs at the core release its env pins (`core_git_ref`): jarvis clones that release into `~/.cache/jarvis/core/<tag>` once and installs its pinned CLIs and Python packages. `jarvis doctor` checks the controller; `--env <env>` picks an env when the repository holds several. In a core checkout, `make deps` installs the same toolchain, and `jarvis --core <path> <command>` runs that checkout instead of the pin.
+Each command runs at the core release its env pins (`core_git_ref`): jarvis clones that release into `~/.cache/jarvis/core/<tag>` once and installs its pinned CLIs and Python packages. `jarvis doctor` checks the controller; `--env <env>` picks an env when the repository holds several. In a core checkout, `make deps` installs the same toolchain (`mise run deps` installs the operator's set alone, and needs no make), and `jarvis --core <path> <command>` runs that checkout instead of the pin.
 
 ## New env
 
