@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -294,7 +295,13 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
         with (env_dir / "values" / "cluster-vars.yaml").open("a", encoding="utf-8") as values:
             values.write(f"k3s_version: {cluster.k3s_pin}\nk3s_sha256: {'0' * 64}\n")
     monkeypatch.setattr(verify_tool, "_inventory", lambda _root, _env: {"n1": {"control_plane", "edge"}})
-    monkeypatch.setattr(verify_platform, "_addresses", lambda host: cluster.lan_dns.get(host, set()))
+
+    def getaddrinfo(host: str, port: int, **_kwargs) -> list[tuple]:
+        if host not in cluster.lan_dns:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in cluster.lan_dns[host]]
+
+    monkeypatch.setattr(verify_platform.socket, "getaddrinfo", getaddrinfo)
     return verify_tool.run(root, "env-test", kubectl or cluster.kubectl, fetch or cluster.fetch, issuer or cluster.issuer,
                            now=NOW)
 
