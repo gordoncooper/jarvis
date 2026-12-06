@@ -185,6 +185,7 @@ jobs:
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          KUBECONFIG: /home/runner/.kube/jarvis-home.yaml
         run: |
           set -euo pipefail
           export PATH="${HOME}/.local/bin:${PATH}"
@@ -195,6 +196,14 @@ jobs:
           git commit -qam "home: App DNS on"
           jarvis site --tags resolved
           git push -q
+          # jarvis up waits on Kustomizations, not on the HelmRelease App DNS installs, so its verify
+          # can meet that install still running and fail Flux Ready: wait for the release first.
+          command -v kubectl >/dev/null || { echo "::error::no kubectl on this runner"; exit 1; }
+          for try in $(seq 1 120); do
+            kubectl -n flux-system wait helmrelease/k8s-gateway --for=condition=Ready --timeout=5s >/dev/null 2>&1 && break
+            (( try < 120 )) || { echo "::error::App DNS's HelmRelease is not Ready after 10 minutes"; exit 1; }
+            sleep 5
+          done
           jarvis up
           getent hosts github.com || { echo "::error::with App DNS on, the node does not resolve github.com"; exit 1; }
           jarvis verify --smoke
