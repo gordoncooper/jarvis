@@ -98,7 +98,7 @@ Changing the app later is a new tag in the apps repository; the env runs it once
 ## Turn it off
 
 1. Remove its entry from `values/apps.yaml` and render again. Commit and push. Flux prunes the app's Kustomizations, which prune its objects, or its HelmRelease, which uninstalls the chart.
-2. Delete what `prune: disabled` kept, as the cluster admin. First namespace `app-<name>` (its volumes go with it), then its label, since with the App gone `app-file` refuses every write there, the last ones that let its volumes and LoadBalancers go included:
+2. Once Flux has pruned the App (`kubectl -n app-<name> get app <name>` says NotFound), delete what `prune: disabled` kept, as the cluster admin. First namespace `app-<name>` (its volumes go with it), then its label, since with the App gone `app-file` refuses every write there, the last ones that let its volumes and LoadBalancers go included:
 
    ```bash
    kubectl delete namespace app-<name> --wait=false
