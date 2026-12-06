@@ -26,7 +26,7 @@ from pathlib import Path
 import yaml
 
 from jarvis.env.runtime import instance_root
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema.env import (
     DEFAULT_SSH_USER,
     ValidationError,
@@ -561,6 +561,7 @@ def show_git_diff(repo: Path, env: str) -> None:
         ],
         cwd=repo,
         check=False,
+        env=git_env(),
     )
 
 

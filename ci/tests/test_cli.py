@@ -474,6 +474,44 @@ def test_the_hook_validates_each_env_a_commit_touches_or_the_first(tmp_path: Pat
     assert (done.returncode, (tmp_path / "ran").read_text().splitlines()) == (0, [f"--env {env} validate" for env in validated])
 
 
+def test_the_hook_in_a_linked_worktree_checks_out_core_beside_the_instance(tmp_path: Path) -> None:
+    """Rule: the CLI's git calls name their own repository, so the pre-commit hook in a linked worktree, which git gives
+    the worktree's GIT_DIR and GIT_INDEX_FILE, checks the pinned core out into the cache, a repository of its own, and
+    leaves the instance's as it was: not bare, the commit holding only what was staged."""
+    core = _repo(tmp_path / "core")
+    (core / "jarvis" / "cli").mkdir(parents=True)
+    (core / "jarvis" / "cli" / "__init__.py").write_text("", encoding="utf-8")
+    (core / "mise.toml").write_text("", encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "core"), ("tag", "v9.9.9")):
+        git(core, *args)
+    instance = _repo(tmp_path / "instance")
+    _env(instance, "home", "refs/tags/v9.9.9", str(core))
+    _commit_all(instance)
+    scaffold.install_hook(instance)
+    worktree = tmp_path / "worktree"
+    git(instance, "worktree", "add", "-q", "-b", "wt", str(worktree))
+    (worktree / "envs" / "home" / "values" / "apps.yaml").write_text("{}\n", encoding="utf-8")
+    git(worktree, "add", "-A")
+    # The real CLI on PATH; mise sets the cached checkout up with a jarvis that records what it was handed.
+    bin_dir, ran = tmp_path / "bin", tmp_path / "ran"
+    bin_dir.mkdir()
+    (bin_dir / "jarvis").symlink_to(Path(sys.executable).with_name("jarvis"))
+    (bin_dir / "mise").write_text(f'#!/bin/sh\n[ "$1" = -C ] || exit 0\nmkdir -p "$2/.venv/bin"\n'
+                                  f'printf \'#!/bin/sh\\necho "$*" >> {ran}\\n\' > "$2/.venv/bin/jarvis"\n'
+                                  'chmod +x "$2/.venv/bin/jarvis"\n', encoding="utf-8")
+    (bin_dir / "mise").chmod(0o755)
+    environment = {key: value for key, value in os.environ.items() if key not in (cli_core.DELEGATED_VAR, cli_core.UNPINNED_VAR)}
+    committed = subprocess.run(["git", "-C", str(worktree), "commit", "-q", "-m", "home: no apps"], capture_output=True, text=True,
+                               env={**environment, "PATH": f"{bin_dir}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")})
+    cached = tmp_path / "cache" / "jarvis" / "core" / "v9.9.9"
+    assert committed.returncode == 0, committed.stderr
+    assert ran.read_text(encoding="utf-8") == "--env home validate\n"
+    assert git(instance, "config", "--get", "core.bare") == "false"
+    assert git(cached, "rev-parse", "--absolute-git-dir") == str(cached / ".git")
+    assert git(cached, "rev-parse", "HEAD") == git(core, "rev-parse", "HEAD")
+    assert git(worktree, "show", "--name-only", "--format=", "HEAD") == "envs/home/values/apps.yaml"
+
+
 def _pushed_instance(tmp_path: Path) -> Path:
     """An instance clone whose env is committed and pushed to its origin's main."""
     origin, clone = tmp_path / "origin.git", tmp_path / "clone"
@@ -557,10 +595,12 @@ def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.
 _SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
-def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:00:00Z"):
+def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:00:00Z",
+             releases: tuple[tuple[str, bool, int], ...] = ()):
     """up's two kubectl lists for one poll: Kustomizations (name, Ready, observed generation,
-    applied revision), each at generation 2 and last reconciled at 08:30 from the root source; and
-    that source, Ready, whose artifact is at the newest applied revision and was archived at archived."""
+    applied revision), each at generation 2 and last reconciled at 08:30 from the root source, with
+    HelmReleases (name, Ready, observed generation) at generation 2; and that source, Ready, whose
+    artifact is at the newest applied revision and was archived at archived."""
 
     def revision(sha: str) -> str:
         return f"refs/heads/main@sha1:{sha}"
@@ -572,12 +612,20 @@ def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:
                     "history": [{"lastReconciled": "2026-11-19T08:30:00Z"}],
                     "conditions": [{"type": "Ready", "status": str(ok), "message": "working"}]}}
         for name, ok, observed, sha in items
+    ] + [
+        {"kind": "HelmRelease", "metadata": {"name": name, "namespace": "flux-system", "generation": 2},
+         "status": {"observedGeneration": observed, "conditions": [{"type": "Ready", "status": str(ok), "message": "installing"}]}}
+        for name, ok, observed in releases
     ]  # fmt: skip
     newest = revision(_SHA if any(sha == _SHA for *_, sha in items) else items[-1][3])
     source = {"kind": "GitRepository", "metadata": {"name": "flux-system", "namespace": "flux-system", "generation": 1},
               "status": {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": "True"}],
                          "artifact": {"revision": newest, "lastUpdateTime": archived}}}  # fmt: skip
     return [subprocess.CompletedProcess([], 0, json.dumps({"items": listed}), "") for listed in (body, [source])]
+
+
+_RESOURCES = {"Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io", "HelmRelease": "helmreleases.helm.toolkit.fluxcd.io",
+              "GitRepository": "gitrepositories.source.toolkit.fluxcd.io"}
 
 
 def _polls(*listings, calls: list[str] | None = None):
@@ -596,7 +644,10 @@ def _polls(*listings, calls: list[str] | None = None):
         if isinstance(poll, subprocess.CompletedProcess):
             answer = poll
         else:
-            answer = poll[0] if args[1].startswith("kustomizations") else poll[1]
+            # Only the kinds kubectl is asked for.
+            listed = json.loads((poll[0] if args[1].startswith("kustomizations") else poll[1]).stdout)["items"]
+            asked = [item for item in listed if _RESOURCES[item["kind"]] in args[1].split(",")]
+            answer = subprocess.CompletedProcess(args, 0, json.dumps({"items": asked}), "")
         if not args[1].startswith("kustomizations") and len(queue) > 1:
             queue.pop(0)
         return answer
@@ -606,17 +657,21 @@ def _polls(*listings, calls: list[str] | None = None):
 
 def test_up_waits_for_everything_the_env_tree_applies() -> None:
     """Rule: up waits for what Flux's build of the env says the cluster gets: the root, core's
-    layers, the features stage and every app's wiring and own Kustomizations, not a list of its own."""
-    expected, error = up.expected_kustomizations(sample_root("app-hosting"), "env-00")
+    layers, the features stage and every app's wiring and own Kustomizations, and every HelmRelease
+    (core's, a listed feature's, a chart app's), not a list of its own."""
+    expected, error = up.expected_objects(sample_root("app-hosting", "app-dns"), "env-00")
     assert error is None, error
     assert {"flux-system", "platform-controllers", "platform-configs", "features", "app-notes-wiring"} <= set(expected)
     # A hosted app's own Kustomizations read the apps repository, so they are not held to the env's commit.
     assert expected["app-notes"] is False and expected["features"] is True
+    assert {name for name in expected if name.startswith("HelmRelease/")} == {
+        "HelmRelease/cert-manager", "HelmRelease/flux-operator", "HelmRelease/kyverno", "HelmRelease/volsync",
+        "HelmRelease/k8s-gateway", "HelmRelease/app-lan-demo"}
 
 
 def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None) -> int:
     """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps."""
-    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: (expected, None))
+    monkeypatch.setattr(up, "expected_objects", lambda instance, env: (expected, None))
     monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls))
     monkeypatch.setattr(up, "_now", lambda: datetime(2026, 11, 19, 8, 50, tzinfo=UTC))
@@ -655,8 +710,26 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
         "up: waiting on app-x, flux-system, platform-configs\n"
         "up: waiting on platform-configs\n"
         "up: waiting on app-x, flux-system, platform-configs\n"
-        "PASS up: every Flux Kustomization is Ready at 0123456789ab (3)\n"
+        "PASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (3)\n"
     )
+
+
+def test_up_waits_for_each_helmrelease_to_be_ready(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Rule: up waits for each HelmRelease the env's tree holds to exist and be Ready for its spec, as verify's Flux Ready
+    reads it, so its verify never meets a chart still installing (App DNS just switched on, a chart app)."""
+    root = ("flux-system", True, 2, _SHA)
+    code = _wait(
+        monkeypatch, {"flux-system": True, "features": True, "HelmRelease/k8s-gateway": False},
+        _listing(root, ("features", False, 2, _SHA)),
+        _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", True, 1),)),
+        _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", False, 2),)),
+        _listing(root, ("features", True, 2, _SHA), releases=(("k8s-gateway", True, 2),)),
+    )  # fmt: skip
+    assert (code, capsys.readouterr().out) == (0, (
+        "up: waiting on HelmRelease/k8s-gateway, features\n"
+        "up: waiting on HelmRelease/k8s-gateway\n"
+        "PASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (3)\n"
+    ))
 
 
 _REFUSED = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
@@ -684,7 +757,7 @@ def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.M
 @pytest.mark.parametrize(
     ("in_a_row", "out"),
     [
-        pytest.param(False, "up: waiting on flux-system\nPASS up: every Flux Kustomization is Ready at 0123456789ab (1)\n",
+        pytest.param(False, "up: waiting on flux-system\nPASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (1)\n",
                      id="a-read-between"),
         pytest.param(True, "FAIL up: kubectl with /home/op/.kube/jarvis-home.yaml cannot read Flux's objects at https://cp-1:6443,"
                      " 3 times in a row: The connection to the server cp-1:6443 was refused\n", id="three-in-a-row"),
@@ -721,7 +794,7 @@ def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """Rule: an env tree Flux cannot build fails up before it waits, with the build's error."""
-    monkeypatch.setattr(up, "expected_kustomizations", lambda instance, env: ({}, "flux build features failed: boom"))
+    monkeypatch.setattr(up, "expected_objects", lambda instance, env: ({}, "flux build features failed: boom"))
     monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     assert up.wait_for_flux(Path("."), "home") == 1
     assert capsys.readouterr().out == "FAIL up: flux build features failed: boom\n"
@@ -907,14 +980,15 @@ def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: 
 @pytest.mark.parametrize(
     ("where", "fix"),
     [
-        pytest.param("core", "run mise -C {checkout} run deps", id="a-core-checkout"),
+        pytest.param("core", "run UV_PROJECT_ENVIRONMENT={checkout}/.venv mise -C {checkout} run deps", id="a-core-checkout"),
         pytest.param("cache", "delete {checkout} and run again", id="a-cached-checkout"),
     ],
 )
 def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                   where: str, fix: str) -> None:
     """Rule: a core checkout without its CLI stops the run (exit 4), naming its fix: --core's checkout is set up with
-    its deps task, which needs only mise, and a cached one is made again."""
+    its deps task, which needs only mise, its venv where the CLI looks whatever the shell exports, and a cached one is
+    made again."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv(cli_core.DELEGATED_VAR, raising=False)
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())

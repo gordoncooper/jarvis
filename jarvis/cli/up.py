@@ -1,7 +1,7 @@
 """jarvis up: bring an env from its committed files to verify PASS.
 
 doctor, validate (render --check included), secrets (mints only what is missing), site, a wait
-for every Flux Kustomization to be Ready, then verify. Each step must pass before the next starts;
+for every Flux Kustomization and HelmRelease to be Ready, then verify. Each step must pass before the next starts;
 the first failure stops it with that step's exit code.
 """
 
@@ -22,12 +22,13 @@ from jarvis.cli import doctor
 from jarvis.env import flux_state, validate
 from jarvis.env.runtime import kubeconfig_for, kubectl, reason
 from jarvis.node import site
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema.env import ROOT_SOURCE
 from jarvis.secrets import mint
 from jarvis.verify import run as verify
 
 FLUX_READY_TIMEOUT_SECONDS = 20 * 60
+HELM_RELEASE_API = "helm.toolkit.fluxcd.io/"
 POLL_SECONDS = 10
 # How long one kubectl read may take, and how many failed reads in a row stop the wait: a
 # controller that can't reach the API server says so in about a minute, not after 20.
@@ -40,7 +41,7 @@ _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
 def _git(instance: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False)
+    return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False, env=git_env())
 
 
 def flux_source(instance: Path, env: str) -> tuple[str, str]:
@@ -49,10 +50,11 @@ def flux_source(instance: Path, env: str) -> tuple[str, str]:
     return str(data.get("flux_git_repo_url") or ""), str(data.get("flux_git_ref") or "")
 
 
-def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], str | None]:
+def expected_objects(instance: Path, env: str) -> tuple[dict[str, bool], str | None]:
     """Every Flux Kustomization the env applies, from Flux's build of its tree (the root, core's
     layers, the features stage, each app's wiring and its own Kustomizations), each with whether it reads the
-    root source; or why the tree does not build."""
+    root source, and every HelmRelease in it (a feature's chart, a chart app), as HelmRelease/<name>; or why the
+    tree does not build."""
     tree = env_tree(instance, f"envs/{env}/flux")
     if tree.error:
         return {}, tree.error
@@ -60,6 +62,9 @@ def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], 
     for path in tree.paths:
         source = (path.kustomization.get("spec") or {}).get("sourceRef") or {}
         expected[str((path.kustomization.get("metadata") or {}).get("name"))] = source.get("name") == ROOT_SOURCE
+    for doc in [*tree.env_docs, *(doc for path in tree.paths for doc in path.docs)]:
+        if doc.get("kind") == "HelmRelease" and str(doc.get("apiVersion", "")).startswith(HELM_RELEASE_API):
+            expected[f"HelmRelease/{(doc.get('metadata') or {}).get('name')}"] = False
     return expected, None
 
 
@@ -76,10 +81,12 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
 
 
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
-    """Each expected Kustomization that is not yet done, with why: not created, not current
-    (jarvis/env/flux_state.py), or (reading the root source) not yet at the pushed commit; and,
-    for those Flux would apply only at their next interval, when the artifact they wait for was archived."""
-    listed = {str(item["metadata"]["name"]): item for item in items}
+    """Each expected Kustomization or HelmRelease that is not yet done, with why: not created, not current
+    (jarvis/env/flux_state.py, as verify's Flux Ready reads it), or (reading the root source) not yet at the pushed
+    commit; and, for Kustomizations Flux would apply only at their next interval, when the artifact they wait for was
+    archived."""
+    listed = {("" if item.get("kind") == "Kustomization" else f"{item.get('kind')}/") + str(item["metadata"]["name"]): item
+              for item in items}
     index = flux_state.source_index(sources)
     waiting, due = {}, {}
     for name, root_source in sorted(expected.items()):
@@ -112,7 +119,9 @@ def _server(env: str) -> str:
 
 def wait_for_flux(instance: Path, env: str) -> int:
     """Until every Kustomization the env's tree applies exists, is current (Ready for its spec, at
-    its source's latest artifact) and, if it reads the root source, has applied the pushed commit.
+    its source's latest artifact) and, if it reads the root source, has applied the pushed commit,
+    and every HelmRelease in the tree exists and is Ready for its spec, so verify's Flux Ready meets no
+    chart still installing.
     The tree is the pushed commit's, what Flux reads, whatever this checkout holds; it says what to
     wait for, so a layer that applies its children only once it is Ready is waited for like any other. A Kustomization that is Ready but has not applied its source's newest
     artifact (a new core tag) is asked to reconcile once per archive, rather than waited for until
@@ -121,7 +130,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
     in a row."""
     with tempfile.TemporaryDirectory() as tip:
         revision, unread = read_tip(instance, env, Path(tip))
-        expected, error = expected_kustomizations(Path(tip), env) if not unread else ({}, None)
+        expected, error = expected_objects(Path(tip), env) if not unread else ({}, None)
     if unread or error:
         print(f"FAIL up: {unread or error}", flush=True)
         return 1
@@ -134,7 +143,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
         listed = [
             kubectl(["get", kinds, "-n", "flux-system", "-o", "json"], repo_root=PRODUCT_ROOT,
                     kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip
-            for kinds in ("kustomizations.kustomize.toolkit.fluxcd.io", flux_state.SOURCES)
+            for kinds in ("kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io", flux_state.SOURCES)
         ]
         if bad := next((proc for proc in listed if proc.returncode), None):
             failures, failure = failures + 1, reason(bad)
@@ -147,7 +156,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
             waiting, due = _waiting(kustomizations, sources, expected, revision)
             if not waiting:
-                print(f"PASS up: every Flux Kustomization is Ready at {revision[:12]} ({len(expected)})", flush=True)
+                print(f"PASS up: every Flux Kustomization and HelmRelease is Ready at {revision[:12]} ({len(expected)})", flush=True)
                 return 0
             if set(waiting) != shown:
                 shown = set(waiting)

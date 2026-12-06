@@ -330,6 +330,35 @@ def test_only_the_finalizer_on_a_terminating_volsync_claim_is_released(api: Api,
     assert api.refusal(claim, as_user=TENANT_NOTES, method="PUT") == UNDECLARED
 
 
+def test_a_removed_apps_namespace_finishes_deleting_once_its_label_goes(api: Api) -> None:
+    """Rule: with its App gone, app-file refuses every write in a labelled namespace, the PVC protection controller's
+    last one too; a namespace being deleted may lose its label (a live one may not, nor may it take another), and
+    unlabelled it leaves the app bindings, so its claim finishes deleting."""
+    _running(api, "removed", [], [_pvc("app-removed", name="data", annotations={"backup": "none"})],
+             volumes=[{"name": "data", "backup": False}])
+    claim = api.get(_pvc("app-removed", name="data"))
+    api.delete(claim)
+    claim = api.get(claim)
+    claim["metadata"]["finalizers"] = []
+    api.delete(app_doc(APPS, "removed"))
+    eventually(lambda: api.refusal(claim, as_user=PVC_PROTECTION, method="PUT") == NO_APP, "app-file to refuse with no App")
+    unlabelled = api.get(_namespace("removed", []))
+    del unlabelled["metadata"]["labels"]["hosting.jarvis.io/app"]
+    named = _denied("app-identity", "a namespace is named app-<name> exactly when it carries label hosting.jarvis.io/app: <name>")
+    assert api.refusal(unlabelled, method="PUT") == named
+
+    api.delete(unlabelled)
+    terminating = api.get(unlabelled)
+    labels = terminating["metadata"]["labels"]
+    relabelled = {**terminating, "metadata": {**terminating["metadata"], "labels": {**labels, "hosting.jarvis.io/app": "other"}}}
+    assert api.refusal(relabelled, method="PUT") == named
+    del labels["hosting.jarvis.io/app"]
+    api.update(terminating)
+    eventually(lambda: not api.refusal(claim, as_user=PVC_PROTECTION, method="PUT"), "the app bindings to let the namespace go")
+    api.update(claim, as_user=PVC_PROTECTION)
+    assert api.get(claim) is None
+
+
 # Asked for and granted at first, then revoked.
 REVOCABLE = ["privileged", "hostname custom.example.test", "lan-port 8443/TCP", "lan-all", "lan-target nas 10.200.0.10/32 445/TCP"]
 ASKS = {"risky": {"privileged": True}, "volumes": [{"name": "data", "backup": False}],

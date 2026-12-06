@@ -123,8 +123,8 @@ def validate_one_env(repo_root: Path | str, name: str) -> dict[str, Any]:
 
 
 def _sops_problems(root: Path, checked: list[str]) -> list[str]:
-    """One age creation rule per checked env, and no rule but the ones jarvis writes for the env
-    folders that exist."""
+    """One age creation rule per checked env, encrypting only to core's kind of age key, and no rule
+    but the ones jarvis writes for the env folders that exist."""
     path = root / ".sops.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -138,6 +138,12 @@ def _sops_problems(root: Path, checked: list[str]) -> list[str]:
         count = sum(_age.is_rule_for(rule, name) for rule in rules)
         if count != 1:
             errors.append(f".sops.yaml: expected exactly one creation rule for envs/{name}/secrets/, found {count}")
+            continue
+        # A key of another kind (set on the rule by hand, the files re-sealed with jarvis secrets --update-recipients)
+        # seals, but jarvis secrets --rotate age refuses it on the day the working key is lost.
+        errors.extend(f".sops.yaml: the rule for envs/{name}/secrets/ encrypts to {key[:16]}..., not an X25519 age public"
+                      f" key (age1...), the kind core reads; {_age.KIND}"
+                      for key in _age.recipients(path, name) if not _age.PUBLIC_KEY.fullmatch(key))
     existing = [p.name for p in (root / "envs").iterdir() if p.is_dir()]
     for rule in rules:
         if not any(_age.is_rule_for(rule, name) for name in existing):

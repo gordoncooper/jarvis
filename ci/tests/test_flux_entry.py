@@ -68,6 +68,19 @@ def test_secret_scan_reads_what_is_staged(tmp_path: Path, monkeypatch: pytest.Mo
     assert "File:        key.txt" in found and found[-1].split(" ", 1)[1].startswith("WRN leaks found: "), found
 
 
+def test_secret_scan_reads_the_index_the_hook_gives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: the scan of what is staged reads the index git gives the hook (GIT_INDEX_FILE), the one a partial commit
+    or a commit in a linked worktree stages into, not the repository's own: an age key staged only there is found."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
+    create_key(tmp_path / "key.txt")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / ".git" / "next-index"))
+    git(tmp_path, "add", "key.txt")
+    found = CHECKS["secret-scan"](tmp_path)
+    assert "File:        key.txt" in found and found[-1].split(" ", 1)[1].startswith("WRN leaks found: "), found
+
+
 def _plain(tmp_path: Path, key: bool) -> Path:
     """A folder in no git repository, holding key.txt, an age key, if key."""
     path = tmp_path / "plain"

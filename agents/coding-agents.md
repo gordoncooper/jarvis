@@ -14,7 +14,7 @@ The deny lists, `jarvis validate` (env schema, Flux identities, committed render
 
 ## Subtract first
 
-- **Net lines lead the PR.** Paste the four lines this prints as the body's first lines. Tooling is everything outside the other three, lockfiles left out. Growth in tests, docs or tooling needs one sentence on what a user gets from it; the reviewer sends back growth without one.
+- **Net lines lead the PR.** Paste the four lines this prints as the body's first lines. Tooling is everything outside the other three, lockfiles left out. Growth in tests, docs or tooling needs one sentence on what a user gets from it. The reviewer sends back growth that buys nothing; a missing sentence alone is a Note ([review.md](review.md)).
 
   ```bash
   git fetch -q origin main

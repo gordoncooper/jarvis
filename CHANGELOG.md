@@ -60,12 +60,41 @@ the upgrade.
   app's namespace even where RBAC would allow them; its Kustomizations and chart release run as it
   from its own sources with no decryption and no substitution but `app_host`; those sources hold
   only its app file and `deploy/`; and the four app policies are bound to deny.
+- `jarvis validate` fails a recipient on an env's `.sops.yaml` rule that isn't an X25519 age key
+  (`age1…`), such as a post-quantum or plugin key set on the rule by hand and sealed to with `jarvis
+  secrets --update-recipients`, which `jarvis secrets --rotate age` would refuse on the day the
+  working key is lost.
 - A review of a core PR (`agents/review.md`) approves when its only asks are about the PR's
   description, and runs the tests the PR touches rather than the whole suite again when CI is
   green at the head.
 
 ### Fixed
 
+- A hosted app turned off as `docs/add-a-hosted-app.md` says no longer leaves its namespace
+  Terminating: with its App gone, `app-file` refused every write there, the PVC protection
+  controller's and the load balancer's cleanup included. **Turn it off**'s step 2 now takes the
+  namespace's label off once its delete has begun, which `app-identity` allows only for a
+  namespace being deleted, so the app policies let it go.
+- `jarvis up` waits for every HelmRelease in the env's tree to be Ready, a feature's chart and a
+  chart app's included, so its `verify` no longer meets App DNS's chart still installing (`FAIL
+  Flux Ready`). App DNS's **Turn it on** no longer says to run `jarvis verify` again.
+- App DNS's host step restarts systemd-resolved after it points `resolv.conf` at resolved's upstream
+  list, not before, so an edge host resolves throughout the switch.
+- A commit in a linked worktree of an instance repository no longer re-makes the repository bare:
+  the pre-commit hook's `jarvis validate` inherited git's `GIT_DIR` and `GIT_INDEX_FILE` for the
+  worktree, so its `git init` of core's cached checkout, and of the apps checkout, acted on the
+  instance's own repository, as did kustomize's for an app's remote resource. Every git call the
+  CLI makes in a repository of its own, and the git kustomize and `flux build` run, now go without
+  the variables `git rev-parse --local-env-vars` names but the config ones; the secret scan keeps
+  the hook's, so `--staged` still reads the index the commit makes.
+- Making an age key with an `age-keygen` older than 1.3.0 fails with its own words (`flag provided
+  but not defined: -pq`), not only `age-keygen failed`.
+- `jarvis doctor` no longer requires `age`, which core never runs; `age-keygen` stays.
+- A `--core` checkout without its CLI names the fix with its venv in the checkout,
+  `UV_PROJECT_ENVIRONMENT=<core>/.venv mise -C <core> run deps`, so a shell that exports the variable
+  doesn't put it elsewhere.
+- `jarvis node update`'s drain names each budget that allows no disruption without a space before
+  the full stop.
 - An env that follows a core branch runs the branch's tip, fetched into the cache with its `WARN`,
   also when `jarvis` runs from a core checkout on a branch of that name, which ran itself as it
   was, however far behind the tip; `--core` still runs its checkout, now always with `WARN jarvis:
@@ -92,6 +121,9 @@ the upgrade.
   core; its retry passes.
 - A script that ran `jarvis site --tags base-os` to take edge hosts off the resolved stub runs
   `--tags resolved`.
+- Until an env pins this release, commit to its instance repository from the main checkout, not a
+  linked worktree (`git worktree add`): the pre-commit hook hands `jarvis validate` to the pinned
+  core, and an older one's apps checkout still runs git in the hook's repository.
 
 ## v0.8.6
 

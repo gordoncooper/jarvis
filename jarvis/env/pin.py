@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from jarvis.paths import git_env
+
 TAG_PREFIX = "refs/tags/"
 
 
@@ -22,7 +24,7 @@ class PinError(Exception):
 
 
 def _git(core_root: Path, *args: str) -> str | None:
-    proc = subprocess.run(["git", "-C", str(core_root), *args], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["git", "-C", str(core_root), *args], capture_output=True, text=True, check=False, env=git_env())
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 

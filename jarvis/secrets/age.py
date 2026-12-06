@@ -28,6 +28,12 @@ class AgeError(Exception):
     pass
 
 
+def _keygen_failed(proc: subprocess.CompletedProcess[str]) -> AgeError:
+    """age-keygen's own first line: one older than 1.3.0 says it has no -pq flag."""
+    said = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), f"exit {proc.returncode}")
+    return AgeError(f"age-keygen failed: {said}")
+
+
 def key_path(raw: str | None) -> Path:
     """The working key's path: SOPS_AGE_KEY_FILE when set, else the env's age_key_file."""
     found = os.environ.get("SOPS_AGE_KEY_FILE") or raw
@@ -60,7 +66,7 @@ def create_key(path: Path) -> str:
     proc = subprocess.run([*KEYGEN, "-o", str(path)], capture_output=True, text=True, check=False)
     if proc.returncode or not path.is_file():
         path.unlink(missing_ok=True)
-        raise AgeError("age-keygen failed")
+        raise _keygen_failed(proc)
     path.chmod(0o600)
     return public_key(path)
 
@@ -71,7 +77,7 @@ def new_key_in_memory() -> tuple[str, str]:
     secret = next((line for line in proc.stdout.splitlines() if line.startswith("AGE-SECRET-KEY-")), "")
     public = next((line.removeprefix("# public key: ") for line in proc.stdout.splitlines() if line.startswith("# public key: ")), "")
     if proc.returncode or not secret or not PUBLIC_KEY.fullmatch(public):
-        raise AgeError("age-keygen failed")
+        raise _keygen_failed(proc)
     return secret, public
 
 

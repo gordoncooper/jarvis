@@ -17,10 +17,12 @@ from pathlib import Path
 
 import yaml
 
+from jarvis.paths import git_env
+
 # The commands jarvis runs on the controller: mise.toml's CLIs, Ansible from the venv, and the
 # system's git and ssh.
 TOOLS = (
-    "sops", "age", "age-keygen", "kubectl", "flux", "kustomize", "helm", "kubeconform", "kyverno",
+    "sops", "age-keygen", "kubectl", "flux", "kustomize", "helm", "kubeconform", "kyverno",
     "gitleaks", "restic", "ansible-playbook", "git", "ssh", "ssh-keygen",
 )  # fmt: skip
 
@@ -89,7 +91,7 @@ def check_remote(env_dir: Path) -> list[tuple[str, str]]:
         return [("FAIL", "flux_git_repo_url is unset")]
     try:
         proc = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], capture_output=True, text=True, check=False,
-                              timeout=REMOTE_SECONDS)  # fmt: skip
+                              timeout=REMOTE_SECONDS, env=git_env())  # fmt: skip
     except subprocess.TimeoutExpired:
         return [("FAIL", f"cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in {REMOTE_SECONDS} s")]
     if proc.returncode == 0:

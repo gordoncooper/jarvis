@@ -22,7 +22,7 @@ from pathlib import Path
 
 from jarvis.checks.rendered import scan_kubeconform, scan_policies
 from jarvis.env.runtime import instance_root
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.render import env as _render
 from jarvis.schema.env import ENVS_VAR, ValidationError, env_dirs, validate_env_tree
 
@@ -55,7 +55,7 @@ def _secret_scan(instance: Path) -> list[str]:
     if gitleaks is None:
         return ["gitleaks is not on PATH (run jarvis doctor)"]
     probe = subprocess.run(["git", "-C", str(instance), "rev-parse", "--is-shallow-repository"],
-                           capture_output=True, text=True, check=False)  # fmt: skip
+                           capture_output=True, text=True, check=False, env=git_env())  # fmt: skip
     scans = [["git"], ["git", "--pre-commit", "--staged"]]
     if probe.returncode:
         why = (probe.stderr.strip().splitlines() or [f"git exited {probe.returncode}"])[0]
@@ -67,6 +67,7 @@ def _secret_scan(instance: Path) -> list[str]:
               " scanned; git fetch --unshallow scans it", flush=True)  # fmt: skip
     problems = []
     for scan in scans:
+        # The environment the hook gave, GIT_INDEX_FILE included: --staged reads the index the commit makes.
         proc = subprocess.run([gitleaks, *scan, "--redact", "--verbose", "--no-banner", str(instance)],
                               capture_output=True, text=True, check=False)  # fmt: skip
         if proc.returncode:

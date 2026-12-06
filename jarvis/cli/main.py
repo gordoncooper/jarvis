@@ -53,7 +53,7 @@ from pathlib import Path
 # core trees (schema, manifests), so nothing that reads them may load before it hands off.
 from jarvis.cli import core as _core
 from jarvis.env.pin import TAG_PREFIX, PinError, core_pin, pin_problem
-from jarvis.paths import PRODUCT_ROOT
+from jarvis.paths import PRODUCT_ROOT, git_env
 
 USAGE = 2
 REFUSED = 3
@@ -95,7 +95,8 @@ def find_instance(start: Path) -> Path:
     """The git repository start is in, which holds envs/ when it is an instance repo. Where git cannot
     read start, or it is in no repository, the nearest folder at or above it that holds envs/, with
     one WARN of what git said."""
-    proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False,
+                          env=git_env())
     if proc.returncode == 0:
         found = Path(proc.stdout.strip())
     else:

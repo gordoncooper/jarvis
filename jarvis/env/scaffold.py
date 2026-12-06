@@ -23,6 +23,7 @@ from pathlib import Path
 import yaml
 
 from jarvis import features as _features
+from jarvis.paths import git_env
 from jarvis.schema import values as _values
 from jarvis.schema.values import env_name_ok
 from jarvis.secrets import age as _age
@@ -370,7 +371,8 @@ def hook_path(instance: Path) -> Path | None:
     """Where git runs this repository's pre-commit hook, or None outside a git repository. git
     says: in a worktree .git is a file, and the hooks are the main repository's."""
     proc = subprocess.run(
-        ["git", "-C", str(instance), "rev-parse", "--git-path", "hooks/pre-commit"], capture_output=True, text=True, check=False
+        ["git", "-C", str(instance), "rev-parse", "--git-path", "hooks/pre-commit"], capture_output=True, text=True, check=False,
+        env=git_env(),
     )
     if proc.returncode or not proc.stdout.strip():
         return None
@@ -413,4 +415,4 @@ def deploy_key_secret(private_key: str) -> str:
 def git_init(instance: Path, branch: str) -> None:
     if shutil.which("git") is None:
         raise ScaffoldError("git is not on PATH")
-    subprocess.run(["git", "init", "-q", "-b", branch, str(instance)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", branch, str(instance)], check=True, env=git_env())
