@@ -7,6 +7,12 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- A review of a core PR (`agents/review.md`) approves when its only asks are about the PR's
+  description, and runs the tests the PR touches rather than the whole suite again when CI is
+  green at the head.
+
 ## v0.8.6
 
 ### Changed
