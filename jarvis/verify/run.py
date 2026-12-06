@@ -108,7 +108,7 @@ def run(
     )
     try:
         # A file verify cannot read fails; it never reads as an env that enables nothing.
-        _switches_data, switches_errors = _switches.load(repo_root / "envs" / env)
+        _, switches_errors = _switches.load(repo_root / "envs" / env)
         if switches_errors:
             raise CheckError(f"{_switches.SWITCHES_FILE}: {'; '.join(switches_errors)}")
         listed = _switches.listed(repo_root / "envs" / env)
