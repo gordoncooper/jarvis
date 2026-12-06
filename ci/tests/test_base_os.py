@@ -97,10 +97,11 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     log = fake_systemctl(bin_dir)
-    # The step on a copy whose /etc is each host's folder here.
+    # The step on a copy whose /etc is each host's folder here, owned by this user (root:root needs become).
     step = tmp_path / "host.yml"
-    step.write_text(APP_DNS_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/"),
-                    encoding="utf-8")
+    step.write_text(APP_DNS_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/")
+                    .replace("owner: root", f"owner: {getpass.getuser()}")
+                    .replace("group: root", f"group: {grp.getgrgid(os.getgid()).gr_name}"), encoding="utf-8")
     [play] = [play for play in load_ansible("site.yml") if play["name"] == "Feature host steps"]
     play_file = tmp_path / "play.yml"
     play_file.write_text(yaml.safe_dump([{**play, "become": False, "environment": {"PATH": f"{bin_dir}:/usr/bin:/bin"}}]),
