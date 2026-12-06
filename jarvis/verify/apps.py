@@ -1,14 +1,15 @@
 """Hosted-app standing checks (core/feature/app-hosting/CONTRACT.md, Health). Read-only.
 
-jarvis verify runs this component only for an env whose values/apps.yaml lists an app.
+jarvis verify runs them while the env lists app-hosting, through its row (jarvis/features.py).
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from jarvis.apps import values as _apps
 from jarvis.verify.backups import backed_up
-from jarvis.verify.common import CheckError, CheckWarning, Context, Kubectl, items
-from jarvis.verify.registry import Check, register
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
 
 BASELINE_POLICIES = ("default-deny", "cluster-dns", "same-namespace")
 
@@ -114,10 +115,15 @@ def check_app_backups(kubectl: Kubectl, *, on: list[str]) -> None:
         raise CheckError(f"{', '.join(problems)}: the app's backups are on, and no ReplicationSource")
 
 
-@register("apps")
+def app_namespaces(env_dir: Path) -> set[str]:
+    """The listed apps' namespaces, whose volumes these checks judge. An unreadable apps file names
+    none: apps_checks refuses it before any check runs."""
+    return {f"app-{app}" for app in _apps.app_names(_apps.load_values(env_dir)[0])}
+
+
 def apps_checks(ctx: Context) -> list[Check]:
-    env_dir = ctx.repo_root / "envs" / ctx.env
-    data, errors = _apps.load_values(env_dir)
+    """App hosting's standing checks (its row in jarvis/features.py), with an app listed or none."""
+    data, errors = _apps.load_values(ctx.repo_root / "envs" / ctx.env)
     if errors:
         raise CheckError(f"values/apps.yaml: {'; '.join(errors)}")
     on = [f"app-{app}" for app in _apps.app_names(data) if _apps.backups_on(data, app)]

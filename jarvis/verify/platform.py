@@ -1,9 +1,10 @@
-"""Always-on platform standing checks: Flux, nodes, core's workloads, k3s's charts, pods, and LAN
-HTTPS."""
+"""Platform standing checks: Flux, nodes, core's workloads, k3s's charts, pods and LAN HTTPS, which
+always run; and App DNS's, which runs while the env lists it."""
 
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -18,8 +19,7 @@ from jarvis.env import flux_state
 from jarvis.env.k3s import release
 from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.verify.common import CheckError, Context, Fetch, Issuer, Kubectl, items
-from jarvis.verify.registry import Check, register
+from jarvis.verify.common import Check, CheckError, Context, Fetch, Issuer, Kubectl, items
 
 REPO_ROOT = PRODUCT_ROOT
 FLUX_RESOURCES = (
@@ -69,9 +69,8 @@ def _run(
         return CompletedProcess(list(argv), 1, "", f"{argv[0]} timed out")
 
 
-def _fetch(host: str, ca_file: Path, address: str | None = None) -> tuple[int, str]:
-    """GET https://host/, resolving host to address when given (no App DNS: Traefik's address)."""
-    resolve = ["--resolve", f"{host}:443:{address}"] if address else []
+def _fetch(host: str, ca_file: Path, address: str) -> tuple[int, str]:
+    """GET https://host/ at address."""
     proc = _run(
         [
             "curl",
@@ -80,7 +79,8 @@ def _fetch(host: str, ca_file: Path, address: str | None = None) -> tuple[int, s
             str(HTTP_TIMEOUT_SECONDS),
             "--cacert",
             str(ca_file),
-            *resolve,
+            "--resolve",
+            f"{host}:443:{address}",
             f"https://{host}/",
         ]
     )
@@ -89,13 +89,13 @@ def _fetch(host: str, ca_file: Path, address: str | None = None) -> tuple[int, s
     return 0, proc.stdout
 
 
-def _issuer(host: str, ca_file: Path, address: str | None = None) -> tuple[int, str]:
+def _issuer(host: str, ca_file: Path, address: str) -> tuple[int, str]:
     proc = _run(
         [
             "openssl",
             "s_client",
             "-connect",
-            f"{address or host}:443",
+            f"{address}:443",
             "-servername",
             host,
             "-CAfile",
@@ -358,7 +358,7 @@ def check_pods(kubectl: Kubectl, now: datetime) -> None:
 
 
 def traefik_address(kubectl: Kubectl) -> str:
-    """The address ServiceLB gives Traefik: what LAN clients reach when the env runs no App DNS."""
+    """The address ServiceLB gives Traefik: where the LAN reaches every web name."""
     proc = kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"])
     if proc.returncode:
         raise CheckError(f"Traefik Service: {reason(proc)}")
@@ -376,28 +376,46 @@ def canary_body() -> str:
     return config["data"]["index.html"]
 
 
-def check_https(
-    repo_root: Path, env: str, dns_suffix: str, fetch: Fetch, issuer: Issuer, *, address: str | None = None
-) -> str:
-    """The canary over HTTPS on the cluster CA: by name through the LAN's DNS (App DNS), or at
-    address when the env runs no App DNS."""
+def check_https(repo_root: Path, env: str, dns_suffix: str, fetch: Fetch, issuer: Issuer, *, address: str) -> str:
+    """The canary over HTTPS on the cluster CA, at Traefik's address, whatever names it on the LAN."""
     host = f"testapp.{dns_suffix}"
     ca_file = repo_root / "envs" / env / "ca.crt"
     if not ca_file.is_file():
         raise CheckError(f"missing envs/{env}/ca.crt")
-    via = (address,) if address else ()
-    code, body = fetch(host, ca_file, *via)
+    code, body = fetch(host, ca_file, address)
     if code or not body:
         raise CheckError(f"LAN HTTPS {host}: {body or 'empty body'}")
     if body != canary_body():
         raise CheckError(f"LAN HTTPS {host}: unexpected body")
-    code, cert_issuer = issuer(host, ca_file, *via)
+    code, cert_issuer = issuer(host, ca_file, address)
     if code or not cert_issuer:
         raise CheckError(f"certificate chain {host}: {cert_issuer or 'empty issuer'}")
     return cert_issuer
 
 
-@register("platform")
+def _addresses(host: str) -> set[str]:
+    """What this controller's own resolver gives for host; empty when it gives nothing."""
+    try:
+        return {str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+    except socket.gaierror:
+        return set()
+
+
+def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> None:
+    """App DNS's half of LAN HTTPS: the LAN's DNS forwards the zone to App DNS, so testapp resolves
+    here to Traefik's address."""
+    host, expected = f"testapp.{dns_suffix}", traefik_address(kubectl)
+    found = _addresses(host)
+    if expected not in found:
+        raise CheckError(f"{host} resolves here to {', '.join(sorted(found)) or 'nothing'}, not Traefik's {expected}:"
+                         f" make the LAN's DNS forward {dns_suffix} to App DNS at that address")
+
+
+def app_dns_checks(ctx: Context) -> list[Check]:
+    """App DNS's standing check (its row in jarvis/features.py)."""
+    return [(80, "App DNS names", lambda: check_app_dns_names(ctx.kubectl, str(ctx.values["dns_suffix"])))]
+
+
 def platform_checks(ctx: Context) -> list[Check]:
     return [
         (10, "Flux Ready", lambda: check_flux(ctx.kubectl)),

@@ -85,7 +85,7 @@ jarvis verify --smoke
 ## 7. Reach it
 
 - Trust `envs/home/ca.crt` on your devices: it is the root of every certificate the cluster issues.
-- Point `*.home.lan` at the node in your DNS (a wildcard record). Or turn App DNS on: add `app-dns` to `features` in `envs/home/values/switches.yaml`, run `jarvis render`, then commit and push. Your router then forwards `home.lan` to the node.
+- Point `*.home.lan` at the node in your DNS (a wildcard record). Or turn App DNS on ([its steps](../core/feature/app-dns/CONTRACT.md#turn-it-on)), and have your router forward `home.lan` to the node.
 - `https://testapp.home.lan` then answers. It is the cluster's canary.
 
 ## Next

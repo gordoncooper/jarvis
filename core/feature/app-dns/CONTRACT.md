@@ -17,15 +17,24 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | --- | --- |
 | `dns_suffix`; `service_cidr` of /22 or larger, so its 53rd address sits in Kubernetes' static ClusterIP band (validate) | `values/cluster-vars.yaml` |
 | Gateway `platform-gateway/jarvis`, whose status carries Traefik's address | [traefik](../../platform/traefik/CONTRACT.md) |
-| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`), so port 53 is free | base-os, only when this feature is listed |
+| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`, `/etc/resolv.conf` → resolved's upstream list), so their own lookups don't reach App DNS through ServiceLB's port 53 | `host.yml`, which `jarvis site` runs on every host (tags `feature-hosts`, `resolved`): while this feature is listed, on edge hosts; otherwise it puts a host that ran it back on the stub |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
 | Deployment `k8s-gateway` | Ready (`/health` on 8080, `/ready` on 8181) |
+| `jarvis verify` | `App DNS names`: `testapp.${dns_suffix}` resolves on the controller to Traefik's address, so the LAN's DNS forwards the zone here |
 | `jarvis verify --smoke` | a new HTTPRoute that the core door reads `Accepted` answers at Traefik's address |
+
+## Turn it on
+
+1. Add `app-dns` to `features`, render and commit.
+2. `jarvis site --env <env> --tags resolved`: edge hosts leave the stub while nothing holds port 53 yet.
+3. Push, then `jarvis up`. It waits on Flux's Kustomizations, not on HelmRelease `k8s-gateway`: if its verify meets that install still running (`Flux Ready` fails), run `jarvis verify` again once it is done.
 
 ## Turn it off
 
-Take `app-dns` out of `features` and render. All four objects prune: it stores nothing. Flux deletes `coredns-custom` and the namespace in one reconcile, so cluster DNS may forward the zone to nothing for a moment.
+1. Take `app-dns` out of `features`, render, commit and push. All four objects prune: it stores nothing. Flux deletes `coredns-custom` and the namespace in one reconcile, so cluster DNS may forward the zone to nothing for a moment.
+2. Wait until `kubectl get namespace platform-app-dns` says NotFound: ServiceLB no longer holds port 53.
+3. `jarvis up`: edge hosts go back on the stub.

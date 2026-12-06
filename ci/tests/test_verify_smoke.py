@@ -9,9 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.verify import registry, run, smoke
+from jarvis.verify import run, smoke
 from jarvis.verify.common import CheckError, CheckWarning, Context
-from jarvis.verify.registry import collect, register_smoke
 from support import completed
 
 TRAEFIK = "10.43.0.10"
@@ -282,28 +281,31 @@ def test_core_admission_wants_each_copy_refused_for_its_own_reason(tmp_path: Pat
     assert cluster.dry_runs == [_copy("platform-testapp"), unpinned, unpinned, privileged]
 
 
-def test_a_component_brings_its_own_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a component's probes, registered with register_smoke, run under its name; a component with none adds
-    nothing."""
-    # A copy of the registry's probes, so this test's registration goes with it.
-    monkeypatch.setattr(registry, "SMOKE", dict(registry.SMOKE))
-    ran: list[str] = []
-
-    @register_smoke("extra")
-    def _probes(ctx: Context):
-        return [(50, "smoke: fixture", lambda: ran.append(ctx.env))]
-
-    probes = collect(["extra", "backups"], _ctx(tmp_path, Cluster()), smoke=True)
-    assert [label for label, _ in probes] == ["smoke: fixture"]
-    probes[0][1]()
-    assert ran == ["env-test"]
+@pytest.mark.parametrize(
+    ("listed", "labels"),
+    [
+        pytest.param([], [], id="core-only"),
+        # Alerts brings no probe.
+        pytest.param(["alerts", "app-dns"], ["smoke: a new HTTPRoute name answers at App DNS"], id="app-dns"),
+        pytest.param(["app-hosting"], ["smoke: app admission admits a running pod's copy and refuses an ungranted risk"],
+                     id="app-hosting"),
+    ],
+)
+def test_a_listed_feature_brings_its_probe(tmp_path: Path, listed: list[str], labels: list[str]) -> None:
+    """Rule: core's probes always run, then each listed feature's, through its row, in their order."""
+    probes = run._checks([smoke.platform_probes], listed, "smoke", _ctx(tmp_path, Cluster()))
+    assert [label for label, _ in probes] == [
+        "smoke: Certificate from internal-ca Ready",
+        "smoke: core admission admits testapp's copy and refuses it unpinned or privileged",
+        *labels,
+    ]
 
 
 def test_verify_smoke_removes_the_namespace_even_when_a_probe_fails(tmp_path: Path, capsys) -> None:
     """Rule: platform-smoke is deleted after the probes, whatever they found."""
     cluster = Cluster()
     cluster.ready_after, cluster.refusals = 10**6, ["", PINS, PSA]
-    assert run._run_smoke(_ctx(tmp_path, cluster), ["platform"]) == 1
+    assert run._run_smoke(_ctx(tmp_path, cluster), []) == 1
     assert capsys.readouterr().out == (
         "FAIL smoke: Certificate from internal-ca Ready: Certificate platform-smoke/smoke from internal-ca was not Ready "
         "within 180 s\nPASS smoke: core admission admits testapp's copy and refuses it unpinned or privileged\n"

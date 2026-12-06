@@ -33,7 +33,7 @@ Every PVC is backed up by VolSync's restic mover to a rest-server on the backup-
 | Check | Pass |
 | --- | --- |
 | Service `restic` | a ready endpoint |
-| Each bound PVC not `backup: none` outside `app-*`, and each ReplicationSource | has ReplicationSource `<pvc>`, not paused, whose last sync is no further past its `nextSyncTime` than the gap from that sync's start (on an even schedule, VolSync's own deadline); before its first sync, a pass with a note for up to a day from that sync's start, or from the source's creation if it never starts, unless VolSync reports an error or its mover failed |
+| Each bound PVC not `backup: none`, but in a listed app's namespace while app hosting is listed (its own checks judge those), and each ReplicationSource | has ReplicationSource `<pvc>`, not paused, whose last sync is no further past its `nextSyncTime` than the gap from that sync's start (on an even schedule, VolSync's own deadline); before its first sync, a pass with a note for up to a day from that sync's start, or from the source's creation if it never starts, unless VolSync reports an error or its mover failed |
 | `restic-check`, `etcd-snapshots` | not suspended, and the latest scheduled run succeeded or one is running; before the first run, a pass with a note |
 | `etcd-snapshots` | the newest k3s snapshot is in the latest restic snapshot (`jarvis drill`) |
 | `jarvis drill` | a scratch volume restored with matching checksums, and the etcd copy matching the k3s file |

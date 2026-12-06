@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jarvis.schema.env import offsite_copy_listed, resolve_cluster_vars
+from jarvis.schema.env import resolve_cluster_vars
 from support import REPO_ROOT as ROOT
 from support import copy_sample, flux_built, render_switches, sample_root, set_switches, yaml_docs
 
@@ -145,13 +145,12 @@ def test_app_repository_opens_only_with_its_own_password(tmp_path: Path, name: s
 @pytest.mark.parametrize("features", [pytest.param(["app-hosting"], id="unlisted"), pytest.param(list(_APPS_AND_OFFSITE), id="listed")])
 def test_offsite_copy_renders_only_where_the_env_lists_it(tmp_path: Path, features: list[str]) -> None:
     """Rule: only an env that lists the off-host copy renders restic-offsite, which reads its sealed backups-offsite
-    whole, and only there does verify read it as listed; unlisted, the sealed file it keeps renders nothing."""
+    whole; unlisted, the sealed file it keeps renders nothing (verify's check follows the same switch: test_verify)."""
     env_dir = copy_sample(tmp_path, *_APPS_AND_OFFSITE) / "envs" / "env-00"
     set_switches(env_dir, features=features)
     render_switches(env_dir, tmp_path)
     docs = flux_built(tmp_path, "env-00", "features")
     listed = "offsite-backup-copy" in features
-    assert offsite_copy_listed(env_dir) is listed
     offsite = {("CronJob", "restic-offsite"), ("Secret", "backups-offsite")}
     assert {(doc["kind"], doc["metadata"]["name"]) for doc in docs} & offsite == (offsite if listed else set())
     assert [_container(doc)["envFrom"] for doc in docs if doc["metadata"]["name"] == "restic-offsite"] == (

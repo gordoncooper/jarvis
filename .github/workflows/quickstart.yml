@@ -177,6 +177,37 @@ jobs:
           [[ "${recap}" =~ \ changed=0\  ]] || { echo "::error::the second jarvis up changed the node: ${recap}"; exit 1; }
           jarvis node update --check
 
+      # Step 7's "Or turn App DNS on", as written: once App DNS holds port 53, the node still
+      # resolves outside names. A line in /etc/hosts stands in for the LAN's DNS forwarding
+      # home.lan to App DNS, which verify's App DNS names reads; --smoke asks App DNS itself.
+      - name: App DNS on, as the Quickstart says, and the node still resolves github.com
+        working-directory: ${{ runner.temp }}/my-clusters
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          KUBECONFIG: /home/runner/.kube/jarvis-home.yaml
+        run: |
+          set -euo pipefail
+          export PATH="${HOME}/.local/bin:${PATH}"
+          echo "$(getent hosts node1.home.lan | awk '{print $1}') testapp.home.lan" | sudo tee -a /etc/hosts >/dev/null
+          sed -i 's/^features: \[\]$/features: [app-dns]/' envs/home/values/switches.yaml
+          grep -qx 'features: \[app-dns\]' envs/home/values/switches.yaml
+          jarvis render
+          git commit -qam "home: App DNS on"
+          jarvis site --tags resolved
+          git push -q
+          # jarvis up waits on Kustomizations, not on the HelmRelease App DNS installs, so its verify
+          # can meet that install still running and fail Flux Ready: wait for the release first.
+          command -v kubectl >/dev/null || { echo "::error::no kubectl on this runner"; exit 1; }
+          for try in $(seq 1 120); do
+            kubectl -n flux-system wait helmrelease/k8s-gateway --for=condition=Ready --timeout=5s >/dev/null 2>&1 && break
+            (( try < 120 )) || { echo "::error::App DNS's HelmRelease is not Ready after 10 minutes"; exit 1; }
+            sleep 5
+          done
+          jarvis up
+          getent hosts github.com || { echo "::error::with App DNS on, the node does not resolve github.com"; exit 1; }
+          jarvis verify --smoke
+
       - name: Show the cluster
         if: failure()
         env:

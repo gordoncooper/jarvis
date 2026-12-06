@@ -23,9 +23,10 @@ from jarvis import paths as _paths
 from jarvis.schema import values as _values
 
 FOLDER = "core/feature"
-# A feature's own patches to platform objects, and its settings' schema, in its folder.
+# A feature's own patches to platform objects, its settings' schema and its host step, in its folder.
 PATCHES = "patches"
 SETTINGS_SCHEMA = "values.schema.json"
+HOST = "host.yml"
 
 
 @dataclass(frozen=True)
@@ -36,13 +37,18 @@ class Row:
     # Hooks, as "module:function", resolved on first call: their modules read this table.
     problems: str = ""  # (env_dir, cluster_vars) -> lines: env-schema's rules that span its files
     render: str = ""  # (cluster_vars) -> values the features stage substitutes beyond its settings
+    verify: str = ""  # (Context) -> checks: its standing checks (jarvis verify)
+    smoke: str = ""  # (Context) -> checks: its probes (jarvis verify --smoke)
+    namespaces: str = ""  # (env_dir) -> the namespaces whose volumes its own checks judge, not core's
 
 
 ROWS: dict[str, Row] = {
     "alerts": Row(sealed=("alerts-notify.sops.yaml",), settings="alerts.yaml", publish=("alerts_provider",)),
-    "app-dns": Row(problems="jarvis.features:app_dns_problems", render="jarvis.features:app_dns_address"),
-    "app-hosting": Row(),
-    "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",)),
+    "app-dns": Row(problems="jarvis.features:app_dns_problems", render="jarvis.features:app_dns_address",
+                   verify="jarvis.verify.platform:app_dns_checks", smoke="jarvis.verify.smoke:app_dns_probes"),
+    "app-hosting": Row(verify="jarvis.verify.apps:apps_checks", smoke="jarvis.verify.smoke:admission_probes",
+                       namespaces="jarvis.verify.apps:app_namespaces"),
+    "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
 }
 
 

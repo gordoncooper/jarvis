@@ -1,4 +1,5 @@
-"""base-os Ansible role: chrony's NTS switch and restart, the pending-reboot warning, and the edge resolv.conf link."""
+"""base-os Ansible role: chrony's NTS switch and restart and the pending-reboot warning; and App DNS's host step
+(core/feature/app-dns/host.yml), as site.yml's feature play runs it: the stub off and back on, and its resolv.conf links."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from ansible_role_proof import (
     changed,
     fake_systemctl,
     fake_tool,
+    load_ansible,
     local_play,
     playbook,
     ran,
@@ -25,6 +27,7 @@ from ansible_role_proof import (
 from conftest import require_cli
 
 ROLE_DIR = ANSIBLE_DIR / "roles" / "base-os"
+APP_DNS_HOST = ANSIBLE_DIR.parents[1] / "core" / "feature" / "app-dns" / "host.yml"
 
 
 def _chrony(nts: bool | str) -> str:
@@ -87,20 +90,65 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
     assert "REBOOT PENDING on stale-node:" in run.output and "REBOOT PENDING on fresh-node" not in run.output, run.output
 
 
+def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> None:
+    """Rule: site.yml's feature play (--tags resolved), with App DNS listed, takes an edge host off the resolved stub (drop-in, one
+    restart, resolv.conf to resolved's upstream list), and puts a host that left edge back on it; unlisted, it puts the
+    edge host back on the stub as Ubuntu ships it, with one restart; a second run changes nothing; a host that never ran
+    it is left as it is."""
+    require_cli("ansible-playbook")
+    bin_dir = tmp_path / "bin"
+    log = fake_systemctl(bin_dir)
+    # The step on a copy whose /etc is each host's folder here, owned by this user (root:root needs become).
+    step = tmp_path / "host.yml"
+    step.write_text(APP_DNS_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/")
+                    .replace("owner: root", f"owner: {getpass.getuser()}")
+                    .replace("group: root", f"group: {grp.getgrgid(os.getgid()).gr_name}"), encoding="utf-8")
+    [play] = [play for play in load_ansible("site.yml") if play["name"] == "Feature host steps"]
+    play_file = tmp_path / "play.yml"
+    play_file.write_text(yaml.safe_dump([{**play, "become": False, "environment": {"PATH": f"{bin_dir}:/usr/bin:/bin"}}]),
+                         encoding="utf-8")
+    inventory = tmp_path / "hosts.ini"
+    inventory.write_text("[edge]\nedge-1\n[workers]\nworker-1\nleft-edge\n", encoding="utf-8")
+    (tmp_path / "edge-1" / "etc").mkdir(parents=True)
+    (tmp_path / "edge-1" / "etc" / "resolv.conf").symlink_to("../run/systemd/resolve/stub-resolv.conf")
+    dropin, resolv = tmp_path / "edge-1" / "etc" / "systemd" / "resolved.conf.d" / "jarvis.conf", tmp_path / "edge-1" / "etc" / "resolv.conf"
+    # left-edge: an edge host this step took off the stub, since moved to workers.
+    left_dropin, left_resolv = (tmp_path / "left-edge" / path.relative_to(tmp_path / "edge-1") for path in (dropin, resolv))
+    left_dropin.parent.mkdir(parents=True)
+    left_dropin.write_text("[Resolve]\nDNSStubListener=no\n", encoding="utf-8")
+    left_resolv.symlink_to("/run/systemd/resolve/resolv.conf")
+
+    def site(listed: bool) -> dict[str, int]:
+        hosts = json.dumps({"jarvis_feature_hosts": [{"path": str(step), "listed": listed}]})
+        run = playbook(play_file, "-i", inventory, "-e", "ansible_connection=local", "-e", hosts, "--tags", "resolved", json=True)
+        assert run.returncode == 0, run.output
+        return changed(run)
+
+    def restarts() -> int:
+        return log.read_text(encoding="utf-8").splitlines().count("restart systemd-resolved")
+
+    for listed, link in ((True, "/run/systemd/resolve/resolv.conf"), (False, "../run/systemd/resolve/stub-resolv.conf")):
+        assert site(listed)["worker-1"] == 0 and restarts() == 2 + (not listed)
+        assert (dropin.exists() and "DNSStubListener=no" in dropin.read_text(encoding="utf-8"), os.readlink(resolv)) == (listed, link)
+        assert site(listed) == {"edge-1": 0, "worker-1": 0, "left-edge": 0} and restarts() == 2 + (not listed)
+    assert (left_dropin.exists(), os.readlink(left_resolv)) == (False, "../run/systemd/resolve/stub-resolv.conf")
+
+
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
-    """Rule: the edge block that turns resolved's stub off holds one link, resolv.conf to resolved's upstream list
-    (follow false), with no owner, group or mode: resolved replaces that file, so touching it leaves every run changed."""
-    tasks = yaml.safe_load((ROLE_DIR / "tasks" / "main.yml").read_text(encoding="utf-8"))
-    [edge] = [task["block"] for task in tasks if "edge" in str(task.get("when")) and "resolved-stub.conf.j2" in str(task.get("block"))]
-    [link] = [task["ansible.builtin.file"] for task in edge if task.get("ansible.builtin.file", {}).get("state") == "link"]
-    assert link.get("src") == "/run/systemd/resolve/resolv.conf" and link.get("follow") is False, link
-    assert not link.keys() & {"owner", "group", "mode"}, link
+    """Rule: each block of the step holds one link of resolv.conf, to resolved's upstream list when the stub goes off and
+    back to its stub after, each with follow false and no owner, group or mode: resolved replaces those files, so
+    touching one leaves every run changed."""
+    links = [task["ansible.builtin.file"] for step in yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))
+             for task in step["block"] if task.get("ansible.builtin.file", {}).get("state") == "link"]
+    assert [(link["src"], link.get("follow")) for link in links] == [
+        ("/run/systemd/resolve/resolv.conf", False), ("../run/systemd/resolve/stub-resolv.conf", False)], links
+    assert not [link for link in links if link.keys() & {"owner", "group", "mode"}], links
 
     # The task's own params on a temp link: a first run, and one after resolved replaces its file by rename.
     target, dest = tmp_path / "resolv.conf", tmp_path / "resolv.conf.link"
     target.write_text("nameserver upstream\n", encoding="utf-8")
     dest.symlink_to(target)
-    task = {"name": "Link", "ansible.builtin.file": {**link, "src": str(target), "dest": str(dest)}}
+    task = {"name": "Link", "ansible.builtin.file": {**links[0], "src": str(target), "dest": str(dest)}}
     play = local_play(tmp_path, f"    - {json.dumps(task)}\n")
     kept = ("st_ino", "st_uid", "st_gid", "st_mode", "st_mtime_ns")
     for replacement in (None, tmp_path / "resolv.conf.new"):
