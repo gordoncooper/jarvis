@@ -130,8 +130,8 @@ jobs:
             done
           }
           [[ "${core_ref}" == refs/heads/* ]] && push "HEAD:${core_ref}"
-          # The root source holds only the env, as an instance repository does: core/ and addons/
-          # come from the core source by include, so the root must not carry its own.
+          # The root source holds only the env, as an instance repository does: core/ comes from the
+          # core source by include, so the root must not carry its own.
           git checkout -q --orphan "${E2E_BRANCH}"
           git rm -rq --cached .
           git add -f envs/"${E2E_ENV}" .sops.yaml
@@ -184,7 +184,7 @@ jobs:
           kubectl -n flux-system wait --for=condition=Ready gitrepository/core gitrepository/flux-system --timeout=5m
           kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=10m
           # The root applies the layer Kustomizations, which apply the HelmReleases: wait for each to exist first.
-          layers="flux-system platform-controllers platform-configs services"
+          layers="flux-system platform-controllers platform-configs features"
           for name in ${layers}; do
             for attempt in $(seq 1 90); do
               kubectl -n flux-system get kustomization "${name}" >/dev/null 2>&1 && break

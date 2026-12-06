@@ -1,5 +1,5 @@
-# Prune stays off. Deleting this namespace removes the App DNS pods while
-# cluster DNS still forwards the zone at the fixed ClusterIP.
+# Switched off, Flux deletes this namespace and coredns-custom in one reconcile: cluster DNS may
+# forward the zone to nothing for the moment between the two.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -8,5 +8,3 @@ metadata:
   labels:
     jarvis.io/layer: feature
     pod-security.kubernetes.io/enforce: baseline
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled

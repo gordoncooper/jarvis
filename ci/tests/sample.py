@@ -28,11 +28,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from jarvis import features  # noqa: E402
 from jarvis.env import scaffold  # noqa: E402
-from jarvis.env.switches import FEATURE_COMPONENTS  # noqa: E402
 
-# Every feature core holds, in core's order.
-ALL_FEATURES = tuple(FEATURE_COMPONENTS)
+# Every feature core holds, in core's order: a feature's folder gone, it leaves this list.
+ALL_FEATURES = features.known()
 FIXTURE_APPS_REPO = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "jarvis-apps"
 NAME = "env-00"
 # The alerts feature's sealed target: testapp in the cluster, at a path only alerts POST to.

@@ -16,7 +16,7 @@ import pytest
 
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import mint
-from support import copy_sample, flux_built, render_switches, sample_root
+from support import copy_sample, flux_built, render_switches, sample_root, set_switches
 
 APP = "app-notes"
 CREDENTIAL = f"backups-restic-{APP}"
@@ -33,6 +33,11 @@ def _pod(doc: dict) -> dict:
     return (spec["jobTemplate"]["spec"] if doc["kind"] == "CronJob" else spec)["template"]["spec"]
 
 
+def _built(root: Path) -> list[dict]:
+    """What the env's two stages apply: a registration has a half in each."""
+    return [doc for stage in ("platform-configs", "features") for doc in flux_built(root, "env-00", stage)]
+
+
 def _naming(docs: list[dict], text: str) -> set[tuple[str, str]]:
     """(kind, name) of each object that holds text anywhere."""
     return {(doc["kind"], doc["metadata"]["name"]) for doc in docs if text in json.dumps(doc)}
@@ -42,7 +47,7 @@ def test_registered_app_renders_its_credential_only_where_needed() -> None:
     """Rule: a registered credential renders sealed, the one secret volume of the apps server (its htpasswd key),
     restic-check and restic-offsite (its password), named nowhere else; core's server keeps its own; the env validates."""
     root = sample_root(*FEATURES)
-    docs = flux_built(root, "env-00")
+    docs = _built(root)
     assert _naming(docs, CREDENTIAL) == {("Secret", CREDENTIAL), ("Deployment", "restic-apps"),
                                          ("CronJob", "restic-check"), ("CronJob", "restic-offsite")}  # fmt: skip
     secret = _find(docs, "Secret", CREDENTIAL)
@@ -74,10 +79,19 @@ def test_registration_needs_backups_on_and_a_sealed_credential(tmp_path: Path, b
     if not sealed:
         shutil.rmtree(env_dir / "secrets" / APP)
     render_switches(env_dir, tmp_path)
-    docs = flux_built(tmp_path, "env-00")
+    docs = _built(tmp_path)
     assert _naming(docs, CREDENTIAL) == set()
     assert {("Deployment", "restic-apps"), ("CronJob", "restic-check"), ("CronJob", "restic-offsite")} <= {
         (doc["kind"], doc["metadata"]["name"]) for doc in docs}
+
+
+def test_registration_builds_with_the_off_host_copy_off(tmp_path: Path) -> None:
+    """Rule: with the off-host copy off, a registration's half on the features stage still builds: its restic-offsite
+    patch matches nothing and is skipped, and the credential reaches the apps server and restic-check alone."""
+    env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
+    set_switches(env_dir, features=["app-hosting"])
+    render_switches(env_dir, tmp_path)
+    assert _naming(_built(tmp_path), CREDENTIAL) == {("Secret", CREDENTIAL), ("Deployment", "restic-apps"), ("CronJob", "restic-check")}
 
 
 def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> None:

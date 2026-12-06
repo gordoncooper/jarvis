@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gordoncooper/jarvis/core/feature/alerts/values.schema.json",
+  "title": "values/alerts.yaml",
+  "description": "The alerts feature's settings, read while switches.yaml lists alerts. The file is optional: with none, every key takes its default.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "alerts_provider": {
+      "description": "The type of the Flux Provider the alerts feature posts to, such as discord, slack, msteams or googlechat; its whole target is the address in the sealed alerts-notify Secret. generic posts each event as JSON. Flux's Provider CRD lists the types.",
+      "default": "generic",
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

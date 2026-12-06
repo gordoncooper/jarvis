@@ -51,7 +51,7 @@ def flux_source(instance: Path, env: str) -> tuple[str, str]:
 
 def expected_kustomizations(instance: Path, env: str) -> tuple[dict[str, bool], str | None]:
     """Every Flux Kustomization the env applies, from Flux's build of its tree (the root, core's
-    layers, add-ons, each app's wiring and its own Kustomizations), each with whether it reads the
+    layers, the features stage, each app's wiring and its own Kustomizations), each with whether it reads the
     root source; or why the tree does not build."""
     tree = env_tree(instance, f"envs/{env}/flux")
     if tree.error:

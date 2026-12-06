@@ -24,7 +24,8 @@ def _container(cronjob: dict) -> dict:
 
 
 def _cronjob(root: Path, name: str) -> dict:
-    return next(doc for doc in flux_built(root, "env-00") if doc["kind"] == "CronJob" and doc["metadata"]["name"] == name)
+    docs = [doc for stage in ("platform-configs", "features") for doc in flux_built(root, "env-00", stage)]
+    return next(doc for doc in docs if doc["kind"] == "CronJob" and doc["metadata"]["name"] == name)
 
 
 def _run(tmp_path: Path, container: dict, fake: str, repos: list[str], **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
@@ -148,7 +149,7 @@ def test_offsite_copy_renders_only_where_the_env_lists_it(tmp_path: Path, featur
     env_dir = copy_sample(tmp_path, *_APPS_AND_OFFSITE) / "envs" / "env-00"
     set_switches(env_dir, features=features)
     render_switches(env_dir, tmp_path)
-    docs = flux_built(tmp_path, "env-00")
+    docs = flux_built(tmp_path, "env-00", "features")
     listed = "offsite-backup-copy" in features
     assert offsite_copy_listed(env_dir) is listed
     offsite = {("CronJob", "restic-offsite"), ("Secret", "backups-offsite")}

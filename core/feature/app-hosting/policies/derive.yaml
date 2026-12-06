@@ -11,8 +11,6 @@ apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
   name: app-derive
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   evaluation:
     generateExisting:

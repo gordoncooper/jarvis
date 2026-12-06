@@ -17,7 +17,6 @@ metadata:
   name: pvc-backup-app
   annotations:
     kustomize.toolkit.fluxcd.io/force: Enabled
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   evaluation:
     generateExisting:
@@ -65,8 +64,6 @@ apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
   name: app-derive-backups
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   evaluation:
     generateExisting:

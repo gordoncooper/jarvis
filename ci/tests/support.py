@@ -115,7 +115,7 @@ def _write_env(
         hosts_yml if hosts_yml is not None else _default_hosts(),
         encoding="utf-8",
     )
-    (env / "values" / "switches.yaml").write_text("features: []\naddons: []\n", encoding="utf-8")
+    (env / "values" / "switches.yaml").write_text("features: []\n", encoding="utf-8")
     # The secrets jarvis init seals, as placeholders that name the rule's recipient.
     (env / "secrets").mkdir()
     for name in ("k3s-token", "cert-manager-ca", "backups-restic"):
@@ -177,7 +177,7 @@ def copy_sample(dest: Path, *features: str) -> Path:
 
 @contextlib.contextmanager
 def core_at(core: Path) -> Iterator[Path]:
-    """Read env trees against core (a folder holding core/ and/or addons/) instead of this
+    """Read env trees against core (a folder holding core/) instead of this
     checkout, for a test that ships its own core trees."""
     from jarvis import paths
 

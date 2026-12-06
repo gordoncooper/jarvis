@@ -13,7 +13,7 @@ Flux's notification-controller posts each failed reconcile to one target the env
 
 | What | From |
 | --- | --- |
-| `alerts_provider` | `values/cluster-vars.yaml` ([reference](../../../docs/reference.md)): a [Flux Provider type](https://fluxcd.io/flux/components/notification/providers/) whose whole target is its `address` |
+| `alerts_provider` | `values/alerts.yaml`, optional ([reference](../../../docs/reference.md); default `generic`): a [Flux Provider type](https://fluxcd.io/flux/components/notification/providers/) whose whole target is its `address` |
 | Secret `flux-system/alerts-notify`, key `address` | `secrets/alerts-notify.sops.yaml`, sealed by the owner with `jarvis encrypt` |
 | notification-controller | The FluxInstance ([flux-operator](../../platform/flux-operator/CONTRACT.md)) |
 
@@ -21,5 +21,9 @@ Flux's notification-controller posts each failed reconcile to one target the env
 
 | Check | Pass |
 | --- | --- |
-| Kustomization `platform-configs` | Ready: the Provider, the Alert and Secret `alerts-notify` are applied |
+| Kustomization `features` | Ready: the Provider, the Alert and Secret `alerts-notify` are applied |
 | e2e | A failed reconcile reaches the alerts target |
+
+## Turn it off
+
+Take `alerts` out of `features` and render. The Provider, the Alert and Secret `alerts-notify` prune; a Secret sealed with `prune: disabled` (as these docs once said) stays until deleted by hand. `secrets/alerts-notify.sops.yaml` and `values/alerts.yaml` stay in Git, unread.

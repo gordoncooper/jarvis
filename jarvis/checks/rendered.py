@@ -10,7 +10,7 @@ cache, an OCI chart by the digest its source pins (what Flux pulls) and a Helm r
 its version, and rendered from there, so a run with the cache reaches no chart host.
 helm-controller renders the same way; its postRenderers are not applied here. A hosted app's
 objects are the app checks' to read: its deploy/ paths read the apps repository, and its chart's
-release is left out here. k3s's own charts (Traefik, configured by a HelmChartConfig) ship inside
+release, run as its tenant, is left out here: only a release run as flux-platform is rendered. k3s's own charts (Traefik, configured by a HelmChartConfig) ship inside
 k3s and are not rendered.
 
 kubeconform reads the CRDs these objects carry themselves and the ones the pinned flux CLI
@@ -35,7 +35,6 @@ from pathlib import Path
 import yaml
 
 from jarvis import paths as _paths
-from jarvis.apps.values import app_release
 from jarvis.checks.flux_build import env_tree
 from jarvis.env.k3s import release
 from jarvis.schema.env import env_dirs, kubernetes_version_from_k3s
@@ -137,7 +136,7 @@ def env_objects(root: Path, env: str) -> tuple[list[dict], list[str], str]:
     sources = {_key(doc): doc for doc in docs if doc.get("kind") in ("OCIRepository", "HelmRepository")}
     rendered: list[dict] = []
     for doc in docs:
-        if doc.get("kind") != "HelmRelease" or app_release(doc):
+        if doc.get("kind") != "HelmRelease" or (doc.get("spec") or {}).get("serviceAccountName") != "flux-platform":
             continue
         _, namespace, name = _key(doc)
         spec = doc.get("spec") or {}

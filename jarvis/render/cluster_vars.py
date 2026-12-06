@@ -19,10 +19,8 @@ from jarvis.schema.env import resolve_cluster_vars
 CLUSTER_VARS_PUBLISHED = frozenset(
     {
         "jarvis_env",
-        "alerts_provider",
         "dns_suffix",
         "time_zone",
-        "app_dns_cluster_ip",
         "backup_path",
         "backup_schedule",
         "backup_check_schedule",

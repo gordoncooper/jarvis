@@ -43,7 +43,6 @@
 | [../core/feature/CONTRACT.md](../core/feature/CONTRACT.md) | Optional core pieces and how an env enables them |
 | [../core/platform/testapp/CONTRACT.md](../core/platform/testapp/CONTRACT.md) | Platform canary |
 | [../core/platform/traefik/CONTRACT.md](../core/platform/traefik/CONTRACT.md) | Exposure: the Gateway and its doors |
-| [../addons/CONTRACT.md](../addons/CONTRACT.md) | Add-ons: the stage they run in |
 
 ## Env docs
 

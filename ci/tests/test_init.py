@@ -68,6 +68,22 @@ def test_init_writes_an_instance_that_passes_every_check(tmp_path: Path, control
     assert [name for name in ("AGENTS.md", "CLAUDE.md", ".claude", ".cursor") if (dest / name).exists()] == []
 
 
+def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, capsys) -> None:
+    """Rule: init with a feature that applies a sealed file of the owner's names each file and the command that seals
+    it, next steps 2 and 3: what stands between init and a passing validate, which names the same files."""
+    code, dest = _init(tmp_path, "--feature", "alerts", "--feature", "offsite-backup-copy")
+    steps = [line.strip() for line in capsys.readouterr().out.splitlines() if "Seal envs/" in line]
+    assert code == 0 and steps == [
+        f"{number}. Seal envs/home/secrets/{name}.sops.yaml, as core/feature/{feature}/CONTRACT.md says:"
+        f" jarvis encrypt --env home --name {name} <manifest>"
+        for number, feature, name in ((2, "alerts", "alerts-notify"), (3, "offsite-backup-copy", "backups-offsite"))]
+    assert _validate(dest, "home", charts=False) == 1
+    assert [line for line in capsys.readouterr().out.splitlines() if "missing required file" in line] == [
+        f"  home: values/switches.yaml lists {feature}, missing required file envs/home/secrets/{name}.sops.yaml;"
+        f" seal it with jarvis encrypt --env home --name {name} <manifest>"
+        for feature, name in (("alerts", "alerts-notify"), ("offsite-backup-copy", "backups-offsite"))]
+
+
 def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, controller: Path, capsys) -> None:
     """Rule: every secret is encrypted to the working key and the recovery key. The recovery key's
     private half is printed once and written nowhere."""

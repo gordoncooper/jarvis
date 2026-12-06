@@ -157,7 +157,7 @@ An app's backups are on unless its entry in `values/apps.yaml` sets `backups: fa
 **Turn it on** (needs the age public key only):
 
 1. Set up the target: an empty bucket, or a rest-server only this env writes, run without `--private-repos` from a binary its own service owns (not the jarvis CLI's tool copy, whose path moves with each release).
-2. Write a mode `0600` manifest outside the repo: Secret `platform-backups/backups-offsite`, annotation `kustomize.toolkit.fluxcd.io/prune: disabled`, `stringData` `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` (new: `openssl rand -base64 32`), and the backend's login.
+2. Write a mode `0600` manifest outside the repo: Secret `platform-backups/backups-offsite`, `stringData` `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` (new: `openssl rand -base64 32`), and the backend's login.
 3. `jarvis encrypt --env <env> --name backups-offsite <manifest>`, then delete the manifest.
 4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push.
 5. `kubectl -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository. A target that does not answer fails every repository at once with `off-host target not reachable`.

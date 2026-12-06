@@ -1,4 +1,4 @@
-# Hosted apps run below everything else. Core and add-on pods set no class and run at 0
+# Hosted apps run below everything else. Core's pods set no class and run at 0
 # (k3s's own at system-cluster-critical), so a core pod that cannot fit preempts app pods,
 # and an app pod never preempts anything: the scheduler leaves it Pending. Under memory
 # pressure the kubelet first picks pods whose usage exceeds their requests, and only then
@@ -9,12 +9,10 @@ apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
   name: hosted-app
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 value: -1000
 globalDefault: false
 preemptionPolicy: Never
-description: Hosted apps; below every core and add-on pod, never preempts.
+description: Hosted apps; below every core pod, never preempts.
 ---
 # Sets hosted-app on every workload an app ships, so its author need not. The admission
 # policies app-file and app-grants refuse any other class, so if Kyverno is down (Ignore) the
@@ -24,8 +22,6 @@ apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
   name: app-priority
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Ignore
   # It matches the workloads themselves; no rule is generated for their pod templates.

@@ -1,0 +1,15 @@
+# On platform-configs while the env lists app-dns: core's load-balancers rule lets App DNS's
+# Service through.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: policies.kyverno.io
+      kind: ValidatingPolicy
+      name: load-balancers
+    patch: |-
+      - op: add
+        path: /spec/matchConditions
+        value:
+          - name: not-app-dns
+            expression: object.metadata.namespace + '/' + object.metadata.name != 'platform-app-dns/k8s-gateway'

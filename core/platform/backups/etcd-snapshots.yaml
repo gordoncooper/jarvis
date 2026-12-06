@@ -1,4 +1,4 @@
-# restic 0.19.1. Version and digest pin; Renovate updates both (renovate.json).
+# restic, pinned by version and digest; Renovate updates both (renovate.json).
 # Reads the k3s snapshot directory. The k3s config is unchanged.
 apiVersion: batch/v1
 kind: CronJob

@@ -51,7 +51,7 @@ def _cluster(*extra: dict) -> list[dict]:
 
 
 def _generated(tmp_path: Path, claims: list[dict], cluster: list[dict]) -> dict[tuple[str, str, str], dict]:
-    policies = [doc for doc in flux_built(sample_root("app-hosting"), "env-00")
+    policies = [doc for stage in ("platform-configs", "features") for doc in flux_built(sample_root("app-hosting"), "env-00", stage)
                 if doc["kind"] == "GeneratingPolicy" and doc["metadata"]["name"] in ("pvc-backup", "pvc-backup-app")]
     assert len(policies) == 2
     made = kyverno_generated(tmp_path, policies, claims, cluster)

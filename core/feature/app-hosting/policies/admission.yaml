@@ -8,8 +8,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: app-identity
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -40,8 +38,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: app-identity
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: app-identity
   validationActions: [Deny]
@@ -54,8 +50,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: app-tenant
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -96,8 +90,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: app-tenant
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: app-tenant
   validationActions: [Deny]
@@ -121,8 +113,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: app-file
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   paramKind:
@@ -376,8 +366,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: app-file
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: app-file
   validationActions: [Deny]
@@ -396,8 +384,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
   name: app-grants
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -581,8 +567,6 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: app-grants
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: app-grants
   validationActions: [Deny]

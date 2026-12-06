@@ -1,4 +1,4 @@
-# restic 0.19.1. Version and digest pin; Renovate updates both (renovate.json).
+# restic, pinned by version and digest; Renovate updates both (renovate.json).
 # Nightly copy of every local repository to the env's off-host restic backend.
 # It reads the local repositories and only adds snapshots off-host; it never forgets or prunes.
 apiVersion: batch/v1

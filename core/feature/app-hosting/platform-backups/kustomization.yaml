@@ -1,0 +1,9 @@
+# Core's backups as the replacement sources of app hosting's copies (../kustomization.yaml).
+# local-config: kustomize drops each of these from the build's output, so the features stage
+# never applies a platform object.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../platform/backups
+commonAnnotations:
+  config.kubernetes.io/local-config: "true"

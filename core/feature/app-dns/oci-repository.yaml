@@ -3,9 +3,6 @@ kind: OCIRepository
 metadata:
   name: k8s-gateway
   namespace: flux-system
-  # The HelmRelease stays. This is the chart source it reconciles.
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 30m
   # The chart layer: an artifact may carry other layers (provenance, signatures) before it.
