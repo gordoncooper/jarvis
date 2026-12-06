@@ -22,7 +22,7 @@ from jarvis.verify import registry
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
-from support import REPO_ROOT, completed, write_env_marker
+from support import REPO_ROOT, completed, write_env_marker, yaml_error
 
 SECRET_VALUE = "SHOULD_NOT_PRINT"
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
@@ -614,12 +614,6 @@ _MARKER_READ = ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "
 _UNREADABLE = "features: [\n"
 
 
-def _yaml_error(text: str) -> str:
-    with pytest.raises(yaml.YAMLError) as raised:
-        yaml.safe_load(text)
-    return str(raised.value)
-
-
 @pytest.mark.parametrize(
     ("knobs", "calls", "out"),
     [
@@ -629,9 +623,9 @@ def _yaml_error(text: str) -> str:
                      "FAIL environment: refusing cluster whose environment marker is not ENV=env-test\n", id="cluster-marker"),
         # A file verify cannot read never reads as an env that enables nothing.
         pytest.param({"switches": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: values/switches.yaml: invalid "
-                     f"YAML: {_yaml_error(_UNREADABLE)}\n", id="unreadable-switches"),
+                     f"YAML: {yaml_error(_UNREADABLE)}\n", id="unreadable-switches"),
         pytest.param({"apps": _UNREADABLE}, [_MARKER_READ], f"FAIL verify components: values: invalid YAML: "
-                     f"{_yaml_error(_UNREADABLE)}\n", id="unreadable-apps"),
+                     f"{yaml_error(_UNREADABLE)}\n", id="unreadable-apps"),
     ],
 )
 def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: dict, calls: list, out: str) -> None:

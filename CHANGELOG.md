@@ -27,11 +27,11 @@ the upgrade.
   off-host copy off is one edit, and back on needs no new seal.
 - A feature's settings live in its own file: alerts' `alerts_provider` moves from
   `values/cluster-vars.yaml` to `values/alerts.yaml` (optional; default `generic`), held to
-  `core/feature/alerts/values.schema.json`. App DNS needs none: its address is `service_cidr`'s
-  53rd, and validate requires `service_cidr` of /22 or larger while it is listed, so that address
-  sits in Kubernetes' static ClusterIP band. Neither key is in the `cluster-vars` ConfigMap: only
-  the features stage substitutes them, so a platform manifest that names one fails Flux's strict
-  substitution.
+  `core/feature/alerts/values.schema.json` by validate and render. App DNS needs none: its address
+  is `service_cidr`'s 53rd, and validate and render require `service_cidr` of /22 or larger while it
+  is listed, so that address sits in Kubernetes' static ClusterIP band. Neither key is in the
+  `cluster-vars` ConfigMap: only the features stage substitutes them, so a platform manifest that
+  names one fails Flux's strict substitution.
 - The add-on stage is gone: the `services` Kustomization, the `addons:` switch, `addons/` and the
   root source's include of it. User-facing services are hosted apps.
 - `flux-identity` lets the Kustomizations the root applies (its tree is render output) and what

@@ -315,6 +315,15 @@ def kyverno_generated(work: Path, policies: list[dict], triggers: list[dict], cl
     ]
 
 
+def yaml_error(text: str) -> str:
+    """PyYAML's own message for text it cannot load."""
+    import yaml
+
+    with pytest.raises(yaml.YAMLError) as raised:
+        yaml.safe_load(text)
+    return str(raised.value)
+
+
 def yaml_docs(source: Path | str) -> list[dict]:
     """The mappings among the YAML documents in source, a file (a Path) or YAML text."""
     import yaml
