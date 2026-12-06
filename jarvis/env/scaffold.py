@@ -93,7 +93,7 @@ class EnvSpec:
     # The example hosted apps (jarvis/kit/examples-apps.yaml) on, for a first-run tour.
     examples: bool = False
     # The full core_git_ref when it is not refs/tags/<core_tag> (e2e pins the commit under test by
-    # branch); a branch pin is refused by every jarvis command except under --core.
+    # branch); every jarvis command runs a branch's tip, with a warning.
     core_ref: str = ""
 
     def check(self) -> None:

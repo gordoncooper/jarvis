@@ -1,7 +1,7 @@
 ---
 # Stats the controller's age private key, sops_age_key_file, which jarvis site resolves.
-# Shared with the k3s role.
-- name: Stat the age private key file
+# Shared with the k3s role and site.yml's opening play.
+- name: Stat the age key file
   ansible.builtin.stat:
     path: "{{ sops_age_key_file }}"
   register: sops_age_key_stat

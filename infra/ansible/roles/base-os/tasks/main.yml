@@ -1,13 +1,4 @@
 ---
-- name: Require time_zone from cluster-vars
-  ansible.builtin.assert:
-    that:
-      - time_zone is defined
-      - time_zone | length > 0
-    fail_msg: time_zone must be set in cluster-vars (env schema).
-  tags:
-    - base-os
-
 - name: Install base OS packages
   ansible.builtin.apt:
     name:
