@@ -20,7 +20,6 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from jarvis.checks import app_hosting
 from jarvis.checks.rendered import scan_kubeconform, scan_policies
 from jarvis.env.runtime import instance_root
 from jarvis.paths import PRODUCT_ROOT
@@ -82,7 +81,6 @@ CHECKS: dict[str, Callable[[Path], list[str]]] = {
     # Flux's build and the rendered charts, read by kubeconform and the Kyverno CLI.
     "kubeconform": scan_kubeconform,
     "policies": scan_policies,
-    "app-hosting": lambda instance: app_hosting.format_violations(app_hosting.scan_app_hosting(instance)),
     "secret-scan": _secret_scan,
 }
 

@@ -9,6 +9,15 @@ the upgrade.
 
 ### Changed
 
+- `jarvis validate` has no `app-hosting` check: it compared each app's wiring with a Python copy of
+  core's own template, which `jarvis render --check` already holds to the env's values. e2e now
+  proves what that copy stood for, on a cluster: acting as each example app's tenant, its rights are
+  the kinds an app ships in its own namespace, and in `flux-system`, `platform-backups`,
+  `kube-system` and another app's namespace (where any ClusterRoleBinding shows) nothing beyond what
+  an unbound service account holds; `app-tenant` refuses a NetworkPolicy, a RoleBinding and another
+  app's namespace even where RBAC would allow them; its Kustomizations and chart release run as it
+  from its own sources with no decryption and no substitution but `app_host`; those sources hold
+  only its app file and `deploy/`; and the four app policies are bound to deny.
 - A review of a core PR (`agents/review.md`) approves when its only asks are about the PR's
   description, and runs the tests the PR touches rather than the whole suite again when CI is
   green at the head.

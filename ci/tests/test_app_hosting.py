@@ -1,4 +1,4 @@
-"""the app-hosting check (jarvis validate), the env's apps in env-schema, and the app wiring in policy flux-identity."""
+"""The env's apps in env-schema, the app wiring in policy flux-identity, and what the app-hosting switch renders."""
 
 from __future__ import annotations
 
@@ -11,29 +11,19 @@ import sample
 import yaml
 
 from jarvis.apps import values as _apps
-from jarvis.checks.app_hosting import scan_app_hosting
 from jarvis.checks.rendered import git_rules, policies
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
-from support import REPO_ROOT, core_at, sample_root
+from support import REPO_ROOT, sample_root
 
 EXAMPLE = sample_root("app-hosting") / "envs" / "env-00"
 
 
-def _tree(tmp_path: Path) -> tuple[Path, Path]:
-    """A product copy (platform, services) and an instance holding env-00 with its apps."""
-    product, instance = tmp_path / "product", tmp_path / "instance"
-    for name in ("core", "addons"):
-        shutil.copytree(REPO_ROOT / name, product / name)
-    (instance / "envs").mkdir(parents=True)
+def _tree(tmp_path: Path) -> Path:
+    """An instance holding env-00 with its apps."""
+    instance = tmp_path / "instance"
     shutil.copytree(EXAMPLE, instance / "envs" / "env-00")
-    return product, instance
-
-
-def _messages(instance: Path) -> list[str]:
-    """The check on instance, against the product copy _tree made beside it."""
-    with core_at(instance.parent / "product"):
-        return [f"{item.path}: {item.message}" for item in scan_app_hosting(instance)]
+    return instance
 
 
 def _edit(path: Path, old: str, new: str) -> None:
@@ -42,66 +32,10 @@ def _edit(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
-def test_listed_apps_with_core_wiring_pass(tmp_path: Path) -> None:
-    """Rule: the example env's three apps, wired by core's template, pass."""
-    _product, instance = _tree(tmp_path)
-    assert _messages(instance) == []
-
-
-_APP = "core/feature/app-hosting/app"
-_POLICIES = "core/feature/app-hosting/policies/admission.yaml"
-
-
-@pytest.mark.parametrize(
-    ("file", "old", "new", "expected"),
-    [
-        (f"{_APP}/baseline.yaml", "  policyTypes: [Ingress, Egress]\n---", "  policyTypes: [Ingress]\n---", "default-deny selects every pod"),
-        (f"{_APP}/namespace.yaml", "hosting.jarvis.io/app: ${app_name}", "hosting.jarvis.io/app: other", "label hosting.jarvis.io/app"),
-        (f"{_APP}/namespace.yaml", "    kustomize.toolkit.fluxcd.io/prune: disabled\n", "", "could delete its volumes"),
-        (_POLICIES, "parameterNotFoundAction: Deny", "parameterNotFoundAction: Allow", "refusing where params are missing"),
-        (_POLICIES, "  name: app-grants\n  annotations:\n    kustomize.toolkit.fluxcd.io/prune: disabled\nspec:\n  policyName: app-grants",
-         "  name: app-grants-all\n  annotations:\n    kustomize.toolkit.fluxcd.io/prune: disabled\nspec:\n  policyName: app-grants", "has no ValidatingAdmissionPolicyBinding app-grants"),
-        (f"{_APP}/namespace.yaml", "host-path: ${quote}${app_grant_host_path}${quote}", "host-path: \"true\"", "annotation hosting.jarvis.io/host-path"),
-        (f"{_APP}/namespace.yaml", "root: ${quote}${app_grant_root}${quote}", "root: \"${app_grant_root}\"", "annotation hosting.jarvis.io/root"),
-        (f"{_APP}/tenant.yaml", "resources: [jobs, cronjobs]", "resources: [jobs, cronjobs, networkpolicies]", "batch/networkpolicies"),
-        (f"{_APP}/file.yaml", "  targetNamespace: app-${app_name}\n  sourceRef:\n    kind: GitRepository\n    name: app-${app_name}-file", "  targetNamespace: default\n  sourceRef:\n    kind: GitRepository\n    name: app-${app_name}-file", "objects land in app-"),
-        (f"{_APP}-deploy/deploy.yaml", "    substitute:\n      app_host:", "    substituteFrom:\n      - kind: ConfigMap\n        name: cluster-vars\n    substitute:\n      app_host:", "no substitution source"),
-        (f"{_APP}-deploy/deploy.yaml", "  dependsOn:\n    - name: app-${app_name}-file", "  decryption:\n    provider: sops\n  dependsOn:\n    - name: app-${app_name}-file", "decrypts nothing"),
-        (f"{_APP}-deploy/deploy.yaml", "    name: app-${app_name}\n  dependsOn", "    name: flux-system\n  dependsOn", "reads its own source"),
-        (f"{_APP}/tenant.yaml", "  name: app\n  namespace: app-${app_name}\n  annotations", "  name: app\n  namespace: kube-system\n  annotations", "lives in app-"),
-        (f"{_APP}/kustomization.yaml", "  - file.yaml", "  - file.yaml\n  - extra.yaml", "holds no ClusterRole"),
-        (f"{_APP}/grant-revoke.yaml", "  name: app-grant-revoke\nsubjects", "  name: cluster-admin\nsubjects", "binds ClusterRole app-grant-revoke"),
-    ],
-    ids=["default-deny-ingress-only", "namespace-label", "namespace-prunable", "binding-allows-missing-params", "no-grants-binding",
-         "grant-without-env-line", "flag-a-boolean-after-substitution",
-         "role-grants-networkpolicies", "objects-outside-namespace",
-         "substitution-source", "decryption", "other-source", "role-elsewhere", "extra-kind", "revoker-role"],
-)
-def test_app_wiring_outside_the_contract_fails(tmp_path: Path, file: str, old: str, new: str, expected: str) -> None:
-    """Rule: each part of an app's wiring fails on its seeded breach."""
-    product, instance = _tree(tmp_path)
-    (product / _APP / "extra.yaml").write_text(
-        "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: app-${app_name}\n", encoding="utf-8"
-    )
-    _edit(product / file, old, new)
-    messages = _messages(instance)
-    assert any(expected in item for item in messages), messages
-
-
-def test_listed_app_without_wiring_and_wiring_without_listing_fail(tmp_path: Path) -> None:
-    """Rule: the env runs exactly the apps it lists."""
-    _product, instance = _tree(tmp_path)
-    values = instance / "envs" / "env-00" / _apps.APPS_VALUES
-    _edit(values, "hello-web:\n", "extra:\n")
-    messages = _messages(instance)
-    assert any("lists extra, and the flux tree has no app-extra-wiring" in item for item in messages), messages
-    assert any("wires app hello-web, which values/apps.yaml does not list" in item for item in messages), messages
-
-
 def test_flux_identity_holds_the_wiring_to_core_template(tmp_path: Path) -> None:
     """Rule: the wiring render writes for each app passes policy flux-identity, and a wiring that applies another
     core path as the platform account fails it."""
-    _product, instance = _tree(tmp_path)
+    instance = _tree(tmp_path)
     generated = instance / "envs" / "env-00" / "flux" / _apps.GENERATED_REL
     found = [policies(list(yaml.safe_load_all(generated.read_text(encoding="utf-8"))), git_rules())]
     _edit(generated, "path: ./core/feature/app-hosting/app-deploy", "path: ./core/platform")
@@ -238,14 +172,14 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
 
 def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
     """Rule: an env that lists apps turns app hosting on; the list is not silently ignored."""
-    _product, instance = _tree(tmp_path)
+    instance = _tree(tmp_path)
     _edit(instance / "envs" / "env-00" / _switches.SWITCHES_FILE, "  - app-hosting\n", "")
     assert any("app hosting is off" in error for error in _schema_errors(instance))
 
 
 def test_env_schema_requires_the_apps_repository_for_an_app(tmp_path: Path) -> None:
     """Rule: an env that lists an app names the apps repository it reads."""
-    _product, instance = _tree(tmp_path)
+    instance = _tree(tmp_path)
     _edit(instance / "envs" / "env-00" / "values" / "cluster-vars.yaml", "apps_git_repo_url:", "# apps_git_repo_url:")
     assert any("sets apps_git_repo_url" in error for error in _schema_errors(instance))
 
@@ -253,7 +187,7 @@ def test_env_schema_requires_the_apps_repository_for_an_app(tmp_path: Path) -> N
 def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: validate reads each listed app as the env pins it and holds it to core's app rules:
     an app that core's release refuses fails the env, so a core pin move past an app fails CI."""
-    _product, instance = _tree(tmp_path)
+    instance = _tree(tmp_path)
     apps = sample.apps_repo(tmp_path / "apps")
     monkeypatch.setenv("APPS_REPO", str(apps))
     assert _schema_errors(instance) == []
@@ -267,7 +201,7 @@ def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pyte
 def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: no two apps make the same web name: app notes' entry admin and an app notes-admin both
     make notes-admin.apps.<dns suffix>."""
-    _product, instance = _tree(tmp_path)
+    instance = _tree(tmp_path)
     apps = sample.apps_repo(tmp_path / "apps")
     shutil.copytree(apps / "hello-web", apps / "notes-admin")
     _edit(apps / "notes-admin" / "app.yaml", "name: hello-web", "name: notes-admin")
@@ -283,7 +217,7 @@ def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.M
 def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
     """Rule: an app whose backups are on and that keeps a backup: true volume has its credential
     sealed; with backups off it needs none."""
-    _product, instance = _tree(tmp_path)
+    instance = _tree(tmp_path)
     values = instance / "envs" / "env-00" / _apps.APPS_VALUES
     assert _schema_errors(instance) == []
     (instance / "envs" / "env-00" / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").unlink()

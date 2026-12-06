@@ -75,10 +75,6 @@ def env_dirs(root: Path) -> list[Path]:
     return [path for path in found if path.name in wanted] if wanted else found
 
 
-def env_flux_dirs(root: Path) -> list[Path]:
-    return [path / "flux" for path in env_dirs(root) if (path / "flux").is_dir()]
-
-
 def kubernetes_version_from_k3s(value: str) -> str | None:
     """Return major.minor.0 for kubeconform schemas, or None when the pin does not match."""
     match = _K3S_VERSION.fullmatch(value.strip())

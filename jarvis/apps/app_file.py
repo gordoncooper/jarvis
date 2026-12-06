@@ -33,22 +33,6 @@ DEPLOY_DIR = "deploy"
 API_VERSION = "hosting.jarvis.io/v1alpha1"
 KIND = "App"
 APP_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$")
-# What an app ships, by (API group, kind); ValidatingAdmissionPolicy app-tenant holds the same list.
-SHIPPED_KINDS = frozenset(
-    {
-        ("", "ConfigMap"),
-        ("", "Secret"),
-        ("", "Service"),
-        ("", "PersistentVolumeClaim"),
-        ("apps", "Deployment"),
-        ("apps", "StatefulSet"),
-        ("batch", "Job"),
-        ("batch", "CronJob"),
-        ("gateway.networking.k8s.io", "HTTPRoute"),
-        ("policy", "PodDisruptionBudget"),
-        ("autoscaling", "HorizontalPodAutoscaler"),
-    }
-)
 # ${app_host}'s zone in the folder check: app-file holds a route's hostname to <name>[-<entry>].apps.,
 # and app-grants, which the cluster alone runs, holds the rest to the env's.
 FOLDER_ZONE = "env.invalid"
