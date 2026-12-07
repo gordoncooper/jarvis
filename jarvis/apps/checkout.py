@@ -41,8 +41,7 @@ def _fetch(url: str) -> tuple[Path, str]:
     init = _git(checkout, "init", "-q")
     if init.returncode:
         raise AppsRepoError(f"git init {checkout} failed: {init.stderr.strip()}")
-    # --force: Flux follows a moved tag, so the checks read where it points now.
-    fetch = _git(checkout, "fetch", "-q", "--depth", "1", "--force", url, "+refs/tags/*:refs/tags/*")
+    fetch = _git(checkout, "fetch", "-q", "--depth", "1", url, "+refs/tags/*:refs/tags/*")
     reason = ""
     if fetch.returncode:
         reason = next(iter((fetch.stderr or fetch.stdout).strip().splitlines()), "git fetch failed")

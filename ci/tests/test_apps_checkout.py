@@ -173,7 +173,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     remote = tmp_path / "remote"
     url = serve_as(monkeypatch, remote, f"https://example.invalid/apps/{remote.name}")
     env_dir = _write_env(tmp_path / "instance", "env-b", url, ["notes"])
-    reason = _git_reason(tmp_path / "oracle", "fetch", "-q", "--depth", "1", "--force", url, "+refs/tags/*:refs/tags/*")
+    reason = _git_reason(tmp_path / "oracle", "fetch", "-q", "--depth", "1", url, "+refs/tags/*:refs/tags/*")
     with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
     assert str(raised.value) == f"cannot read the tags of {url}: {reason}"
