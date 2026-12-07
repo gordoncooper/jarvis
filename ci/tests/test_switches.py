@@ -46,16 +46,6 @@ def _objects(copy: ExampleCopy, rel: str) -> set[tuple[str, str]]:
     return {(doc["kind"], doc["metadata"]["name"]) for doc in flux_built(copy.root, copy.name, rel)}
 
 
-def _merged(data: dict, change: dict) -> dict:
-    merged = dict(data)
-    for key, value in change.items():
-        if value is None:
-            merged.pop(key, None)
-        else:
-            merged[key] = _merged(merged[key], value) if isinstance(value, dict) and isinstance(merged.get(key), dict) else value
-    return merged
-
-
 def _edit(env_dir: Path, values: str, change: dict | str) -> None:
     """values/<values>.yaml with change made, as an owner edits it: None removes a key, and a mapping changes the
     mapping it meets. A str is the file's whole text."""
@@ -63,8 +53,10 @@ def _edit(env_dir: Path, values: str, change: dict | str) -> None:
     if isinstance(change, str):
         path.write_text(change, encoding="utf-8")
         return
-    data = _merged(yaml.safe_load(path.read_text(encoding="utf-8")) or {}, change)
-    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    for key, value in change.items():
+        data[key] = {k: v for k, v in {**data[key], **value}.items() if v is not None} if isinstance(value, dict) else value
+    path.write_text(yaml.safe_dump({key: value for key, value in data.items() if value is not None}, sort_keys=False), encoding="utf-8")
 
 
 def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:

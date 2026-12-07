@@ -184,8 +184,6 @@ _HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCH
 @pytest.mark.parametrize(
     ("repository", "problems"),
     [
-        # The example apps' own, or another team's: admission holds the apps.
-        pytest.param("https://github.com/other-owner/example-apps", [], id="another-owners"),
         pytest.param(None, ["envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"], id="none-named"),
         pytest.param("ssh://git@example.invalid/o/apps",
                      [f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"], id="ssh"),
@@ -193,24 +191,22 @@ _HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCH
 )  # fmt: skip
 def test_an_env_that_lists_an_app_names_its_https_apps_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                   repository: str | None, problems: list[str]) -> None:
-    """Rule: an env that lists an app names the apps repository it reads, anyone's, over https; validate refuses the
-    file before it fetches anything."""
+    """Rule: an env that lists an app names the apps repository it reads, over https; validate refuses the file, and
+    so does the checkout whoever asks (jarvis secrets too), before either fetches anything."""
     from jarvis.apps import checkout
 
-    if problems:
-        monkeypatch.delenv("APPS_REPO", raising=False)
+    monkeypatch.delenv("APPS_REPO", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(checkout, "_FETCHED", {})
     root = copy_sample(tmp_path / "instance", "app-hosting")
     path = root / "envs" / "env-00" / _apps.APPS_VALUES
     values = {**yaml.safe_load(path.read_text(encoding="utf-8")), "repository": repository}
     path.write_text(yaml.safe_dump({key: value for key, value in values.items() if value is not None}), encoding="utf-8")
-    try:
+    with pytest.raises(env_schema.ValidationError) as invalid:
         env_schema.validate_one_env(root, "env-00")
-        found = []
-    except env_schema.ValidationError as error:
-        found = error.messages
-    assert (found, (tmp_path / "cache").exists()) == (problems, False)
+    with pytest.raises(checkout.AppsRepoError) as refused:
+        checkout.apps_repo_root(path.parent.parent)
+    assert (invalid.value.messages, str(refused.value), (tmp_path / "cache").exists()) == (problems, "; ".join(problems), False)
 
 
 @pytest.mark.parametrize(
