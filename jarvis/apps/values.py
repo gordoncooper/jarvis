@@ -82,7 +82,7 @@ def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
 
 
 def hosting(env_dir: Path) -> dict[str, Any]:
-    """The file's repository and lan_cidrs, as written; none from a file load_values refuses."""
+    """The file's repository and lan_cidrs, as written; none from a file that isn't a mapping."""
     data, _errors = _file(env_dir)
     return {key: data[key] for key in (REPOSITORY, LAN_CIDRS) if key in data}
 

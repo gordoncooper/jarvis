@@ -339,6 +339,15 @@ def git(repo: Path, *args: str) -> str:
     return proc.stdout.rstrip("\n")
 
 
+def serve_as(monkeypatch: pytest.MonkeyPatch, remote: Path, url: str) -> str:
+    """url, which git reads from the local repository remote (url.<base>.insteadOf); returns url."""
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{count}", f"url.file://{remote}.insteadOf")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", url)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(count + 1))
+    return url
+
+
 @contextlib.contextmanager
 def hook_in_linked_worktree(instance: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Commits what instance holds, adds a linked worktree of it beside it and yields the worktree, with the GIT_DIR and

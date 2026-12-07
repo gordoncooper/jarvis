@@ -10,10 +10,12 @@ import pytest
 import sample
 import yaml
 
+from jarvis import features as _features
 from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
-from support import REPO_ROOT, sample_root
+from jarvis.schema import values as _values
+from support import REPO_ROOT, copy_sample, sample_root
 
 EXAMPLE = sample_root("app-hosting") / "envs" / "env-00"
 
@@ -176,22 +178,39 @@ def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
         " features in values/switches.yaml, or empty apps"]
 
 
+_HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]["pattern"]
+
+
 @pytest.mark.parametrize(
     ("repository", "problems"),
     [
-        pytest.param(None, ["envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"], id="none-named"),
         # The example apps' own, or another team's: admission holds the apps.
         pytest.param("https://github.com/other-owner/example-apps", [], id="another-owners"),
+        pytest.param(None, ["envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"], id="none-named"),
+        pytest.param("ssh://git@example.invalid/o/apps",
+                     [f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"], id="ssh"),
     ],
-)
-def test_an_env_that_lists_an_app_names_its_apps_repository(tmp_path: Path, repository: str | None, problems: list[str]) -> None:
-    """Rule: an env that lists an app names the apps repository it reads, anyone's."""
-    env_dir = _tree(tmp_path) / "envs" / "env-00"
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    path = env_dir / _apps.APPS_VALUES
+)  # fmt: skip
+def test_an_env_that_lists_an_app_names_its_https_apps_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  repository: str | None, problems: list[str]) -> None:
+    """Rule: an env that lists an app names the apps repository it reads, anyone's, over https; validate refuses the
+    file before it fetches anything."""
+    from jarvis.apps import checkout
+
+    if problems:
+        monkeypatch.delenv("APPS_REPO", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(checkout, "_FETCHED", {})
+    root = copy_sample(tmp_path / "instance", "app-hosting")
+    path = root / "envs" / "env-00" / _apps.APPS_VALUES
     values = {**yaml.safe_load(path.read_text(encoding="utf-8")), "repository": repository}
     path.write_text(yaml.safe_dump({key: value for key, value in values.items() if value is not None}), encoding="utf-8")
-    assert env_schema.feature_problems(env_dir, cluster_vars) == problems
+    try:
+        env_schema.validate_one_env(root, "env-00")
+        found = []
+    except env_schema.ValidationError as error:
+        found = error.messages
+    assert (found, (tmp_path / "cache").exists()) == (problems, False)
 
 
 @pytest.mark.parametrize(

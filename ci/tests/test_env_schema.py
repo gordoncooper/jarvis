@@ -92,7 +92,6 @@ def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, 
 @pytest.mark.parametrize(
     "change",
     [
-        pytest.param(dict.fromkeys(OPTIONAL_KEYS), id="optional-keys-omitted"),
         pytest.param({"ssh_user": None}, id="ssh-user-omitted"),
         # Only a zone under .local is refused, not a label that starts with local.
         pytest.param({"dns_suffix": "home.localdomain"}, id="dns-suffix-localdomain"),

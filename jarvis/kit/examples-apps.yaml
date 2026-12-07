@@ -1,7 +1,6 @@
-# The example hosted apps, which jarvis init --with-examples copies as an env's values/apps.yaml
-# for a first-run tour. Take them out of apps once the tour is done; their volumes stay until you
-# delete them. Each version is its tag <app>/<version> in the repository; core's Renovate moves
-# them here, and an env's Renovate in the env. Core's tests and e2e run them.
+# The example hosted apps, for a first-run tour: jarvis init --with-examples writes this file as
+# an env's values/apps.yaml. Take them out of apps once the tour is done; their volumes stay until
+# you delete them. Each version is the tag <app>/<version> in the repository, which Renovate moves.
 repository: https://github.com/gordoncooper/jarvis-apps
 apps:
   hello-web:

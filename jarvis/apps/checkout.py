@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from jarvis import features as _features
 from jarvis.apps import values as _apps
 from jarvis.paths import cache_dir, git_env
 
@@ -31,8 +32,7 @@ _FETCHED: dict[str, Path] = {}
 
 
 def _fetch(url: str) -> Path:
-    """The cache's checkout of url, holding its tags only: each app is read at a tag. When the
-    fetch fails over tags fetched before, it goes on with those, with a WARN."""
+    """The cache's checkout of url's tags, fetched once per run, or the tags it already holds."""
     if url in _FETCHED:
         return _FETCHED[url]
     checkout = cache_dir() / "apps" / hashlib.sha256(url.encode()).hexdigest()[:16]
@@ -87,12 +87,12 @@ def _pinned_view(checkout: Path, env_dir: Path) -> Path:
 
 
 def apps_repo_root(env_dir: Path) -> Path:
-    """Directory of app folders (<name>/app.yaml), each app as the env pins it: from APPS_REPO, a
-    git checkout with the tags, or else the env's own repository's tags."""
+    """Each listed app's folder at its pinned tag, from APPS_REPO or the env's own repository."""
     override = os.environ.get(_APPS_REPO_ENV)
     if override:
         return _pinned_view(Path(override).expanduser().resolve(), env_dir)
-    url = _apps.hosting(env_dir).get(_apps.REPOSITORY)
-    if not isinstance(url, str) or not url.strip():
-        raise AppsRepoError(f"envs/{env_dir.name}/{_apps.APPS_VALUES} lists apps and names no {_apps.REPOSITORY}")
-    return _pinned_view(_fetch(url.strip()), env_dir)
+    # Held to its schema first, so nothing is fetched from a repository it refuses (not https, or none).
+    settings, problems = _features.settings(env_dir, "app-hosting")
+    if problems:
+        raise AppsRepoError("; ".join(problems))
+    return _pinned_view(_fetch(settings[_apps.REPOSITORY]), env_dir)

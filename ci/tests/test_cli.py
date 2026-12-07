@@ -24,7 +24,7 @@ from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
 from jarvis.env.pin import pin_problem
 from jarvis.node import site
-from support import REPO_ROOT, copy_sample, git, sample_root
+from support import REPO_ROOT, copy_sample, git, sample_root, serve_as
 
 
 def _repo(root: Path) -> Path:
@@ -211,10 +211,7 @@ def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_pat
     values = copy_sample(instance := tmp_path / "instance", "app-hosting") / "envs" / "env-00" / "values"
     remote = sample.apps_repo(tmp_path / "remote")
     # The env's https URL, served from the local repository.
-    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
-    monkeypatch.setenv(f"GIT_CONFIG_KEY_{count}", f"url.file://{remote}.insteadOf")
-    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", yaml.safe_load((values / "apps.yaml").read_text())["repository"])
-    monkeypatch.setenv("GIT_CONFIG_COUNT", str(count + 1))
+    serve_as(monkeypatch, remote, yaml.safe_load((values / "apps.yaml").read_text())["repository"])
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv("APPS_REPO", raising=False)
     monkeypatch.setattr(checkout, "_FETCHED", {})

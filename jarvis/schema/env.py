@@ -370,7 +370,7 @@ def _apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any])
     volume) has it sealed."""
     errors = apps_problems(env_dir, repo_root, cluster_vars)
     data, _ = _apps.load_values(env_dir)
-    if errors or not _apps.app_names(data):
+    if errors or not _apps.app_names(data) or _features.settings(env_dir, _switches.APP_HOSTING)[1]:
         return errors
     rel = _rel(env_dir / _apps.APPS_VALUES, repo_root)
     needing = _app_backups.needing_credentials(data, _apps_checkout.apps_repo_root(env_dir))

@@ -537,8 +537,7 @@ def check_age_key(repo: Path, env: str) -> None:
 
 
 def run_env_schema(repo: Path, env: str) -> None:
-    """Validate the env in-process, alone: each env is checked by the core it pins, and another env's
-    apps are its own. Failures are a PrepError, not a traceback."""
+    """Validate this env alone, in-process: another env is checked by the core it pins. Failures are a PrepError."""
     try:
         validate_one_env(repo, env)
     except ValidationError as exc:
