@@ -37,7 +37,10 @@ the upgrade.
   `app-priority`, `app-lan-name`, `app-derive` and `pvc-backup-app` select labelled namespaces,
   and `app-lan-name`, `app-grants` and the revoker read the app's name from the label. A namespace
   named `app-<x>` without the label gets no priority class, derived objects or backup enrollment,
-  and `verify` no longer reports it as a dropped app (core's backup check still fails its volumes).
+  and `verify` no longer reports it as a dropped app. `verify`'s `hosted app volumes` judges only
+  listed apps' namespaces, so a `backup: none` volume in a dropped app's namespace or an unlabelled
+  `app-<x>` no longer fails it; the dropped namespace is still reported, and core's backup check
+  still fails any volume there not marked `backup: none`.
 - `jarvis encrypt` always takes `--name`. With `--force` it keeps the replaced Secret in the
   namespace its sealed file names, and refuses a manifest that names another.
 
