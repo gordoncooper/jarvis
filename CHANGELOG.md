@@ -35,7 +35,8 @@ the upgrade.
   a namespace other than `platform-backups` fails env-schema.
 - App hosting finds its namespaces by its label `hosting.jarvis.io/app`, not by the `app-` prefix:
   `app-priority`, `app-lan-name`, `app-derive` and `pvc-backup-app` select labelled namespaces,
-  and `app-lan-name`, `app-grants` and the revoker read the app's name from the label. A namespace
+  `app-derive-backups` writes only into one, and `app-lan-name`, `app-grants` and the revoker read
+  the app's name from the label. A namespace
   named `app-<x>` without the label gets no priority class, derived objects or backup enrollment,
   and `verify` no longer reports it as a dropped app. `verify`'s `hosted app volumes` judges only
   listed apps' namespaces, so a `backup: none` volume in a dropped app's namespace or an unlabelled
