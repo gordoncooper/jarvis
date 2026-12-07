@@ -19,10 +19,11 @@ the upgrade.
   `renovate.json` needs no `jarvis-app` rule.
 - The apps checkout fetches only the tags of the env's own `repository`, on the first read of one
   of its app files, from any command or library call with no `APPS_REPO`. With the repository out
-  of reach it goes on from the tags fetched before, with one `WARN`. Commands that read app files
-  no longer print `jarvis: apps repository at <sha>`. An env that lists no app fetches nothing,
-  and `jarvis node prep` validates only its own env, so a core-only env's commands never fetch
-  another env's apps repository. Envs may read different apps repositories.
+  of reach it goes on from the tags fetched before, with one `WARN`; a pin those tags lack is
+  refused with `it is not cached, and <repository> could not be reached`, and what to do. Commands
+  that read app files no longer print `jarvis: apps repository at <sha>`. An env that lists no app
+  fetches nothing, and `jarvis node prep` validates only its own env, so a core-only env's
+  commands never fetch another env's apps repository. Envs may read different apps repositories.
 - `jarvis init --with-examples` copies `jarvis/kit/examples-apps.yaml` as `values/apps.yaml`, and
   reads the apps before it mints their credentials.
 
