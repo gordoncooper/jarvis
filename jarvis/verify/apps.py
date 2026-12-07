@@ -122,12 +122,13 @@ def app_namespaces(env_dir: Path) -> set[str]:
 
 def apps_checks(ctx: Context) -> list[Check]:
     """App hosting's standing checks (its row in jarvis/features.py), with an app listed or none."""
-    data, errors = _apps.load_values(ctx.repo_root / "envs" / ctx.env)
+    env_dir = ctx.repo_root / "envs" / ctx.env
+    data, errors = _apps.load_values(env_dir)
     if errors:
         raise CheckError(f"values/apps.yaml: {'; '.join(errors)}")
     on = [f"app-{app}" for app in _apps.app_names(data) if _apps.backups_on(data, app)]
     return [
         (70, "hosted app baseline", lambda: check_app_baseline(ctx.kubectl, data=data, dns_suffix=str(ctx.values["dns_suffix"]))),
-        (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl, {f"app-{app}" for app in _apps.app_names(data)})),
+        (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl, app_namespaces(env_dir))),
         (72, "hosted app backups", lambda: check_app_backups(ctx.kubectl, on=on)),
     ]
