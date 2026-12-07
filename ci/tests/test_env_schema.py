@@ -295,21 +295,22 @@ def test_envs_limits_the_env_checks_to_the_named_envs(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("module", "argv", "prog"),
+    ("module", "argv", "prog", "missing"),
     [
-        pytest.param(mint, [], "jarvis secrets", id="secrets"),
-        pytest.param(encrypt, ["--name", "example"], "jarvis encrypt", id="encrypt"),
-        pytest.param(render, [], "jarvis render", id="render"),
+        pytest.param(mint, [], "jarvis secrets", "--env", id="secrets"),
+        pytest.param(encrypt, ["--name", "example"], "jarvis encrypt", "--env", id="encrypt"),
+        pytest.param(encrypt, ["--env", "env-test"], "jarvis encrypt", "--name", id="encrypt-without-name"),
+        pytest.param(render, [], "jarvis render", "--env", id="render"),
     ],
 )
-def test_cli_requires_env(module, argv: list[str], prog: str, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
     """Rule: jarvis secrets (jarvis/secrets/mint.py), jarvis encrypt (jarvis/secrets/encrypt.py) and jarvis render
-    refuse to run without --env, also run as a module: each file's __main__ block runs its main()."""
+    refuse to run without --env, and encrypt without --name, also run as a module: each file's __main__ block runs its main()."""
     monkeypatch.setattr(sys, "argv", [module.__file__, *argv])
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(module.__file__, run_name="__main__")
     out, err = capsys.readouterr()
-    assert (exited.value.code, out, err.splitlines()[-1]) == (2, "", f"{prog}: error: the following arguments are required: --env")
+    assert (exited.value.code, out, err.splitlines()[-1]) == (2, "", f"{prog}: error: the following arguments are required: {missing}")
 
 
 def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main) -> tuple[int, list[str]]:
