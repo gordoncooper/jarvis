@@ -352,9 +352,6 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
 
 
 def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:
-    """Every sealed file something reads: the k3s token (Ansible) and the deploy key of an ssh://
-    root, each feature's sealed files, listed or not (switching one off keeps its file for when
-    it comes back), and each one a Kustomization of the rendered flux/ lists."""
     secrets = env_dir / "secrets"
     read = {secrets / "k3s-token.sops.yaml", *(secrets / file for row in _features.ROWS.values() for file in row.sealed)}
     if _ssh_root(cluster_vars_path):

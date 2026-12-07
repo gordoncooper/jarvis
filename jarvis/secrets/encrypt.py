@@ -28,8 +28,7 @@ def seal(
     force: bool = False,
     folder: str | None = None,
 ) -> Path:
-    """Write name.sops.yaml under envs/<env>/secrets/[<folder>/]. Fails if present unless force, and a
-    replaced Secret keeps the namespace its sealed file holds in the clear."""
+    """Write name.sops.yaml under envs/<env>/secrets/[<folder>/]; with force, the replaced Secret keeps its namespace."""
     out = _sops.secret_path(_repo_root(), env, name, folder)
     try:
         doc = yaml.safe_load(plaintext)

@@ -340,8 +340,7 @@ _Dumper.add_representer(
 
 
 def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
-    """App hosting's render hook: the wiring of each listed app, read at its pinned tag, in
-    generated/apps.yaml on the root path, and each sealed credential's registration on both stages."""
+    """App hosting's render hook: each listed app's wiring at its pinned tag, and each sealed credential's registration."""
     from jarvis import features  # noqa: F811
     from jarvis.apps import backups, checkout
     from jarvis.schema.env import resolve_cluster_vars

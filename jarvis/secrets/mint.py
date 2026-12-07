@@ -475,9 +475,7 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
 
 
 def app_credentials(env_dir: Path, sops: str | None = None) -> list[str]:
-    """App hosting's secrets hook. With sops it mints each app credential the env needs and lacks, and returns their
-    paths; without, a line for each one it lacks, keeps outside its own folder, or keeps outside platform-backups
-    (env-schema)."""
+    """App hosting's secrets hook: with sops, mints each app credential the env lacks; without, a line for each one amiss."""
     env, secrets = env_dir.name, env_dir / "secrets"
     sealed = sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml"))
     if sops is not None:

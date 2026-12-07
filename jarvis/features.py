@@ -104,8 +104,7 @@ def settings(env_dir: Path, name: str) -> tuple[dict[str, Any], list[str]]:
 
 
 def rendered(env_dir: Path, listed: list[str], cluster_vars: dict[str, Any]) -> Rendered:
-    """What the listed features add to the render, in the row's order: each one's render hook, and
-    its published settings in the features stage's substitute."""
+    """What the listed features add to the render: each one's render hook and its published settings."""
     parts = []
     for name in listed:
         row = ROWS[name]

@@ -79,8 +79,6 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
 
 
 def check_declared_unbacked(kubectl: Kubectl, namespaces: set[str]) -> str | None:
-    """A PVC annotated backup: none in a listed app's namespace is one its App declares backup: false,
-    and passes with a note that names it. Any other there with that annotation fails."""
     declared = {
         (_key(app)[0], volume.get("name"))
         for app in _list(kubectl, "apps.hosting.jarvis.io", "list Apps")
