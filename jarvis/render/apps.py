@@ -12,8 +12,10 @@ from pathlib import Path
 
 import yaml
 
+from jarvis import features as _features
 from jarvis.apps import checkout as _checkout
 from jarvis.apps import values as _apps
+from jarvis.env import switches as _switches
 from jarvis.schema.env import resolve_cluster_vars
 
 
@@ -23,4 +25,5 @@ def render_env(env_dir: Path) -> str | None:
     data, _ = _apps.load_values(env_dir)
     if not _apps.app_names(data):
         return None
-    return _apps.render(data, resolve_cluster_vars(cluster_vars), _apps.hosting(env_dir), _checkout.apps_repo_root(env_dir))
+    settings = _features.settings(env_dir, _switches.APP_HOSTING)[0]
+    return _apps.render(data, resolve_cluster_vars(cluster_vars), settings, _checkout.apps_repo_root(env_dir))

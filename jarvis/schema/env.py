@@ -330,11 +330,11 @@ def apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any]) 
     reports it): its LAN ranges and grants (values.validate), and each app, read at its pinned tag,
     passes core's app rules (a chart rendered with the env's values) and makes web names no other
     app makes."""
-    if _features.settings(env_dir, _switches.APP_HOSTING)[1]:
+    settings, problems = _features.settings(env_dir, _switches.APP_HOSTING)
+    if problems:
         return []
     rel = _rel(env_dir / _apps.APPS_VALUES, repo_root)
     data, _ = _apps.load_values(env_dir)
-    settings = _apps.hosting(env_dir)
     errors = [f"{rel}: {p}" for p in _apps.lan_cidrs_problems(settings.get(_apps.LAN_CIDRS), cluster_vars.get("pod_cidr"),
                                                               cluster_vars.get("service_cidr"))]
     errors += [f"{rel}: {p}" for p in _apps.validate(data, cluster_vars.get("dns_suffix"), _apps.lan_networks(settings))]

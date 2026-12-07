@@ -81,12 +81,6 @@ def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
     return apps, []
 
 
-def hosting(env_dir: Path) -> dict[str, Any]:
-    """The file's repository and lan_cidrs, as written; none from a file that isn't a mapping."""
-    data, _errors = _file(env_dir)
-    return {key: data[key] for key in (REPOSITORY, LAN_CIDRS) if key in data}
-
-
 def lan_cidrs_problems(value: Any, pod_cidr: Any, service_cidr: Any) -> list[str]:
     """lan_cidrs is a list of IPv4 ranges, each inside RFC 1918 and clear of the cluster's own
     ranges, so neither lan-all nor a lan-target inside them opens the internet or the cluster."""
