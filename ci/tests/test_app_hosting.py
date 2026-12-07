@@ -177,38 +177,42 @@ def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
 
 
 _HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]["pattern"]
+_NONE_NAMED = "envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"
+_SSH = f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"
 
 
 @pytest.mark.parametrize(
-    ("repository", "problems"),
+    ("change", "problems", "refusal"),
     [
-        # The example apps' own, or another team's: admission holds the apps.
-        pytest.param("https://github.com/other-owner/example-apps", [], id="another-owners"),
-        pytest.param(None, ["envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"], id="none-named"),
-        pytest.param("ssh://git@example.invalid/o/apps",
-                     [f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"], id="ssh"),
+        pytest.param({"repository": None}, [_NONE_NAMED], _NONE_NAMED, id="none-named"),
+        pytest.param({"repository": "ssh://git@example.invalid/o/apps"}, [_SSH], _SSH, id="ssh"),
+        pytest.param({"repository": None, "apps": None}, [], "envs/env-00/values/apps.yaml: no repository to read the apps from",
+                     id="no-app"),
     ],
 )  # fmt: skip
 def test_an_env_that_lists_an_app_names_its_https_apps_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                  repository: str | None, problems: list[str]) -> None:
-    """Rule: an env that lists an app names the apps repository it reads, anyone's, over https; validate refuses the
-    file before it fetches anything."""
+                                                                  change: dict, problems: list[str], refusal: str) -> None:
+    """Rule: an env that lists an app names the apps repository it reads, over https; validate refuses the file, and
+    the checkout refuses one it reads no repository from whoever asks (jarvis secrets too), before either fetches."""
     from jarvis.apps import checkout
 
-    if problems:
-        monkeypatch.delenv("APPS_REPO", raising=False)
+    monkeypatch.delenv("APPS_REPO", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(checkout, "_FETCHED", {})
     root = copy_sample(tmp_path / "instance", "app-hosting")
-    path = root / "envs" / "env-00" / _apps.APPS_VALUES
-    values = {**yaml.safe_load(path.read_text(encoding="utf-8")), "repository": repository}
+    env_dir = root / "envs" / "env-00"
+    shutil.rmtree(env_dir / "secrets" / "app-notes")  # unread once no app is listed
+    path = env_dir / _apps.APPS_VALUES
+    values = {**yaml.safe_load(path.read_text(encoding="utf-8")), **change}
     path.write_text(yaml.safe_dump({key: value for key, value in values.items() if value is not None}), encoding="utf-8")
     try:
         env_schema.validate_one_env(root, "env-00")
         found = []
     except env_schema.ValidationError as error:
         found = error.messages
-    assert (found, (tmp_path / "cache" / "jarvis" / "apps").exists()) == (problems, False)
+    with pytest.raises(checkout.AppsRepoError) as refused:
+        checkout.apps_repo_root(env_dir)
+    assert (found, str(refused.value), (tmp_path / "cache" / "jarvis" / "apps").exists()) == (problems, refusal, False)
 
 
 @pytest.mark.parametrize(

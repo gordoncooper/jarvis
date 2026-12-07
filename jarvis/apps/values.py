@@ -1,5 +1,4 @@
-"""An env's hosted apps: its values/apps.yaml (core/feature/app-hosting/values.schema.json), the rules that span
-its entries or need the env's ranges, and the wiring app hosting's render hook writes from it."""
+"""An env's hosted apps: its values/apps.yaml, the rules that span its entries, and the wiring its render hook writes."""
 
 from __future__ import annotations
 
@@ -14,8 +13,6 @@ import yaml
 if TYPE_CHECKING:
     from jarvis import features
 
-# envs/<env>/values/apps.yaml: the apps repository, the LAN's ranges, and under apps one entry per
-# app the env runs, keyed by its name.
 APPS_VALUES = "values/apps.yaml"
 REPOSITORY = "repository"
 APPS = "apps"
@@ -42,7 +39,6 @@ FLAG_GRANTS = ("privileged", "root", "host-network", "host-path", "lan-all")
 VALUE_GRANTS = ("hostname", "lan-port", "lan-target")
 # Grants that open the LAN, so need the env's lan_cidrs.
 LAN_GRANTS = ("lan-all", "lan-target")
-# The env's LAN ranges.
 LAN_CIDRS = "lan_cidrs"
 _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 # Ports no lan-port grant takes. In shared-address mode an app's LAN port listens on each edge
@@ -78,12 +74,6 @@ def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
     if errors or not isinstance(apps, dict) or not all(isinstance(entry, dict) for entry in apps.values()):
         return {}, errors or [f"expected one entry per app under {APPS}, <app>: {{version: v<x.y.z>}}"]
     return apps, []
-
-
-def hosting(env_dir: Path) -> dict[str, Any]:
-    """The file's repository and lan_cidrs, as written; none from a file that isn't a mapping."""
-    data, _errors = _file(env_dir)
-    return {key: data[key] for key in (REPOSITORY, LAN_CIDRS) if key in data}
 
 
 def lan_cidrs_problems(value: Any, pod_cidr: Any, service_cidr: Any) -> list[str]:
@@ -361,7 +351,8 @@ def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
     entries = tuple(backups.registration_entry(namespace) for namespace in namespaces)
     files = backups.registration_files(namespaces)
     if app_names(data):
-        files[GENERATED_REL] = render(data, resolve_cluster_vars(cluster_vars), hosting(env_dir), checkout.apps_repo_root(env_dir))
+        settings = features.settings(env_dir, "app-hosting")[0]
+        files[GENERATED_REL] = render(data, resolve_cluster_vars(cluster_vars), settings, checkout.apps_repo_root(env_dir))
     return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries)
 
 

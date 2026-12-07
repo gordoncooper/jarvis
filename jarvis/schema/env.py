@@ -284,8 +284,7 @@ def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
 
 
 def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """Each listed feature's settings against its schema, then its own rules across the env's files.
-    An unlisted feature's settings file is read only for what it holds, which must be empty."""
+    """Each listed feature's settings against its schema, then its own rules; an unlisted one's file holds nothing."""
     listed = _switches.listed(env_dir)
     errors = []
     for name in _features.known():
@@ -318,11 +317,10 @@ def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
 
 
 def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """App hosting's problems hook: its LAN ranges and grants (values.validate), and each app, read at its pinned tag,
-    passes core's app rules (a chart rendered with the env's values) and makes web names no other app makes."""
+    """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules."""
     rel = f"envs/{env_dir.name}/{_apps.APPS_VALUES}"
+    settings = _features.settings(env_dir, "app-hosting")[0]
     data, _ = _apps.load_values(env_dir)
-    settings = _apps.hosting(env_dir)
     errors = [f"{rel}: {p}" for p in _apps.lan_cidrs_problems(settings.get(_apps.LAN_CIDRS), cluster_vars.get("pod_cidr"),
                                                               cluster_vars.get("service_cidr"))]
     errors += [f"{rel}: {p}" for p in _apps.validate(data, cluster_vars.get("dns_suffix"), _apps.lan_networks(settings))]

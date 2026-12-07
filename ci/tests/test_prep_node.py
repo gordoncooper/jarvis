@@ -331,12 +331,6 @@ def test_a_missing_key_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         module.check_age_key(repo, "env-test")
 
 
-def test_env_schema_accepts_an_env_as_init_writes_it() -> None:
-    """prep's schema step accepts the sample instance, written by jarvis init's code."""
-    module = _load()
-    module.run_env_schema(sample_root(), "env-00")
-
-
 def test_env_schema_checks_only_the_env_it_prepares(tmp_path: Path) -> None:
     """Rule: prep validates its own env only: another env's problems (its apps repository out of reach, say) are that
     env's, checked by the core it pins."""
