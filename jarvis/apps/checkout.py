@@ -1,5 +1,4 @@
-"""Each hosted app's folder at the tag an env pins: from APPS_REPO, or from the env's own apps
-repository (values/apps.yaml's repository), whose tags the first read fetches into the user's cache."""
+"""Each hosted app's folder at the tag an env pins, from APPS_REPO or the env's own apps repository's cached tags."""
 
 from __future__ import annotations
 
@@ -27,13 +26,11 @@ def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, check=False, env=git_env())
 
 
-# Each repository's checkout, fetched once per run.
 _FETCHED: dict[str, tuple[Path, str]] = {}
 
 
 def _fetch(url: str) -> tuple[Path, str]:
-    """The cache's checkout of url's tags, fetched once per run, or the tags it already holds with
-    git's reason the fetch failed."""
+    """url's tags in the cache, fetched once per run, and git's reason when only the cached ones are left."""
     if url in _FETCHED:
         return _FETCHED[url]
     checkout = cache_dir() / "apps" / hashlib.sha256(url.encode()).hexdigest()[:16]

@@ -1,9 +1,6 @@
 """An env's hosted apps: its values/apps.yaml, and the wiring core renders from it.
 
-CONTRACT: core/feature/app-hosting/CONTRACT.md. The file's shape is app hosting's settings schema
-(core/feature/app-hosting/values.schema.json); what spans entries or needs the env's ranges is here. env-schema also checks each app at its
-pinned tag; render_apps.py writes the wiring, and for an app with a chart its release, from the
-env and each app file at its pinned tag.
+CONTRACT: core/feature/app-hosting/CONTRACT.md; the file's shape is its values.schema.json, and what spans entries is here.
 """
 
 from __future__ import annotations
@@ -16,8 +13,6 @@ from typing import Any
 
 import yaml
 
-# envs/<env>/values/apps.yaml: the apps repository, the LAN's ranges, and under apps one entry per
-# app the env runs, keyed by its name.
 APPS_VALUES = "values/apps.yaml"
 REPOSITORY = "repository"
 APPS = "apps"
@@ -44,7 +39,6 @@ FLAG_GRANTS = ("privileged", "root", "host-network", "host-path", "lan-all")
 VALUE_GRANTS = ("hostname", "lan-port", "lan-target")
 # Grants that open the LAN, so need the env's lan_cidrs.
 LAN_GRANTS = ("lan-all", "lan-target")
-# The env's LAN ranges.
 LAN_CIDRS = "lan_cidrs"
 _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 # Ports no lan-port grant takes. In shared-address mode an app's LAN port listens on each edge

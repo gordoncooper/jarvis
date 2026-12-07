@@ -28,8 +28,7 @@ FILES: tuple[tuple[str | Path, str, tuple[str, ...]], ...] = (
 
 
 def files() -> tuple[tuple[str | Path, str, tuple[str, ...]], ...]:
-    """Core's files, then each feature's settings file, with its schema from the feature's folder,
-    and a table of its own for a key that holds one entry per name."""
+    """Core's files, then each feature's settings file, and a table for each of its keys that holds one entry per name."""
     found = list(FILES)
     for name in _features.known():
         if not (settings := _features.ROWS[name].settings):
