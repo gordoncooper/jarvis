@@ -154,26 +154,26 @@ def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tm
     assert (view / "notes" / "app.yaml").is_file()
 
 
-def _git_reason(folder: Path, *fetch: str) -> str:
-    """The first line git prints for a failed fetch, in its own wording."""
+def _git_reason(folder: Path, *args: str) -> str:
+    """The first line git prints for a failed command in folder, in its own wording."""
     from jarvis.paths import git_env
 
     subprocess.run(["git", "init", "-q", str(folder)], check=True, capture_output=True, env=git_env())
-    proc = subprocess.run(["git", "-C", str(folder), "fetch", "-q", *fetch], capture_output=True, text=True, env=git_env())
+    proc = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, env=git_env())
     return proc.stderr.strip().splitlines()[0]
 
 
 def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Rule: an apps repository that can't be reached fails the read with git's reason while the cache holds none of
-    its tags; once it holds them, the read goes on from the cache with one WARN naming the repository."""
+    """Rule: an unreachable apps repository fails the read with git's reason until the cache holds its tags; then the
+    read goes on from them with one WARN naming the repository, and a pin they lack fails saying what to do."""
     from jarvis.apps import checkout as _checkout
 
     remote = tmp_path / "remote"
     url = serve_as(monkeypatch, remote, f"https://example.invalid/apps/{remote.name}")
     env_dir = _write_env(tmp_path / "instance", "env-b", url, ["notes"])
-    reason = _git_reason(tmp_path / "oracle", "--depth", "1", "--force", url, "+refs/tags/*:refs/tags/*")
+    reason = _git_reason(tmp_path / "oracle", "fetch", "-q", "--depth", "1", "--force", url, "+refs/tags/*:refs/tags/*")
     with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
     assert str(raised.value) == f"cannot read the tags of {url}: {reason}"
@@ -187,6 +187,12 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     [checkout] = cache.iterdir()
     assert (view / "notes" / "app.yaml").is_file()
     assert capsys.readouterr().err == f"WARN apps: cannot fetch {url} ({reason}); reading the tags cached in {checkout}\n"
+    (env_dir / "values" / "apps.yaml").write_text(f"repository: {url}\napps:\n  notes:\n    version: v9.9.9\n", encoding="utf-8")
+    with pytest.raises(_checkout.AppsRepoError) as raised:
+        _checkout.apps_repo_root(env_dir)
+    missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
+    assert str(raised.value) == (f"{checkout}: no tag notes/v9.9.9 with an notes/ folder ({missing}); it is not cached, and {url}"
+                                 f" could not be reached ({reason}): pin a version cached there, or retry once it is reachable")
 
 
 def test_a_repository_its_schema_refuses_is_never_fetched(tmp_path: Path, cache: Path) -> None:
@@ -210,8 +216,11 @@ def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch
     url = _apps_remote(tmp_path / "remote", monkeypatch)
     env_dir = _write_env(tmp_path / "instance", "env-b", url, ["notes"])
     (env_dir / "values" / "apps.yaml").write_text(f"repository: {url}\napps:\n  notes:\n    version: v9.9.9\n", encoding="utf-8")
-    with pytest.raises(_checkout.AppsRepoError, match="no tag notes/v9.9.9"):
+    with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
+    [checkout] = cache.iterdir()
+    missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
+    assert str(raised.value) == f"{checkout}: no tag notes/v9.9.9 with an notes/ folder ({missing}); pin a version {url} tags"
 
 
 def test_a_pin_newer_than_the_clone_fetches_its_tags_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +237,8 @@ def test_a_pin_newer_than_the_clone_fetches_its_tags_once(tmp_path: Path, monkey
     env_dir = tmp_path / "instance" / "envs" / "env-b"
     (env_dir / "values").mkdir(parents=True)
     (env_dir / "values" / "apps.yaml").write_text("apps:\n  notes:\n    version: v0.1.1\n", encoding="utf-8")
-    view = _checkout._pinned_view(clone, env_dir)
+    monkeypatch.setenv("APPS_REPO", str(clone))
+    view = _checkout.apps_repo_root(env_dir)
     assert (view / "notes" / "app.yaml").is_file()
     after = subprocess.run([*_GIT, "rev-parse", "HEAD"], cwd=clone, check=True, capture_output=True, text=True).stdout
     assert after == head
