@@ -43,16 +43,15 @@ def seal(
     meta = doc.get("metadata") or {}
     if meta.get("name") and meta.get("name") != name:
         raise SystemExit("metadata.name must match --name")
-    namespace = ((yaml.safe_load(out.read_text(encoding="utf-8")) or {}).get("metadata") or {}).get("namespace") if out.is_file() else None
+    if out.exists() and not force:
+        raise SystemExit(f"{out} exists; pass --force to replace")
+    namespace = _sops.clear_namespace(out)
     if namespace is not None and meta.get("namespace") not in (None, namespace):
         raise SystemExit(f"metadata.namespace must be {namespace}")
     meta["name"] = name
     if namespace is not None:
         meta["namespace"] = namespace
     doc["metadata"] = meta
-
-    if out.exists() and not force:
-        raise SystemExit(f"{out} exists; pass --force to replace")
 
     sops = sops_bin or _sops.require_sops()
     _sops.encrypt_secret_to_file(

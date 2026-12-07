@@ -24,19 +24,20 @@ the upgrade.
   commands never fetch another env's apps repository. Envs may read different apps repositories.
 - `jarvis init --with-examples` copies `jarvis/kit/examples-apps.yaml` as `values/apps.yaml`, and
   reads the apps before it mints their credentials.
-
 - Core's commands reach app hosting only through its row, while the env lists it: `render` (its
   wiring and its credentials' registrations), env-schema (its rules; its credentials, as its
   secrets hook says) and `jarvis secrets` (each app credential). With app hosting off, `jarvis
-  secrets` mints no app credential. A sealed file counts as read when a Kustomization of the
-  rendered `flux/` lists it.
+  secrets` mints no app credential, and mints app credentials before core's. A sealed file counts
+  as read when a Kustomization of the rendered `flux/` lists it, so a credential minted and not yet
+  rendered fails env-schema, whose line says to run `jarvis render`. An app credential sealed with
+  a namespace other than `platform-backups` fails env-schema.
 - App hosting finds its namespaces by its label `hosting.jarvis.io/app`, not by the `app-` prefix:
   `app-priority`, `app-lan-name`, `app-derive` and `pvc-backup-app` select labelled namespaces,
   and `app-lan-name`, `app-grants` and the revoker read the app's name from the label. A namespace
   named `app-<x>` without the label gets no priority class, derived objects or backup enrollment,
   and `verify` no longer reports it as a dropped app (core's backup check still fails its volumes).
-- `jarvis encrypt --force` keeps the replaced Secret in the namespace its sealed file names, and
-  refuses a manifest that names another.
+- `jarvis encrypt` always takes `--name`. With `--force` it keeps the replaced Secret in the
+  namespace its sealed file names, and refuses a manifest that names another.
 
 ### Removed
 

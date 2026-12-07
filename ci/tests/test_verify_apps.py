@@ -103,8 +103,9 @@ def test_app_namespace_the_env_dropped_is_reported() -> None:
 
 def test_declared_unbacked_volume_is_reported_and_an_undeclared_one_fails() -> None:
     """Rule: a PVC the app file declares backup: false passes with a note that names it; backup: none on
-    any other app PVC fails."""
+    any other PVC of a listed app fails. An unlisted app's namespace is core's backup check's."""
     cluster = Cluster()
+    cluster.pvcs.append(_item("PersistentVolumeClaim", "app-old", "data", metadata={"namespace": "app-old", "name": "data", "annotations": {"backup": "none"}}))
     assert check_declared_unbacked(cluster.kubectl, {"app-notes"}) == "declared not backed up by the app file: app-notes/cache"
     cluster.pvcs.append(_item("PersistentVolumeClaim", "app-notes", "data", metadata={"namespace": "app-notes", "name": "data", "annotations": {"backup": "none"}}))
     with pytest.raises(CheckError) as raised:

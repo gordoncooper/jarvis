@@ -172,15 +172,6 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
     assert (refused.value.code, marker.exists(), capfd.readouterr()) == (message.format(plain=plain), False, ("", ""))
 
 
-def test_seal_takes_a_name(capsys: pytest.CaptureFixture[str]) -> None:
-    """Rule: jarvis encrypt names the Secret it seals, in a folder or not."""
-    with pytest.raises(SystemExit) as refused:
-        encrypt.main(["--env", "env-test", "--folder", "app-demo"])
-
-    assert refused.value.code == 2
-    assert capsys.readouterr().err.splitlines()[-1] == "jarvis encrypt: error: the following arguments are required: --name"
-
-
 @pytest.mark.parametrize(
     ("flags", "rel", "name", "namespace"),
     [

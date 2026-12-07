@@ -447,13 +447,6 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
     minted again: its repositories only open with the password it holds.
     """
     repo = _repo_root()
-    env_dir = repo / "envs" / env
-    data, errors = _apps.load_values(env_dir)
-    app = namespace.removeprefix("app-")
-    if errors or namespace not in {f"app-{name}" for name in _apps.app_names(data)}:
-        raise SystemExit(f"refusing {namespace}: it is the namespace of no app {_apps.APPS_VALUES} lists, app-<name>")
-    if not _apps.backups_on(data, app):
-        raise SystemExit(f"refusing {namespace}: {_apps.APPS_VALUES} turns {app}'s backups off")
     missing = []
     for spec in _app_specs(namespace):
         path = _sops.secret_path(repo, env, _secret_name(spec.filename), spec.folder)
@@ -483,8 +476,10 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
 
 def app_credentials(env_dir: Path, sops: str | None = None) -> list[str]:
     """App hosting's secrets hook. With sops it mints each app credential the env needs and lacks, and returns their
-    paths; without, a line for each one it lacks, or keeps outside its own folder (env-schema)."""
+    paths; without, a line for each one it lacks, keeps outside its own folder, or keeps outside platform-backups
+    (env-schema)."""
     env, secrets = env_dir.name, env_dir / "secrets"
+    sealed = sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml"))
     if sops is not None:
         return [path for app in _apps_needing_credentials(env_dir) for path in bootstrap_app(env, f"app-{app}", sops_bin=sops)]
     try:
@@ -495,11 +490,16 @@ def app_credentials(env_dir: Path, sops: str | None = None) -> list[str]:
         f"envs/{env}/{_apps.APPS_VALUES}: {app}: backups are on and it keeps a backup: true volume, so its credential is"
         f" sealed: jarvis secrets --env {env} (or set backups: false)"
         for app in needing
-        if not (secrets / f"app-{app}" / f"{_app_backups.secret_name(f'app-{app}')}.sops.yaml").is_file()
+        if not (env_dir.parents[1] / _app_backups.sealed_rel(env, f"app-{app}")).is_file()
     ] + [
         f"envs/{env}/{path.relative_to(env_dir)}: an app credential is sealed only in its own folder, envs/{env}/secrets/{namespace}/"
-        for path in sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml"))
+        for path in sealed
         if path.parent != secrets / (namespace := path.name.removeprefix(_app_backups.secret_name("")).removesuffix(".sops.yaml"))
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app credential's Secret is in namespace {_app_backups.SECRET_NAMESPACE};"
+        f" delete the file and seal it again from a manifest that names {_app_backups.SECRET_NAMESPACE}"
+        for path in sealed
+        if _sops.clear_namespace(path) != _app_backups.SECRET_NAMESPACE
     ]
 
 

@@ -213,7 +213,8 @@ def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
     assert _problems(tmp_path) == []
     (env / rel).parent.mkdir(exist_ok=True)
     (env / rel).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
-    assert _problems(tmp_path) == [f"env-test: envs/env-test/{rel} is sealed but nothing reads it; delete it, or enable what uses it"]
+    assert _problems(tmp_path) == [f"env-test: envs/env-test/{rel} is sealed but nothing reads it: no rendered Kustomization lists it;"
+                                   " run jarvis render --env env-test, then delete it if it is still unread, or enable what uses it"]
 
 
 def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:

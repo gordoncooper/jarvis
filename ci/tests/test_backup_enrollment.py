@@ -38,13 +38,14 @@ def _credential(name: str, repository: str, password: str) -> dict:
 
 
 def _cluster(*extra: dict) -> list[dict]:
-    # A core layer's namespace, two apps', core's own, k3s's, and one made by hand.
+    # A core layer's namespace, two apps', core's own, k3s's, and one made by hand with an app's name and credential.
     namespaces = {"monitoring": {"jarvis.io/layer": "feature"}, "app-notes": {"hosting.jarvis.io/app": "notes"},
                   "app-web-demo": {"hosting.jarvis.io/app": "web-demo"}, "platform-backups": {"jarvis.io/layer": "platform"},
-                  "kube-system": {}, "by-hand": {}}  # fmt: skip
+                  "kube-system": {}, "app-by-hand": {}}  # fmt: skip
     return [*({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name, "labels": labels}} for name, labels in namespaces.items()),
             _credential("backups-restic", "rest:http://restic:8000/", "core"),
             _credential("backups-restic-app-notes", "rest:http://restic-apps:8000/", "notes"),
+            _credential("backups-restic-app-by-hand", "rest:http://restic-apps:8000/", "by-hand"),
             # Every cluster has this one; the CLI cannot list a kind its context holds none of.
             {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "kube-root-ca.crt", "namespace": "kube-system"}},
             *extra]
@@ -77,7 +78,7 @@ def _source(name: str, *, paused: bool = False) -> dict:
 def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_path: Path) -> None:
     """Rule: in a core layer and in an app with its credential, a claim gets Secret restic-<pvc> (core's or that app's
     credential), so a restore's mover can bind it, and once bound a source on the env's schedule and retention, paused
-    if backup: paused; any other claim gets nothing."""
+    if backup: paused; any other claim gets nothing, in a namespace named app-<x> without app hosting's label too."""
     claims = [
         _claim("data", "monitoring"),
         _claim("held", "monitoring", backup="paused"),
@@ -88,7 +89,7 @@ def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_
         _claim("waiting", "app-notes", bound=False),
         _claim("scratch", "monitoring", backup="none"),
         _claim("scratch", "app-notes", backup="none"),
-        _claim("data", "by-hand"),
+        _claim("data", "app-by-hand"),
     ]
     movers = [_claim("volsync-cache", namespace) for namespace in ("monitoring", "app-notes")]
     for mover in movers:

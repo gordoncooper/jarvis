@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jarvis.apps.app_file import check_folder, stand_in_crd, userinfo
+from jarvis.apps.app_file import check_folder, mutated, stand_in_crd, userinfo
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from support import (
@@ -200,7 +200,8 @@ def _classed(doc: dict) -> dict:
 
 def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
     """Rule: app-priority sets hosted-app on every workload the tenant ships, over any class it picks, and leaves
-    VolSync's movers as they are; admission refuses a pod or workload at another class or none."""
+    VolSync's movers as they are, and a namespace without app hosting's label, whatever its name; admission refuses a
+    pod or workload at another class or none."""
     deployment = next(doc for doc in app_deploy(APPS, "web-demo") if doc["kind"] == "Deployment")
     deployment["spec"]["template"]["spec"]["priorityClassName"] = "system-cluster-critical"
     workloads = [deployment, *(_workload(kind, name, "web-demo", priorityClassName=None)
@@ -209,6 +210,9 @@ def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
     assert classed == [_classed(doc) for doc in workloads]
     mover = app_job("volsync-src-data", "notes", priorityClassName=None)
     assert app_mutated(ENV, [mover], user=VOLSYNC) == [mover]
+    by_hand = _workload("Job", "migrate", "by-hand", priorityClassName=None)
+    unlabelled = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "app-by-hand", "labels": {}}}
+    assert mutated([by_hand], TENANT.format(app="by-hand"), ("app-priority",), (unlabelled,)) == ([by_hand], "")
     for doc in workloads:
         doc["metadata"]["name"] += "-unmutated"
     run_admission(tmp_path, ENV, "priority", None, [

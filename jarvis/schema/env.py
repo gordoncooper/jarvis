@@ -388,7 +388,8 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
         return errors
     read = {path.resolve() for path in sealed_readers(env_dir, cluster_path)}
     return [
-        f"{name}: {_rel(path, repo_root)} is sealed but nothing reads it; delete it, or enable what uses it"
+        f"{name}: {_rel(path, repo_root)} is sealed but nothing reads it: no rendered Kustomization lists it; run jarvis render"
+        f" --env {name}, then delete it if it is still unread, or enable what uses it"
         for path in sorted(secrets.rglob("*.sops.yaml"))
         if path.resolve() not in read
     ]

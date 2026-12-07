@@ -40,7 +40,7 @@ class Row:
     render: str = ""  # (env_dir, cluster_vars) -> Rendered: what jarvis render writes for it beyond its folder
     verify: str = ""  # (Context) -> checks: its standing checks (jarvis verify)
     smoke: str = ""  # (Context) -> checks: its probes (jarvis verify --smoke)
-    secrets: str = ""  # (env_dir) -> mint(sops) -> paths: reads what it needs, then jarvis secrets mints what's missing
+    secrets: str = ""  # (env_dir, sops=None) -> lines: with sops, mints what the env lacks, by path (jarvis secrets); without, what it lacks (env-schema)
     namespaces: str = ""  # (env_dir) -> the namespaces whose volumes its own checks judge, not core's
 
 

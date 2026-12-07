@@ -108,6 +108,21 @@ def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> N
     ]
 
 
+@pytest.mark.parametrize("namespace", [APP, None], ids=["the-apps", "none"])
+def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, namespace: str | None) -> None:
+    """Rule: an app credential's Secret is in platform-backups, where the apps server, restic-check and restic-offsite
+    read it; one sealed with another namespace or none fails env-schema, which names the file."""
+    sealed = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00" / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    sealed.write_text(sealed.read_text(encoding="utf-8").replace(
+        "\n    namespace: platform-backups\n", "\n" if namespace is None else f"\n    namespace: {namespace}\n"), encoding="utf-8")
+    with pytest.raises(ValidationError) as caught:
+        validate_one_env(tmp_path, "env-00")
+    assert caught.value.messages == [
+        f"envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: an app credential's Secret is in namespace platform-backups;"
+        " delete the file and seal it again from a manifest that names platform-backups"
+    ]
+
+
 @pytest.fixture
 def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A copy of the sample, as the instance jarvis secrets mints into."""
@@ -143,22 +158,3 @@ def test_secrets_mints_app_credentials_only_while_app_hosting_is_listed(instance
         set_switches(env_dir, features=[feature for feature in FEATURES if feature != "app-hosting"])
     created = mint.bootstrap("env-00", sops_bin=shutil.which("sops"))
     assert (created, sealed.is_file()) == (([str(sealed.relative_to(instance))], True) if listed else ([], False))
-
-
-@pytest.mark.parametrize(
-    ("namespace", "refusal"),
-    [
-        pytest.param("notes", "refusing notes: it is the namespace of no app values/apps.yaml lists, app-<name>", id="no-app-prefix"),
-        pytest.param("platform-backups", "refusing platform-backups: it is the namespace of no app values/apps.yaml lists, app-<name>",
-                     id="core-namespace"),
-        pytest.param("app-", "refusing app-: it is the namespace of no app values/apps.yaml lists, app-<name>", id="empty-name"),
-        pytest.param("app-Notes", "refusing app-Notes: it is the namespace of no app values/apps.yaml lists, app-<name>", id="upper-case"),
-        pytest.param("app-photos", "refusing app-photos: it is the namespace of no app values/apps.yaml lists, app-<name>", id="unlisted-app"),
-    ],
-)  # fmt: skip
-def test_bootstrap_app_refuses_before_any_write(instance: Path, namespace: str, refusal: str) -> None:
-    """Rule: a name that is not the namespace of an app the env lists is refused before any write."""
-    before = _tree(instance)
-    with pytest.raises(SystemExit) as caught:
-        mint.bootstrap_app("env-00", namespace, sops_bin=shutil.which("sops"))
-    assert (caught.value.code, _tree(instance)) == (refusal, before)
