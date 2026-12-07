@@ -94,7 +94,9 @@ def apps_repo_root(env_dir: Path) -> Path:
     settings, problems = _features.settings(env_dir, "app-hosting")
     if problems:
         raise AppsRepoError("; ".join(problems))
-    url = settings[_apps.REPOSITORY]
+    url = settings.get(_apps.REPOSITORY)
+    if not url:
+        raise AppsRepoError(f"envs/{env_dir.name}/{_apps.APPS_VALUES}: no {_apps.REPOSITORY} to read the apps from")
     checkout, unreachable = _fetch(url)
     then = f"; pin a version {url} tags"
     if unreachable:
