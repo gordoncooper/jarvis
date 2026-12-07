@@ -108,19 +108,36 @@ def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> N
     ]
 
 
-@pytest.mark.parametrize("namespace", [APP, None], ids=["the-apps", "none"])
-def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, namespace: str | None) -> None:
-    """Rule: an app credential's Secret is in platform-backups, where the apps server, restic-check and restic-offsite
-    read it; one sealed with another namespace or none fails env-schema, which names the file."""
-    sealed = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00" / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+_ELSEWHERE = (f"envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: an app credential's Secret is in namespace platform-backups;"
+              " delete the file and seal it again from a manifest that names platform-backups")
+_UNREAD = (f"env-00: envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml is sealed but nothing reads it: no rendered Kustomization"
+           " lists it; run jarvis render --env env-00, then delete it if it is still unread, or enable what uses it")
+
+
+@pytest.mark.parametrize(
+    ("namespace", "hosting", "message"),
+    [
+        pytest.param(APP, True, _ELSEWHERE, id="the-apps"),
+        pytest.param(None, True, _ELSEWHERE, id="none"),
+        pytest.param(APP, False, _UNREAD, id="hosting-off"),
+    ],
+)
+def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, namespace: str | None, hosting: bool,
+                                                                  message: str) -> None:
+    """Rule: while app hosting is listed, an app credential's Secret is in platform-backups, where the apps server,
+    restic-check and restic-offsite read it; one sealed with another namespace or none fails env-schema, which names the
+    file. Off, its secrets hook does not run, and the file is one nothing reads."""
+    env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
+    sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     sealed.write_text(sealed.read_text(encoding="utf-8").replace(
         "\n    namespace: platform-backups\n", "\n" if namespace is None else f"\n    namespace: {namespace}\n"), encoding="utf-8")
+    if not hosting:
+        set_switches(env_dir, features=[feature for feature in FEATURES if feature != "app-hosting"])
+        (env_dir / "values" / "apps.yaml").write_text("", encoding="utf-8")
+        render_switches(env_dir, tmp_path)
     with pytest.raises(ValidationError) as caught:
         validate_one_env(tmp_path, "env-00")
-    assert caught.value.messages == [
-        f"envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: an app credential's Secret is in namespace platform-backups;"
-        " delete the file and seal it again from a manifest that names platform-backups"
-    ]
+    assert caught.value.messages == [message]
 
 
 @pytest.fixture
