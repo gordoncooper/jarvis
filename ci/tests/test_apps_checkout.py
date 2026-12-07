@@ -130,14 +130,13 @@ def test_each_env_reads_its_own_apps_repository(tmp_path: Path, cache: Path, mon
     from jarvis.apps import checkout as _checkout
 
     urls = {name: _apps_remote(tmp_path / name, monkeypatch) for name in ("one", "two")}
-    for args in (["checkout", "-q", "notes/v0.1.0"], ["commit", "-q", "--allow-empty", "-m", "two"],
-                 ["tag", "-f", "-a", "notes/v0.1.0", "-m", "two"]):  # fmt: skip
-        subprocess.run([*_GIT, *args], cwd=tmp_path / "two", check=True, capture_output=True)
+    git(tmp_path / "two", "checkout", "-q", "notes/v0.1.0")
+    (tmp_path / "two" / "notes" / "two").write_text("", encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-q", "-m", "two"], ["tag", "-f", "-a", "notes/v0.1.0", "-m", "two"]):
+        git(tmp_path / "two", *args)
     instance = tmp_path / "instance"
     views = [_checkout.apps_repo_root(_write_env(instance, f"env-{name}", url, ["notes"])) for name, url in urls.items()]
-    assert [(view / "notes" / "app.yaml").is_file() for view in views] == [True, True]
-    assert sorted(git(checkout, "rev-parse", "notes/v0.1.0^{commit}") for checkout in cache.iterdir()) == sorted(
-        git(tmp_path / name, "rev-parse", "notes/v0.1.0^{commit}") for name in urls)
+    assert [[(view / "notes" / name).is_file() for name in ("app.yaml", "two")] for view in views] == [[True, False], [True, True]]
 
 
 def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, cache: Path,
