@@ -313,21 +313,10 @@ def test_with_examples_turns_on_the_example_apps_and_passes_the_env_checks(tmp_p
     assert code == 0
     switches = yaml.safe_load((dest / "envs/home/values/switches.yaml").read_text())
     assert "app-hosting" in switches["features"]
-    apps = yaml.safe_load((dest / "envs/home/values/apps.yaml").read_text())
-    assert apps == scaffold.example_apps()
-    cluster_vars = yaml.safe_load((dest / "envs/home/values/cluster-vars.yaml").read_text())
-    assert cluster_vars["apps_git_repo_url"] == scaffold.example_apps_repository()
+    assert (dest / "envs/home/values/apps.yaml").read_text() == scaffold.EXAMPLE_APPS.read_text()
     assert (dest / "envs/home/flux/generated/apps.yaml").is_file()
     # The sample instance turns on the same apps and renders their charts (ci/checks/sample-instance).
     assert _validate(dest, "home", charts=False) == 0, capsys.readouterr().out
-
-
-def test_the_example_apps_need_app_hosting_and_an_apps_repository() -> None:
-    """Rule: --with-examples is refused for an env without app hosting and an apps repository."""
-    spec = scaffold.EnvSpec("home", "home.lan", "https://github.com/me/lab", *CORE, [scaffold.Node.parse("n1", only=True)], examples=True)
-    with pytest.raises(scaffold.ScaffoldError) as raised:
-        spec.check()
-    assert str(raised.value) == "the example apps need the app-hosting feature and an apps repository"
 
 
 def test_the_agent_kit_is_opt_in(tmp_path: Path, controller: Path) -> None:

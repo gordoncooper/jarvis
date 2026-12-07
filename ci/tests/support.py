@@ -80,15 +80,13 @@ def _ensure_sops_creation_rule(root: Path, env_name: str) -> None:
 
 
 def _valid_cluster_vars() -> dict:
-    """The sample env's cluster-vars, as jarvis init writes them plus the sample's LAN range."""
+    """The sample env's cluster-vars, as jarvis init writes them."""
     import sample
     import yaml
 
     from jarvis.env import scaffold
 
-    reference = yaml.safe_load(scaffold.cluster_vars(sample.spec()))
-    reference["lan_cidrs"] = ["10.200.0.0/24"]
-    return dict(reference)
+    return dict(yaml.safe_load(scaffold.cluster_vars(sample.spec())))
 
 
 def _write_env(
@@ -341,6 +339,15 @@ def git(repo: Path, *args: str) -> str:
     return proc.stdout.rstrip("\n")
 
 
+def serve_as(monkeypatch: pytest.MonkeyPatch, remote: Path, url: str) -> str:
+    """url, which git reads from the local repository remote (url.<base>.insteadOf); returns url."""
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{count}", f"url.file://{remote}.insteadOf")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", url)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(count + 1))
+    return url
+
+
 @contextlib.contextmanager
 def hook_in_linked_worktree(instance: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Commits what instance holds, adds a linked worktree of it beside it and yields the worktree, with the GIT_DIR and
@@ -435,8 +442,8 @@ FILE_FAILS = {"app-file": "fail"}
 GRANT_FAILS = {"app-grants": "fail"}
 BOTH_FAIL = {"app-file": "fail", "app-grants": "fail"}
 _TENANT = "system:serviceaccount:flux-system:app-{app}"
-_APP_CLUSTER_VARS = {"pod_cidr": "10.80.0.0/16", "service_cidr": "10.81.0.0/16", "lan_cidrs": ["10.200.0.0/24"],
-                     "apps_git_repo_url": "https://example.invalid/apps"}  # fmt: skip
+_APP_CLUSTER_VARS = {"pod_cidr": "10.80.0.0/16", "service_cidr": "10.81.0.0/16"}
+_APP_SETTINGS = {"repository": "https://example.invalid/apps", "lan_cidrs": ["10.200.0.0/24"]}
 _RESTRICTED = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
 
 
@@ -457,7 +464,7 @@ def app_wiring(app: str, grants: list[str]) -> list[dict]:
     from jarvis.apps import values
 
     data = {app: {"version": "v0.1.0", "grants": grants}}
-    substitutes = {**values.substitutes(data, app, _APP_CLUSTER_VARS), "dns_suffix": SUFFIX}
+    substitutes = {**values.substitutes(data, app, _APP_CLUSTER_VARS, _APP_SETTINGS), "dns_suffix": SUFFIX}
     return flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/namespace.yaml"), substitutes)
 
 

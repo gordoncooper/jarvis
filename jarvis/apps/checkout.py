@@ -1,15 +1,4 @@
-"""The apps repository an instance's envs read: whether they need one, and a checkout of it.
-
-An env that lists no app reads no app file, so a core-only instance needs no apps checkout,
-empty or absent. An env that lists one needs the real repository: jarvis validate, render and
-verify read each app's file at its pinned tag <app>/v<version>.
-
-fetch() keeps one checkout per apps repository in the user's cache: the default branch and every
-tag. Under the jarvis CLI (fetch_on_first_read), the first read of an app file fetches it and
-points APPS_REPO at it, so whichever command reads app files gets them.
-
-  python -m jarvis.apps.checkout require   fails unless core-only, or APPS_REPO holds each pinned tag
-"""
+"""Each hosted app's folder at the tag an env pins, from APPS_REPO or the env's own apps repository's cached tags."""
 
 from __future__ import annotations
 
@@ -22,18 +11,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-import yaml
-
+from jarvis import features as _features
 from jarvis.apps import values as _apps
-from jarvis.env.runtime import instance_root
-from jarvis.paths import PRODUCT_ROOT, cache_dir, git_env
-
-REPO_ROOT = PRODUCT_ROOT
-
-
-class AppsCheckoutError(Exception):
-    pass
-
+from jarvis.paths import cache_dir, git_env
 
 _APPS_REPO_ENV = "APPS_REPO"
 
@@ -42,32 +22,31 @@ class AppsRepoError(Exception):
     """The apps repository checkout is missing or unreadable."""
 
 
-# The instance whose apps repository the first app read fetches; set by the jarvis CLI.
-_fetch_for: Path | None = None
+def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, check=False, env=git_env())
 
 
-def fetch_on_first_read(instance: Path) -> None:
-    """Have the first apps_repo_root() call with no APPS_REPO fetch the instance's apps repository."""
-    global _fetch_for
-    _fetch_for = instance
+_FETCHED: dict[str, tuple[Path, str]] = {}
 
 
-def _fetch_now() -> str | None:
-    """APPS_REPO from a fetch for the instance fetch_on_first_read named, once per run."""
-    global _fetch_for
-    instance, _fetch_for = _fetch_for, None
-    if instance is None:
-        return None
-    try:
-        checkout = fetch(instance)
-    except AppsCheckoutError as exc:
-        raise AppsRepoError(str(exc)) from exc
-    if checkout is None:
-        return None
-    head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True, env=git_env())
-    print(f"jarvis: apps repository at {head.stdout.strip()}", file=sys.stderr)
-    os.environ[_APPS_REPO_ENV] = str(checkout)
-    return str(checkout)
+def _fetch(url: str) -> tuple[Path, str]:
+    """url's tags in the cache, fetched once per run, and git's reason when only the cached ones are left."""
+    if url in _FETCHED:
+        return _FETCHED[url]
+    checkout = cache_dir() / "apps" / hashlib.sha256(url.encode()).hexdigest()[:16]
+    checkout.mkdir(parents=True, exist_ok=True)
+    init = _git(checkout, "init", "-q")
+    if init.returncode:
+        raise AppsRepoError(f"git init {checkout} failed: {init.stderr.strip()}")
+    fetch = _git(checkout, "fetch", "-q", "--depth", "1", url, "+refs/tags/*:refs/tags/*")
+    reason = ""
+    if fetch.returncode:
+        reason = next(iter((fetch.stderr or fetch.stdout).strip().splitlines()), "git fetch failed")
+        if not _git(checkout, "tag", "--list").stdout.strip():
+            raise AppsRepoError(f"cannot read the tags of {url}: {reason}")
+        print(f"WARN apps: cannot fetch {url} ({reason}); reading the tags cached in {checkout}", file=sys.stderr)
+    _FETCHED[url] = (checkout, reason)
+    return _FETCHED[url]
 
 
 _PINNED_VIEWS: dict[tuple[Path, tuple[tuple[str, str], ...]], Path] = {}
@@ -78,143 +57,45 @@ def _archive(checkout: Path, tag: str, app: str) -> subprocess.CompletedProcess[
                           capture_output=True, check=False, env=git_env())
 
 
-def _pinned_view(checkout: Path, env_dir: Path) -> Path:
-    """The app folders the env runs (values/apps.yaml), each at its pinned tag. A pinned tag the
-    checkout lacks fails: the checks must read the release the cluster runs, not the tip."""
+def _pinned_view(checkout: Path, env_dir: Path, then: str) -> Path:
+    """Each app the env lists at its pinned tag, never the tip; a pin the checkout lacks fails, ending with then."""
     data, _errors = _apps.load_values(env_dir)
     pins = tuple(sorted((app, str(data[app].get("version"))) for app in _apps.app_names(data)))
     key = (checkout, pins)
     if key in _PINNED_VIEWS:
         return _PINNED_VIEWS[key]
     view = Path(tempfile.mkdtemp(prefix="jarvis-apps-pinned-"))
-    fetched = False
     for app, version in pins:
-        tag = f"refs/tags/{app}/{version}"
-        archive = _archive(checkout, tag, app)
-        if archive.returncode and not fetched:
-            # A pin newer than the checkout's last fetch: fetch its tags once (it moves no branch).
-            fetched = True
-            subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "--tags"], capture_output=True, check=False, env=git_env())
-            archive = _archive(checkout, tag, app)
+        archive = _archive(checkout, f"refs/tags/{app}/{version}", app)
         if archive.returncode:
-            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with an {app}/ folder, even after fetching "
-                                f"the apps repository's tags ({archive.stderr.decode(errors='replace').strip()})")
+            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with an {app}/ folder"
+                                f" ({archive.stderr.decode(errors='replace').strip()}){then}")
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(view, filter="data")
     _PINNED_VIEWS[key] = view
     return view
 
 
-def apps_repo_root(repo_root: Path, env_dir: Path) -> Path:
-    """Directory of app folders (<name>/app.yaml), each app as the env pins it: APPS_REPO or the
-    checkout the jarvis CLI fetches (fetch), read at each app's pinned tag (_pinned_view)."""
-    override = os.environ.get(_APPS_REPO_ENV) or _fetch_now()
-    if not override:
-        raise AppsRepoError(
-            f"set {_APPS_REPO_ENV} to a checkout of the env's apps_git_repo_url with its tags; "
-            "the jarvis CLI fetches one when a command reads app files"
-        )
-    return _pinned_view(Path(override).expanduser().resolve(), env_dir)
-
-
-def _envs_needing_apps(instance: Path) -> list[Path]:
-    """Envs that list an app. Values that do not parse count: only the checks can clear them."""
-    envs = instance / "envs"
-    if not envs.is_dir():
-        return []
-    needing = []
-    for env_dir in sorted(path for path in envs.iterdir() if path.is_dir()):
-        data, errors = _apps.load_values(env_dir)
-        if errors or _apps.app_names(data):
-            needing.append(env_dir)
-    return needing
-
-
-def _apps_url(env_dir: Path) -> str | None:
-    try:
-        values = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return None
-    url = values.get("apps_git_repo_url") if isinstance(values, dict) else None
-    return url.strip() if isinstance(url, str) and url.strip() else None
-
-
-def source(instance: Path) -> tuple[str, str] | None:
-    """The (url, ref) to check out, or None when no env lists an app: the repository's default
-    branch, whose tags hold each app's pinned release."""
-    needing = _envs_needing_apps(instance)
-    if not needing:
-        return None
-    urls: dict[str, str] = {}
-    for env_dir in needing:
-        url = _apps_url(env_dir)
-        if url is None:
-            raise AppsCheckoutError(f"envs/{env_dir.name}: lists apps but has no readable apps_git_repo_url")
-        urls[env_dir.name] = url
-    if len(set(urls.values())) > 1:
-        # One APPS_REPO serves one run: checking an env against another's repository proves nothing.
-        raise AppsCheckoutError(f"envs read different apps repositories: {sorted(urls)}")
-    return next(iter(urls.values())), "HEAD"
-
-
-def require(instance: Path) -> None:
-    """Refuse an instance that lists apps without a real checkout; a core-only one passes."""
-    needing = _envs_needing_apps(instance)
-    if not needing:
-        return
-    if not os.environ.get("APPS_REPO"):
-        raise AppsCheckoutError(
-            "INSTANCE is set but APPS_REPO is unset; run the check through the jarvis CLI, "
-            "which checks out the env's apps_git_repo_url, or export APPS_REPO"
-        )
-    apps_repo_root(instance, needing[0])
-
-
-def _git(dest: Path, *args: str) -> None:
-    proc = subprocess.run(["git", "-C", str(dest), *args], capture_output=True, text=True, check=False, env=git_env())
-    if proc.returncode:
-        raise AppsCheckoutError(f"git {' '.join(args[:2])} failed: {(proc.stderr or proc.stdout).strip()}")
-
-
-def fetch(instance: Path, dest: Path | None = None) -> Path | None:
-    """Check out the apps repository the instance's envs read: its default branch and every tag.
-
-    Returns the checkout, or None when no env lists an app. dest defaults to one folder per
-    repository URL in the cache; the folder belongs to this function, so local changes there
-    are overwritten.
-    """
-    found = source(instance)
-    if found is None:
-        return None
-    url, branch = found
-    if dest is None:
-        dest = cache_dir() / "apps" / hashlib.sha256(url.encode()).hexdigest()[:16]
-    dest.mkdir(parents=True, exist_ok=True)
-    _git(dest, "init", "-q")
-    try:
-        _git(dest, "fetch", "-q", "--depth", "1", url, branch)
-    except AppsCheckoutError as exc:
-        raise AppsCheckoutError(f"cannot read branch {branch} of {url}: {exc}") from exc
-    _git(dest, "checkout", "-q", "-f", "--detach", "FETCH_HEAD")
-    try:
-        _git(dest, "fetch", "-q", "--depth", "1", "--force", url, "+refs/tags/*:refs/tags/*")
-    except AppsCheckoutError as exc:
-        raise AppsCheckoutError(f"cannot read the tags of {url}: {exc}") from exc
-    return dest
-
-
-def main(argv: list[str]) -> int:
-    instance = instance_root(REPO_ROOT)
-    try:
-        if argv == ["require"]:
-            require(instance)
-        else:
-            raise AppsCheckoutError("usage: python -m jarvis.apps.checkout require")
-    except (AppsCheckoutError, AppsRepoError) as exc:
-        print(f"apps checkout: {exc}", file=sys.stderr)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+def apps_repo_root(env_dir: Path) -> Path:
+    """Each listed app's folder at its pinned tag, from APPS_REPO or the env's own repository."""
+    override = os.environ.get(_APPS_REPO_ENV)
+    if override:
+        clone = Path(override).expanduser().resolve()
+        try:
+            return _pinned_view(clone, env_dir, "")
+        except AppsRepoError:
+            # A pin newer than the clone's last fetch: fetch its remote's tags once; it moves no branch.
+            _git(clone, "fetch", "--quiet", "--tags")
+            return _pinned_view(clone, env_dir, ", even after fetching the apps repository's tags")
+    # Held to its schema first, so nothing is fetched from a repository it refuses (not https, or none).
+    settings, problems = _features.settings(env_dir, "app-hosting")
+    if problems:
+        raise AppsRepoError("; ".join(problems))
+    url = settings.get(_apps.REPOSITORY)
+    if not url:
+        raise AppsRepoError(f"envs/{env_dir.name}/{_apps.APPS_VALUES}: no {_apps.REPOSITORY} to read the apps from")
+    checkout, unreachable = _fetch(url)
+    then = f"; pin a version {url} tags"
+    if unreachable:
+        then = f"; it is not cached, and {url} could not be reached ({unreachable}): pin a version cached there, or retry once it is reachable"
+    return _pinned_view(checkout, env_dir, then)

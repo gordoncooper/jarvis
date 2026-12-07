@@ -10,10 +10,12 @@ import pytest
 import sample
 import yaml
 
+from jarvis import features as _features
 from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
-from support import REPO_ROOT, sample_root
+from jarvis.schema import values as _values
+from support import REPO_ROOT, copy_sample, sample_root
 
 EXAMPLE = sample_root("app-hosting") / "envs" / "env-00"
 
@@ -167,15 +169,71 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
 def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
     """Rule: an env that lists apps turns app hosting on; the list is not silently ignored."""
     instance = _tree(tmp_path)
-    _edit(instance / "envs" / "env-00" / _switches.SWITCHES_FILE, "  - app-hosting\n", "")
-    assert any("app hosting is off" in error for error in _schema_errors(instance))
+    env_dir = instance / "envs" / "env-00"
+    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    assert env_schema.feature_problems(env_dir, cluster_vars) == []
+    _edit(env_dir / _switches.SWITCHES_FILE, "  - app-hosting\n", "")
+    assert env_schema.feature_problems(env_dir, cluster_vars) == [
+        "envs/env-00/values/apps.yaml: apps lists hello-web, notes, lan-demo, but app-hosting is off; list app-hosting under"
+        " features in values/switches.yaml, or empty apps"]
 
 
-def test_env_schema_requires_the_apps_repository_for_an_app(tmp_path: Path) -> None:
-    """Rule: an env that lists an app names the apps repository it reads."""
+_HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]["pattern"]
+_NONE_NAMED = "envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"
+_SSH = f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"
+
+
+@pytest.mark.parametrize(
+    ("change", "problems", "refusal"),
+    [
+        pytest.param({"repository": None}, [_NONE_NAMED], _NONE_NAMED, id="none-named"),
+        pytest.param({"repository": "ssh://git@example.invalid/o/apps"}, [_SSH], _SSH, id="ssh"),
+        pytest.param({"repository": None, "apps": None}, [], "envs/env-00/values/apps.yaml: no repository to read the apps from",
+                     id="no-app"),
+    ],
+)  # fmt: skip
+def test_an_env_that_lists_an_app_names_its_https_apps_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  change: dict, problems: list[str], refusal: str) -> None:
+    """Rule: an env that lists an app names the apps repository it reads, over https; validate refuses the file, and
+    the checkout refuses one it reads no repository from whoever asks (jarvis secrets too), before either fetches."""
+    from jarvis.apps import checkout
+
+    monkeypatch.delenv("APPS_REPO", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(checkout, "_FETCHED", {})
+    root = copy_sample(tmp_path / "instance", "app-hosting")
+    env_dir = root / "envs" / "env-00"
+    shutil.rmtree(env_dir / "secrets" / "app-notes")  # unread once no app is listed
+    path = env_dir / _apps.APPS_VALUES
+    values = {**yaml.safe_load(path.read_text(encoding="utf-8")), **change}
+    path.write_text(yaml.safe_dump({key: value for key, value in values.items() if value is not None}), encoding="utf-8")
+    try:
+        env_schema.validate_one_env(root, "env-00")
+        found = []
+    except env_schema.ValidationError as error:
+        found = error.messages
+    with pytest.raises(checkout.AppsRepoError) as refused:
+        checkout.apps_repo_root(env_dir)
+    assert (found, str(refused.value), (tmp_path / "cache" / "jarvis" / "apps").exists()) == (problems, refusal, False)
+
+
+@pytest.mark.parametrize(
+    ("lan_cidrs", "problem"),
+    [
+        pytest.param(["10.200.0.1/24"], "lan_cidrs: '10.200.0.1/24' is not an IPv4 CIDR", id="lan-host-bits"),
+        pytest.param(["198.51.100.0/24"], "lan_cidrs: 198.51.100.0/24 is outside the private ranges 10/8, 172.16/12 and 192.168/16",
+                     id="lan-public"),
+        pytest.param(["10.42.0.0/24"], "lan_cidrs: 10.42.0.0/24 overlaps pod_cidr or service_cidr", id="lan-cluster-range"),
+    ],
+)
+def test_lan_ranges_stay_private_and_clear_of_the_cluster(tmp_path: Path, lan_cidrs: list[str], problem: str) -> None:
+    """Rule: the env's LAN ranges are IPv4, inside RFC 1918 and clear of the cluster's, so no LAN grant opens the
+    internet or the cluster."""
     instance = _tree(tmp_path)
-    _edit(instance / "envs" / "env-00" / "values" / "cluster-vars.yaml", "apps_git_repo_url:", "# apps_git_repo_url:")
-    assert any("sets apps_git_repo_url" in error for error in _schema_errors(instance))
+    env_dir = instance / "envs" / "env-00"
+    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump({"lan_cidrs": lan_cidrs}), encoding="utf-8")
+    assert env_schema.apps_problems(env_dir, instance, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
 
 
 def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,7 +246,7 @@ def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pyte
     # A new release of hello-web that core refuses, and the env's pin moved to it.
     _edit(apps / "hello-web" / "app.yaml", "        port: 80\n", "")
     sample.tag_apps(apps, {"hello-web": "v0.3.1"})
-    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "hello-web:\n  version: v0.3.0\n", "hello-web:\n  version: v0.3.1\n")
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "  hello-web:\n    version: v0.3.0\n", "  hello-web:\n    version: v0.3.1\n")
     assert any("hello-web v0.3.1: hello-web/app.yaml:" in error and "missing property 'port'" in error for error in _schema_errors(instance))
 
 
@@ -202,8 +260,7 @@ def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.M
     _edit(apps / "notes" / "app.yaml", "        port: 80\n", "        port: 80\n      - name: admin\n        service: notes\n        port: 80\n")
     sample.tag_apps(apps, {"notes": "v0.3.0", "notes-admin": "v0.3.0"})
     monkeypatch.setenv("APPS_REPO", str(apps))
-    values = instance / "envs" / "env-00" / _apps.APPS_VALUES
-    values.write_text(values.read_text(encoding="utf-8") + "notes-admin:\n  version: v0.3.0\n", encoding="utf-8")
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port 8080/TCP\n", "      - lan-port 8080/TCP\n  notes-admin:\n    version: v0.3.0\n")
     errors = _schema_errors(instance)
     assert any("notes-admin v0.3.0: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
 
@@ -216,5 +273,5 @@ def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
     assert _schema_errors(instance) == []
     (instance / "envs" / "env-00" / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").unlink()
     assert any("notes: backups are on" in error for error in _schema_errors(instance))
-    _edit(values, "notes:\n  version: v0.3.0\n", "notes:\n  version: v0.3.0\n  backups: false\n")
+    _edit(values, "  notes:\n    version: v0.3.0\n", "  notes:\n    version: v0.3.0\n    backups: false\n")
     assert _schema_errors(instance) == []

@@ -24,6 +24,8 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -70,13 +72,12 @@ def spec(name: str = NAME, *, features: Iterable[str] = ()) -> scaffold.EnvSpec:
         nodes=[scaffold.Node.parse("node1", only=True)],
         ssh_user="example",
         features=[feature for feature in ALL_FEATURES if feature in wanted],
-        apps_repo_url="https://github.com/example-owner/example-apps",
     )
 
 
 def example_pins() -> dict[str, str]:
     """{app: version} that jarvis init --with-examples pins."""
-    return {app: entry["version"] for app, entry in scaffold.example_apps().items()}
+    return {app: entry["version"] for app, entry in yaml.safe_load(scaffold.EXAMPLE_APPS.read_text(encoding="utf-8"))["apps"].items()}
 
 
 def tag_apps(repo: Path, pins: dict[str, str] | None = None) -> Path:
@@ -167,8 +168,9 @@ def add_env_from_spec(
     scaffold.write_sops_rule(root, name, public_keys)
     if hosts_text is not None:
         (env_dir / "inventory" / "hosts.yml").write_text(hosts_text, encoding="utf-8")
-    values = env_dir / "values" / "cluster-vars.yaml"
-    values.write_text(values.read_text(encoding="utf-8") + "lan_cidrs:\n  - 10.200.0.0/24\n", encoding="utf-8")
+    if sample.examples:
+        apps = env_dir / "values" / "apps.yaml"
+        apps.write_text(apps.read_text(encoding="utf-8") + "lan_cidrs:\n  - 10.200.0.0/24\n", encoding="utf-8")
     previous = os.environ.get("APPS_REPO")
     os.environ.setdefault("APPS_REPO", str(fixture_apps_checkout()))
     try:

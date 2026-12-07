@@ -34,6 +34,7 @@ class Row:
     sealed: tuple[str, ...] = ()  # files under secrets/ it applies; required while listed
     settings: str = ""  # its values file under values/; its schema is its folder's values.schema.json
     publish: tuple[str, ...] = ()  # settings keys the features stage substitutes
+    holds: str = ""  # a settings key that must be empty while the feature is off
     # Hooks, as "module:function", resolved on first call: their modules read this table.
     problems: str = ""  # (env_dir, cluster_vars) -> lines: env-schema's rules that span its files
     render: str = ""  # (cluster_vars) -> values the features stage substitutes beyond its settings
@@ -46,8 +47,8 @@ ROWS: dict[str, Row] = {
     "alerts": Row(sealed=("alerts-notify.sops.yaml",), settings="alerts.yaml", publish=("alerts_provider",)),
     "app-dns": Row(problems="jarvis.features:app_dns_problems", render="jarvis.features:app_dns_address",
                    verify="jarvis.verify.platform:app_dns_checks", smoke="jarvis.verify.smoke:app_dns_probes"),
-    "app-hosting": Row(verify="jarvis.verify.apps:apps_checks", smoke="jarvis.verify.smoke:admission_probes",
-                       namespaces="jarvis.verify.apps:app_namespaces"),
+    "app-hosting": Row(settings="apps.yaml", holds="apps", verify="jarvis.verify.apps:apps_checks",
+                       smoke="jarvis.verify.smoke:admission_probes", namespaces="jarvis.verify.apps:app_namespaces"),
     "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
 }
 

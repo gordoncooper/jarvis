@@ -116,7 +116,7 @@ def _copy(namespace: str, **container: object) -> dict:
             "spec": {"containers": [{"name": "web", "image": IMAGE, **container}]}}
 
 
-APPS = "hello-web:\n  version: v0.1.0\n"
+APPS = "apps:\n  hello-web:\n    version: v0.1.0\n"
 _DELETE = ["delete", "namespace", smoke.NAMESPACE, "--ignore-not-found", "--wait=false"]
 _SCRATCH = {"apiVersion": "v1", "kind": "Namespace",
             "metadata": {"name": smoke.NAMESPACE, "labels": {smoke.OWNER_LABEL: smoke.OWNER, "jarvis.io/layer": "platform"}}}
@@ -256,10 +256,10 @@ def test_admission_fails_when_the_policies_do_not_hold(tmp_path: Path, probe, ch
 def test_admission_picks_a_risk_the_env_does_not_grant(tmp_path: Path) -> None:
     """Rule: the risky copy takes a risk the env does not grant the app; an app holding every grant warns."""
     cluster = Cluster()
-    smoke.probe_admission(_ctx(tmp_path, cluster, APPS + "  grants:\n    - privileged\n"))
+    smoke.probe_admission(_ctx(tmp_path, cluster, APPS + "    grants:\n      - privileged\n"))
     plain, risky = cluster.dry_runs
     assert risky == {**plain, "spec": {**plain["spec"], "hostNetwork": True}}
-    every = APPS + "  grants:\n" + "".join(f"    - {grant}\n" for grant, _ in smoke.RISKY)
+    every = APPS + "    grants:\n" + "".join(f"      - {grant}\n" for grant, _ in smoke.RISKY)
     cluster = Cluster()
     with pytest.raises(CheckWarning) as raised:
         smoke.probe_admission(_ctx(tmp_path / "all", cluster, every))

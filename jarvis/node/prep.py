@@ -30,7 +30,7 @@ from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema.env import (
     DEFAULT_SSH_USER,
     ValidationError,
-    validate_env_tree,
+    validate_one_env,
 )
 from jarvis.secrets import age as _age
 
@@ -536,10 +536,10 @@ def check_age_key(repo: Path, env: str) -> None:
     print(f"Age public key: {public}")
 
 
-def run_env_schema(repo: Path) -> None:
-    """Validate the env tree in-process. Failures are a PrepError, not a traceback."""
+def run_env_schema(repo: Path, env: str) -> None:
+    """Validate this env alone, in-process: another env is checked by the core it pins. Failures are a PrepError."""
     try:
-        validate_env_tree(repo)
+        validate_one_env(repo, env)
     except ValidationError as exc:
         detail = str(exc).strip() or "env schema check failed"
         raise PrepError(detail) from exc
@@ -587,7 +587,7 @@ def run(argv: list[str] | None = None) -> None:
     require_tools()
     repo = instance_root(REPO_ROOT)
     require_env_dir(repo, env)
-    run_env_schema(repo)
+    run_env_schema(repo, env)
     ansible_user = settle_ansible_user(repo, env, login, host)
     # The key site needs, checked before any host is touched.
     check_age_key(repo, env)
@@ -607,7 +607,7 @@ def run(argv: list[str] | None = None) -> None:
     apply_env_edits(repo, env, host, inventory_host, ansible_user)
     schema_error: PrepError | None = None
     try:
-        run_env_schema(repo)
+        run_env_schema(repo, env)
     except PrepError as exc:
         schema_error = exc
     print("git diff:")

@@ -488,7 +488,7 @@ def _apps_needing_credentials(env: str) -> list[str]:
     if errors or not _apps.app_names(data):
         return []
     try:
-        apps_root = _apps_checkout.apps_repo_root(_repo_root(), env_dir)
+        apps_root = _apps_checkout.apps_repo_root(env_dir)
     except _apps_checkout.AppsRepoError as exc:
         raise SystemExit(f"bootstrap-secrets: the env's apps decide which credentials to mint: {exc}") from exc
     return _app_backups.needing_credentials(data, apps_root)

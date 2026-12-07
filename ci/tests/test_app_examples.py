@@ -27,6 +27,12 @@ EXAMPLES = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "jarvis-app
 APPS = ["hello-web", "notes", "lan-demo"]
 
 
+def _write(env_dir: Path, apps: dict) -> None:
+    """The env's apps.yaml with apps as its apps."""
+    path = env_dir / _apps.APPS_VALUES
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text(encoding="utf-8")), "apps": apps}, sort_keys=False), encoding="utf-8")
+
+
 def _env(tmp_path: Path, *, lan_line: bool = True) -> tuple[Path, Path, dict]:
     """An instance holding env-00, with or without lan-demo's grant, its wiring re-rendered."""
     instance = tmp_path / "instance"
@@ -34,7 +40,7 @@ def _env(tmp_path: Path, *, lan_line: bool = True) -> tuple[Path, Path, dict]:
     values = {app: {"version": sample.example_pins()[app]} for app in APPS}
     if lan_line:
         values["lan-demo"]["grants"] = ["lan-port 8080/TCP"]
-    (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    _write(env_dir, values)
     text = render_env(env_dir)
     assert text is not None
     (env_dir / "flux" / _apps.GENERATED_REL).write_text(text, encoding="utf-8")
@@ -99,7 +105,7 @@ def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> Non
     the chart's output when they ask for the host's network, which the app file does not."""
     _instance, env_dir, values = _env(tmp_path)
     values["lan-demo"]["values"] = {"defaultPodOptions": {"hostNetwork": True}}
-    (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    _write(env_dir, values)
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
     problems = env_schema.apps_problems(env_dir, env_dir.parent.parent, cluster_vars)
     where = f"envs/env-00/{_apps.APPS_VALUES}: lan-demo {values['lan-demo']['version']}: lan-demo chart {_chart('lan-demo')['version']}"

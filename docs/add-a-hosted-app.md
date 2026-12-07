@@ -79,16 +79,18 @@ In the env's repository:
    ```
 
    Without it, env-schema refuses an app list. The first time, `features` may fail one apply while the new App CRD becomes known to the API server and Kyverno; its next retry, about a minute later, passes on its own.
-2. Add the app's entry to `envs/<env>/values/apps.yaml`, pinned to a released tag, and `apps_git_repo_url` to `values/cluster-vars.yaml` if it is not there yet. The apps repository tags `<name>/v<VERSION>` from the app's `VERSION` file when a change merges, and the env runs that tag until `version` moves; the instance's Renovate preset opens a PR for each new tag:
+2. Add the app's entry under `apps` in `envs/<env>/values/apps.yaml`, pinned to a released tag, with the apps repository as `repository` if it is not there yet. The apps repository tags `<name>/v<VERSION>` from the app's `VERSION` file when a change merges, and the env runs that tag until `version` moves; the instance's Renovate preset opens a PR for each new tag:
 
    ```yaml
-   <name>:
-     version: v0.1.0
+   repository: https://github.com/<owner>/<apps repository>
+   apps:
+     <name>:
+       version: v0.1.0
    ```
 
    For an app with a chart, the entry's `values:` lay the env's values over the app file's, such as a hostname the app must know; `jarvis validate` renders the chart with both against the same rules.
 
-3. If the app asks for a risky item in `spec.risky`, a custom hostname, a LAN port or LAN egress, add the matching grant under its entry's `grants:`, one item each: `privileged`, `root`, `host-network`, `host-path`, `hostname <host>`, `lan-port <listen>/<TCP|UDP>`, `lan-all` (for `lan: [all]`) or `lan-target <target> <cidr> <port>/<TCP|UDP>` (one line per port of a named target). Without it the cluster refuses the objects that use that item, or opens no LAN path. A LAN grant needs the env's ranges, `lan_cidrs` in `values/cluster-vars.yaml`, and a `lan-target` range inside them. A LAN port is refused when core or the node holds it, or another app already does. Removing a grant stops what runs on it within minutes (pods, Jobs, Services and HTTPRoutes that need it, and its LAN allows), and keeps the app's volumes; adding it back restores them.
+3. If the app asks for a risky item in `spec.risky`, a custom hostname, a LAN port or LAN egress, add the matching grant under its entry's `grants:`, one item each: `privileged`, `root`, `host-network`, `host-path`, `hostname <host>`, `lan-port <listen>/<TCP|UDP>`, `lan-all` (for `lan: [all]`) or `lan-target <target> <cidr> <port>/<TCP|UDP>` (one line per port of a named target). Without it the cluster refuses the objects that use that item, or opens no LAN path. A LAN grant needs the env's ranges, `lan_cidrs` in `values/apps.yaml`, and a `lan-target` range inside them. A LAN port is refused when core or the node holds it, or another app already does. Removing a grant stops what runs on it within minutes (pods, Jobs, Services and HTTPRoutes that need it, and its LAN allows), and keeps the app's volumes; adding it back restores them.
 4. A `backup: true` volume is backed up with the app's own credential while the entry's `backups` is on (the default): `jarvis secrets --env <env>` mints it, and `jarvis validate` fails until it is sealed ([backups.md](backups.md#app-credentials)). To keep the app's volumes out of backups, set `backups: false`.
 5. Render the wiring: `jarvis render --env <env>`.
 6. Run `jarvis validate`, then commit and push. `jarvis verify --env <env>` then checks the app's namespace, network baseline, grants and hosts.
@@ -97,7 +99,7 @@ Changing the app later is a new tag in the apps repository; the env runs it once
 
 ## Turn it off
 
-1. Remove its entry from `values/apps.yaml` and render again. Commit and push. Flux prunes the app's Kustomizations, which prune its objects, or its HelmRelease, which uninstalls the chart.
+1. Remove its entry from `apps` in `values/apps.yaml` and render again. Commit and push. Flux prunes the app's Kustomizations, which prune its objects, or its HelmRelease, which uninstalls the chart.
 2. Once Flux has pruned the App (`kubectl -n app-<name> get app <name>` says NotFound), delete what `prune: disabled` kept, as the cluster admin. First namespace `app-<name>` (its volumes go with it), then its label, since with the App gone `app-file` refuses every write there, the last ones that let its volumes and LoadBalancers go included:
 
    ```bash

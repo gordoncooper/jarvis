@@ -47,13 +47,15 @@ def _objects(copy: ExampleCopy, rel: str) -> set[tuple[str, str]]:
 
 
 def _edit(env_dir: Path, values: str, change: dict | str) -> None:
-    """values/<values>.yaml with change made to its top-level keys, as an owner edits it; None removes a key. A str is
-    the file's whole text."""
+    """values/<values>.yaml with change made, as an owner edits it: None removes a key, and a mapping changes the
+    mapping it meets. A str is the file's whole text."""
     path = env_dir / "values" / f"{values}.yaml"
     if isinstance(change, str):
         path.write_text(change, encoding="utf-8")
         return
-    data = {**(yaml.safe_load(path.read_text(encoding="utf-8")) or {}), **change}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    for key, value in change.items():
+        data[key] = {k: v for k, v in {**data[key], **value}.items() if v is not None} if isinstance(value, dict) else value
     path.write_text(yaml.safe_dump({key: value for key, value in data.items() if value is not None}, sort_keys=False), encoding="utf-8")
 
 
@@ -61,13 +63,13 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     """Rule: an app's entry in values/apps.yaml, its name and pinned version, enables it: only that
     file and its wiring change, and a second render changes nothing."""
     copy = _copy(tmp_path, "app-hosting")
-    _edit(copy.env_dir, "apps", {"hello-web": None})
+    _edit(copy.env_dir, "apps", {"apps": {"hello-web": None}})
     render_switches(copy.env_dir, copy.root)
     validate_one_env(copy.root, copy.name)
     before = _tree(copy)
     assert "app-hello-web-wiring" not in before["flux/generated/apps.yaml"]
 
-    _edit(copy.env_dir, "apps", {"hello-web": {"version": "v0.3.0"}})
+    _edit(copy.env_dir, "apps", {"apps": {"hello-web": {"version": "v0.3.0"}}})
     render_switches(copy.env_dir, copy.root)
     after = _tree(copy)
     assert "app-hello-web-wiring" in after["flux/generated/apps.yaml"]
@@ -86,7 +88,7 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
                      id="unknown-feature"),
         pytest.param((), "switches", {"apps": ["notes"]}, "(top level): Additional properties are not allowed ('apps' was unexpected)",
                      id="apps-listed"),
-        pytest.param(("app-hosting",), "apps", {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}},
+        pytest.param(("app-hosting",), "apps", {"apps": {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}}},
                      "hello-web: grants: trust: unknown grant (known: privileged, root, host-network, host-path, lan-all,"
                      " hostname <value>, lan-port <value>, lan-target <value>)", id="unknown-grant"),
         pytest.param(("alerts",), "alerts", _MALFORMED, f"invalid YAML: {yaml_error(_MALFORMED)}", id="malformed-settings"),
@@ -173,7 +175,7 @@ def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> 
 def test_every_feature_hook_resolves() -> None:
     """Rule: every hook a feature's row names resolves to a function, so a renamed one fails here, not in an env."""
     hooks = [(name, field.name) for name, row in _features.ROWS.items() for field in dataclasses.fields(row)
-             if field.name not in ("sealed", "settings", "publish") and getattr(row, field.name)]  # fmt: skip
+             if field.name not in ("sealed", "settings", "publish", "holds") and getattr(row, field.name)]  # fmt: skip
     assert hooks and all(callable(_features.hook(name, field)) for name, field in hooks)
 
 

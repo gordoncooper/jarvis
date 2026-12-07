@@ -7,6 +7,40 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- App hosting's settings live in its own file, `values/apps.yaml`, held to
+  `core/feature/app-hosting/values.schema.json`: the apps `repository` (was cluster-vars'
+  `apps_git_repo_url`), the LAN's `lan_cidrs` (was cluster-vars'), and each app under `apps`.
+  `validate` says `'repository' is a required property` where it said `lists apps, so
+  values/cluster-vars.yaml sets apps_git_repo_url`, and, while app hosting is off, `apps lists
+  <apps>, but app-hosting is off` where it said `lists apps, but app hosting is off`. The instance
+  preset's Renovate manager reads each app's package from `repository`, so an instance's
+  `renovate.json` needs no `jarvis-app` rule.
+- The apps checkout fetches only the tags of the env's own `repository`, on the first read of one
+  of its app files, from any command or library call with no `APPS_REPO`. With the repository out
+  of reach it goes on from the tags fetched before, with one `WARN`; a pin those tags lack is
+  refused with `it is not cached, and <repository> could not be reached`, and what to do. Commands
+  that read app files no longer print `jarvis: apps repository at <sha>`. An env that lists no app
+  fetches nothing, and `jarvis node prep` validates only its own env, so a core-only env's
+  commands never fetch another env's apps repository. Envs may read different apps repositories.
+- `jarvis init --with-examples` copies `jarvis/kit/examples-apps.yaml` as `values/apps.yaml`, and
+  reads the apps before it mints their credentials.
+
+### Removed
+
+- `jarvis init --apps-repo-url`: write `repository` in `values/apps.yaml` with the first app.
+
+### Upgrading
+
+On the core PR's branch, for each env:
+
+1. In `values/apps.yaml`, indent each app under `apps:`, and move `apps_git_repo_url` from
+   `values/cluster-vars.yaml` there as `repository`, and `lan_cidrs` as it is.
+2. Delete the `jarvis-app` packageRule from the instance's `renovate.json`.
+3. Run `jarvis render --env <env>`, commit and push. The render's diff is `flux/sync.yaml`'s core
+   ref only.
+
 ## v0.8.7
 
 ### Changed

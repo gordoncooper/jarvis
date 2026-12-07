@@ -8,10 +8,11 @@ An echo server (`traefik/whoami`, pinned by digest) reachable on the LAN on TCP 
 - With it, the Service is admitted. The grant goes under the app's entry in the env's `values/apps.yaml`:
 
   ```yaml
-  lan-demo:
-    version: v0.2.0
-    grants:
-      - lan-port 8080/TCP
+  apps:
+    lan-demo:
+      version: v0.2.0
+      grants:
+        - lan-port 8080/TCP
   ```
 
 Asking in `app.yaml` alone is not enough, and neither is the grant alone. Both must name the same port. A grants file placed in this folder grants nothing. The Service's `targetPort` must be the number `app.yaml` gives as `target`; a named port is refused.

@@ -362,10 +362,6 @@ def _main(argv: list[str]) -> int:
     activate_toolchain(PRODUCT_ROOT)
     if instance != PRODUCT_ROOT:
         os.environ[INSTANCE_VAR] = str(instance)
-    if instance != PRODUCT_ROOT and not os.environ.get("APPS_REPO"):
-        from jarvis.apps.checkout import fetch_on_first_read
-
-        fetch_on_first_read(instance)
     from jarvis.secrets.sops import SopsError
 
     try:

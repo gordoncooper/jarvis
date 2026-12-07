@@ -1,9 +1,6 @@
 """An env's hosted apps: its values/apps.yaml, and the wiring core renders from it.
 
-CONTRACT: core/feature/app-hosting/CONTRACT.md. The file's shape is schema/apps.schema.json's;
-what spans entries or needs the env's ranges is here. env-schema also checks each app at its
-pinned tag; render_apps.py writes the wiring, and for an app with a chart its release, from the
-env and each app file at its pinned tag.
+CONTRACT: core/feature/app-hosting/CONTRACT.md; the file's shape is its values.schema.json, and what spans entries is here.
 """
 
 from __future__ import annotations
@@ -16,8 +13,9 @@ from typing import Any
 
 import yaml
 
-# envs/<env>/values/apps.yaml: one entry per app the env runs, keyed by its name.
 APPS_VALUES = "values/apps.yaml"
+REPOSITORY = "repository"
+APPS = "apps"
 # The render, under envs/<env>/flux/, which the env's flux/kustomization.yaml lists.
 GENERATED_REL = "generated/apps.yaml"
 # The core directory each app's wiring Kustomization applies: an app with a chart gets the base,
@@ -41,7 +39,6 @@ FLAG_GRANTS = ("privileged", "root", "host-network", "host-path", "lan-all")
 VALUE_GRANTS = ("hostname", "lan-port", "lan-target")
 # Grants that open the LAN, so need the env's lan_cidrs.
 LAN_GRANTS = ("lan-all", "lan-target")
-# values/cluster-vars.yaml: the env's LAN ranges.
 LAN_CIDRS = "lan_cidrs"
 _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 # Ports no lan-port grant takes. In shared-address mode an app's LAN port listens on each edge
@@ -59,21 +56,23 @@ def wiring_name(app: str) -> str:
     return f"app-{app}-wiring"
 
 
-def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
-    """The env's apps file as {app: entry}, or errors. A missing or empty file lists no app; its
-    shape is the schema's to check (env-schema)."""
+def _file(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
     path = env_dir / APPS_VALUES
-    if not path.is_file():
-        return {}, []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
     except yaml.YAMLError as exc:
         return {}, [f"invalid YAML: {exc}"]
-    if data is None:
-        return {}, []
-    if not isinstance(data, dict) or not all(isinstance(entry, dict) for entry in data.values()):
-        return {}, ["expected one entry per app, <app>: {version: v<x.y.z>}"]
-    return data, []
+    return (data, []) if isinstance(data, dict) else ({}, [] if data is None else [f"expected a mapping with {APPS}"])
+
+
+def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
+    """The env's apps (the file's apps) as {app: entry}, or errors. A missing or empty file lists no
+    app; its shape is the schema's to check (env-schema)."""
+    data, errors = _file(env_dir)
+    apps = data.get(APPS) or {}
+    if errors or not isinstance(apps, dict) or not all(isinstance(entry, dict) for entry in apps.values()):
+        return {}, errors or [f"expected one entry per app under {APPS}, <app>: {{version: v<x.y.z>}}"]
+    return apps, []
 
 
 def lan_cidrs_problems(value: Any, pod_cidr: Any, service_cidr: Any) -> list[str]:
@@ -109,8 +108,8 @@ def lan_cidrs_problems(value: Any, pod_cidr: Any, service_cidr: Any) -> list[str
     return errors
 
 
-def lan_networks(cluster_vars: dict[str, Any]) -> list[str]:
-    value = cluster_vars.get(LAN_CIDRS)
+def lan_networks(settings: dict[str, Any]) -> list[str]:
+    value = settings.get(LAN_CIDRS)
     return [str(item) for item in value] if isinstance(value, list) else []
 
 
@@ -143,7 +142,7 @@ def grant_problem(grant: Any, dns_suffix: str | None, lan_cidrs: Sequence[str] =
         return "a grant is a string"
     kind, _, value = grant.partition(" ")
     if kind in LAN_GRANTS and not lan_cidrs:
-        return f"a LAN grant needs the env's LAN ranges: set {LAN_CIDRS} in values/cluster-vars.yaml"
+        return f"a LAN grant needs the env's LAN ranges: set {LAN_CIDRS} in {APPS_VALUES}"
     if grant in FLAG_GRANTS:
         return None
     if kind == "lan-target":
@@ -214,12 +213,12 @@ def app_ref(data: dict[str, Any], app: str) -> str:
     return f"refs/tags/{app}/{data[app]['version']}"
 
 
-def substitutes(data: dict[str, Any], app: str, cluster_vars: dict[str, Any]) -> dict[str, str]:
-    """The inline values one app's wiring reads: its name, its grants, and env values core
-    does not publish in cluster-vars."""
+def substitutes(data: dict[str, Any], app: str, cluster_vars: dict[str, Any], settings: dict[str, Any]) -> dict[str, str]:
+    """The inline values one app's wiring reads: its name, its grants, the apps repository and
+    the env's ranges, which core does not publish in cluster-vars."""
     for key in ("pod_cidr", "service_cidr"):
         ipaddress.ip_network(str(cluster_vars[key]), strict=True)
-    lan = lan_networks(cluster_vars)
+    lan = lan_networks(settings)
     for cidr in lan:
         ipaddress.ip_network(cidr, strict=True)
     grants = grant_data(data, app, "")
@@ -230,7 +229,7 @@ def substitutes(data: dict[str, Any], app: str, cluster_vars: dict[str, Any]) ->
         "app_pod_cidr": str(cluster_vars["pod_cidr"]),
         "app_service_cidr": str(cluster_vars["service_cidr"]),
         "app_lan_cidrs": ",".join(lan),
-        "apps_git_repo_url": str(cluster_vars["apps_git_repo_url"]),
+        "apps_git_repo_url": str(settings[REPOSITORY]),
         "app_ref": app_ref(data, app),
     }
 
@@ -264,7 +263,7 @@ def _flag(value: bool) -> str:
     return "true" if value else "false"
 
 
-def wiring_documents(data: dict[str, Any], cluster_vars: dict[str, Any], charts: dict[str, dict]) -> list[dict[str, Any]]:
+def wiring_documents(data: dict[str, Any], cluster_vars: dict[str, Any], settings: dict[str, Any], charts: dict[str, dict]) -> list[dict[str, Any]]:
     """One wiring Kustomization per listed app, in list order."""
     return [
         {
@@ -280,7 +279,7 @@ def wiring_documents(data: dict[str, Any], cluster_vars: dict[str, Any], charts:
                 "sourceRef": {"kind": "GitRepository", "name": "flux-system"},
                 "dependsOn": [{"name": "features"}],
                 "postBuild": {
-                    "substitute": substitutes(data, app, cluster_vars),
+                    "substitute": substitutes(data, app, cluster_vars, settings),
                     "substituteFrom": [{"kind": "ConfigMap", "name": "cluster-vars"}],
                 },
             },
@@ -339,13 +338,13 @@ _Dumper.add_representer(
 )
 
 
-def render(data: dict[str, Any], cluster_vars: dict[str, Any], apps_root: Path) -> str:
+def render(data: dict[str, Any], cluster_vars: dict[str, Any], settings: dict[str, Any], apps_root: Path) -> str:
     header = (
         "# Generated by jarvis render from values/apps.yaml — do not edit.\n"
         "# One trusted wiring per listed app, and each chart's release (core/feature/app-hosting/CONTRACT.md).\n"
     )
     found = charts(data, apps_root)
-    docs = wiring_documents(data, cluster_vars, found)
+    docs = wiring_documents(data, cluster_vars, settings, found)
     for app, chart in found.items():
         docs += chart_documents(app, chart, (data[app] or {}).get("values"))
     return header + yaml.dump_all(docs, Dumper=_Dumper, sort_keys=False, default_flow_style=False, explicit_start=True)

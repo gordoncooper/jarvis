@@ -550,7 +550,7 @@ _STATES = {
     # but whose feature it doesn't adds none, and core judges its volumes.
     "app-hosting-with-no-app": ({"switches": "features: [app-hosting]\n"}, _out(baseline="PASS hosted app baseline",
                                 volumes="PASS hosted app volumes", app_backups="PASS hosted app backups")),
-    "an-app-without-app-hosting": ({"apps": "shop:\n  version: v1.0.0\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
+    "an-app-without-app-hosting": ({"apps": "apps:\n  shop:\n    version: v1.0.0\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                    _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource")),
     # An app- namespace no listed app holds is core's to judge: its volume with no source fails.
     "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
@@ -595,7 +595,7 @@ def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path) -> None
     an-app-without-app-hosting and hand-made-app-namespace)."""
     env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
     (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
-    (env_dir / "values" / "apps.yaml").write_text("shop:\n  version: v1.0.0\n", encoding="utf-8")
+    (env_dir / "values" / "apps.yaml").write_text("apps:\n  shop:\n    version: v1.0.0\n", encoding="utf-8")
     cluster = Cluster(pvcs=[("app", "data"), ("app-shop", "db")])
     ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
     [freshness] = [check for _order, label, check in verify_backups.backups_checks(ctx) if label == "backup freshness"]

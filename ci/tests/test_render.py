@@ -63,9 +63,9 @@ def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
                      "envs/env-00/values/switches.yaml: features: unknown name 'no-such-feature'"
                      " (known: alerts, app-dns, app-hosting, offsite-backup-copy)",
                      id="switches"),
-        pytest.param("values/apps.yaml", "notes: {version: v0.3.0}\n",
-                     "envs/env-00/values/apps.yaml: lists apps, but app hosting is off; list app-hosting under features in values/switches.yaml",
-                     id="apps"),
+        pytest.param("values/apps.yaml", "apps: {notes: {version: v0.3.0}}\n",
+                     "envs/env-00/values/apps.yaml: apps lists notes, but app-hosting is off; list app-hosting under features in"
+                     " values/switches.yaml, or empty apps", id="apps"),
     ],
 )  # fmt: skip
 def test_a_refused_render_names_the_envs_file_and_leaves_flux_as_it_was(tmp_path: Path, monkeypatch, rel: str, text: str,

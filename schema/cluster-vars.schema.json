@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/gordoncooper/jarvis/schema/cluster-vars.schema.json",
   "title": "values/cluster-vars.yaml",
-  "description": "An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, LAN ranges, known hosts, the time zone, paths) are checked by jarvis validate.",
+  "description": "An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, known hosts, the time zone, paths) are checked by jarvis validate.",
   "type": "object",
   "required": [
     "age_key_file",
@@ -40,12 +40,6 @@
       "description": "The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. Each env has its own: jarvis init and jarvis env add write the path they used. SOPS_AGE_KEY_FILE overrides it for every env, so unset it when you work on another env.",
       "type": "string",
       "pattern": "\\S"
-    },
-    "apps_git_repo_url": {
-      "description": "The hosted apps repository, https, read with no credential. Anyone's: the example apps' (jarvis/kit/examples-apps.yaml), or your own.",
-      "x-required": "when apps.yaml lists an app",
-      "type": "string",
-      "pattern": "^https://[^/@?#\\s]+(/[^/?#\\s]+){2,}/?$"
     },
     "backup_check_schedule": {
       "description": "Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in time_zone. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries.",
@@ -153,16 +147,6 @@
       "x-required": "with k3s_sha256",
       "type": "string",
       "pattern": "^v\\d+\\.\\d+\\.\\d+\\+k3s\\d+$"
-    },
-    "lan_cidrs": {
-      "description": "The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the app wiring render carries it.",
-      "x-required": "when apps.yaml grants lan-all or lan-target",
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "type": "string"
-      }
     },
     "local_path_data": {
       "description": "Where the k3s local-path provisioner keeps volumes: an absolute path. On a data_disk host, a subdirectory of the data mount, which node-disk checks.",

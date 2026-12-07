@@ -209,8 +209,8 @@ jobs:
           key: jarvis-charts-${{ matrix.env }}-${{ github.run_id }}
           restore-keys: jarvis-charts-
 
-      # The same command an operator runs. It checks out the apps repository the env reads (the
-      # default branch with every tag) and checks each app at its pin.
+      # The same command an operator runs. It fetches the tags of the env's apps repository and
+      # checks each app at its pin.
       - name: jarvis validate
         env:
           ENV_NAME: ${{ matrix.env }}
