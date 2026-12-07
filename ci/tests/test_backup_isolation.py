@@ -75,7 +75,7 @@ def test_registration_needs_backups_on_and_a_sealed_credential(tmp_path: Path, b
     env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
     values = env_dir / "values" / "apps.yaml"
     if not backups:
-        values.write_text(values.read_text(encoding="utf-8").replace("notes:\n", "notes:\n  backups: false\n"), encoding="utf-8")
+        values.write_text(values.read_text(encoding="utf-8").replace("  notes:\n", "  notes:\n    backups: false\n"), encoding="utf-8")
     if not sealed:
         shutil.rmtree(env_dir / "secrets" / APP)
     render_switches(env_dir, tmp_path)

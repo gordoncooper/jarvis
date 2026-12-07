@@ -224,7 +224,7 @@ def test_app_credential_is_its_own_and_never_minted_twice(root: Path) -> None:
     before = _tree(root)
     assert _refused(mint.bootstrap_app, ENV, "app-shop") == "refusing app-shop: the env does not list shop in values/apps.yaml"
     assert _tree(root) == before
-    (root / "envs/env-test/values/apps.yaml").write_text("shop:\n  version: v0.1.0\n")
+    (root / "envs/env-test/values/apps.yaml").write_text("apps:\n  shop:\n    version: v0.1.0\n")
     assert mint.bootstrap_app(ENV, "app-shop") == [APP]
     assert mint.bootstrap_app(ENV, "app-shop") == []
     doc = _opened(root, APP)

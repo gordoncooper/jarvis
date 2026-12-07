@@ -5,12 +5,11 @@ Rules that span keys or files are in [schema/CONTRACT.md](../schema/CONTRACT.md)
 
 ## `values/cluster-vars.yaml`
 
-An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, LAN ranges, known hosts, the time zone, paths) are checked by jarvis validate.
+An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, known hosts, the time zone, paths) are checked by jarvis validate.
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `age_key_file` | yes | string |  | The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. Each env has its own: jarvis init and jarvis env add write the path they used. SOPS_AGE_KEY_FILE overrides it for every env, so unset it when you work on another env. |
-| `apps_git_repo_url` | no; yes when apps.yaml lists an app | string |  | The hosted apps repository, https, read with no credential. Anyone's: the example apps' (jarvis/kit/examples-apps.yaml), or your own. |
 | `backup_check_schedule` | no | string | `30 6 * * 3` | Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in time_zone. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries. |
 | `backup_path` | yes | string |  | Absolute path on the backup node: etcd snapshots under backup_path/etcd-snapshots, and one restic repository per PVC under backup_path/restic/ns-&lt;namespace&gt;/pvc-&lt;pvc&gt;. |
 | `backup_retention_daily` | yes | integer |  | Daily snapshots restic keeps, per PVC. |
@@ -30,7 +29,6 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `k3s_kubelet_system_reserved` | yes | string |  | kubelet system-reserved, without the system-reserved= prefix. A host may override it. |
 | `k3s_sha256` | no; yes with k3s_version | string |  | SHA-256 of that release's amd64 k3s binary, checked on install. |
 | `k3s_version` | no; yes with k3s_sha256 | string |  | A k3s release in place of core's (v&lt;major&gt;.&lt;minor&gt;.&lt;patch&gt;+k3s&lt;n&gt;). Set with k3s_sha256, or neither. |
-| `lan_cidrs` | no; yes when apps.yaml grants lan-all or lan-target | array |  | The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the app wiring render carries it. |
 | `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: an absolute path. On a data_disk host, a subdirectory of the data mount, which node-disk checks. |
 | `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible). |
 | `ntp_pools` | yes | array |  | Chrony pool hostnames for the nodes, one pool line each (with nts while chrony_nts is on). |
@@ -46,17 +44,6 @@ What an env turns on, by name only. jarvis validate also checks each feature nam
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `features` | no | array |  | Core features this env turns on, by name: a folder under core/feature/. Off until listed. |
-
-## `values/apps.yaml: each app, under its name`
-
-The hosted apps an env runs, one entry each, keyed by the app's folder name in the apps repository. Listing an app turns it on and grants it nothing; it needs the app-hosting feature. jarvis validate also checks each app at its pinned tag against core's app rules, and each grant against the app list.
-
-| Key | Required | Type | Default | Meaning |
-| --- | --- | --- | --- | --- |
-| `backups` | no | boolean | `true` | Whether the app's backup: true volumes are backed up. On, jarvis secrets mints the app's own credential and validate requires it, once the app keeps such a volume. Off, none is sealed and nothing reports the volumes. |
-| `grants` | no | array |  | What the env allows the app, one item per line, each taking effect only where the app file asks for the same item: privileged, root, host-network, host-path, hostname &lt;name&gt;, lan-port &lt;port&gt;/&lt;TCP\|UDP&gt;, lan-all, lan-target &lt;name&gt; &lt;cidr&gt; &lt;port&gt;/&lt;TCP\|UDP&gt;. |
-| `values` | no | object |  | Values for the app's chart, laid over the app file's own; only for an app whose file names a chart. jarvis validate renders the chart with them against core's app rules. |
-| `version` | yes | string |  | The app's release: v&lt;x.y.z&gt;, the apps repository's tag &lt;app&gt;/v&lt;x.y.z&gt;. The env runs that tag until this moves. |
 
 ## `inventory/hosts.yml: each host under all.hosts`
 
@@ -78,3 +65,22 @@ The alerts feature's settings, read while switches.yaml lists alerts. The file i
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `alerts_provider` | no | string | `generic` | The type of the Flux Provider the alerts feature posts to, such as discord, slack, msteams or googlechat; its whole target is the address in the sealed alerts-notify Secret. generic posts each event as JSON. Flux's Provider CRD lists the types. |
+
+## `values/apps.yaml`
+
+App hosting's settings and the hosted apps an env runs, read while switches.yaml lists app-hosting. While it is off, apps is empty. jarvis validate also checks each app at its pinned tag against core's app rules, and each grant against the app list.
+
+| Key | Required | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `apps` | no | object |  | The hosted apps the env runs, one entry each, keyed by the app's folder name in the repository. Listing an app turns it on and grants it nothing. |
+| `lan_cidrs` | no; yes when apps grants lan-all or lan-target | array |  | The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the app wiring render carries it. |
+| `repository` | no; yes when apps lists an app | string |  | The hosted apps repository, https, read with no credential. Anyone's: the example apps' (jarvis/kit/examples-apps.yaml), or your own. |
+
+## `values/apps.yaml: each entry under apps`
+
+| Key | Required | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `backups` | no | boolean | `true` | Whether the app's backup: true volumes are backed up. On, jarvis secrets mints the app's own credential and validate requires it, once the app keeps such a volume. Off, none is sealed and nothing reports the volumes. |
+| `grants` | no | array |  | What the env allows the app, one item per line, each taking effect only where the app file asks for the same item: privileged, root, host-network, host-path, hostname &lt;name&gt;, lan-port &lt;port&gt;/&lt;TCP\|UDP&gt;, lan-all, lan-target &lt;name&gt; &lt;cidr&gt; &lt;port&gt;/&lt;TCP\|UDP&gt;. |
+| `values` | no | object |  | Values for the app's chart, laid over the app file's own; only for an app whose file names a chart. jarvis validate renders the chart with them against core's app rules. |
+| `version` | yes | string |  | The app's release: v&lt;x.y.z&gt;, the apps repository's tag &lt;app&gt;/v&lt;x.y.z&gt;. The env runs that tag until this moves. |

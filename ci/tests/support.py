@@ -80,15 +80,13 @@ def _ensure_sops_creation_rule(root: Path, env_name: str) -> None:
 
 
 def _valid_cluster_vars() -> dict:
-    """The sample env's cluster-vars, as jarvis init writes them plus the sample's LAN range."""
+    """The sample env's cluster-vars, as jarvis init writes them."""
     import sample
     import yaml
 
     from jarvis.env import scaffold
 
-    reference = yaml.safe_load(scaffold.cluster_vars(sample.spec()))
-    reference["lan_cidrs"] = ["10.200.0.0/24"]
-    return dict(reference)
+    return dict(yaml.safe_load(scaffold.cluster_vars(sample.spec())))
 
 
 def _write_env(
@@ -435,8 +433,8 @@ FILE_FAILS = {"app-file": "fail"}
 GRANT_FAILS = {"app-grants": "fail"}
 BOTH_FAIL = {"app-file": "fail", "app-grants": "fail"}
 _TENANT = "system:serviceaccount:flux-system:app-{app}"
-_APP_CLUSTER_VARS = {"pod_cidr": "10.80.0.0/16", "service_cidr": "10.81.0.0/16", "lan_cidrs": ["10.200.0.0/24"],
-                     "apps_git_repo_url": "https://example.invalid/apps"}  # fmt: skip
+_APP_CLUSTER_VARS = {"pod_cidr": "10.80.0.0/16", "service_cidr": "10.81.0.0/16"}
+_APP_SETTINGS = {"repository": "https://example.invalid/apps", "lan_cidrs": ["10.200.0.0/24"]}
 _RESTRICTED = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
 
 
@@ -457,7 +455,7 @@ def app_wiring(app: str, grants: list[str]) -> list[dict]:
     from jarvis.apps import values
 
     data = {app: {"version": "v0.1.0", "grants": grants}}
-    substitutes = {**values.substitutes(data, app, _APP_CLUSTER_VARS), "dns_suffix": SUFFIX}
+    substitutes = {**values.substitutes(data, app, _APP_CLUSTER_VARS, _APP_SETTINGS), "dns_suffix": SUFFIX}
     return flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/namespace.yaml"), substitutes)
 
 

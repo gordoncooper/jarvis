@@ -90,7 +90,6 @@ class EnvSpec:
     ssh_user: str = ""
     time_zone: str = "Etc/UTC"
     features: list[str] = field(default_factory=list)
-    apps_repo_url: str = ""
     age_key_file: str = DEFAULT_KEY_FILE
     # The example hosted apps (jarvis/kit/examples-apps.yaml) on, for a first-run tour.
     examples: bool = False
@@ -114,8 +113,6 @@ class EnvSpec:
         unknown = [name for name in self.features if name not in _features.known()]
         if unknown:
             raise ScaffoldError(f"this core ships no feature {', '.join(unknown)} (known: {', '.join(_features.known())})")
-        if self.examples and ("app-hosting" not in self.features or not self.apps_repo_url):
-            raise ScaffoldError("the example apps need the app-hosting feature and an apps repository")
         # The values as they will be written, held to the schema before the first write.
         try:
             problems = _values.problems(_values.CLUSTER_VARS, yaml.safe_load(cluster_vars(self)), "values/cluster-vars.yaml")
@@ -123,16 +120,6 @@ class EnvSpec:
             problems = [f"values/cluster-vars.yaml would not be YAML: {exc}"]
         if problems:
             raise ScaffoldError(f"the schema refuses the env's values: {'; '.join(problems)}")
-
-
-def example_apps() -> dict:
-    """The example apps' values/apps.yaml: each one's version and grants."""
-    return yaml.safe_load(EXAMPLE_APPS.read_text(encoding="utf-8"))["apps"]
-
-
-def example_apps_repository() -> str:
-    """The apps repository the example apps' tags are in."""
-    return yaml.safe_load(EXAMPLE_APPS.read_text(encoding="utf-8"))["repository"]
 
 
 def cluster_vars(spec: EnvSpec) -> str:
@@ -175,8 +162,6 @@ def cluster_vars(spec: EnvSpec) -> str:
         f"flux_git_repo_url: {spec.repo_url}",
         f"flux_git_ref: refs/heads/{spec.branch}",
     ]
-    if spec.apps_repo_url:
-        lines.append(f"apps_git_repo_url: {spec.apps_repo_url}")
     lines += [f"core_git_repo_url: {spec.core_url}", f"core_git_ref: {spec.core_ref or 'refs/tags/' + spec.core_tag}", ""]
     return "\n".join(lines)
 
@@ -201,21 +186,11 @@ def _github(core_url: str) -> str | None:
 
 
 def renovate_json(spec: EnvSpec) -> str:
-    core = _github(spec.core_url)
-    rules = ""
-    if spec.apps_repo_url:
-        rules = (
-            ',\n  "packageRules": [\n    {\n'
-            '      "description": "The apps repository whose <app>/v<version> tags the app pins follow.",\n'
-            '      "matchDepTypes": ["jarvis-app"],\n'
-            f'      "overridePackageName": "{spec.apps_repo_url}"\n'
-            "    }\n  ]"
-        )
     return (
         "{\n"
         '  "$schema": "https://docs.renovatebot.com/renovate-schema.json",\n'
-        f'  "extends": ["github>{core}//renovate/instance.json#{spec.core_tag}"]'
-        f"{rules}\n}}\n"
+        f'  "extends": ["github>{_github(spec.core_url)}//renovate/instance.json#{spec.core_tag}"]\n'
+        "}\n"
     )
 
 
@@ -326,10 +301,7 @@ def write_env(instance: Path, spec: EnvSpec) -> Path:
     (env_dir / "values" / "switches.yaml").write_text(switches(spec), encoding="utf-8")
     (env_dir / "inventory" / "hosts.yml").write_text(hosts(spec), encoding="utf-8")
     if spec.examples:
-        header = "# The example apps jarvis init --with-examples turned on. Remove them from here once the\n"
-        header += "# tour is done; their volumes stay until you delete them.\n"
-        body = yaml.safe_dump(example_apps(), sort_keys=False)
-        (env_dir / "values" / "apps.yaml").write_text(header + body, encoding="utf-8")
+        shutil.copyfile(EXAMPLE_APPS, env_dir / "values" / "apps.yaml")
     return env_dir
 
 

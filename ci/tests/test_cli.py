@@ -213,11 +213,11 @@ def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_pat
     # The env's https URL, served from the local repository.
     count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
     monkeypatch.setenv(f"GIT_CONFIG_KEY_{count}", f"url.file://{remote}.insteadOf")
-    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", yaml.safe_load((values / "cluster-vars.yaml").read_text())["apps_git_repo_url"])
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", yaml.safe_load((values / "apps.yaml").read_text())["repository"])
     monkeypatch.setenv("GIT_CONFIG_COUNT", str(count + 1))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv("APPS_REPO", raising=False)
-    monkeypatch.setattr(checkout, "_fetch_for", None)
+    monkeypatch.setattr(checkout, "_FETCHED", {})
     monkeypatch.setattr(site, "shutil", types.SimpleNamespace(which=lambda name: name))
     monkeypatch.setattr(site, "playbook_command", lambda *a, **k: ["true"])
     monkeypatch.chdir(_repo(instance))

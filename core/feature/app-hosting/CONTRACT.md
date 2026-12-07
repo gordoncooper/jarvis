@@ -1,6 +1,6 @@
 # CONTRACT: app-hosting
 
-Hosted apps are untrusted: one folder each in the apps repository, deployed into `app-<name>` and held there by admission. A feature, off until `app-hosting` is listed under `features` in `values/switches.yaml`; with it off, the env renders none of the objects below. Its own objects are on the env's `features` stage; `patches/` adds the apps door to core's Gateway and `OWN_PASSWORD_REPOSITORIES` to `restic-check`, on `platform-configs`. The env lists each app it runs in `values/apps.yaml` (`schema/apps.schema.json`): its pinned version, its grants and whether its backups are on. How to write and turn on an app: [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md).
+Hosted apps are untrusted: one folder each in the apps repository, deployed into `app-<name>` and held there by admission. A feature, off until `app-hosting` is listed under `features` in `values/switches.yaml`; with it off, the env renders none of the objects below. Its own objects are on the env's `features` stage; `patches/` adds the apps door to core's Gateway and `OWN_PASSWORD_REPOSITORIES` to `restic-check`, on `platform-configs`. The env's settings are `values/apps.yaml` (`values.schema.json` here): the apps `repository`, the LAN's `lan_cidrs`, and under `apps` each app it runs, with its pinned version, its grants and whether its backups are on. How to write and turn on an app: [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md).
 
 ## Offers
 
@@ -24,11 +24,11 @@ Hosted apps are untrusted: one folder each in the apps repository, deployed into
 
 | What | From |
 | --- | --- |
-| The apps repository at `apps_git_repo_url`, https, no credential; each app at its tag `<name>/v<x.y.z>` (its `version`), never a branch | the env |
+| The apps repository at `repository`, https, no credential; each app at its tag `<name>/v<x.y.z>` (its `version`), never a branch | the env |
 | The app's objects meet admission; `${app_host}` is their only variable; image and probes are the app's; no two listed apps make one web name | the app, checked at its pinned tag by `jarvis validate` |
 | A chart's host, reachable with no credential; its output, with the app's and the env's values, meets admission as `deploy/` does (no ServiceAccount, CRD or Ingress) | the app, checked by `helm template` in `jarvis validate` and the app-check Action |
 | The app's entry in `values/apps.yaml` and the render `flux/generated/apps.yaml` committed | [schema](../../../schema/CONTRACT.md), `jarvis render` |
-| `lan_cidrs` once a line grants `lan-all` or `lan-target` | `values/cluster-vars.yaml` |
+| `lan_cidrs` once a line grants `lan-all` or `lan-target` | `values/apps.yaml` |
 | A `backup: true` volume's credential, sealed by the env | [docs/backups.md](../../../docs/backups.md#app-credentials) |
 | Kyverno, cert-manager (`platform-controllers`); Traefik in `kube-system` | core |
 

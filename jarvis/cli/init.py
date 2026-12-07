@@ -62,11 +62,10 @@ def parser(command: str) -> argparse.ArgumentParser:
     p.add_argument("--ssh-user", help="The user Ansible logs in as on the nodes (asked for from a terminal; default: the schema's)")
     p.add_argument("--time-zone", default="Etc/UTC", help="The nodes' time zone (default: Etc/UTC)")
     p.add_argument("--feature", action="append", default=[], choices=tuple(_features.ROWS), help="Turn a feature on (repeat)")
-    p.add_argument("--apps-repo-url", default="", help="The hosted apps repository, if the env will host apps")
     p.add_argument(
         "--with-examples",
         action="store_true",
-        help="Turn on app-hosting with the example apps, for a first-run tour (their apps repository, unless --apps-repo-url)",
+        help="Turn on app-hosting with the example apps (jarvis/kit/examples-apps.yaml), for a first-run tour",
     )
     default = f"SOPS_AGE_KEY_FILE, else {scaffold.DEFAULT_KEY_FILE}" if command == "init" else scaffold.env_key_file("<name>")
     p.add_argument(
@@ -103,7 +102,6 @@ def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, co
     raw_nodes = args.node or [_ask(None, "the first node's host name (--node)")]
     nodes = [scaffold.Node.parse(text, only=len(raw_nodes) == 1) for text in raw_nodes]
     features = list(dict.fromkeys(args.feature + (["app-hosting"] if args.with_examples else [])))
-    apps_repo_url = args.apps_repo_url or (scaffold.example_apps_repository() if args.with_examples else "")
     age_key_file = args.age_key_file or key_file
     if _age.key_path(age_key_file) != Path(age_key_file).expanduser():
         # Every command reads SOPS_AGE_KEY_FILE before age_key_file, so the env must record that key.
@@ -122,7 +120,6 @@ def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, co
         ssh_user=_ssh_user(args.ssh_user),
         time_zone=args.time_zone,
         features=features,
-        apps_repo_url=apps_repo_url,
         age_key_file=age_key_file,
         examples=args.with_examples,
     )
@@ -190,17 +187,9 @@ def _deploy_key(instance: Path, spec: scaffold.EnvSpec) -> str | None:
 
 
 def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, skipped: list[str], *, up: str) -> None:
-    from jarvis.apps.checkout import AppsCheckoutError, fetch
     from jarvis.render import env as _render
 
     os.environ["INSTANCE"] = str(instance)
-    # An env that lists apps renders from their files at their pinned tags.
-    try:
-        if not os.environ.get("APPS_REPO") and (checkout := fetch(instance)) is not None:
-            os.environ["APPS_REPO"] = str(checkout)
-    except AppsCheckoutError as exc:
-        # Everything else is written; only the render waits for the apps repository.
-        raise scaffold.ScaffoldError(f"{exc}; envs/{spec.name} is written, run jarvis render once it is reachable") from exc
     _render.render_env(instance / "envs" / spec.name, instance)
     print(f"PASS rendered envs/{spec.name}/flux/")
     for line in skipped:

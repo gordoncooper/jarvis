@@ -91,15 +91,14 @@ jobs:
           mise bin-paths >> "${GITHUB_PATH}"
           mise exec -- uv sync --frozen
 
-      # The example apps' repository (jarvis/kit/examples-apps.yaml), as the jarvis CLI gives an
-      # instance one (jarvis/apps/checkout.py): the default branch with every tag.
+      # The example apps' repository (jarvis/kit/examples-apps.yaml) with every tag, which the env's
+      # checks read each app at (jarvis/apps/checkout.py).
       - name: Check out the apps repository with its tags
         run: |
           set -euo pipefail
-          APPS_URL="$(.venv/bin/python -c 'from jarvis.env.scaffold import example_apps_repository; print(example_apps_repository())')"
+          APPS_URL="$(.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("jarvis/kit/examples-apps.yaml"))["repository"])')"
           git clone -q --filter=blob:none "${APPS_URL}" "${RUNNER_TEMP}/apps"
           git -C "${RUNNER_TEMP}/apps" fetch -q --tags
-          echo "APPS_URL=${APPS_URL}" >> "${GITHUB_ENV}"
           echo "APPS_REPO=${RUNNER_TEMP}/apps" >> "${GITHUB_ENV}"
 
       - name: Make the throwaway env and push its branch
@@ -114,7 +113,7 @@ jobs:
           .venv/bin/python ci/e2e/make-env --env "${E2E_ENV}" \
             --repo-url "https://github.com/${GITHUB_REPOSITORY}" \
             --ref "refs/heads/${E2E_BRANCH}" --core-ref "${core_ref}" \
-            --apps-url "${APPS_URL}" --key-file "${RUNNER_TEMP}/age/keys.txt" \
+            --key-file "${RUNNER_TEMP}/age/keys.txt" \
             --node "k3d-${E2E_ENV}-server-0" ${APP_DNS_FLAG}
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git config user.name "e2e"
@@ -206,7 +205,7 @@ jobs:
           pins="$(.venv/bin/python -c '
           import sys, yaml
           charts = {d["metadata"]["name"] for d in yaml.safe_load_all(open(sys.argv[2])) if d and d["kind"] == "HelmRelease"}
-          for app, entry in yaml.safe_load(open(sys.argv[1])).items():
+          for app, entry in yaml.safe_load(open(sys.argv[1]))["apps"].items():
               print(app, entry["version"], "helmrelease" if f"app-{app}" in charts else "kustomization")
           ' "${env_dir}/values/apps.yaml" "${env_dir}/flux/generated/apps.yaml")"
           [[ -n "${pins}" ]] || { echo "no app pins"; exit 1; }
@@ -251,7 +250,7 @@ jobs:
           # A kubectl that fails inside $(…) fails the step, rather than reading as no rights.
           shopt -s inherit_errexit
           fail() { echo "::error::$*"; exit 1; }
-          mapfile -t apps < <(.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1])), sep="\n")' \
+          mapfile -t apps < <(.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1]))["apps"], sep="\n")' \
             "envs/${E2E_ENV}/values/apps.yaml")
           (( ${#apps[@]} > 1 )) || fail "the tenant step needs two apps, one to stand for another app's namespace"
           kubectl -n flux-system port-forward svc/source-controller 18080:80 >/dev/null 2>&1 &
@@ -565,8 +564,9 @@ jobs:
           .venv/bin/python -c '
           import sys, yaml
           path, gone = sys.argv[1], sys.argv[2:]
-          apps = yaml.safe_load(open(path))
-          open(path, "w").write(yaml.safe_dump({name: entry for name, entry in apps.items() if name not in gone}, sort_keys=False))
+          values = yaml.safe_load(open(path))
+          values["apps"] = {name: entry for name, entry in values["apps"].items() if name not in gone}
+          open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
           ' "${env_dir}/values/apps.yaml" "${gone[@]}"
           git rm -rq "${env_dir}/secrets/app-notes"
           .venv/bin/jarvis --env "${E2E_ENV}" render

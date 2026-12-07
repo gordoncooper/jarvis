@@ -30,7 +30,7 @@ from support import (
 
 CLUSTER_VARS = "envs/env-test/values/cluster-vars.yaml"
 DEFAULTS = _values.defaults(_values.CLUSTER_VARS)
-OPTIONAL_KEYS = ("apps_git_repo_url", "lan_cidrs")
+OPTIONAL_KEYS = ("k3s_version", "k3s_sha256")
 LAN_ROOT = "ssh://git@git.example.lan/o/r"
 NO_LAN_KEY = "flux_known_hosts holds no key for git.example.lan, the host of flux_git_repo_url"
 RULE = age.creation_rule("env-test", [FIXTURE_RECIPIENT])
@@ -77,11 +77,6 @@ def _no_match(key: str, value: str) -> str:
         pytest.param({"time_zone": "Not/AZone"}, "time_zone must be an IANA time zone", id="time-zone-unknown"),
         pytest.param({"pod_cidr": "not-a-pod-cidr"}, "pod_cidr must be a CIDR", id="pod-cidr-not-a-cidr"),
         pytest.param({"service_cidr": "not-a-service-cidr"}, "service_cidr must be a CIDR", id="service-cidr-not-a-cidr"),
-        pytest.param({"lan_cidrs": ["10.200.0.1/24"]}, "lan_cidrs: '10.200.0.1/24' is not an IPv4 CIDR", id="lan-host-bits"),
-        pytest.param({"lan_cidrs": ["198.51.100.0/24"]},
-                     "lan_cidrs: 198.51.100.0/24 is outside the private ranges 10/8, 172.16/12 and 192.168/16", id="lan-public"),
-        pytest.param({"lan_cidrs": ["10.42.0.0/24"]}, "lan_cidrs: 10.42.0.0/24 overlaps pod_cidr or service_cidr",
-                     id="lan-cluster-range"),
         pytest.param({"flux_git_repo_url": LAN_ROOT, "flux_known_hosts": DEFAULTS["flux_known_hosts"]}, NO_LAN_KEY,
                      id="known-hosts-root-host-missing"),
         pytest.param({"flux_git_repo_url": LAN_ROOT}, NO_LAN_KEY, id="known-hosts-unset-off-github"),
@@ -89,7 +84,7 @@ def _no_match(key: str, value: str) -> str:
 )  # fmt: skip
 def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, problem: str) -> None:
     """Rule: each cluster-vars rule refuses its value with its own message: data paths stay on their disk, CIDRs are
-    CIDRs, LAN ranges stay private and clear of the cluster's, an ssh:// root's host has a key."""
+    CIDRs, an ssh:// root's host has a key."""
     _env_with(tmp_path, change)
     assert _problems(tmp_path) == [f"{CLUSTER_VARS}: {problem}"]
 
@@ -97,7 +92,6 @@ def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, 
 @pytest.mark.parametrize(
     "change",
     [
-        pytest.param({"apps_git_repo_url": "https://github.com/other-owner/example-apps"}, id="apps-repo-another-owners"),
         pytest.param(dict.fromkeys(OPTIONAL_KEYS), id="optional-keys-omitted"),
         pytest.param({"ssh_user": None}, id="ssh-user-omitted"),
         # Only a zone under .local is refused, not a label that starts with local.
@@ -111,8 +105,8 @@ def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, 
     ],
 )  # fmt: skip
 def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: dict) -> None:
-    """Rule: an env may read apps from anyone's repository (the example apps' own, another team's; admission holds them),
-    leave out the optional keys and trust its own forge; validation fills in the schema's defaults, none for an optional key."""
+    """Rule: an env may leave out the optional keys and trust its own forge; validation fills in the schema's defaults,
+    none for an optional key."""
     cluster_vars = _env_with(tmp_path, change)
     resolved = validate_env_tree(tmp_path)
     assert resolved == {"env-test": {**DEFAULTS, **cluster_vars}}

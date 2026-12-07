@@ -229,7 +229,6 @@ def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
             networks[key] = ipaddress.ip_network(data[key].strip(), strict=True)
         except ValueError:
             errors.append(f"{key} must be a CIDR")
-    errors.extend(_apps.lan_cidrs_problems(data.get(_apps.LAN_CIDRS), data["pod_cidr"], data["service_cidr"]))
     errors.extend(_known_hosts_problems(resolve_cluster_vars(data)["flux_known_hosts"], data["flux_git_repo_url"]))
     return errors
 
@@ -270,10 +269,6 @@ def _feature_sealed(env_dir: Path) -> list[tuple[str, str]]:
     return [] if errors else _switches.sealed_files(data)
 
 
-def app_hosting_listed(env_dir: Path) -> bool:
-    return _switches.APP_HOSTING in _switches.listed(env_dir)
-
-
 def app_registrations(env_dir: Path) -> list[str]:
     """The app namespaces an env registers a backup credential for: each app with backups on
     whose credential is sealed."""
@@ -298,36 +293,56 @@ def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
 
 
 def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """Each listed feature's settings against its schema, then its own rules across the env's files."""
+    """Each listed feature's settings against its schema, then its own rules across the env's files.
+    An unlisted feature's settings file is read only for what it holds, which must be empty."""
+    listed = _switches.listed(env_dir)
     errors = []
-    for name in _switches.listed(env_dir):
-        if _features.ROWS[name].settings:
+    for name in _features.known():
+        row = _features.ROWS[name]
+        if name not in listed:
+            errors.extend(_held(env_dir, name, row))
+            continue
+        if row.settings:
             errors.extend(_features.settings(env_dir, name)[1])
         if problems := _features.hook(name, "problems"):
             errors.extend(problems(env_dir, cluster_vars))
     return errors
 
 
+def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
+    path = env_dir / "values" / row.settings
+    if not row.holds or not path.is_file():
+        return []
+    rel = f"envs/{env_dir.name}/values/{row.settings}"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        return [f"{rel}: invalid YAML: {exc}"]
+    held = data.get(row.holds) if isinstance(data, dict) else None
+    if not held:
+        return []
+    return [f"{rel}: {row.holds} lists {', '.join(map(str, held if isinstance(held, (dict, list)) else [held]))}, but {name}"
+            f" is off; list {name} under {_switches.FEATURES} in {_switches.SWITCHES_FILE}, or empty {row.holds}"]
+
+
 def apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """Why the env's apps cannot render: its grants (values.validate); an env that lists apps
-    turns app hosting on and names the apps repository; and each app, read at its pinned tag,
+    """Why the env's apps cannot render, once values/apps.yaml passes its schema (feature_problems
+    reports it): its LAN ranges and grants (values.validate), and each app, read at its pinned tag,
     passes core's app rules (a chart rendered with the env's values) and makes web names no other
     app makes."""
+    if _features.settings(env_dir, _switches.APP_HOSTING)[1]:
+        return []
     rel = _rel(env_dir / _apps.APPS_VALUES, repo_root)
-    data, errors = _apps.load_values(env_dir)
-    errors = [f"{rel}: {problem}" for problem in errors] or _values.problems("apps", data, rel)
-    if errors:
-        return errors
-    errors = [f"{rel}: {p}" for p in _apps.validate(data, cluster_vars.get("dns_suffix"), _apps.lan_networks(cluster_vars))]
+    data, _ = _apps.load_values(env_dir)
+    settings = _apps.hosting(env_dir)
+    errors = [f"{rel}: {p}" for p in _apps.lan_cidrs_problems(settings.get(_apps.LAN_CIDRS), cluster_vars.get("pod_cidr"),
+                                                              cluster_vars.get("service_cidr"))]
+    errors += [f"{rel}: {p}" for p in _apps.validate(data, cluster_vars.get("dns_suffix"), _apps.lan_networks(settings))]
     apps = _apps.app_names(data)
     if not apps:
         return errors
-    if not app_hosting_listed(env_dir):
-        errors.append(f"{rel}: lists apps, but app hosting is off; list {_switches.APP_HOSTING} under {_switches.FEATURES} in {_switches.SWITCHES_FILE}")
-    if not cluster_vars.get("apps_git_repo_url"):
-        errors.append(f"{rel}: lists apps, so values/cluster-vars.yaml sets apps_git_repo_url")
     try:
-        apps_root = _apps_checkout.apps_repo_root(repo_root, env_dir)
+        apps_root = _apps_checkout.apps_repo_root(env_dir)
     except _apps_checkout.AppsRepoError as exc:
         return [*errors, f"{rel}: {exc}"]
     makers: dict[str, str] = {}
@@ -358,7 +373,7 @@ def _apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any])
     if errors or not _apps.app_names(data):
         return errors
     rel = _rel(env_dir / _apps.APPS_VALUES, repo_root)
-    needing = _app_backups.needing_credentials(data, _apps_checkout.apps_repo_root(repo_root, env_dir))
+    needing = _app_backups.needing_credentials(data, _apps_checkout.apps_repo_root(env_dir))
     return [
         f"{rel}: {app}: backups are on and it keeps a backup: true volume, so its credential is sealed: "
         f"jarvis secrets --env {env_dir.name} (or set backups: false)"

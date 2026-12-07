@@ -334,7 +334,18 @@ def test_a_missing_key_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 def test_env_schema_accepts_an_env_as_init_writes_it() -> None:
     """prep's schema step accepts the sample instance, written by jarvis init's code."""
     module = _load()
-    module.run_env_schema(sample_root())
+    module.run_env_schema(sample_root(), "env-00")
+
+
+def test_env_schema_checks_only_the_env_it_prepares(tmp_path: Path) -> None:
+    """Rule: prep validates its own env only: another env's problems (its apps repository out of reach, say) are that
+    env's, checked by the core it pins."""
+    module = _load()
+    shutil.copytree(sample_root(), tmp_path, dirs_exist_ok=True)
+    shutil.copytree(tmp_path / "envs" / "env-00", tmp_path / "envs" / "env-01")
+    module.run_env_schema(tmp_path, "env-00")
+    with pytest.raises(module.PrepError, match="jarvis_env must match the env directory name"):
+        module.run_env_schema(tmp_path, "env-01")
 
 
 def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:
@@ -349,7 +360,7 @@ def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:
     cluster.write_text(seeded, encoding="utf-8")
 
     with pytest.raises(module.PrepError) as excinfo:
-        module.run_env_schema(tmp_path)
+        module.run_env_schema(tmp_path, "env-00")
     message = str(excinfo.value)
     assert "time_zone" in message
     assert "Traceback" not in message
@@ -357,18 +368,15 @@ def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:
 
 
 def test_env_schema_oserror_is_prep_error(tmp_path: Path) -> None:
-    """An unreadable env tree is a PrepError message, not a traceback."""
+    """An unreadable values file is a PrepError message, not a traceback."""
     if os.geteuid() == 0:
-        pytest.skip("root bypasses directory mode 000")
+        pytest.skip("root bypasses file mode 000")
     module = _load()
-    envs = tmp_path / "envs"
-    envs.mkdir()
-    envs.chmod(0)
-    try:
-        with pytest.raises(module.PrepError) as excinfo:
-            module.run_env_schema(tmp_path)
-    finally:
-        envs.chmod(0o755)
+    shutil.copytree(sample_root() / "envs" / "env-00", tmp_path / "envs" / "env-00")
+    values = tmp_path / "envs" / "env-00" / "values" / "cluster-vars.yaml"
+    values.chmod(0)
+    with pytest.raises(module.PrepError) as excinfo:
+        module.run_env_schema(tmp_path, "env-00")
     message = str(excinfo.value)
     assert "env schema check failed" in message
     assert "Permission denied" in message
@@ -421,10 +429,10 @@ def _stub_host_steps(
 
     real_schema = module.run_env_schema
 
-    def schema(repo: Path) -> None:
+    def schema(repo: Path, env: str) -> None:
         called.append("run_env_schema")
         if called.count("run_env_schema") == 1:
-            real_schema(repo)
+            real_schema(repo, env)
 
     monkeypatch.setattr(module, "run_env_schema", schema)
     monkeypatch.setattr(module, "assert_host_resolves", track("assert_host_resolves"))
@@ -571,10 +579,10 @@ def test_run_calls_full_schema_after_host_steps(
     _stub_host_steps(module, monkeypatch)
     schema_runs: list[Path] = []
 
-    def track_schema(repo: Path) -> None:
+    def track_schema(repo: Path, env: str) -> None:
         schema_runs.append(repo)
         if len(schema_runs) == 1:
-            module.validate_env_tree(repo)
+            module.validate_one_env(repo, env)
             return
         raise module.PrepError("full schema failed")
 

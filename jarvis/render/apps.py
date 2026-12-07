@@ -14,10 +14,7 @@ import yaml
 
 from jarvis.apps import checkout as _checkout
 from jarvis.apps import values as _apps
-from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import resolve_cluster_vars
-
-REPO_ROOT = PRODUCT_ROOT
 
 
 def render_env(env_dir: Path) -> str | None:
@@ -26,4 +23,4 @@ def render_env(env_dir: Path) -> str | None:
     data, _ = _apps.load_values(env_dir)
     if not _apps.app_names(data):
         return None
-    return _apps.render(data, resolve_cluster_vars(cluster_vars), _checkout.apps_repo_root(REPO_ROOT, env_dir))
+    return _apps.render(data, resolve_cluster_vars(cluster_vars), _apps.hosting(env_dir), _checkout.apps_repo_root(env_dir))

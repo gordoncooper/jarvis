@@ -23,15 +23,22 @@ PAGE = PRODUCT_ROOT / "docs" / "reference.md"
 FILES: tuple[tuple[str | Path, str, tuple[str, ...]], ...] = (
     ("cluster-vars", "values/cluster-vars.yaml", ()),
     ("switches", "values/switches.yaml", ()),
-    ("apps", "values/apps.yaml: each app, under its name", ("additionalProperties",)),
     ("hosts", "inventory/hosts.yml: each host under all.hosts", ("properties", "all", "properties", "hosts", "additionalProperties")),
 )
 
 
 def files() -> tuple[tuple[str | Path, str, tuple[str, ...]], ...]:
-    """Core's files, then each feature's settings file, with its schema from the feature's folder."""
-    return (*FILES, *((_features.folder(name) / _features.SETTINGS_SCHEMA, f"values/{row.settings}", ())
-                      for name in _features.known() if (row := _features.ROWS[name]).settings))
+    """Core's files, then each feature's settings file, with its schema from the feature's folder,
+    and a table of its own for a key that holds one entry per name."""
+    found = list(FILES)
+    for name in _features.known():
+        if not (settings := _features.ROWS[name].settings):
+            continue
+        path = _features.folder(name) / _features.SETTINGS_SCHEMA
+        found.append((path, f"values/{settings}", ()))
+        found += [(path, f"values/{settings}: each entry under {key}", ("properties", key, "additionalProperties"))
+                  for key, spec in _values.schema(path)["properties"].items() if "properties" in (spec.get("additionalProperties") or {})]
+    return tuple(found)
 
 
 def _type(spec: dict[str, Any]) -> str:
@@ -86,9 +93,12 @@ def render() -> str:
         "Generated from the JSON Schemas in `schema/` and the features' folders by `python -m jarvis.schema.reference`; edit the schemas, not this page.",
         "Rules that span keys or files are in [schema/CONTRACT.md](../schema/CONTRACT.md), and `jarvis validate` checks them all.",
     ]
+    described = set()
     for name, title, path in files():
         node: Any = _values.schema(name)
-        description = node.get("description")
+        # A schema's description heads its first table only.
+        description = None if name in described else node.get("description")
+        described.add(name)
         for key in path:
             node = node[key]
         lines += ["", f"## `{title}`", ""]

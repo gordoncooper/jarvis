@@ -1,6 +1,6 @@
 """docs/reference.md is the render of the env schemas: schema/cluster-vars.schema.json,
-schema/switches.schema.json, schema/apps.schema.json, schema/hosts.schema.json and each feature's
-settings schema (core/feature/alerts/values.schema.json)."""
+schema/switches.schema.json, schema/hosts.schema.json and each feature's settings schema
+(core/feature/alerts/values.schema.json, core/feature/app-hosting/values.schema.json)."""
 
 from __future__ import annotations
 
@@ -41,5 +41,5 @@ def test_every_key_says_what_it_means() -> None:
 def test_a_conditionally_required_key_says_when() -> None:
     """Rule: the page says when a conditionally required key is required, escapes <tag>, and shows a key's default."""
     page = reference.render()
-    assert "| `apps_git_repo_url` | no; yes when apps.yaml lists an app |" in page
+    assert "| `repository` | no; yes when apps lists an app |" in page
     assert "refs/tags/&lt;tag&gt;" in page and "| `ssh_user` | no | string | `ubuntu` |" in page
