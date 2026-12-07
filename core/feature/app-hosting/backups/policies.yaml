@@ -29,13 +29,15 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [persistentvolumeclaims]
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
   matchConditions:
     - name: enrolled
       expression: pvc-backup's
     - name: not-a-mover
       expression: pvc-backup's
-    - name: app-namespace
-      expression: object.metadata.namespace.startsWith('app-')
   variables:
     # The app's own credential with a password, or none: nothing is generated without one.
     - name: credentials

@@ -90,9 +90,11 @@ def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
 
 
 def test_app_namespace_the_env_dropped_is_reported() -> None:
-    """Rule: an app- namespace the env no longer lists is reported, not failed."""
+    """Rule: a namespace app hosting's label names an app the env no longer lists is reported, not failed; one with no
+    such label is core's backup check's, whatever its name."""
     cluster = Cluster()
-    cluster.namespaces.append({"metadata": {"name": "app-old", "labels": {"hosting.jarvis.io/app": "old"}}})
+    cluster.namespaces += [{"metadata": {"name": "app-old", "labels": {"hosting.jarvis.io/app": "old"}}},
+                           {"metadata": {"name": "app-hand-made"}}]
     with pytest.raises(CheckWarning) as raised:
         check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
     assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what they left "
@@ -103,10 +105,10 @@ def test_declared_unbacked_volume_is_reported_and_an_undeclared_one_fails() -> N
     """Rule: a PVC the app file declares backup: false passes with a note that names it; backup: none on
     any other app PVC fails."""
     cluster = Cluster()
-    assert check_declared_unbacked(cluster.kubectl) == "declared not backed up by the app file: app-notes/cache"
+    assert check_declared_unbacked(cluster.kubectl, {"app-notes"}) == "declared not backed up by the app file: app-notes/cache"
     cluster.pvcs.append(_item("PersistentVolumeClaim", "app-notes", "data", metadata={"namespace": "app-notes", "name": "data", "annotations": {"backup": "none"}}))
     with pytest.raises(CheckError) as raised:
-        check_declared_unbacked(cluster.kubectl)
+        check_declared_unbacked(cluster.kubectl, {"app-notes"})
     assert str(raised.value) == "app-notes/data: annotated backup: none, and the app file does not declare them backup: false"
 
 

@@ -119,6 +119,9 @@ def _write_env(
     for name in ("k3s-token", "cert-manager-ca", "backups-restic"):
         (env / "secrets" / f"{name}.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
     _ensure_sops_creation_rule(root, env_name)
+    from jarvis.render import switches
+
+    switches.render_env(env, root)  # the Flux wiring init renders, which lists what Flux applies
     return env
 
 

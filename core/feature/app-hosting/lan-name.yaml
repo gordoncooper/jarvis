@@ -15,18 +15,21 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [services]
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
   matchConditions:
-    - name: app-namespace
-      expression: request.namespace.startsWith('app-')
     - name: load-balancer
       expression: has(object.spec.type) && object.spec.type == 'LoadBalancer'
   variables:
+    - name: namespace
+      expression: resource.get("v1", "namespaces", "", request.namespace).metadata
     - name: appsDomain
-      expression: >-
-        resource.get("v1", "namespaces", "", request.namespace).metadata.?annotations[?"hosting.jarvis.io/apps-domain"].orValue("")
+      expression: variables.namespace.?annotations[?"hosting.jarvis.io/apps-domain"].orValue("")
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:
         expression: >-
           Object{metadata: Object.metadata{annotations: {
-            "coredns.io/hostname": request.namespace.substring(4) + "." + variables.appsDomain}}}
+            "coredns.io/hostname": variables.namespace.labels["hosting.jarvis.io/app"] + "." + variables.appsDomain}}}

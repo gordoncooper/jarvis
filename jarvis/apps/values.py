@@ -1,10 +1,5 @@
-"""An env's hosted apps: its values/apps.yaml, and the wiring core renders from it.
-
-CONTRACT: core/feature/app-hosting/CONTRACT.md. The file's shape is app hosting's settings schema
-(core/feature/app-hosting/values.schema.json); what spans entries or needs the env's ranges is here. env-schema also checks each app at its
-pinned tag; render_apps.py writes the wiring, and for an app with a chart its release, from the
-env and each app file at its pinned tag.
-"""
+"""An env's hosted apps: its values/apps.yaml (core/feature/app-hosting/values.schema.json), the rules that span
+its entries or need the env's ranges, and the wiring app hosting's render hook writes from it."""
 
 from __future__ import annotations
 
@@ -12,9 +7,12 @@ import ipaddress
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+
+if TYPE_CHECKING:
+    from jarvis import features
 
 # envs/<env>/values/apps.yaml: the apps repository, the LAN's ranges, and under apps one entry per
 # app the env runs, keyed by its name.
@@ -50,7 +48,8 @@ _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.
 # Ports no lan-port grant takes. In shared-address mode an app's LAN port listens on each edge
 # node's own address, beside core's doors and the node's own services: the inbound ports k3s
 # opens with core's config (infra/ansible/roles/k3s/templates), which turns on no embedded
-# registry and keeps flannel's VXLAN backend.
+# registry and keeps flannel's VXLAN backend. 53 is the edge nodes' stub resolver's in every env,
+# App DNS on or off: ServiceLB's hostPort would capture the node's own lookups at 127.0.0.53.
 RESERVED_PORTS = {
     "53/TCP": "App DNS", "53/UDP": "App DNS", "80/TCP": "core's web door", "443/TCP": "core's web door",
     "22/TCP": "SSH", "6443/TCP": "the Kubernetes API", "10250/TCP": "the kubelet",
@@ -348,6 +347,22 @@ class _Dumper(yaml.SafeDumper):
 _Dumper.add_representer(
     str, lambda dumper, text: dumper.represent_scalar("tag:yaml.org,2002:str", text, style="|" if "\n" in text else None)
 )
+
+
+def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
+    """App hosting's render hook: the wiring of each listed app, read at its pinned tag, in
+    generated/apps.yaml on the root path, and each sealed credential's registration on both stages."""
+    from jarvis import features  # noqa: F811
+    from jarvis.apps import backups, checkout
+    from jarvis.schema.env import resolve_cluster_vars
+
+    data, _ = load_values(env_dir)
+    namespaces = backups.registered(env_dir, data)
+    entries = tuple(backups.registration_entry(namespace) for namespace in namespaces)
+    files = backups.registration_files(namespaces)
+    if app_names(data):
+        files[GENERATED_REL] = render(data, resolve_cluster_vars(cluster_vars), hosting(env_dir), checkout.apps_repo_root(env_dir))
+    return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries)
 
 
 def render(data: dict[str, Any], cluster_vars: dict[str, Any], settings: dict[str, Any], apps_root: Path) -> str:

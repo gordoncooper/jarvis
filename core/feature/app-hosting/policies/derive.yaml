@@ -23,9 +23,10 @@ spec:
         apiVersions: [v1alpha1]
         operations: [CREATE, UPDATE]
         resources: [apps]
-  matchConditions:
-    - name: app-namespace
-      expression: object.metadata.namespace.startsWith('app-')
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
   variables:
     - name: ns
       expression: object.metadata.namespace

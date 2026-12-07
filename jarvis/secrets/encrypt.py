@@ -8,7 +8,6 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.apps import backups as _app_backups
 from jarvis.env.runtime import instance_root
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.secrets import sops as _sops
@@ -27,13 +26,10 @@ def seal(
     *,
     sops_bin: str | None = None,
     force: bool = False,
-    namespace: str | None = None,
     folder: str | None = None,
 ) -> Path:
-    """Write name.sops.yaml under envs/<env>/secrets/, or under secrets/<folder>/ for an app's
-    credential, its Secret in namespace. Fails if present unless force."""
-    if folder is None and _app_backups.is_secret_name(name):
-        raise SystemExit(f"refusing {name}: seal an app's backup credential with --app")
+    """Write name.sops.yaml under envs/<env>/secrets/[<folder>/]. Fails if present unless force, and a
+    replaced Secret keeps the namespace its sealed file holds in the clear."""
     out = _sops.secret_path(_repo_root(), env, name, folder)
     try:
         doc = yaml.safe_load(plaintext)
@@ -47,6 +43,7 @@ def seal(
     meta = doc.get("metadata") or {}
     if meta.get("name") and meta.get("name") != name:
         raise SystemExit("metadata.name must match --name")
+    namespace = ((yaml.safe_load(out.read_text(encoding="utf-8")) or {}).get("metadata") or {}).get("namespace") if out.is_file() else None
     if namespace is not None and meta.get("namespace") not in (None, namespace):
         raise SystemExit(f"metadata.namespace must be {namespace}")
     meta["name"] = name
@@ -69,36 +66,11 @@ def seal(
     return out
 
 
-def seal_app_credential(
-    env: str,
-    app: str,
-    plaintext: str,
-    *,
-    sops_bin: str | None = None,
-    force: bool = False,
-) -> Path:
-    """Write an app's backup credential where bootstrap-secrets does: secrets/<app>/, Secret in platform-backups."""
-    if not _app_backups.APP_NAMESPACE.fullmatch(app):
-        raise SystemExit("refusing --app: it must be a hosted app namespace, app-<name>")
-    return seal(
-        env,
-        _app_backups.secret_name(app),
-        plaintext,
-        sops_bin=sops_bin,
-        force=force,
-        namespace=_app_backups.SECRET_NAMESPACE,
-        folder=app,
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis encrypt", description=__doc__)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
-    parser.add_argument("--name", help="Secret name (<component>-<purpose>)")
-    parser.add_argument(
-        "--app",
-        help="A hosted app's namespace, app-<name>: seal its backup credential. Takes no --name",
-    )
+    parser.add_argument("--name", required=True, help="Secret name (<component>-<purpose>)")
+    parser.add_argument("--folder", help="The folder under the env's secrets/ the file goes in")
     parser.add_argument(
         "--force",
         action="store_true",
@@ -106,10 +78,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("file", nargs="?", help="Plaintext Secret YAML (default: stdin)")
     args = parser.parse_args(argv)
-    if args.app and args.name:
-        parser.error("--app takes no --name")
-    if not args.app and not args.name:
-        parser.error("--name or --app is required")
 
     if args.file:
         try:
@@ -123,10 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     if not plaintext.strip():
         raise SystemExit("empty input")
 
-    if args.app:
-        path = seal_app_credential(args.env, args.app, plaintext, force=args.force)
-    else:
-        path = seal(args.env, args.name, plaintext, force=args.force)
+    path = seal(args.env, args.name, plaintext, force=args.force, folder=args.folder)
     print(path.relative_to(_repo_root()))
     return 0
 

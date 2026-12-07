@@ -222,7 +222,7 @@ def test_app_credential_is_its_own_and_never_minted_twice(root: Path) -> None:
     """Rule: an app's run seals its own password and an apps-server login named for its namespace, in its own
     folder, once; an app the env does not list, or a credential git records, is refused before any write."""
     before = _tree(root)
-    assert _refused(mint.bootstrap_app, ENV, "app-shop") == "refusing app-shop: the env does not list shop in values/apps.yaml"
+    assert _refused(mint.bootstrap_app, ENV, "app-shop") == "refusing app-shop: it is the namespace of no app values/apps.yaml lists, app-<name>"
     assert _tree(root) == before
     (root / "envs/env-test/values/apps.yaml").write_text("apps:\n  shop:\n    version: v0.1.0\n")
     assert mint.bootstrap_app(ENV, "app-shop") == [APP]

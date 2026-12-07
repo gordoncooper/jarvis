@@ -19,8 +19,6 @@ from jarvis import features as _features
 SWITCHES_FILE = "values/switches.yaml"
 # The features an env turns on.
 FEATURES = "features"
-# The feature core's code still reads by name until its row's hooks take its last reader.
-APP_HOSTING = "app-hosting"
 # The rendered wiring, under envs/<env>/flux/.
 ROOT_REL = "kustomization.yaml"
 FEATURES_STAGE_REL = "kustomizations/features.yaml"
@@ -134,16 +132,9 @@ def features_stage(env: str, substitute: dict[str, str]) -> str:
     return _dump(doc)
 
 
-def root_kustomization(*, apps_generated: str | None) -> str:
-    """The root Flux path's list; the app wiring render joins it once the env lists an app."""
-    resources = [
-        CORE_FLUX_BASE,
-        "generated/cluster-vars-configmap.yaml",
-        "sync.yaml",
-        FEATURES_STAGE_REL,
-    ]
-    if apps_generated:
-        resources.append(apps_generated)
+def root_kustomization(extra: Sequence[str] = ()) -> str:
+    """The root Flux path's list, with what a listed feature's render adds (app hosting's wiring)."""
+    resources = [CORE_FLUX_BASE, "generated/cluster-vars-configmap.yaml", "sync.yaml", FEATURES_STAGE_REL, *extra]
     return _dump({"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": resources})
 
 

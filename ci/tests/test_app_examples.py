@@ -19,7 +19,6 @@ import yaml
 
 from jarvis.apps import values as _apps
 from jarvis.apps.app_file import chart_objects, check_folder
-from jarvis.render.apps import render_env
 from jarvis.schema import env as env_schema
 from support import PASS, REPO_ROOT, app_deploy, app_doc, app_mutated, copy_sample, run_admission, sample_root
 
@@ -41,9 +40,8 @@ def _env(tmp_path: Path, *, lan_line: bool = True) -> tuple[Path, Path, dict]:
     if lan_line:
         values["lan-demo"]["grants"] = ["lan-port 8080/TCP"]
     _write(env_dir, values)
-    text = render_env(env_dir)
-    assert text is not None
-    (env_dir / "flux" / _apps.GENERATED_REL).write_text(text, encoding="utf-8")
+    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    (env_dir / "flux" / _apps.GENERATED_REL).write_text(_apps.rendered(env_dir, cluster_vars).files[_apps.GENERATED_REL], encoding="utf-8")
     return instance, env_dir, values
 
 
@@ -79,7 +77,7 @@ def test_committed_env_00_render_wires_the_examples_and_passes_env_schema() -> N
     assert list(subs) == APPS
     assert subs["lan-demo"]["app_grant_lan_ports"] == "8080/TCP"
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    assert env_schema._apps_problems(env_dir, sample_root("app-hosting"), cluster_vars) == []
+    assert env_schema.apps_problems(env_dir, cluster_vars) == []
 
 
 def test_examples_pass_admission_with_the_env_line(tmp_path: Path) -> None:
@@ -107,6 +105,6 @@ def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> Non
     values["lan-demo"]["values"] = {"defaultPodOptions": {"hostNetwork": True}}
     _write(env_dir, values)
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    problems = env_schema.apps_problems(env_dir, env_dir.parent.parent, cluster_vars)
+    problems = env_schema.apps_problems(env_dir, cluster_vars)
     where = f"envs/env-00/{_apps.APPS_VALUES}: lan-demo {values['lan-demo']['version']}: lan-demo chart {_chart('lan-demo')['version']}"
     assert problems == [f"{where}: app-file: app-lan-demo/Deployment/lan-demo: grant: host network and host ports need the app file's risky.hostNetwork"]
