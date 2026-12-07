@@ -108,6 +108,38 @@ def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> N
     ]
 
 
+_ELSEWHERE = (f"envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: an app credential's Secret is in namespace platform-backups;"
+              " delete the file and seal it again from a manifest that names platform-backups")
+_UNREAD = (f"env-00: envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml is sealed but nothing reads it: no rendered Kustomization"
+           " lists it; run jarvis render --env env-00, then delete it if it is still unread, or enable what uses it")
+
+
+@pytest.mark.parametrize(
+    ("namespace", "hosting", "message"),
+    [
+        pytest.param(APP, True, _ELSEWHERE, id="the-apps"),
+        pytest.param(None, True, _ELSEWHERE, id="none"),
+        pytest.param(APP, False, _UNREAD, id="hosting-off"),
+    ],
+)
+def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, namespace: str | None, hosting: bool,
+                                                                  message: str) -> None:
+    """Rule: while app hosting is listed, an app credential's Secret is in platform-backups, where the apps server,
+    restic-check and restic-offsite read it; one sealed with another namespace or none fails env-schema, which names the
+    file. Off, its secrets hook does not run, and the file is one nothing reads."""
+    env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
+    sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    sealed.write_text(sealed.read_text(encoding="utf-8").replace(
+        "\n    namespace: platform-backups\n", "\n" if namespace is None else f"\n    namespace: {namespace}\n"), encoding="utf-8")
+    if not hosting:
+        set_switches(env_dir, features=[feature for feature in FEATURES if feature != "app-hosting"])
+        (env_dir / "values" / "apps.yaml").write_text("", encoding="utf-8")
+        render_switches(env_dir, tmp_path)
+    with pytest.raises(ValidationError) as caught:
+        validate_one_env(tmp_path, "env-00")
+    assert caught.value.messages == [message]
+
+
 @pytest.fixture
 def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A copy of the sample, as the instance jarvis secrets mints into."""
@@ -132,19 +164,14 @@ def test_bootstrap_app_mints_an_app_credential_once(instance: Path) -> None:
     assert _tree(instance) == before
 
 
-@pytest.mark.parametrize(
-    ("namespace", "refusal"),
-    [
-        pytest.param("notes", "refusing notes: it must be a hosted app namespace, app-<name>", id="no-app-prefix"),
-        pytest.param("platform-backups", "refusing platform-backups: it must be a hosted app namespace, app-<name>", id="core-namespace"),
-        pytest.param("app-", "refusing app-: it must be a hosted app namespace, app-<name>", id="empty-name"),
-        pytest.param("app-Notes", "refusing app-Notes: it must be a hosted app namespace, app-<name>", id="upper-case"),
-        pytest.param("app-photos", "refusing app-photos: the env does not list photos in values/apps.yaml", id="unlisted-app"),
-    ],
-)  # fmt: skip
-def test_bootstrap_app_refuses_before_any_write(instance: Path, namespace: str, refusal: str) -> None:
-    """Rule: a name that is not a hosted app namespace, or an app the env does not list, is refused before any write."""
-    before = _tree(instance)
-    with pytest.raises(SystemExit) as caught:
-        mint.bootstrap_app("env-00", namespace, sops_bin=shutil.which("sops"))
-    assert (caught.value.code, _tree(instance)) == (refusal, before)
+@pytest.mark.parametrize("listed", [True, False], ids=["app-hosting-on", "app-hosting-off"])
+def test_secrets_mints_app_credentials_only_while_app_hosting_is_listed(instance: Path, listed: bool) -> None:
+    """Rule: jarvis secrets runs app hosting's secrets hook only while the env lists it: on, it mints an app's missing
+    credential; off, it mints none."""
+    env_dir = instance / "envs" / "env-00"
+    sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    sealed.unlink()
+    if not listed:
+        set_switches(env_dir, features=[feature for feature in FEATURES if feature != "app-hosting"])
+    created = mint.bootstrap("env-00", sops_bin=shutil.which("sops"))
+    assert (created, sealed.is_file()) == (([str(sealed.relative_to(instance))], True) if listed else ([], False))

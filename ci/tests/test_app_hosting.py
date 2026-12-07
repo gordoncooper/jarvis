@@ -15,16 +15,12 @@ from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
-from support import REPO_ROOT, copy_sample, sample_root
-
-EXAMPLE = sample_root("app-hosting") / "envs" / "env-00"
+from support import REPO_ROOT, copy_sample
 
 
 def _tree(tmp_path: Path) -> Path:
     """An instance holding env-00 with its apps."""
-    instance = tmp_path / "instance"
-    shutil.copytree(EXAMPLE, instance / "envs" / "env-00")
-    return instance
+    return copy_sample(tmp_path / "instance", "app-hosting")
 
 
 def _edit(path: Path, old: str, new: str) -> None:
@@ -81,9 +77,11 @@ def test_env_grants_that_fit_pass() -> None:
 
 
 def _schema_errors(instance: Path) -> list[str]:
-    env_dir = instance / "envs" / "env-00"
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    return env_schema._apps_problems(env_dir, instance, cluster_vars)
+    try:
+        env_schema.validate_one_env(instance, "env-00")
+    except env_schema.ValidationError as error:
+        return error.messages
+    return []
 
 
 _APP_PIECES = {
@@ -233,7 +231,7 @@ def test_lan_ranges_stay_private_and_clear_of_the_cluster(tmp_path: Path, lan_ci
     env_dir = instance / "envs" / "env-00"
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
     (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump({"lan_cidrs": lan_cidrs}), encoding="utf-8")
-    assert env_schema.apps_problems(env_dir, instance, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
+    assert env_schema.apps_problems(env_dir, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
 
 
 def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

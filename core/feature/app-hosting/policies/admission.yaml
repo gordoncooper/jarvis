@@ -517,7 +517,7 @@ spec:
       expression: "object.kind == 'Service' && has(object.metadata.annotations) ? object.metadata.annotations : {}"
     - name: lanName
       expression: >-
-        namespaceObject.metadata.name.substring(4) + '.' + variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')
+        namespaceObject.metadata.labels['hosting.jarvis.io/app'] + '.' + variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')
     - name: volsyncOwned
       expression: >-
         object.kind == 'PersistentVolumeClaim' && has(object.metadata.ownerReferences) &&

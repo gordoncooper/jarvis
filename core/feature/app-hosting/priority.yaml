@@ -38,9 +38,11 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [jobs, cronjobs]
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
   matchConditions:
-    - name: app-namespace
-      expression: request.namespace.startsWith('app-')
     - name: not-a-mover
       expression: request.userInfo.username != 'system:serviceaccount:volsync:volsync'
   mutations:

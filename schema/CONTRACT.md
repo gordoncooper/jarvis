@@ -30,7 +30,7 @@ What each env under `envs/<env>/` may set. Run from an instance repository, the 
 | Each app with `backups` on and a `backup: true` volume has its credential sealed | env-schema |
 | `k3s-token`, `cert-manager-ca`, `backups-restic` (`jarvis init` seals them); `alerts-notify` while alerts is listed, `backups-offsite` while the off-host copy is; an app credential only in its own `secrets/app-<name>/` | env-schema |
 | An `ssh://` root has `secrets/flux-deploy-key.sops.yaml` | env-schema |
-| Every sealed file has a reader (a feature's, listed or not), and opens for exactly the env's recipients | env-schema |
+| Every sealed file has a reader (Ansible's k3s token, the deploy key, a feature's, listed or not, or one a Kustomization of the rendered `flux/` lists), and opens for exactly the env's recipients | env-schema |
 | `.sops.yaml` has one age creation rule per env, and none for an env that does not exist | env-schema |
 | Every `${…}` a manifest reads exists; Flux's strict substitution fails the reconcile otherwise | `jarvis validate` builds with `flux build --strict-substitute` |
 | Core holds no env name, hostname, `dns_suffix`, `ssh_user` or owner handle | review |

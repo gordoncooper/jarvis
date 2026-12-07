@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 import yaml
@@ -206,7 +207,8 @@ def userinfo(username: str) -> dict:
 def mutated(docs: list[dict], username: str, names: tuple[str, ...] = ("app-priority",),
             context: tuple[dict, ...] = ()) -> tuple[list[dict], str]:
     """docs as app-hosting's MutatingPolicies names leave them at admission when username writes
-    them, and the CLI's error. context: the objects their resource.get reads."""
+    them, and the CLI's error. context: the objects their resource.get reads, among them the
+    Namespaces whose labels the policies select."""
     from jarvis.checks.rendered import _tool
 
     files = {"policy": [doc for path in (HOSTING / "priority.yaml", HOSTING / "lan-name.yaml")
@@ -214,20 +216,28 @@ def mutated(docs: list[dict], username: str, names: tuple[str, ...] = ("app-prio
                         if doc["kind"] == "MutatingPolicy" and doc["metadata"]["name"] in names],
              "resources": docs, "userinfo": [userinfo(username)],
              "context": [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "c"},
-                          "spec": {"resources": list(context)}}]}  # fmt: skip
+                          "spec": {"resources": list(context)}}],
+             "values": [_namespace_values(doc["metadata"] for doc in context if doc.get("kind") == "Namespace")]}  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="jarvis-mutate-") as work:
         for key, value in files.items():
             (Path(work) / f"{key}.yaml").write_text(yaml.safe_dump_all(value, sort_keys=False), encoding="utf-8")
         out = Path(work) / "out.yaml"
         proc = subprocess.run(
             [_tool("kyverno"), "apply", f"{work}/policy.yaml", "--resource", f"{work}/resources.yaml", "--remove-color",
-             "--userinfo", f"{work}/userinfo.yaml", "--context-file", f"{work}/context.yaml", "-o", str(out)],
+             "--userinfo", f"{work}/userinfo.yaml", "--context-file", f"{work}/context.yaml", "--values-file",
+             f"{work}/values.yaml", "-o", str(out)],
             capture_output=True, text=True, check=False,
         )  # fmt: skip
         if proc.returncode or ", error: 0," not in proc.stdout:
             return docs, (proc.stderr or proc.stdout).strip()
         changed = {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(out.read_text(encoding="utf-8")) if doc} if out.is_file() else {}
     return [changed.get((doc.get("kind"), (doc.get("metadata") or {}).get("name")), doc) for doc in docs], ""
+
+
+def _namespace_values(namespaces: Iterable[dict]) -> dict:
+    """The Kyverno CLI's stand-in for the namespaces it reads: each one's name and labels."""
+    return {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Value", "metadata": {"name": "v"},
+            "namespaceSelector": [{"name": meta["name"], "labels": meta.get("labels") or {}} for meta in namespaces]}
 
 
 def admission_problems(app: dict, name: str, objects: list[dict]) -> list[str]:
@@ -244,13 +254,13 @@ def _admission(key: str) -> tuple[str, ...]:
     app, name, objects = json.loads(key)
     namespace, tenant = f"app-{name}", f"system:serviceaccount:flux-system:app-{name}"
     objects = [{**doc, "metadata": {"namespace": namespace, **(doc.get("metadata") or {})}} for doc in objects]
-    objects, error = mutated(objects, tenant)
+    labels = {"kubernetes.io/metadata.name": namespace, "hosting.jarvis.io/app": name}
+    objects, error = mutated(objects, tenant, context=({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace, "labels": labels}},))
     if error:
         return (f"app-priority: {error}",)
     rules = [doc for doc in yaml.safe_load_all((HOSTING / "policies" / "admission.yaml").read_text(encoding="utf-8"))
              if doc["metadata"]["name"] == "app-tenant" or (doc["kind"], doc["metadata"]["name"]) == ("ValidatingAdmissionPolicy", "app-file")]
-    values = {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Value", "metadata": {"name": "v"},
-              "namespaceSelector": [{"name": namespace, "labels": {"kubernetes.io/metadata.name": namespace, "hosting.jarvis.io/app": name}}]}
+    values = _namespace_values([{"name": namespace, "labels": labels}])
     return tuple(policies(objects, [*rules, app_file_binding(name)], {
         "--parameter-resource": [{**app, "metadata": {**app["metadata"], "namespace": namespace}}], "--values-file": [values],
         "--userinfo": [userinfo(tenant)], "--crd-paths": [stand_in_crd("gateway.networking.k8s.io", "v1", "HTTPRoute")]}))  # fmt: skip

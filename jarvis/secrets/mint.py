@@ -32,8 +32,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from jarvis import features as _features
 from jarvis.apps import backups as _app_backups
 from jarvis.apps import values as _apps
+from jarvis.env import switches as _switches
 from jarvis.env.runtime import instance_root, kubeconfig_for
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
@@ -400,8 +402,12 @@ def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
 def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: bool = False) -> list[str]:
     created: list[str] = []
     _refuse_unsafe_regeneration(env, new_restic_password=new_restic_password)
-    apps = _apps_needing_credentials(env)
     sops = sops_bin or _sops.require_sops()
+    env_dir = _repo_root() / "envs" / env
+    # Each listed feature's own secrets first: each reads what it needs before it writes.
+    for name in _switches.listed(env_dir):
+        if mint := _features.hook(name, "secrets"):
+            created += mint(env_dir, sops)
     secrets = _secrets_dir(env)
     ca_secret = secrets / CA_SECRET_FILENAME
     ca_root = _ca_root_path(env)
@@ -422,8 +428,6 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
         if spec.filename == CA_SECRET_FILENAME and not ca_root.exists():
             _write_public_root(ca_root, document["stringData"]["tls.crt"])
             created.append(str(ca_root.relative_to(_repo_root())))
-    for app in apps:
-        created += bootstrap_app(env, f"app-{app}", sops_bin=sops)
     if not ca_root.exists() and ca_secret.exists():
         print(
             f"bootstrap-secrets: {ca_root.relative_to(_repo_root())} is missing; "
@@ -442,15 +446,7 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
     Every refusal runs before the first write. A credential git already records is never
     minted again: its repositories only open with the password it holds.
     """
-    if not _app_backups.APP_NAMESPACE.fullmatch(namespace):
-        raise SystemExit(f"refusing {namespace}: it must be a hosted app namespace, app-<name>")
     repo = _repo_root()
-    env_dir = repo / "envs" / env
-    data, errors = _apps.load_values(env_dir)
-    if errors or namespace.removeprefix("app-") not in _apps.app_names(data):
-        raise SystemExit(f"refusing {namespace}: the env does not list {namespace.removeprefix('app-')} in {_apps.APPS_VALUES}")
-    if not _apps.backups_on(data, namespace.removeprefix("app-")):
-        raise SystemExit(f"refusing {namespace}: {_apps.APPS_VALUES} turns {namespace.removeprefix('app-')}'s backups off")
     missing = []
     for spec in _app_specs(namespace):
         path = _sops.secret_path(repo, env, _secret_name(spec.filename), spec.folder)
@@ -478,12 +474,37 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
     return created
 
 
-def _apps_needing_credentials(env: str) -> list[str]:
-    """The apps whose credential bootstrap mints if missing (jarvis.apps.backups.needing_credentials),
-    read before anything is written."""
+def app_credentials(env_dir: Path, sops: str | None = None) -> list[str]:
+    """App hosting's secrets hook: with sops, mints each app credential the env lacks; without, a line for each one amiss."""
+    env, secrets = env_dir.name, env_dir / "secrets"
+    sealed = sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml"))
+    if sops is not None:
+        return [path for app in _apps_needing_credentials(env_dir) for path in bootstrap_app(env, f"app-{app}", sops_bin=sops)]
+    try:
+        needing = _apps_needing_credentials(env_dir)
+    except SystemExit:
+        needing = []  # the problems hook says why the apps can't be read
+    return [
+        f"envs/{env}/{_apps.APPS_VALUES}: {app}: backups are on and it keeps a backup: true volume, so its credential is"
+        f" sealed: jarvis secrets --env {env} (or set backups: false)"
+        for app in needing
+        if not (env_dir.parents[1] / _app_backups.sealed_rel(env, f"app-{app}")).is_file()
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app credential is sealed only in its own folder, envs/{env}/secrets/{namespace}/"
+        for path in sealed
+        if path.parent != secrets / (namespace := path.name.removeprefix(_app_backups.secret_name("")).removesuffix(".sops.yaml"))
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app credential's Secret is in namespace {_app_backups.SECRET_NAMESPACE};"
+        f" delete the file and seal it again from a manifest that names {_app_backups.SECRET_NAMESPACE}"
+        for path in sealed
+        if _sops.clear_namespace(path) != _app_backups.SECRET_NAMESPACE
+    ]
+
+
+def _apps_needing_credentials(env_dir: Path) -> list[str]:
+    """The apps whose credential bootstrap mints if missing (jarvis.apps.backups.needing_credentials)."""
     from jarvis.apps import checkout as _apps_checkout
 
-    env_dir = _repo_root() / "envs" / env
     data, errors = _apps.load_values(env_dir)
     if errors or not _apps.app_names(data):
         return []

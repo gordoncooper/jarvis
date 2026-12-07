@@ -80,9 +80,9 @@ The restic passwords, the CA and the k3s tokens live in running systems too, so 
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Do not delete sealed files or run `jarvis secrets`.
 3. **The cluster is up and every key is gone:** make a new age key (`age-keygen -pq=false -o <file>`, core's X25519 kind), put its public key on the env's rule in place of the lost keys, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
    - `secrets/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --force <file>`.
-   - `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`: `jarvis encrypt --env <env> --app app-<name> --force <file>`.
+   - `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`: `jarvis encrypt --env <env> --folder app-<name> --name backups-restic-app-<name> --force <file>`.
 
-   Never print a value. Prove the new key with `jarvis age-key-check` before replacing `flux-system/sops-age`. Do not run `jarvis secrets`.
+   A replaced file's Secret keeps its namespace (an app credential's is `platform-backups`); for a missing file the manifest gives it, so an app credential's names `metadata.namespace: platform-backups`. Never print a value. Prove the new key with `jarvis age-key-check` before replacing `flux-system/sops-age`. Do not run `jarvis secrets`.
 4. **The cluster is gone too:** `jarvis secrets` mints new values; rotate restic and the CA before treating them as live.
 5. **`jarvis site` warns of a `sops-age` that holds another key too:** step 1, run with an older core, put the recovery key in the cluster beside the working key, so it is in etcd and every snapshot since. Make the Secret again from the working key: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret sops-age && jarvis site --tags flux-operator`. Then replace the recovery key: take its public key off the env's rule in `.sops.yaml`, run `jarvis secrets --update-recipients`, then `jarvis secrets --add-recovery-key`, and commit and push.
 

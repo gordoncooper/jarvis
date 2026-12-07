@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jarvis.apps.app_file import check_folder, stand_in_crd, userinfo
+from jarvis.apps.app_file import check_folder, mutated, stand_in_crd, userinfo
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from support import (
@@ -200,7 +200,8 @@ def _classed(doc: dict) -> dict:
 
 def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
     """Rule: app-priority sets hosted-app on every workload the tenant ships, over any class it picks, and leaves
-    VolSync's movers as they are; admission refuses a pod or workload at another class or none."""
+    VolSync's movers as they are, and a namespace without app hosting's label, whatever its name; admission refuses a
+    pod or workload at another class or none."""
     deployment = next(doc for doc in app_deploy(APPS, "web-demo") if doc["kind"] == "Deployment")
     deployment["spec"]["template"]["spec"]["priorityClassName"] = "system-cluster-critical"
     workloads = [deployment, *(_workload(kind, name, "web-demo", priorityClassName=None)
@@ -209,6 +210,9 @@ def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
     assert classed == [_classed(doc) for doc in workloads]
     mover = app_job("volsync-src-data", "notes", priorityClassName=None)
     assert app_mutated(ENV, [mover], user=VOLSYNC) == [mover]
+    by_hand = _workload("Job", "migrate", "by-hand", priorityClassName=None)
+    unlabelled = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "app-by-hand", "labels": {}}}
+    assert mutated([by_hand], TENANT.format(app="by-hand"), ("app-priority",), (unlabelled,)) == ([by_hand], "")
     for doc in workloads:
         doc["metadata"]["name"] += "-unmutated"
     run_admission(tmp_path, ENV, "priority", None, [
@@ -552,9 +556,10 @@ def _network_policy(app: str, name: str, spec: dict) -> dict:
 
 
 def _namespaces(apps: dict[str, list[str]]) -> list[dict]:
-    """What app-derive reads: each App's namespace, rendered with the env's lines for it, and platform-backups."""
+    """What app-derive reads: each App's namespace, rendered with the env's lines for it, platform-backups, and
+    app-stray, which app hosting's label does not mark."""
     return [*(next(doc for doc in app_wiring(app, grants) if doc["kind"] == "Namespace") for app, grants in apps.items()),
-            {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "platform-backups"}}]
+            *({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}} for name in ("platform-backups", "app-stray"))]
 
 
 _DERIVED = {"quota": "app", "web": "app-web", "internet": "app-internet", "lan-all": "app-lan-all", "lan": "app-lan",
@@ -599,11 +604,13 @@ def _derived_route(app: str, name: str, hosts: list[str], service: str, port: in
 
 def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
     """Rule: the quota, each web entry's route but an ownRoute one, and each allow come from the App's network
-    section only, app to app one side each, LAN ports and custom hostnames as granted; backups from the credential."""
+    section only, app to app one side each, LAN ports and custom hostnames as granted; backups from the credential,
+    into a namespace app hosting's label marks."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
     wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80, "hostnames": ["wiki.example.org", "old.example.org"]},
                                                   {"name": "admin", "service": "wiki-admin", "port": 8080}]})
     credential = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "backups-restic-app-notes", "namespace": "platform-backups"}}
+    stray = {**credential, "metadata": {**credential["metadata"], "name": "backups-restic-app-stray"}}
     peers = lambda names: {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": [f"app-{n}" for n in names]}]}  # noqa: E731
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -619,7 +626,7 @@ def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
     partial, ungranted = (app_doc(APPS, name, network=lan["spec"]["network"]) for name in ("lan-partial", "lan-ungranted"))
     partial_ports = _network_policy("lan-partial", "app-ports", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 8080, "protocol": "TCP"}]}]})
-    _derive_test(tmp_path, [notes, photos, web, lan, wiki, credential, partial, ungranted],
+    _derive_test(tmp_path, [notes, photos, web, lan, wiki, credential, stray, partial, ungranted],
                  {"notes": [], "photos": [], "web-demo": [], "lan": ENV["lan"][1], "wiki": ["hostname wiki.example.org"],
                   "lan-partial": ["lan-port 443/TCP"], "lan-ungranted": []}, [
         ("quota", (notes, _quota("notes", "1", "1Gi"))),
@@ -643,6 +650,7 @@ def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
         ("route-admin", (wiki, _derived_route("wiki", "app-web-admin", [f"wiki-admin.apps.{SUFFIX}"], "wiki-admin", 8080))),
         ("hostnames", (wiki, _derived_route("wiki", "app-hostnames", ["wiki.example.org"], "wiki", 80, "apps-granted"))),
         ("backups", (credential, backups)),
+        ("backups", (stray, None)),
     ])
 
 

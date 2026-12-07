@@ -29,13 +29,15 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [persistentvolumeclaims]
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
   matchConditions:
     - name: enrolled
       expression: pvc-backup's
     - name: not-a-mover
       expression: pvc-backup's
-    - name: app-namespace
-      expression: object.metadata.namespace.startsWith('app-')
   variables:
     # The app's own credential with a password, or none: nothing is generated without one.
     - name: credentials
@@ -59,7 +61,8 @@ spec:
         || generator.apply(object.metadata.namespace, variables.generated)
 ---
 # app-derive-backups: an app reaches the apps rest-server only once the env registers its
-# credential (platform-backups/backups-restic-app-<name>). Removing the credential removes the allow.
+# credential (platform-backups/backups-restic-app-<name>), and only in a namespace app hosting's
+# label marks. Removing the credential removes the allow.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -82,6 +85,9 @@ spec:
         object.metadata.namespace == "platform-backups"
         && object.metadata.name.startsWith("backups-restic-app-")
   variables:
+    - name: labelled
+      expression: >-
+        "hosting.jarvis.io/app" in resource.get("v1", "namespaces", "", object.metadata.name.substring(15)).metadata.?labels.orValue({})
     - name: allow
       expression: >-
         {"apiVersion": dyn("networking.k8s.io/v1"), "kind": dyn("NetworkPolicy"),
@@ -91,4 +97,4 @@ spec:
                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "restic-apps"}}}],
            "ports": [{"port": 8000, "protocol": "TCP"}]}]})}
   generate:
-    - expression: generator.apply(object.metadata.name.substring(15), [variables.allow])
+    - expression: "!variables.labelled || generator.apply(object.metadata.name.substring(15), [variables.allow])"

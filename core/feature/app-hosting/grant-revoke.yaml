@@ -200,9 +200,8 @@ data:
         return False
 
 
-    def read_app(namespace):
+    def read_app(namespace, name):
         """The App, or None once the API server says it is gone."""
-        name = namespace.removeprefix("app-")
         status, app = call("GET", f"/apis/hosting.jarvis.io/v1alpha1/namespaces/{namespace}/apps/{name}")
         if status == 404:
             return None
@@ -231,7 +230,7 @@ data:
                 print(f"skipping {name}: not a listed app", flush=True)
                 continue
             try:
-                app = read_app(name)
+                app = read_app(name, namespace["metadata"]["labels"]["hosting.jarvis.io/app"])
                 stop_refused(name, app is None)
                 close_network(name, namespace["metadata"].get("annotations") or {}, app or {})
             except (RuntimeError, OSError, KeyError, ValueError) as error:

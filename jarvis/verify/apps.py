@@ -27,8 +27,8 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
     """The cluster-wide admission bindings exist. Every listed app's namespace carries its label,
     network baseline and LimitRange; its annotations hold exactly the env's grants; each web
     entry its App does not route itself has core's route; every HTTPRoute hostname in it is a web
-    entry's <name>[-<entry>].apps.<dns suffix> or a granted hostname. An app- namespace the env no
-    longer lists is reported."""
+    entry's <name>[-<entry>].apps.<dns suffix> or a granted hostname. A namespace app hosting's label
+    names an app the env no longer lists is reported."""
     namespaces = {_key(item)[1]: item for item in _list(kubectl, "namespaces", "list namespaces")}
     policies = {_key(item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies")}
     ranges = {_key(item) for item in _list(kubectl, "limitranges", "list LimitRanges")}
@@ -69,7 +69,8 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
                     problems.append(f"{namespace}/{_key(route)[1]}: hostname {host!r} is not a web entry's or granted")
     if problems:
         raise CheckError("; ".join(problems))
-    leftover = sorted(name for name in namespaces if name.startswith("app-") and name.removeprefix("app-") not in listed)
+    labelled = {name: ((item.get("metadata") or {}).get("labels") or {}).get("hosting.jarvis.io/app") for name, item in namespaces.items()}
+    leftover = sorted(name for name, app in labelled.items() if app is not None and app not in listed)
     if leftover:
         raise CheckWarning(
             f"{', '.join(leftover)}: the env no longer lists these apps; delete what they left "
@@ -77,9 +78,7 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
         )
 
 
-def check_declared_unbacked(kubectl: Kubectl) -> str | None:
-    """An app PVC annotated backup: none is one its App declares backup: false, and passes with a
-    note that names it. Any other app PVC with that annotation fails."""
+def check_declared_unbacked(kubectl: Kubectl, namespaces: set[str]) -> str | None:
     declared = {
         (_key(app)[0], volume.get("name"))
         for app in _list(kubectl, "apps.hosting.jarvis.io", "list Apps")
@@ -89,7 +88,7 @@ def check_declared_unbacked(kubectl: Kubectl) -> str | None:
     reported, problems = [], []
     for pvc in _list(kubectl, "pvc", "list PVCs"):
         namespace, name = _key(pvc)
-        if not namespace.startswith("app-") or ((pvc.get("metadata") or {}).get("annotations") or {}).get("backup") != "none":
+        if namespace not in namespaces or ((pvc.get("metadata") or {}).get("annotations") or {}).get("backup") != "none":
             continue
         if (pvc.get("metadata") or {}).get("labels", {}).get("app.kubernetes.io/created-by") == "volsync":
             continue
@@ -123,12 +122,13 @@ def app_namespaces(env_dir: Path) -> set[str]:
 
 def apps_checks(ctx: Context) -> list[Check]:
     """App hosting's standing checks (its row in jarvis/features.py), with an app listed or none."""
-    data, errors = _apps.load_values(ctx.repo_root / "envs" / ctx.env)
+    env_dir = ctx.repo_root / "envs" / ctx.env
+    data, errors = _apps.load_values(env_dir)
     if errors:
         raise CheckError(f"values/apps.yaml: {'; '.join(errors)}")
     on = [f"app-{app}" for app in _apps.app_names(data) if _apps.backups_on(data, app)]
     return [
         (70, "hosted app baseline", lambda: check_app_baseline(ctx.kubectl, data=data, dns_suffix=str(ctx.values["dns_suffix"]))),
-        (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl)),
+        (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl, app_namespaces(env_dir))),
         (72, "hosted app backups", lambda: check_app_backups(ctx.kubectl, on=on)),
     ]

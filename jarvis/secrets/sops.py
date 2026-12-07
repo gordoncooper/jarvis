@@ -38,6 +38,15 @@ def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = No
     return repo_root / "envs" / env / folder / f"{name}.sops.yaml"
 
 
+def clear_namespace(path: Path) -> str | None:
+    """The namespace a sealed Secret keeps in the clear, or None when it names none or can't be read."""
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    return ((doc if isinstance(doc, dict) else {}).get("metadata") or {}).get("namespace")
+
+
 class SopsError(Exception):
     """sops failed; the message names what it was doing and gives sops's own reason."""
 

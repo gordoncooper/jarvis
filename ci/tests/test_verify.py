@@ -552,11 +552,10 @@ _STATES = {
                                 volumes="PASS hosted app volumes", app_backups="PASS hosted app backups")),
     "an-app-without-app-hosting": ({"apps": "apps:\n  shop:\n    version: v1.0.0\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                    _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource")),
-    # An app- namespace no listed app holds is core's to judge: its volume with no source fails.
+    # An app- namespace no listed app holds, without app hosting's label, is core's to judge: its volume with no source fails.
     "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                 _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource",
-                                     baseline="WARN hosted app baseline: app-shop: the env no longer lists these apps; delete "
-                                     "what they left (docs/add-a-hosted-app.md, Turn it off)", volumes="PASS hosted app volumes",
+                                     baseline="PASS hosted app baseline", volumes="PASS hosted app volumes",
                                      app_backups="PASS hosted app backups")),
     # App DNS's check fails unless testapp's name resolves here to Traefik's address (its PASS: the HTTPS test's app-dns).
     "app-dns-names-unresolved": ({"switches": "features: [app-dns]\n", "lan_dns": {}}, _out(app_dns="FAIL App DNS names: "

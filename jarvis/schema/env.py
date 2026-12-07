@@ -19,7 +19,6 @@ from urllib.parse import urlparse
 import yaml
 
 from jarvis import features as _features
-from jarvis.apps import backups as _app_backups
 from jarvis.apps import checkout as _apps_checkout
 from jarvis.apps import values as _apps
 from jarvis.apps.app_file import check_folder, web_labels
@@ -205,7 +204,6 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     errors.extend(switches)
     if not switches:
         errors.extend(feature_problems(env_dir, cluster_vars))
-    errors.extend(_apps_problems(env_dir, repo_root, cluster_vars))
     errors.extend(_sealed_problems(env_dir, repo_root, cluster_path))
     # Every sealed file opens for exactly the env's recipients: the working and recovery keys.
     errors.extend(_recipients.problems(repo_root, env_dir))
@@ -269,13 +267,6 @@ def _feature_sealed(env_dir: Path) -> list[tuple[str, str]]:
     return [] if errors else _switches.sealed_files(data)
 
 
-def app_registrations(env_dir: Path) -> list[str]:
-    """The app namespaces an env registers a backup credential for: each app with backups on
-    whose credential is sealed."""
-    data, errors = _apps.load_values(env_dir)
-    return [] if errors else _app_backups.registered(env_dir, data)
-
-
 def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
     """Why the env's switches cannot render: a shape its schema refuses, or a feature core does not
     ship."""
@@ -301,8 +292,9 @@ def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
         if name not in listed:
             errors.extend(_held(env_dir, name, row))
             continue
-        if row.settings:
-            errors.extend(_features.settings(env_dir, name)[1])
+        if row.settings and (settings := _features.settings(env_dir, name)[1]):
+            errors.extend(settings)
+            continue
         if problems := _features.hook(name, "problems"):
             errors.extend(problems(env_dir, cluster_vars))
     return errors
@@ -324,12 +316,10 @@ def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
             f" is off; list {name} under {_switches.FEATURES} in {_switches.SWITCHES_FILE}, or empty {row.holds}"]
 
 
-def apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """Why the env's apps cannot render: their LAN ranges and grants, and each app at its pinned tag against core's rules."""
-    settings, problems = _features.settings(env_dir, _switches.APP_HOSTING)
-    if problems:
-        return []
-    rel = _rel(env_dir / _apps.APPS_VALUES, repo_root)
+def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
+    """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules."""
+    rel = f"envs/{env_dir.name}/{_apps.APPS_VALUES}"
+    settings = _features.settings(env_dir, "app-hosting")[0]
     data, _ = _apps.load_values(env_dir)
     errors = [f"{rel}: {p}" for p in _apps.lan_cidrs_problems(settings.get(_apps.LAN_CIDRS), cluster_vars.get("pod_cidr"),
                                                               cluster_vars.get("service_cidr"))]
@@ -361,40 +351,23 @@ def apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any]) 
     return errors
 
 
-def _apps_problems(env_dir: Path, repo_root: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """apps_problems, and each app that needs a backup credential (backups on, a backup: true
-    volume) has it sealed."""
-    errors = apps_problems(env_dir, repo_root, cluster_vars)
-    data, _ = _apps.load_values(env_dir)
-    if errors or not _apps.app_names(data) or _features.settings(env_dir, _switches.APP_HOSTING)[1]:
-        return errors
-    rel = _rel(env_dir / _apps.APPS_VALUES, repo_root)
-    needing = _app_backups.needing_credentials(data, _apps_checkout.apps_repo_root(env_dir))
-    return [
-        f"{rel}: {app}: backups are on and it keeps a backup: true volume, so its credential is sealed: "
-        f"jarvis secrets --env {env_dir.name} (or set backups: false)"
-        for app in needing
-        if not (repo_root / _app_backups.sealed_rel(env_dir.name, f"app-{app}")).is_file()
-    ]
-
-
-def sealed_readers(env_dir: Path, repo_root: Path, cluster_vars_path: Path) -> set[Path]:
-    """Every sealed file something reads: the bootstrap secrets, the deploy key of an ssh://
-    root, each feature's sealed files, listed or not (switching one off keeps its file for when
-    it comes back), and each registered app credential."""
+def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:
     secrets = env_dir / "secrets"
-    read = {secrets / f"{name}.sops.yaml" for name in _BOOTSTRAP_SEALED}
+    read = {secrets / "k3s-token.sops.yaml", *(secrets / file for row in _features.ROWS.values() for file in row.sealed)}
     if _ssh_root(cluster_vars_path):
         read.add(secrets / DEPLOY_KEY_FILE)
-    read.update(secrets / file for row in _features.ROWS.values() for file in row.sealed)
-    for namespace in app_registrations(env_dir):
-        read.add(repo_root / _app_backups.sealed_rel(env_dir.name, namespace))
+    for path in (env_dir / "flux").rglob("kustomization.yaml"):
+        try:
+            resources = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("resources") or []
+        except (yaml.YAMLError, AttributeError):
+            continue  # render --check reports the file
+        read.update(path.parent / str(item) for item in resources if str(item).endswith(".sops.yaml"))
     return read
 
 
 def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list[str]:
-    """Each listed feature has its sealed files. An app credential is sealed only in its own folder. A sealed file nothing reads is a
-    credential with no owner, so it fails."""
+    """Each listed feature has its sealed files, and what its secrets hook says it lacks. A sealed file nothing reads is
+    a credential with no owner, so it fails."""
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [
@@ -403,15 +376,15 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
         for feature, file in _feature_sealed(env_dir)
         if not (secrets / file).is_file()
     ]
-    for path in sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml")):
-        namespace = path.name.removeprefix(_app_backups.secret_name("")).removesuffix(".sops.yaml")
-        if path.parent != secrets / namespace:
-            errors.append(f"{_rel(path, repo_root)}: an app credential is sealed only in its own folder, {_rel(secrets / namespace, repo_root)}/")
+    for feature in _switches.listed(env_dir):
+        if lacks := _features.hook(feature, "secrets"):
+            errors.extend(lacks(env_dir))
     if errors or not secrets.is_dir():
         return errors
-    read = {path.resolve() for path in sealed_readers(env_dir, repo_root, cluster_path)}
+    read = {path.resolve() for path in sealed_readers(env_dir, cluster_path)}
     return [
-        f"{name}: {_rel(path, repo_root)} is sealed but nothing reads it; delete it, or enable what uses it"
+        f"{name}: {_rel(path, repo_root)} is sealed but nothing reads it: no rendered Kustomization lists it; run jarvis render"
+        f" --env {name}, then delete it if it is still unread, or enable what uses it"
         for path in sorted(secrets.rglob("*.sops.yaml"))
         if path.resolve() not in read
     ]

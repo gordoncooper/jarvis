@@ -13,7 +13,7 @@ import functools
 import importlib
 import ipaddress
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -36,19 +36,31 @@ class Row:
     publish: tuple[str, ...] = ()  # settings keys the features stage substitutes
     holds: str = ""  # a settings key that must be empty while the feature is off
     # Hooks, as "module:function", resolved on first call: their modules read this table.
-    problems: str = ""  # (env_dir, cluster_vars) -> lines: env-schema's rules that span its files
-    render: str = ""  # (cluster_vars) -> values the features stage substitutes beyond its settings
+    problems: str = ""  # (env_dir, cluster_vars) -> lines: its rules across the env's files, once its settings pass
+    render: str = ""  # (env_dir, cluster_vars) -> Rendered: what jarvis render writes for it beyond its folder
     verify: str = ""  # (Context) -> checks: its standing checks (jarvis verify)
     smoke: str = ""  # (Context) -> checks: its probes (jarvis verify --smoke)
+    secrets: str = ""  # (env_dir, sops=None) -> lines: with sops, mints what the env lacks, by path (jarvis secrets); without, what it lacks (env-schema)
     namespaces: str = ""  # (env_dir) -> the namespaces whose volumes its own checks judge, not core's
+
+
+@dataclass(frozen=True)
+class Rendered:
+    files: dict[str, str] = field(default_factory=dict)  # under flux/, by path
+    root: tuple[str, ...] = ()  # of those, what the root Kustomization lists
+    platform: tuple[str, ...] = ()  # Components on platform-configs, from its folder
+    features: tuple[str, ...] = ()  # Components on the features stage, from its folder
+    substitute: dict[str, str] = field(default_factory=dict)  # values the features stage substitutes
 
 
 ROWS: dict[str, Row] = {
     "alerts": Row(sealed=("alerts-notify.sops.yaml",), settings="alerts.yaml", publish=("alerts_provider",)),
     "app-dns": Row(problems="jarvis.features:app_dns_problems", render="jarvis.features:app_dns_address",
                    verify="jarvis.verify.platform:app_dns_checks", smoke="jarvis.verify.smoke:app_dns_probes"),
-    "app-hosting": Row(settings="apps.yaml", holds="apps", verify="jarvis.verify.apps:apps_checks",
-                       smoke="jarvis.verify.smoke:admission_probes", namespaces="jarvis.verify.apps:app_namespaces"),
+    "app-hosting": Row(settings="apps.yaml", holds="apps", problems="jarvis.schema.env:apps_problems",
+                       render="jarvis.apps.values:rendered", verify="jarvis.verify.apps:apps_checks",
+                       smoke="jarvis.verify.smoke:admission_probes", secrets="jarvis.secrets.mint:app_credentials",
+                       namespaces="jarvis.verify.apps:app_namespaces"),
     "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
 }
 
@@ -91,18 +103,22 @@ def settings(env_dir: Path, name: str) -> tuple[dict[str, Any], list[str]]:
     return ({} if problems else {**_values.defaults(schema), **data}), problems
 
 
-def substitute(env_dir: Path, listed: list[str], cluster_vars: dict[str, Any]) -> dict[str, str]:
-    """What the features stage substitutes: each listed feature's published settings, and what
-    its render hook gives."""
-    values: dict[str, str] = {}
+def rendered(env_dir: Path, listed: list[str], cluster_vars: dict[str, Any]) -> Rendered:
+    """What the listed features add to the render: each one's render hook and its published settings."""
+    parts = []
     for name in listed:
         row = ROWS[name]
-        if row.settings:
-            data, _ = settings(env_dir, name)
-            values.update({key: str(data[key]) for key in row.publish if key in data})
+        if row.publish:
+            parts.append(Rendered(substitute={key: str(value) for key, value in settings(env_dir, name)[0].items() if key in row.publish}))
         if render := hook(name, "render"):
-            values.update(render(cluster_vars))
-    return values
+            parts.append(render(env_dir, cluster_vars))
+    return Rendered(
+        files={path: text for part in parts for path, text in part.files.items()},
+        root=tuple(entry for part in parts for entry in part.root),
+        platform=tuple(entry for part in parts for entry in part.platform),
+        features=tuple(entry for part in parts for entry in part.features),
+        substitute={key: value for part in parts for key, value in part.substitute.items()},
+    )
 
 
 # App DNS's address: service_cidr's 53rd, inside the band Kubernetes keeps for static ClusterIPs
@@ -118,9 +134,9 @@ def _service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipad
         return None  # env-schema reports service_cidr
 
 
-def app_dns_address(cluster_vars: dict[str, Any]) -> dict[str, str]:
+def app_dns_address(env_dir: Path, cluster_vars: dict[str, Any]) -> Rendered:
     network = _service_range(cluster_vars)
-    return {"app_dns_cluster_ip": str(network.network_address + _APP_DNS_HOST)} if network else {}
+    return Rendered(substitute={"app_dns_cluster_ip": str(network.network_address + _APP_DNS_HOST)} if network else {})
 
 
 def app_dns_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:

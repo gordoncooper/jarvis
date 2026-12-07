@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
 from pathlib import Path
@@ -18,7 +19,6 @@ from jarvis.secrets.sops import SopsError
 CREDENTIAL = "backups-restic-app-demo"
 SEGMENTS = "refusing env, namespace or name: only [a-z0-9-] segments are allowed"
 NAMESPACE = "metadata.namespace must be platform-backups"
-WITH_APP = f"refusing {CREDENTIAL}: seal an app's backup credential with --app"
 NOT_A_SECRET = "stdin must be a Kubernetes Secret manifest (kind: Secret)"
 
 
@@ -59,17 +59,17 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     [
         pytest.param(["--name", "sample-secret"], "envs/env-test/secrets/sample-secret.sops.yaml",
                      ("sample-secret", "demo"), ("sample-secret", "demo"), id="env-secret"),
-        pytest.param(["--app", "app-demo"], backups.sealed_rel("env-test", "app-demo"),
+        pytest.param(["--folder", "app-demo", "--name", CREDENTIAL], backups.sealed_rel("env-test", "app-demo"),
                      (CREDENTIAL, "platform-backups"), (CREDENTIAL, "platform-backups"), id="app-credential"),
-        pytest.param(["--app", "app-demo"], backups.sealed_rel("env-test", "app-demo"),
-                     (None, None), (CREDENTIAL, "platform-backups"), id="metadata-filled-in"),
+        pytest.param(["--folder", "app-demo", "--name", CREDENTIAL], backups.sealed_rel("env-test", "app-demo"),
+                     (None, None), (CREDENTIAL, None), id="name-filled-in"),
     ],
 )  # fmt: skip
 def test_seal_writes_each_secret_where_the_env_reads_it(
     root: Path, capsys: pytest.CaptureFixture[str], argv: list[str], rel: str, given: tuple, sealed: tuple
 ) -> None:
     """Rule: jarvis encrypt writes one file, the env's ciphertext of the whole Secret, named and placed where render
-    and the schema read it: an app credential in its app's folder, in platform-backups."""
+    and the schema read it: an app credential in its app's folder."""
     plain = root / "plain.yaml"
     plain.write_text(_secret(*given), encoding="utf-8")
 
@@ -95,12 +95,8 @@ def test_seal_writes_each_secret_where_the_env_reads_it(
                      id="no-env-folder"),
         pytest.param(encrypt.seal, "env-linked", "sample-secret", _secret("sample-secret"),
                      "refusing a secret path outside envs/<env>/secrets", id="symlinked-secrets"),
-        pytest.param(encrypt.seal_app_credential, "env-test", "demo", _secret(CREDENTIAL, "platform-backups"),
-                     "refusing --app: it must be a hosted app namespace, app-<name>", id="app-not-an-app"),
-        pytest.param(encrypt.seal_app_credential, "env-test", "app-demo", _secret(CREDENTIAL, "app-demo"), NAMESPACE,
-                     id="credential-in-the-app-namespace"),
-        pytest.param(encrypt.seal, "env-test", CREDENTIAL, _secret(CREDENTIAL, "platform-backups"), WITH_APP,
-                     id="credential-at-the-top-level"),
+        pytest.param(functools.partial(encrypt.seal, folder=".."), "env-test", "sample-secret", _secret("sample-secret"),
+                     SEGMENTS, id="folder-dotdot"),
         pytest.param(encrypt.seal, "env-test", "sample-secret",
                      "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: sample-secret\ndata:\n  a: b\n", NOT_A_SECRET,
                      id="other-kind"),
@@ -113,8 +109,8 @@ def test_seal_writes_each_secret_where_the_env_reads_it(
 def test_seal_refuses_before_sops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seal, env: str, name: str, plaintext: str, message: str
 ) -> None:  # fmt: skip
-    """Rule: a bad env or name, a path out of envs/<env>/secrets, an app credential placed anywhere but its app's
-    folder, or a manifest that is not that Secret is refused with its message before sops runs or a file is made."""
+    """Rule: a bad env, folder or name, a path out of envs/<env>/secrets, or a manifest that is not that Secret is
+    refused with its message before sops runs or a file is made."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     for folder in ("Not-valid", "env-test", "env-linked"):
         (tmp_path / "envs" / folder).mkdir(parents=True)
@@ -177,28 +173,12 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(["--app", "app-demo", "--name", "other"], "--app takes no --name", id="app-and-name"),
-        pytest.param([], "--name or --app is required", id="neither"),
-    ],
-)  # fmt: skip
-def test_seal_takes_either_name_or_app(capsys: pytest.CaptureFixture[str], argv: list[str], error: str) -> None:
-    """Rule: jarvis encrypt takes --name or --app, not both."""
-    with pytest.raises(SystemExit) as refused:
-        encrypt.main(["--env", "env-test", *argv])
-
-    assert refused.value.code == 2
-    assert capsys.readouterr().err.splitlines()[-1] == f"jarvis encrypt: error: {error}"
-
-
-@pytest.mark.parametrize(
     ("flags", "rel", "name", "namespace"),
     [
         pytest.param(["--name", "sample-secret"], "envs/env-test/secrets/sample-secret.sops.yaml", "sample-secret",
                      "demo", id="env-secret"),
-        pytest.param(["--app", "app-demo"], backups.sealed_rel("env-test", "app-demo"), CREDENTIAL, "platform-backups",
-                     id="app-credential"),
+        pytest.param(["--folder", "app-demo", "--name", CREDENTIAL], backups.sealed_rel("env-test", "app-demo"), CREDENTIAL,
+                     "platform-backups", id="app-credential"),
     ],
 )  # fmt: skip
 def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
@@ -219,3 +199,31 @@ def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
 
     assert encrypt.main([*argv, "--force"]) == 0
     assert _opened(root, rel) == _doc(name, namespace, token="SECOND-VALUE")
+
+
+@pytest.mark.parametrize(
+    ("namespace", "outcome"),
+    [
+        pytest.param(None, "platform-backups", id="kept"),
+        pytest.param("platform-backups", "platform-backups", id="the-same"),
+        pytest.param("app-demo", NAMESPACE, id="another-refused"),
+    ],
+)  # fmt: skip
+def test_a_replaced_secret_keeps_its_namespace(root: Path, namespace: str | None, outcome: str) -> None:
+    """Rule: --force keeps the Secret in the namespace its sealed file names, as an app credential's recovery needs
+    (platform-backups); a manifest naming another is refused, and the file stays."""
+    rel = backups.sealed_rel("env-test", "app-demo")
+    plain = root / "plain.yaml"
+    argv = ["--env", "env-test", "--folder", "app-demo", "--name", CREDENTIAL, "--force", str(plain)]
+    plain.write_text(_secret(CREDENTIAL, "platform-backups"), encoding="utf-8")
+    assert encrypt.main(argv) == 0
+    sealed = (root / rel).read_bytes()
+    plain.write_text(_secret(CREDENTIAL, namespace, token="SECOND-VALUE"), encoding="utf-8")
+
+    if outcome == NAMESPACE:
+        with pytest.raises(SystemExit) as refused:
+            encrypt.main(argv)
+        assert (refused.value.code, (root / rel).read_bytes()) == (NAMESPACE, sealed)
+    else:
+        assert encrypt.main(argv) == 0
+        assert _opened(root, rel) == _doc(CREDENTIAL, outcome, token="SECOND-VALUE")
