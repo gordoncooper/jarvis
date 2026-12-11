@@ -61,7 +61,7 @@ def _when(stamp: object, what: str) -> datetime:
         raise CheckError(f"{what}: invalid timestamp {stamp!r}") from exc
 
 
-def _source(pvc: dict, source: dict, now: datetime, kubectl_line: str) -> str | None:
+def freshness(pvc: dict, source: dict, now: datetime, kubectl_line: str) -> str | None:
     """VolSync starts a new source's first sync at once, then sets nextSyncTime from its own
     schedule after each success. A synced source is stale once now is past nextSyncTime by more
     than the gap from that sync's start: VolSync's own deadline, two scheduled starts after the
@@ -169,7 +169,7 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
             continue
         if source is None:
             raise CheckError(f"{namespace}/{name}: no ReplicationSource")
-        notes.append(_source(pvc, source, now, kubectl_line))
+        notes.append(freshness(pvc, source, now, kubectl_line))
     notes.append(_scheduled(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line))
     return "; ".join(note for note in notes if note) or None
 

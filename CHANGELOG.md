@@ -13,6 +13,11 @@ the upgrade.
   taking routes from `platform-gateway` only, and HTTPRoute `https-redirect` answers every
   `*.<dns_suffix>` name with a 302 to the same URL on https, through Gateway API's own
   `RequestRedirect`. An app's LAN port, a LoadBalancer of its own, is untouched.
+- `jarvis app remove <name> [--force]`: once `values/apps.yaml` no longer lists an app and Flux has
+  pruned its App, it deletes what the app left: its namespace with its volumes, its tenant
+  account, its Git and chart sources and its backup credential, never its backups. It refuses
+  while the env lists the app or its App exists, and, without `--force`, while a volume backups
+  cover has no backup `jarvis verify` judges fresh. It replaces **Turn it off**'s `kubectl` steps.
 
 ### Changed
 
@@ -59,6 +64,10 @@ the upgrade.
   reconcile, with no new app tag, and an app's backups allow comes with its credential's
   registration, in the same apply as its namespace.
 - `egress.internet` in an app's file only asks: the new grant `internet` opens it.
+- Taking an app out of `values/apps.yaml` keeps its volumes until `jarvis app remove`: core gives
+  each claim a `deploy/` app ships `kustomize.toolkit.fluxcd.io/prune: disabled`, and each a chart
+  ships `helm.sh/resource-policy: keep`. Before, Flux's prune deleted a `deploy/` app's claims, which
+  then waited, terminating, until their namespace went.
 - Every grant matches an ask in the app's file at its tag, and every risky ask has its grant:
   `validate` fails `grants: <grant>: the app's file does not ask for it; remove the grant` and
   `asks for risky.<field>, which the env does not grant: add grant <grant>, or pin a version that

@@ -561,15 +561,15 @@ jobs:
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose claim the PVC protection
-      # controller holds, and lan-demo, whose LoadBalancer the cloud controller's cleanup holds.
-      # With each App gone, only its namespace's label coming off lets those last writes through.
+      # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose volume Flux keeps until
+      # jarvis app remove takes it with its namespace, and lan-demo, whose LoadBalancer the cloud
+      # controller's cleanup holds until the namespace loses app hosting's label.
       - name: Two apps turned off as the docs say, and their namespaces go
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           gone=(notes lan-demo)
-          # Step 1: out of values/apps.yaml, with notes' backup credential retired as the backups docs say.
+          # Step 1: out of values/apps.yaml, with notes' sealed backup credential.
           .venv/bin/python -c '
           import sys, yaml
           path, gone = sys.argv[1], sys.argv[2:]
@@ -590,23 +590,21 @@ jobs:
           for app in "${gone[@]}"; do
             kubectl -n "app-${app}" wait --for=delete "apps.hosting.jarvis.io/${app}" --timeout=10m
           done
-          # Step 2: what prune: disabled kept, as the cluster admin.
+          # notes stops, and its volume stays: bound, and not being deleted.
+          kubectl -n app-notes wait --for=delete deployment/notes --timeout=5m
+          kept="$(kubectl -n app-notes get pvc data -o jsonpath='{.status.phase}/{.metadata.deletionTimestamp}')"
+          [[ "${kept}" == "Bound/" ]] || { echo "::error::notes' volume did not stay once notes was dropped: ${kept}"; exit 1; }
+          # Step 2: jarvis app remove; notes' backup from the step above is fresh, and lan-demo keeps no volume.
           for app in "${gone[@]}"; do
-            kubectl delete namespace "app-${app}" --wait=false
-            kubectl label namespace "app-${app}" hosting.jarvis.io/app- || ! kubectl get namespace "app-${app}" >/dev/null 2>&1
-            kubectl -n flux-system delete serviceaccount "app-${app}" --ignore-not-found
-            kubectl -n flux-system delete gitrepositories.source.toolkit.fluxcd.io "app-${app}" "app-${app}-file" --ignore-not-found
-            kubectl -n flux-system delete ocirepositories.source.toolkit.fluxcd.io "app-${app}" --ignore-not-found
-          done
-          kubectl -n platform-backups delete secret backups-restic-app-notes
-          for app in "${gone[@]}"; do
-            kubectl wait --for=delete "namespace/app-${app}" --timeout=5m || {
+            .venv/bin/jarvis --env "${E2E_ENV}" app remove "${app}"
+            if kubectl get namespace "app-${app}" >/dev/null 2>&1; then
               kubectl get namespace "app-${app}" -o yaml || true
               kubectl -n "app-${app}" get all,pvc -o wide || true
               exit 1
-            }
+            fi
           done
-          echo "turned off ${gone[*]}: each namespace finished deleting" | tee -a "${GITHUB_STEP_SUMMARY}"
+          [[ -z "$(kubectl -n platform-backups get secret backups-restic-app-notes --ignore-not-found -o name)" ]]
+          echo "turned off ${gone[*]}: notes' volume stayed until jarvis app remove took each namespace" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Show Flux state
         if: failure()

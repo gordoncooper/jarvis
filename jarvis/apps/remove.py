@@ -1,0 +1,164 @@
+"""jarvis app remove <name> [--force]: what a hosted app left in the cluster, once Git no longer lists it.
+
+Git decides that an app is gone: take its entry out of values/apps.yaml, render and push, and Flux
+stops the app and keeps its namespace and volumes. This deletes the rest, as the cluster admin:
+namespace app-<name> with its volumes, tenant account flux-system/app-<name>, the app's Git and chart
+sources, and its backup credential platform-backups/backups-restic-app-<name>. Its backups, local and
+off-host, stay: they are the way back.
+
+It refuses while values/apps.yaml lists the app or its App exists, and while a volume backups cover
+has no backup that jarvis verify judges fresh. --force only removes the app without that backup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from subprocess import CompletedProcess
+
+from jarvis.apps import backups as _backups
+from jarvis.apps import values as _apps
+from jarvis.apps.app_file import APP_NAME
+from jarvis.backups.restore import kubectl_command
+from jarvis.env.runtime import (
+    EnvError,
+    Kubectl,
+    instance_root,
+    kubeconfig_for,
+    kubectl,
+    not_found,
+    reason,
+    validate_cluster,
+)
+from jarvis.paths import PRODUCT_ROOT
+from jarvis.verify.backups import backed_up, freshness
+from jarvis.verify.common import CheckError, items
+
+REFUSED = 3
+LABEL = "hosting.jarvis.io/app"
+# How long the namespace may take to go, its volumes' finalizers included.
+NAMESPACE_TIMEOUT = "5m"
+
+
+class Refused(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+def _found(proc: CompletedProcess[str], what: str) -> bool:
+    """Whether kubectl found the object; a missing kind (the App CRD once app hosting is gone) finds none."""
+    if proc.returncode == 0:
+        return True
+    if not_found(proc) or "the server doesn't have a resource type" in proc.stderr:
+        return False
+    raise Failed(f"{what}: {reason(proc)}")
+
+
+def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str) -> list[str]:
+    """Each volume in namespace that backups cover and that has no fresh backup, with why."""
+    try:
+        pvcs = backed_up(items(kubectl_(["get", "pvc", "-n", namespace, "-o", "json"]), f"list {namespace} PVCs"))
+        sources = {(source.get("metadata") or {}).get("name"): source
+                   for source in items(kubectl_(["get", "replicationsource", "-n", namespace, "-o", "json"]),
+                                       f"list {namespace} ReplicationSources")}  # fmt: skip
+    except CheckError as exc:
+        raise Failed(str(exc)) from exc
+    found = []
+    for pvc in pvcs:
+        name = (pvc.get("metadata") or {}).get("name")
+        source = sources.get(name)
+        if source is None:
+            found.append(f"{namespace}/{name}: no ReplicationSource")
+            continue
+        try:
+            note = freshness(pvc, source, now, kubectl_line)
+        except CheckError as exc:
+            found.append(str(exc))
+            continue
+        if note:
+            found.append(note)
+    return found
+
+
+def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: str, force: bool, now: datetime,
+        kubectl_line: str) -> None:
+    """Remove what app name left, once Git lists it no more, saying each step. Refused or Failed before any change."""
+    namespace = f"app-{name}"
+    data, errors = _apps.load_values(env_dir)
+    if errors:
+        raise Failed(f"{_apps.APPS_VALUES}: {'; '.join(errors)}")
+    if name in data:
+        raise Refused(f"{_apps.APPS_VALUES} lists {name}: take its entry out, run jarvis render, commit and push, then run this again")
+    if _found(kubectl_(["get", "apps.hosting.jarvis.io", name, "-n", namespace, "-o", "name"]), f"read App {namespace}/{name}"):
+        raise Refused(f"App {namespace}/{name} still exists: once Flux applies the push that took {name} out, it goes; run this again then")
+    if not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
+        raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again and"
+                      f" back it up (docs/backups.md, Retire an app), or add --force to remove it without one")
+    removed = False
+    if _found(kubectl_(["get", "namespace", namespace, "-o", "name"]), f"read namespace {namespace}"):
+        _step(kubectl_(["delete", "namespace", namespace, "--wait=false"]), f"delete namespace {namespace}")
+        # With the App gone, app-file refuses every write in a labelled namespace, the volumes' last ones
+        # included; app-identity lets a namespace being deleted lose the label.
+        _step(kubectl_(["label", "namespace", namespace, f"{LABEL}-"]), f"take label {LABEL} off {namespace}")
+        say(f"DELETE namespace {namespace}, its volumes with it")
+        removed = True
+    for kind, where, names in (
+        ("serviceaccount", "flux-system", [namespace]),
+        ("gitrepositories.source.toolkit.fluxcd.io", "flux-system", [namespace, f"{namespace}-file"]),
+        ("ocirepositories.source.toolkit.fluxcd.io", "flux-system", [namespace]),
+        ("secret", _backups.SECRET_NAMESPACE, [_backups.secret_name(namespace)]),
+    ):
+        proc = kubectl_(["delete", kind, "-n", where, *names, "--ignore-not-found", "-o", "name"])
+        _step(proc, f"delete {kind} {', '.join(names)} in {where}")
+        for line in filter(None, map(str.strip, proc.stdout.splitlines())):
+            say(f"DELETE {where}/{line}")
+            removed = True
+    if removed:
+        _step(kubectl_(["wait", "--for=delete", f"namespace/{namespace}", f"--timeout={NAMESPACE_TIMEOUT}"]),
+              f"namespace {namespace} is still deleting after {NAMESPACE_TIMEOUT}; kubectl get namespace {namespace} -o yaml"
+              " says what holds it")
+    say(f"PASS {name} removed; its backups stay" if removed else f"PASS {name}: nothing left to remove")
+
+
+def _step(proc: CompletedProcess[str], what: str) -> None:
+    if proc.returncode != 0 and not not_found(proc):
+        raise Failed(f"{what}: {reason(proc)}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="jarvis app remove", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("name", help="The app: its entry's name, which values/apps.yaml no longer lists")
+    parser.add_argument("--force", action="store_true", help="Remove it though a volume has no fresh backup")
+    args = parser.parse_args(argv)
+    if not APP_NAME.fullmatch(args.name):
+        parser.error(f"{args.name!r} is not an app name: a DNS label of at most 59 characters")
+    repo_root = instance_root(PRODUCT_ROOT)
+    config = kubeconfig_for(args.env)
+
+    def kubectl_(cmd: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
+        return kubectl(cmd, input=input, repo_root=repo_root, kubeconfig=config)
+
+    try:
+        if not config.is_file():
+            raise Failed(f"kubeconfig does not exist: {config}")
+        validate_cluster(kubectl_, args.env)
+        run(kubectl_, lambda line: print(line, flush=True), env_dir=repo_root / "envs" / args.env, name=args.name,
+            force=args.force, now=datetime.now(UTC), kubectl_line=kubectl_command(config))
+    except Refused as exc:
+        print(f"REFUSE app remove: {exc}", flush=True)
+        return REFUSED
+    except (Failed, EnvError) as exc:
+        print(f"FAIL app remove: {exc}", flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
