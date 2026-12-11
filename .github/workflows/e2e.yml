@@ -435,14 +435,14 @@ jobs:
           EOF
             accepted() {
               kubectl -n app-notes get httproute "e2e-${section}-door" -o json \
-                | jq -r --arg section "${section}" '.status.parents[]? | select(.parentRef.sectionName == $section) | .conditions[]? | select(.type == "Accepted") | .status'
+                | jq -r --arg section "${section}" '.status.parents[]? | select(.parentRef.sectionName == $section) | .conditions[]? | select(.type == "Accepted") | "\(.status) \(.reason)"'
             }
             for attempt in $(seq 1 30); do
               [[ -n "$(accepted)" ]] && break
               [ "${attempt}" -lt 30 ] || { kubectl -n app-notes get httproute "e2e-${section}-door" -o yaml || true; exit 1; }
               sleep 5
             done
-            [[ "$(accepted)" == False ]] || { echo "::error::listener ${section} accepted a route from app-notes"; exit 1; }
+            [[ "$(accepted)" == "False NotAllowedByListeners" ]] || { echo "::error::listener ${section} did not refuse a route from app-notes: $(accepted)"; exit 1; }
             kubectl -n app-notes delete httproute "e2e-${section}-door"
             echo "listener ${section}: a route from app-notes is not accepted" | tee -a "${GITHUB_STEP_SUMMARY}"
           done
