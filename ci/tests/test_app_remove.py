@@ -34,7 +34,7 @@ STALE = {"lastSyncTime": "2026-12-08T02:00:00Z", "nextSyncTime": "2026-12-09T02:
 class Cluster:
     """app-notes as Flux leaves it once the env drops notes, unless a case says otherwise."""
 
-    def __init__(self, *, app: bool = False, namespace: bool = True, pvcs: list[dict] | None = None,
+    def __init__(self, *, app: bool = False, namespace: bool | str = True, pvcs: list[dict] | None = None,
                  sources: list[dict] | None = None, flux_system: set | None = None, secret: bool = True) -> None:
         self.app, self.namespace = app, namespace
         self.pvcs = [_pvc("data")] if pvcs is None else pvcs
@@ -50,7 +50,8 @@ class Cluster:
         if argv[:2] == ["get", "apps.hosting.jarvis.io"]:
             return completed(argv, "app.hosting.jarvis.io/notes\n") if self.app else _missing(argv, "apps.hosting.jarvis.io")
         if argv[:2] == ["get", "namespace"]:
-            return completed(argv, "namespace/app-notes\n") if self.namespace else _missing(argv, "namespaces")
+            going = {"deletionTimestamp": "2026-12-11T11:59:00Z"} if self.namespace == "terminating" else {}
+            return completed(argv, {"metadata": {"name": "app-notes", **going}}) if self.namespace else _missing(argv, "namespaces")
         if verb == "get" and kind in ("pvc", "replicationsource"):
             return completed(argv, {"items": self.pvcs if kind == "pvc" else self.sources})
         if verb == "delete" and "--ignore-not-found" in argv:
@@ -117,13 +118,14 @@ _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it 
         pytest.param(Cluster(pvcs=[_pvc("cache", backup="none")], sources=[]), False, id="only-unbacked-volumes"),
         pytest.param(Cluster(sources=[]), True, id="forced-without-backup"),
         pytest.param(Cluster(sources=[_source("data", **STALE)]), True, id="forced-stale"),
+        pytest.param(Cluster(namespace="terminating", sources=[]), False, id="namespace-already-going"),
     ],
 )  # fmt: skip
 def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tmp_path: Path, cluster: Cluster,
                                                                               force: bool) -> None:
     """Rule: once Git lists the app no more and its App is gone, remove deletes its namespace (volumes with it, after its
     label comes off), tenant account, sources and credential, and nothing of its backups; --force only skips the backup
-    check."""
+    check, and a namespace already being deleted has nothing left to check."""
     assert _run(tmp_path, cluster, force=force) == _SAID
     assert _changes(cluster) == _REMOVES
 
@@ -168,7 +170,7 @@ def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, mon
     marker = completed([], {"data": {"jarvis_env": env_dir.name}})
     for cluster, code, out in ((Cluster(sources=[]), 3, f"REFUSE app remove: no fresh backup: app-notes/data: no ReplicationSource."
                                 f" {_KEEP} to remove it without one\n"), (Cluster(), 0, "".join(f"{line}\n" for line in _SAID))):
-        monkeypatch.setattr(remove, "kubectl", lambda args, input=None, **kw: marker if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
+        monkeypatch.setattr(remove, "kubectl", lambda args, input=None, cluster=cluster, **kw: marker if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
         assert remove.main(["--env", "lab", "notes"]) == code
         assert capsys.readouterr().out == out
 

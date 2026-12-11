@@ -24,7 +24,7 @@ Tests that build a throwaway env copy refuse a tracked path in the repo. Where t
 
 ## Coding-agent deny lists
 
-`.claude/settings.json` and `.cursor/cli.json` link to the agent kit's deny lists (`jarvis/kit/agents/`, [agents/README.md](../agents/README.md)), which hold the same short list, each in its client's own syntax: no commands that reach real hosts or a cluster (`ssh`, `scp`, `ansible` ad-hoc, `kubectl`, `helm`, `flux`, the jarvis commands that reach hosts, a cluster or secrets: `site`, `up`, `node`, `verify`, `drill`, `restore`, `secrets`, `age-key-check`), no secret decryption (`sops`, `age -d`) or reads of the age key, kubeconfigs and SSH keys, and no force-push or merge. They are a speed bump, not the guard: a coding agent never holds the age key, a kubeconfig or an SSH key. No check proves them; keep the two files in step by hand.
+`.claude/settings.json` and `.cursor/cli.json` link to the agent kit's deny lists (`jarvis/kit/agents/`, [agents/README.md](../agents/README.md)), which hold the same short list, each in its client's own syntax: no commands that reach real hosts or a cluster (`ssh`, `scp`, `ansible` ad-hoc, `kubectl`, `helm`, `flux`, the jarvis commands that reach hosts, a cluster or secrets: `site`, `up`, `node`, `verify`, `drill`, `restore`, `app remove`, `secrets`, `age-key-check`), no secret decryption (`sops`, `age -d`) or reads of the age key, kubeconfigs and SSH keys, and no force-push or merge. They are a speed bump, not the guard: a coding agent never holds the age key, a kubeconfig or an SSH key. No check proves them; keep the two files in step by hand.
 
 ## Known weak spots
 

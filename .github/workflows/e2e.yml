@@ -634,20 +634,22 @@ jobs:
           for app in "${gone[@]}"; do
             kubectl -n "app-${app}" wait --for=delete "apps.hosting.jarvis.io/${app}" --timeout=10m
           done
-          # notes stops, and its volume stays: bound, and not being deleted.
-          kubectl -n app-notes wait --for=delete deployment/notes --timeout=5m
+          # Flux's prune of notes is over once its Kustomization is gone; notes' volume stays: bound, and not being deleted.
+          kubectl -n flux-system wait --for=delete kustomization/app-notes --timeout=5m
+          [[ -z "$(kubectl -n app-notes get deployment notes --ignore-not-found -o name)" ]] \
+            || { echo "::error::notes kept running once notes was dropped"; exit 1; }
           kept="$(kubectl -n app-notes get pvc data -o jsonpath='{.status.phase}/{.metadata.deletionTimestamp}')"
           [[ "${kept}" == "Bound/" ]] || { echo "::error::notes' volume did not stay once notes was dropped: ${kept}"; exit 1; }
           # Step 2: jarvis app remove; notes' backup from the step above is fresh, and lan-demo keeps no volume.
           for app in "${gone[@]}"; do
-            .venv/bin/jarvis --env "${E2E_ENV}" app remove "${app}"
-            if kubectl get namespace "app-${app}" >/dev/null 2>&1; then
+            .venv/bin/jarvis --env "${E2E_ENV}" app remove "${app}" || {
               kubectl get namespace "app-${app}" -o yaml || true
-              kubectl -n "app-${app}" get all,pvc -o wide || true
+              kubectl -n "app-${app}" get all,pvc,replicationsources -o wide || true
               exit 1
-            fi
+            }
           done
-          [[ -z "$(kubectl -n platform-backups get secret backups-restic-app-notes --ignore-not-found -o name)" ]]
+          [[ -z "$(kubectl -n platform-backups get secret backups-restic-app-notes --ignore-not-found -o name)" ]] \
+            || { echo "::error::notes' backup credential outlived jarvis app remove"; exit 1; }
           echo "turned off ${gone[*]}: notes' volume stayed until jarvis app remove took each namespace" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Show Flux state

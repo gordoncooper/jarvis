@@ -7,12 +7,14 @@ sources, and its backup credential platform-backups/backups-restic-app-<name>. I
 off-host, stay: they are the way back.
 
 It refuses while values/apps.yaml lists the app or its App exists, and while a volume backups cover
-has no backup that jarvis verify judges fresh. --force only removes the app without that backup.
+has no backup that jarvis verify judges fresh. --force only removes the app without that backup; once
+the namespace is being deleted (a run cut short), its volumes are going already and none is checked.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -23,6 +25,7 @@ from jarvis.apps import backups as _backups
 from jarvis.apps import values as _apps
 from jarvis.apps.app_file import APP_NAME
 from jarvis.backups.restore import kubectl_command
+from jarvis.cli.main import REFUSED
 from jarvis.env.runtime import (
     EnvError,
     Kubectl,
@@ -37,7 +40,6 @@ from jarvis.paths import PRODUCT_ROOT
 from jarvis.verify.backups import backed_up, freshness
 from jarvis.verify.common import CheckError, items
 
-REFUSED = 3
 LABEL = "hosting.jarvis.io/app"
 # How long the namespace may take to go, its volumes' finalizers included.
 NAMESPACE_TIMEOUT = "5m"
@@ -88,7 +90,10 @@ def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str
 
 def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: str, force: bool, now: datetime,
         kubectl_line: str) -> None:
-    """Remove what app name left, once Git lists it no more, saying each step. Refused or Failed before any change."""
+    """Remove what app name left, once Git lists it no more, saying each step.
+
+    Refused before any change; Failed names the step that failed, and a second run picks up from there.
+    """
     namespace = f"app-{name}"
     data, errors = _apps.load_values(env_dir)
     if errors:
@@ -97,11 +102,14 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         raise Refused(f"{_apps.APPS_VALUES} lists {name}: take its entry out, run jarvis render, commit and push, then run this again")
     if _found(kubectl_(["get", "apps.hosting.jarvis.io", name, "-n", namespace, "-o", "name"]), f"read App {namespace}/{name}"):
         raise Refused(f"App {namespace}/{name} still exists: once Flux applies the push that took {name} out, it goes; run this again then")
-    if not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
+    found = kubectl_(["get", "namespace", namespace, "-o", "json"])
+    exists = _found(found, f"read namespace {namespace}")
+    going = exists and bool((json.loads(found.stdout).get("metadata") or {}).get("deletionTimestamp"))
+    if exists and not going and not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
         raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again and"
                       f" back it up (docs/backups.md, Retire an app), or add --force to remove it without one")
     removed = False
-    if _found(kubectl_(["get", "namespace", namespace, "-o", "name"]), f"read namespace {namespace}"):
+    if exists:
         _step(kubectl_(["delete", "namespace", namespace, "--wait=false"]), f"delete namespace {namespace}")
         # With the App gone, app-file refuses every write in a labelled namespace, the volumes' last ones
         # included; app-identity lets a namespace being deleted lose the label.

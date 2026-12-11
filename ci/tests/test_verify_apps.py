@@ -99,7 +99,7 @@ def test_app_namespace_the_env_dropped_is_reported() -> None:
                            {"metadata": {"name": "app-hand-made"}}]
     with pytest.raises(CheckWarning) as raised:
         check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
-    assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what they left "
+    assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what each left with jarvis app remove old "
                                  "(docs/add-a-hosted-app.md, Turn it off)")
 
 

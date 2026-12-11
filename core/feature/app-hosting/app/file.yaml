@@ -7,7 +7,7 @@ kind: GitRepository
 metadata:
   name: app-${app_name}-file
   namespace: flux-system
-  # A source stays when the app leaves the env's list, as every Flux source does; delete it by hand.
+  # A source stays when the app leaves the env's list, as every Flux source does; jarvis app remove deletes it.
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:

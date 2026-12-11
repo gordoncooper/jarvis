@@ -9,7 +9,7 @@ This repository holds Jarvis envs. Under `envs/<env>/` an env keeps its values, 
 
 ## Hard stops
 
-- **No hosts and no cluster.** No `ssh`, `scp`, `kubectl`, `flux` or `helm`, and none of the jarvis commands that reach a host, a cluster or a secret: `site`, `up`, `node`, `verify`, `drill`, `restore`, `secrets`, `age-key-check`. The owner, or an operator they choose, runs those.
+- **No hosts and no cluster.** No `ssh`, `scp`, `kubectl`, `flux` or `helm`, and none of the jarvis commands that reach a host, a cluster or a secret: `site`, `up`, `node`, `verify`, `drill`, `restore`, `app remove`, `secrets`, `age-key-check`. The owner, or an operator they choose, runs those.
 - **No secrets.** Never decrypt a sealed file, and never read the age key, a kubeconfig or an SSH key. A new secret is sealed by the owner with `jarvis encrypt` from a file they hold.
 - **Render owns `flux/`.** Never edit a file under `envs/<env>/flux/`; change the values and render again.
 - **No plaintext addresses.** LAN IP addresses and numeric user IDs stay out of the repository, or go encrypted under `envs/<env>/secrets/`. `lan_cidrs` and the CIDR in a `lan-target` line are the only exceptions.

@@ -67,7 +67,9 @@ the upgrade.
 - Taking an app out of `values/apps.yaml` keeps its volumes until `jarvis app remove`: core gives
   each claim a `deploy/` app ships `kustomize.toolkit.fluxcd.io/prune: disabled`, and each a chart
   ships `helm.sh/resource-policy: keep`. Before, Flux's prune deleted a `deploy/` app's claims, which
-  then waited, terminating, until their namespace went.
+  then waited, terminating, until their namespace went. The keep also holds a claim a new release of
+  the app stops shipping: it stays, unused, until `jarvis app remove` or a hand-made delete. Each
+  chart app's HelmRelease upgrades once, in place, for the new post-render step.
 - Every grant matches an ask in the app's file at its tag, and every risky ask has its grant:
   `validate` fails `grants: <grant>: the app's file does not ask for it; remove the grant` and
   `asks for risky.<field>, which the env does not grant: add grant <grant>, or pin a version that
