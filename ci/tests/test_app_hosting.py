@@ -54,7 +54,7 @@ _KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'int
     ],
 )  # fmt: skip
 def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> None:
-    """Rule: each grant is one known item in its kind's form (NET-5); the hostname grant is gone (NET-3)."""
+    """Rule: each grant is one known item in its kind's form, held by app hosting's schema; there is no hostname grant."""
     settings = {"repository": "https://example.invalid/o/apps", "apps": _env(web=[grant])}
     assert _values.problems(_SETTINGS_SCHEMA, settings, "apps.yaml") == [f"apps.yaml: apps.web.grants.0: {message}"]
 
@@ -146,14 +146,15 @@ def test_each_grant_matches_its_own_ask(spec: dict, grant: str, asked: bool) -> 
 )  # fmt: skip
 def test_an_ask_with_no_grant_fails_if_risky_and_warns_if_it_stays_closed(spec: dict, grants: list[str], refused: list[str],
                                                                          closed: list[str]) -> None:
-    """Rule: a risky ask with no grant fails, since app-grants refuses the app's pods (P5-14); an internet or LAN ask with
+    """Rule: a risky ask with no grant fails, since app-grants refuses the app's pods; an internet or LAN ask with
     no grant stays closed and warns."""
     assert _apps.unopened(spec, grants) == (refused, closed)
 
 
-_NOT_INTERNET = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "10.80.0.0/16", "10.81.0.0/16",
+# Cluster ranges outside RFC 1918, so the internet allow's exclusion of them is seen.
+_NOT_INTERNET = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "198.18.0.0/16", "198.19.0.0/16",
                  "10.200.0.0/24"]
-_RANGES = {"pod_cidr": "10.80.0.0/16", "service_cidr": "10.81.0.0/16"}
+_RANGES = {"pod_cidr": "198.18.0.0/16", "service_cidr": "198.19.0.0/16"}
 _LAN = {"lan_cidrs": ["10.200.0.0/24"]}
 _LAN_TARGETS = ["lan-target nas 10.200.0.10/32 445/TCP", "lan-target nas 10.200.0.10/32 137/UDP", "lan-target scanner 10.200.0.20/32 80/TCP"]
 
@@ -167,29 +168,28 @@ _INTERNET = _allow("env-internet", [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "e
 _LAN_ALL = _allow("env-lan-all", [{"to": [{"ipBlock": {"cidr": "10.200.0.0/24"}}]}])
 _NAS = _allow("env-need-nas", [{"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 137, "protocol": "UDP"}]},
                                {"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 445, "protocol": "TCP"}]}])
+_SCANNER = _allow("env-need-scanner", [{"to": [{"ipBlock": {"cidr": "10.200.0.20/32"}}], "ports": [{"port": 80, "protocol": "TCP"}]}])
 _BACKUPS = {"kind": "NetworkPolicy", "metadata": {"name": "env-backups"}}
 
 
 @pytest.mark.parametrize(
-    ("asks", "grants", "backups", "expected"),
+    ("grants", "settings", "backups", "expected"),
     [
-        pytest.param({"internet": True}, ["internet"], None, [_INTERNET], id="internet"),
-        pytest.param({"internet": True}, [], None, [], id="internet-ungranted"),
-        pytest.param({}, ["internet"], None, [], id="internet-unasked"),
-        pytest.param({"lan": ["all"]}, ["lan-all"], None, [_LAN_ALL], id="lan-all"),
-        pytest.param({"lan": ["all"]}, _LAN_TARGETS, None, [], id="lan-all-ungranted"),
-        pytest.param({"lan": ["nas", "printer"]}, [*_LAN_TARGETS, "lan-all"], None, [_NAS], id="lan-targets-as-asked"),
-        pytest.param({"internet": True, "lan": ["nas"]}, ["internet", *_LAN_TARGETS], _BACKUPS, [_INTERNET, _NAS, _BACKUPS],
+        pytest.param(["internet"], _LAN, None, [_INTERNET], id="internet"),
+        pytest.param(["lan-all"], _LAN, None, [_LAN_ALL], id="lan-all"),
+        pytest.param(["lan-all"], {}, None, [], id="lan-all-with-no-ranges-opens-nothing"),
+        pytest.param(_LAN_TARGETS, _LAN, None, [_NAS, _SCANNER], id="lan-targets-by-name"),
+        pytest.param(["root", "lan-port 8443/TCP", *_LAN_TARGETS[:2], "internet"], _LAN, _BACKUPS, [_INTERNET, _NAS, _BACKUPS],
                      id="all-of-it"),
-        pytest.param({}, [], _BACKUPS, [_BACKUPS], id="backups-alone"),
+        pytest.param(["privileged"], _LAN, None, [], id="nothing-to-open"),
+        pytest.param([], _LAN, _BACKUPS, [_BACKUPS], id="backups-alone"),
     ],
 )  # fmt: skip
-def test_render_opens_what_the_app_asks_for_and_the_env_grants(asks: dict, grants: list[str], backups: dict | None,
-                                                              expected: list[dict]) -> None:
-    """Rule: the internet, the whole LAN and each named LAN target open only where the app's file asks and the env
-    grants, each under a name apart from Kyverno's app-*; the backups allow comes with the credential's registration."""
-    spec = {"network": {"egress": asks}}
-    assert _apps.network_documents("web", spec, grants, _RANGES, _LAN, backups) == expected
+def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, backups: dict | None, expected: list[dict]) -> None:
+    """Rule: the internet, the whole LAN and each named LAN target open from the env's grants, each under a name apart from
+    Kyverno's app-*; the whole LAN never opens with no ranges to name; the backups allow comes with the credential's
+    registration."""
+    assert _apps.network_documents("web", grants, _RANGES, settings, backups) == expected
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
@@ -228,16 +228,15 @@ def _allows(policy: dict, address: str, port: int, protocol: str) -> bool:
 def test_render_allows_reach_only_what_they_open() -> None:
     """Rule: internet is any port to a public address, never the LAN or the cluster; the whole LAN is the env's ranges; a
     named target is its addresses on its ports; none reaches another app's pod (the env's pod range)."""
-    internet, lan_all, nas = _apps.network_documents("web", {"network": {"egress": {"internet": True, "lan": ["all", "nas"]}}},
-                                                     ["internet", "lan-all", *_LAN_TARGETS], _RANGES, _LAN, None)
+    internet, lan_all, nas, _scanner = _apps.network_documents("web", ["internet", "lan-all", *_LAN_TARGETS], _RANGES, _LAN, None)
     assert _allows(internet, "203.0.113.7", 22, "TCP") and _allows(internet, "198.51.100.9", 5000, "UDP")
-    for address in ("10.200.0.10", "192.168.1.1", "10.80.0.5", "10.81.0.1", "169.254.169.254", "100.64.0.1"):
+    for address in ("10.200.0.10", "192.168.1.1", "198.18.0.5", "198.19.0.1", "169.254.169.254", "100.64.0.1"):
         assert not _allows(internet, address, 443, "TCP"), address
     assert _allows(lan_all, "10.200.0.99", 8123, "TCP") and not _allows(lan_all, "203.0.113.7", 443, "TCP")
     assert _allows(nas, "10.200.0.10", 445, "TCP") and _allows(nas, "10.200.0.10", 137, "UDP")
     assert not _allows(nas, "10.200.0.10", 22, "TCP") and not _allows(nas, "10.200.0.20", 80, "TCP")
     for allow in (internet, lan_all, nas):
-        assert not _allows(allow, "10.80.3.4", 8443, "TCP")
+        assert not _allows(allow, "198.18.3.4", 8443, "TCP")
 
 
 def _schema_errors(instance: Path) -> list[str]:
@@ -315,7 +314,7 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
     folder = REPO_ROOT / "core/feature/app-hosting"
     built = _keyed(_kustomize_build(str(folder), root=folder))
     assert set(built) == _APP_PIECES
-    # Apps run below everything, preempt nothing, and no pod without a class gets theirs (P5-24).
+    # Apps run below everything, preempt nothing, and no pod without a class gets theirs.
     priority = built[("PriorityClass", "hosted-app")]
     assert (priority["value"] < 0, priority["preemptionPolicy"], priority["globalDefault"]) == (True, "Never", False)
     on, off = render_platform(tmp_path, hosting=True), render_platform(tmp_path, hosting=False)
