@@ -51,9 +51,33 @@ the upgrade.
   still fails any volume there not marked `backup: none`.
 - `jarvis encrypt` always takes `--name`. With `--force` it keeps the replaced Secret in the
   namespace its sealed file names, and refuses a manifest that names another.
+- What the env opens for a hosted app is the render's: `jarvis render` writes each app's folder,
+  `flux/apps/<app>/` (core's app template and `network.yaml`), and the app's wiring applies it.
+  NetworkPolicies `env-internet`, `env-lan-all`, `env-need-<target>` and `env-backups` replace
+  Kyverno's `app-internet`, `app-lan-all`, `app-lan` and `app-backups`, named apart so no object
+  has two owners. Adding or removing `internet` or a LAN grant opens or closes it on Flux's next
+  reconcile, with no new app tag, and an app's backups allow comes with its credential's
+  registration, in the same apply as its namespace.
+- `egress.internet` in an app's file only asks: the new grant `internet` opens it.
+- Every grant matches an ask in the app's file at its tag, and every risky ask has its grant:
+  `validate` fails `grants: <grant>: the app's file does not ask for it; remove the grant` and
+  `asks for risky.<field>, which the env does not grant: add grant <grant>, or pin a version that
+  does not ask for it`. An internet or LAN ask with no grant stays closed, with one `WARN apps:`
+  line per run.
+- Each grant's form is app hosting's schema's: `validate` says `'<grant>' is not one of [...]` or
+  `does not match '<pattern>'` where it said `unknown grant (known: ...)`, `lan-port takes ...` or
+  `lan-target takes ...`.
+- An app namespace's annotations hold only what admission reads: `apps-domain`, the four risky
+  grants and `lan-ports`. The grant reconciler closes only `app-ports`. A route hostname that is no
+  web entry's is refused without the `grant: ` mark, so the reconciler leaves such a route to its
+  owner's prune.
 
 ### Removed
 
+- The `hostname <name>` grant, the web entry field `hostnames`, listener `apps-granted` and route
+  `app-hostnames`: no name a client trusts came with them. They come back with an ACME DNS-01
+  issuer for a domain the env owner holds.
+- GeneratingPolicy `app-derive-backups`.
 - `jarvis init --apps-repo-url`: write `repository` in `values/apps.yaml` with the first app.
 - `jarvis encrypt --app app-<name>`: `--folder app-<name> --name backups-restic-app-<name>` seals
   an app credential.
@@ -66,8 +90,14 @@ On the core PR's branch, for each env:
    `values/cluster-vars.yaml` there as `repository`, and `lan_cidrs` as it is.
 2. Delete the `jarvis-app` packageRule from the instance's `renovate.json`. In a recovery script,
    `jarvis encrypt --app app-<name>` becomes `--folder app-<name> --name backups-restic-app-<name>`.
-3. Run `jarvis render --env <env>`, commit and push. The render's diff is `flux/sync.yaml`'s core
-   ref only.
+3. In `values/apps.yaml`, add `internet` to the grants of each app whose file asks for it
+   (`egress.internet: true`) and should keep it, as the examples' hello-web does. Drop any
+   `hostname` grant, and any grant the app's file does not ask for: `validate` names each.
+4. Run `jarvis render --env <env>`, commit and push. The render adds `flux/apps/<app>/` for each
+   app and moves each wiring's `path` there.
+5. Once `jarvis verify` passes, delete the allows Kyverno made before and left behind (it deletes
+   `app-backups` itself):
+   `for name in app-internet app-lan-all app-lan app-backups; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
 
 ## v0.8.7
 

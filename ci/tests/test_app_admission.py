@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import copy
 import datetime
-import ipaddress
 import os
 import re
 import shutil
@@ -556,38 +555,28 @@ def _network_policy(app: str, name: str, spec: dict) -> dict:
 
 
 def _namespaces(apps: dict[str, list[str]]) -> list[dict]:
-    """What app-derive reads: each App's namespace, rendered with the env's lines for it, platform-backups, and
-    app-stray, which app hosting's label does not mark."""
-    return [*(next(doc for doc in app_wiring(app, grants) if doc["kind"] == "Namespace") for app, grants in apps.items()),
-            *({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}} for name in ("platform-backups", "app-stray"))]
+    """What app-derive reads: each App's namespace, rendered with the env's lines for it."""
+    return [next(doc for doc in app_wiring(app, grants) if doc["kind"] == "Namespace") for app, grants in apps.items()]
 
 
-_DERIVED = {"quota": "app", "web": "app-web", "internet": "app-internet", "lan-all": "app-lan-all", "lan": "app-lan",
-            "apps": "app-apps", "callers": "app-callers", "ports": "app-ports", "backups": "app-backups",
-            "route": "app-web", "route-admin": "app-web-admin", "hostnames": "app-hostnames"}
-
-
-def _derive_policies() -> list[dict]:
-    """app-derive, and app-derive-backups from app-hosting's backups."""
-    backups = [doc for doc in yaml_docs(POLICIES.parent / "backups" / "policies.yaml") if doc["metadata"]["name"] == "app-derive-backups"]
-    return [*yaml_docs(POLICIES / "derive.yaml"), *backups]
+_DERIVED = {"quota": ("ResourceQuota", "app"), "web": ("NetworkPolicy", "app-web"), "apps": ("NetworkPolicy", "app-apps"),
+            "callers": ("NetworkPolicy", "app-callers"), "ports": ("NetworkPolicy", "app-ports"), "route": ("HTTPRoute", "app-web"),
+            "route-admin": ("HTTPRoute", "app-web-admin")}
 
 
 def _derive_test(tmp_path: Path, triggers: list[dict], apps: dict[str, list[str]],
                  results: list[tuple[str, tuple[dict, dict | None]]]) -> None:
-    """What the app-derive policies make for the triggers: results are (object, (trigger, the
-    object made, or None for none)), the object named as _DERIVED names it."""
+    """What app-derive makes for the triggers, whole: results are (object, (trigger, the object made, or None for
+    none)), the object named as _DERIVED names it, and it makes nothing else."""
     made = {(doc["metadata"]["namespace"], doc["kind"], doc["metadata"]["name"]): doc
-            for doc in kyverno_generated(tmp_path / "derive", _derive_policies(), triggers, _namespaces(apps))}
-    for item, (trigger, expected) in results:
-        name = trigger["metadata"]["name"]
-        namespace = name.removeprefix("backups-restic-") if trigger["kind"] == "Secret" else trigger["metadata"]["namespace"]
-        kind = "ResourceQuota" if item == "quota" else "HTTPRoute" if item.startswith(("route", "hostnames")) else "NetworkPolicy"
-        found = made.get((namespace, kind, _DERIVED[item]))
-        if expected is None:
-            assert found is None, (item, name, found)
-        else:
-            assert found == expected, (item, name, found)
+            for doc in kyverno_generated(tmp_path / "derive", yaml_docs(POLICIES / "derive.yaml"), triggers, _namespaces(apps))}
+    expected = {}
+    for item, (trigger, doc) in results:
+        key = (trigger["metadata"]["namespace"], *_DERIVED[item])
+        assert made.get(key) == doc, (item, trigger["metadata"]["name"], made.get(key))
+        if doc is not None:
+            expected[key] = doc
+    assert made == expected
 
 
 def _quota(app: str, cpu: str, memory: str, lbs: str = "0") -> dict:
@@ -596,21 +585,18 @@ def _quota(app: str, cpu: str, memory: str, lbs: str = "0") -> dict:
                               "services.loadbalancers": lbs, "services.nodeports": "0"}}}
 
 
-def _derived_route(app: str, name: str, hosts: list[str], service: str, port: int, section: str = "apps") -> dict:
+def _derived_route(app: str, name: str, hosts: list[str], service: str, port: int) -> dict:
     return {"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute", "metadata": {"name": name, "namespace": f"app-{app}"},
-            "spec": {"parentRefs": [{"name": "jarvis", "namespace": "platform-gateway", "sectionName": section}],
+            "spec": {"parentRefs": [{"name": "jarvis", "namespace": "platform-gateway", "sectionName": "apps"}],
                      "hostnames": hosts, "rules": [{"backendRefs": [{"name": service, "port": port}]}]}}
 
 
 def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
-    """Rule: the quota, each web entry's route but an ownRoute one, and each allow come from the App's network
-    section only, app to app one side each, LAN ports and custom hostnames as granted; backups from the credential,
-    into a namespace app hosting's label marks."""
+    """Rule: the quota, each web entry's route but an ownRoute one, and each allow the App alone decides come from its
+    network section only, app to app one side each, LAN ports as granted; what the env opens (the internet, the LAN,
+    backups) is the render's, so app-derive makes nothing else, notes' internet ask included."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
-    wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80, "hostnames": ["wiki.example.org", "old.example.org"]},
-                                                  {"name": "admin", "service": "wiki-admin", "port": 8080}]})
-    credential = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "backups-restic-app-notes", "namespace": "platform-backups"}}
-    stray = {**credential, "metadata": {**credential["metadata"], "name": "backups-restic-app-stray"}}
+    wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80}, {"name": "admin", "service": "wiki-admin", "port": 8080}]})
     peers = lambda names: {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": [f"app-{n}" for n in names]}]}  # noqa: E731
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
@@ -618,100 +604,41 @@ def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
     ports = _network_policy("lan", "app-ports", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
         "ports": [{"port": 8443, "protocol": "TCP"}, {"port": 8080, "protocol": "TCP"}]}]})
-    backups = _network_policy("notes", "app-backups", {"policyTypes": ["Egress"], "egress": [{
-        "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-backups"}},
-                "podSelector": {"matchLabels": {"app.kubernetes.io/name": "restic-apps"}}}],
-        "ports": [{"port": 8000, "protocol": "TCP"}]}]})
     # The same ports as lan, with the env granting one of them, or none.
     partial, ungranted = (app_doc(APPS, name, network=lan["spec"]["network"]) for name in ("lan-partial", "lan-ungranted"))
     partial_ports = _network_policy("lan-partial", "app-ports", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 8080, "protocol": "TCP"}]}]})
-    _derive_test(tmp_path, [notes, photos, web, lan, wiki, credential, stray, partial, ungranted],
-                 {"notes": [], "photos": [], "web-demo": [], "lan": ENV["lan"][1], "wiki": ["hostname wiki.example.org"],
+    assert notes["spec"]["network"]["egress"]["internet"] is True
+    _derive_test(tmp_path, [notes, photos, web, lan, wiki, partial, ungranted],
+                 {"notes": [], "photos": [], "web-demo": [], "lan": ENV["lan"][1], "wiki": [],
                   "lan-partial": ["lan-port 443/TCP"], "lan-ungranted": []}, [
         ("quota", (notes, _quota("notes", "1", "1Gi"))),
+        ("quota", (photos, _quota("photos", "500m", "512Mi"))),
+        ("quota", (web, _quota("web-demo", "500m", "512Mi"))),
         ("quota", (lan, _quota("lan", "500m", "512Mi", "2"))),
+        ("quota", (wiki, _quota("wiki", "500m", "512Mi"))),
+        ("quota", (partial, _quota("lan-partial", "500m", "512Mi", "2"))),
+        ("quota", (ungranted, _quota("lan-ungranted", "500m", "512Mi", "2"))),
         ("apps", (notes, _network_policy("notes", "app-apps", {"policyTypes": ["Egress"], "egress": [{"to": [{"namespaceSelector": peers(["photos"])}]}]}))),
         ("callers", (photos, _network_policy("photos", "app-callers", {"policyTypes": ["Ingress"], "ingress": [{"from": [{"namespaceSelector": peers(["notes"])}]}]}))),
         ("apps", (photos, None)),
         ("callers", (notes, None)),
         ("web", (web, web_allow)),
+        ("web", (notes, _network_policy("notes", "app-web", web_allow["spec"]))),
+        ("web", (photos, _network_policy("photos", "app-web", web_allow["spec"]))),
+        ("web", (wiki, _network_policy("wiki", "app-web", web_allow["spec"]))),
         ("web", (lan, None)),
         ("ports", (lan, ports)),
         ("ports", (partial, partial_ports)),
         ("ports", (ungranted, None)),
         ("ports", (web, None)),
-        ("internet", (web, None)),
         ("route", (notes, _derived_route("notes", "app-web", [f"notes.apps.{SUFFIX}"], "notes", 80))),
-        ("hostnames", (notes, None)),
+        ("route", (photos, _derived_route("photos", "app-web", [f"photos.apps.{SUFFIX}"], "photos", 80))),
         ("route", (web, None)),
         ("route", (lan, None)),
         ("route", (wiki, _derived_route("wiki", "app-web", [f"wiki.apps.{SUFFIX}"], "wiki", 80))),
         ("route-admin", (wiki, _derived_route("wiki", "app-web-admin", [f"wiki-admin.apps.{SUFFIX}"], "wiki-admin", 8080))),
-        ("hostnames", (wiki, _derived_route("wiki", "app-hostnames", ["wiki.example.org"], "wiki", 80, "apps-granted"))),
-        ("backups", (credential, backups)),
-        ("backups", (stray, None)),
     ])
-
-
-def _allows(policy: dict, address: str, port: int, protocol: str) -> bool:
-    """Whether a NetworkPolicy's egress lets a pod reach address:port/protocol."""
-    ip = ipaddress.ip_address(address)
-    for rule in policy["spec"].get("egress") or []:
-        ports = rule.get("ports")
-        if ports and not any(p["port"] == port and p.get("protocol", "TCP") == protocol for p in ports):
-            continue
-        for peer in rule.get("to") or []:
-            block = peer.get("ipBlock")
-            if block and ip in ipaddress.ip_network(block["cidr"]) and not any(
-                    ip in ipaddress.ip_network(cidr) for cidr in block.get("except") or []):
-                return True
-    return False
-
-
-_LAN_TARGETS = ["lan-target nas 10.200.0.10/32 445/TCP", "lan-target nas 10.200.0.10/32 137/UDP",
-                "lan-target scanner 10.200.0.20/32 80/TCP"]
-
-
-def test_derive_opens_internet_and_lan_only_as_asked_and_granted(tmp_path: Path) -> None:
-    """Rule: internet is any port to a public address, never the LAN or the cluster; the whole LAN opens only for
-    lan: [all] with the env's lan-all, a target only when the App lists it, on the ports its lan-target lines give."""
-    surfer = app_doc(APPS, "surfer", network={"egress": {"internet": True}})
-    whole, whole_ungranted = (app_doc(APPS, name, network={"egress": {"lan": ["all"]}}) for name in ("whole", "whole-ungranted"))
-    named = app_doc(APPS, "named", network={"egress": {"lan": ["nas", "printer"]}})
-    named_ungranted = app_doc(APPS, "named-ungranted", network={"egress": {"lan": ["nas"]}})
-    internet = _network_policy("surfer", "app-internet", {"policyTypes": ["Egress"], "egress": [{"to": [{"ipBlock": {
-        "cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
-                                        "10.80.0.0/16", "10.81.0.0/16", "10.200.0.0/24"]}}]}]})
-    lan_all = _network_policy("whole", "app-lan-all", {"policyTypes": ["Egress"], "egress": [{"to": [{"ipBlock": {"cidr": "10.200.0.0/24"}}]}]})
-    nas = _network_policy("named", "app-lan", {"policyTypes": ["Egress"], "egress": [
-        {"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 137, "protocol": "UDP"}]},
-        {"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 445, "protocol": "TCP"}]}]})
-    _derive_test(tmp_path, [surfer, whole, whole_ungranted, named, named_ungranted],
-                 {"surfer": [], "whole": ["lan-all"], "whole-ungranted": _LAN_TARGETS,
-                  "named": _LAN_TARGETS, "named-ungranted": ["lan-all"]}, [
-        ("internet", (surfer, internet)),
-        ("lan-all", (surfer, None)),
-        ("lan", (surfer, None)),
-        ("lan-all", (whole, lan_all)),
-        ("lan-all", (whole_ungranted, None)),
-        ("lan", (whole_ungranted, None)),
-        ("lan", (named, nas)),
-        ("lan-all", (named, None)),
-        ("lan", (named_ungranted, None)),
-        ("lan-all", (named_ungranted, None)),
-    ])
-    # What the generated allows let through (kyverno apply made them equal to these).
-    assert _allows(internet, "203.0.113.7", 22, "TCP") and _allows(internet, "198.51.100.9", 5000, "UDP")
-    for address in ("10.200.0.10", "192.168.1.1", "10.80.0.5", "10.81.0.1", "169.254.169.254", "100.64.0.1"):
-        assert not _allows(internet, address, 443, "TCP"), address
-    assert _allows(lan_all, "10.200.0.99", 8123, "TCP") and not _allows(lan_all, "203.0.113.7", 443, "TCP")
-    assert _allows(nas, "10.200.0.10", 445, "TCP") and _allows(nas, "10.200.0.10", 137, "UDP")
-    assert not _allows(nas, "10.200.0.10", 22, "TCP") and not _allows(nas, "10.200.0.20", 80, "TCP")
-    # No allow an app's file derives reaches another app's pod (the env's pod range), so an
-    # app's LAN port, open to any address, is not open to other apps' pods.
-    for allow in (internet, lan_all, nas):
-        assert not _allows(allow, "10.80.3.4", 8443, "TCP")
 
 
 def test_app_namespace_lets_backup_movers_run_privileged() -> None:

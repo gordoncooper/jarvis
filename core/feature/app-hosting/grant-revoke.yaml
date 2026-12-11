@@ -182,14 +182,8 @@ data:
 
 
     def over_grant(name, rules, grants, app):
-        """Whether a derived LAN allow holds more than the env grants now. Kyverno re-derives it,
+        """Whether derived app-ports holds more than the env grants now. Kyverno re-derives it,
         from the current grants, once deleted."""
-        if name == "app-lan-all":
-            return grants.get("hosting.jarvis.io/lan-all") != "true"
-        if name == "app-lan":
-            allowed = {tuple(line.split(" ")[1:]) for line in split(grants.get("hosting.jarvis.io/lan-targets"))}
-            return any((to["ipBlock"]["cidr"], f"{port['port']}/{port['protocol']}") not in allowed
-                       for rule in rules for to in rule.get("to") or [] for port in rule.get("ports") or [])
         if name == "app-ports":
             lan_ports = split(grants.get("hosting.jarvis.io/lan-ports"))
             allowed = {f"{entry['target']}/{entry['protocol']}"

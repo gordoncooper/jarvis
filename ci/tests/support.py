@@ -445,8 +445,7 @@ FILE_FAILS = {"app-file": "fail"}
 GRANT_FAILS = {"app-grants": "fail"}
 BOTH_FAIL = {"app-file": "fail", "app-grants": "fail"}
 _TENANT = "system:serviceaccount:flux-system:app-{app}"
-_APP_CLUSTER_VARS = {"pod_cidr": "10.80.0.0/16", "service_cidr": "10.81.0.0/16"}
-_APP_SETTINGS = {"repository": "https://example.invalid/apps", "lan_cidrs": ["10.200.0.0/24"]}
+_APP_SETTINGS = {"repository": "https://example.invalid/apps"}
 _RESTRICTED = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
 
 
@@ -467,7 +466,7 @@ def app_wiring(app: str, grants: list[str]) -> list[dict]:
     from jarvis.apps import values
 
     data = {app: {"version": "v0.1.0", "grants": grants}}
-    substitutes = {**values.substitutes(data, app, _APP_CLUSTER_VARS, _APP_SETTINGS), "dns_suffix": SUFFIX}
+    substitutes = {**values.substitutes(data, app, _APP_SETTINGS), "dns_suffix": SUFFIX}
     return flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/namespace.yaml"), substitutes)
 
 

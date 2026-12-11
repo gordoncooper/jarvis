@@ -317,13 +317,14 @@ def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
 
 
 def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules."""
+    """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules and
+    against its grants: every grant answers an ask, and a risky ask has its grant (an internet or LAN ask with none WARNs)."""
     rel = f"envs/{env_dir.name}/{_apps.APPS_VALUES}"
     settings = _features.settings(env_dir, "app-hosting")[0]
     data, _ = _apps.load_values(env_dir)
     errors = [f"{rel}: {p}" for p in _apps.lan_cidrs_problems(settings.get(_apps.LAN_CIDRS), cluster_vars.get("pod_cidr"),
                                                               cluster_vars.get("service_cidr"))]
-    errors += [f"{rel}: {p}" for p in _apps.validate(data, cluster_vars.get("dns_suffix"), _apps.lan_networks(settings))]
+    errors += [f"{rel}: {p}" for p in _apps.validate(data, _apps.lan_networks(settings))]
     apps = _apps.app_names(data)
     if not apps:
         return errors
@@ -342,8 +343,15 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
         errors.extend(f"{where}: {problem}" for problem in problems)
         if problems:
             continue
-        if env_values and app not in _apps.charts({app: data[app]}, apps_root):
+        spec, grants = _apps.app_spec(apps_root, app), _apps.grants_for(data, app)
+        if env_values and not spec.get("chart"):
             errors.append(f"{where}: sets values, and the app runs no chart to take them")
+        errors.extend(f"{where}: grants: {grant}: the app's file does not ask for it; remove the grant"
+                      for grant in grants if not _apps.asks(spec, grant))
+        refused, closed = _apps.unopened(spec, grants)
+        errors.extend(f"{where}: {line}" for line in refused)
+        for line in closed:
+            _apps.warn(f"{where}: {line}")
         for label in web_labels(apps_root / app):
             if label in makers:
                 errors.append(f"{where}: web name {label}.apps.<dns suffix> is also app {makers[label]}'s; rename a web entry")

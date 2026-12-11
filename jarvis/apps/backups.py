@@ -19,7 +19,8 @@ from jarvis.apps import values as _apps
 SECRET_NAMESPACE = "platform-backups"
 # The apps rest-server. Its users are confined to their own top-level folder (--private-repos).
 APPS_SERVER = "restic-apps"
-APPS_REPOSITORY = f"rest:http://{APPS_SERVER}.platform-backups.svc.cluster.local:8000/"
+APPS_PORT = 8000
+APPS_REPOSITORY = f"rest:http://{APPS_SERVER}.{SECRET_NAMESPACE}.svc.cluster.local:{APPS_PORT}/"
 # Where a credential is mounted in the apps server, restic-check and restic-offsite.
 CREDENTIALS_MOUNT = "/credentials"
 # Each registration's two halves, one per stage it patches objects of: under envs/<env>/flux/<stage>/<REGISTRATION_DIR>/<namespace>.
@@ -49,6 +50,16 @@ def registered(env_dir: Path, data: dict[str, Any]) -> list[str]:
         for app in _apps.app_names(data)
         if _apps.backups_on(data, app) and (secrets / f"app-{app}" / f"{secret_name(f'app-{app}')}.sops.yaml").is_file()
     ]
+
+
+def allow(namespace: str) -> dict[str, Any]:
+    """NetworkPolicy env-backups: the app's pods, its movers among them, reach the apps server. The
+    render writes it with the credential's registration, so the app's wiring applies both."""
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": "env-backups", "namespace": namespace},
+            "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
+                "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": SECRET_NAMESPACE}},
+                        "podSelector": {"matchLabels": {"app.kubernetes.io/name": APPS_SERVER}}}],
+                "ports": [{"port": APPS_PORT, "protocol": "TCP"}]}]}}  # fmt: skip
 
 
 def needing_credentials(data: dict[str, Any], apps_root: Path) -> list[str]:

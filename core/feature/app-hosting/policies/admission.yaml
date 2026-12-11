@@ -301,21 +301,17 @@ spec:
         <volume>-<set>-<n>) is a volume the app file declares; one declared
         backup: false carries annotation backup: none, one declared backup: true does not
     # A route's hostnames are its web entries': <name>.apps. or <name>-<entry>.apps. (app-grants
-    # holds the rest to the env's apps domain), or a custom hostname an entry asks for.
+    # holds the rest to the env's apps domain).
     - expression: >-
         variables.hosts.all(h, params.spec.?network.?web.orValue([]).exists(e,
-          h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.') ||
-          h in e.?hostnames.orValue([])))
-      message: >-
-        grant: an app's HTTPRoute hostname is one of its web entries': <name>[-<entry>].apps.<dns suffix>,
-        or a custom hostname the entry asks for
+          h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.')))
+      message: "an app's HTTPRoute hostname is one of its web entries': <name>[-<entry>].apps.<dns suffix>"
     # Core makes the route of every web entry but those marked ownRoute. A route the app ships for
     # another entry, or for none, is a stray, such as a chart's own route left on.
     - expression: >-
         object.kind != 'HTTPRoute' || !request.userInfo.username.startsWith('system:serviceaccount:flux-system:app-') ||
         variables.hosts.all(h, params.spec.?network.?web.orValue([]).exists(e, e.?ownRoute.orValue(false) &&
-          (h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.') ||
-           h in e.?hostnames.orValue([]))))
+          h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.')))
       message: "an app ships an HTTPRoute only for a web entry marked ownRoute; core makes every other entry's route"
     # A LoadBalancer port is a network.ports entry: listen as its port, the same protocol, and
     # target as its targetPort (a number; the API server defaults an unset one to the port).
@@ -548,18 +544,15 @@ spec:
       message: "grant: host network and host ports need the env's grant host-network"
     - expression: "!variables.usesHostPath || variables.grants[?'hosting.jarvis.io/host-path'].orValue('') == 'true'"
       message: "grant: hostPath volumes need the env's grant host-path"
-    # A route with no hostnames takes its listener's: every name on the apps door. A name in the
-    # apps domain is one label under it; app-file holds that label to the app's web entries.
+    # A route with no hostnames takes its listener's: every name on the apps door. A name is one
+    # label under the apps domain; app-file holds that label to the app's web entries.
     - expression: >-
         object.kind != 'HTTPRoute' ||
         (size(variables.hosts) > 0 &&
          variables.hosts.all(h,
-           (h.endsWith('.' + variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')) &&
-            !h.substring(0, size(h) - size(variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')) - 1).contains('.')) ||
-           h in variables.grants[?'hosting.jarvis.io/hostnames'].orValue('').split(',')))
-      message: >-
-        grant: an app's HTTPRoute names its hostnames, each one label under apps.<dns suffix> or a
-        custom hostname the env grants as 'hostname <name>'
+           h.endsWith('.' + variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')) &&
+           !h.substring(0, size(h) - size(variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')) - 1).contains('.')))
+      message: "an app's HTTPRoute names its hostnames, each one label under apps.<dns suffix>"
     - expression: "variables.lanPorts.all(p, p in variables.grants[?'hosting.jarvis.io/lan-ports'].orValue('').split(','))"
       message: "grant: a LoadBalancer exposes only ports the env grants as lan-port <port>/<protocol>"
     # App DNS names a LoadBalancer by its coredns.io/hostname, else external-dns's hostname

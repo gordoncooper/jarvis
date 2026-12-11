@@ -27,7 +27,7 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
     """The cluster-wide admission bindings exist. Every listed app's namespace carries its label,
     network baseline and LimitRange; its annotations hold exactly the env's grants; each web
     entry its App does not route itself has core's route; every HTTPRoute hostname in it is a web
-    entry's <name>[-<entry>].apps.<dns suffix> or a granted hostname. A namespace app hosting's label
+    entry's <name>[-<entry>].apps.<dns suffix>. A namespace app hosting's label
     names an app the env no longer lists is reported."""
     namespaces = {_key(item)[1]: item for item in _list(kubectl, "namespaces", "list namespaces")}
     policies = {_key(item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies")}
@@ -57,7 +57,6 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
         entries = web.get(namespace, [])
         suffixes = [f"-{entry['name']}" if entry.get("name") else "" for entry in entries]
         allowed = {f"{app}{suffix}.apps.{dns_suffix}" for suffix in suffixes}
-        allowed |= set(filter(None, _apps.grant_data(data, app, dns_suffix)["hostnames"].split(",")))
         names = {_key(route)[1] for route in routes if _key(route)[0] == namespace}
         problems.extend(f"{namespace}: no HTTPRoute app-web{suffix}" for entry, suffix in zip(entries, suffixes, strict=True)
                         if not entry.get("ownRoute") and f"app-web{suffix}" not in names)
@@ -66,7 +65,7 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
                 continue
             for host in (route.get("spec") or {}).get("hostnames") or []:
                 if host not in allowed:
-                    problems.append(f"{namespace}/{_key(route)[1]}: hostname {host!r} is not a web entry's or granted")
+                    problems.append(f"{namespace}/{_key(route)[1]}: hostname {host!r} is not a web entry's")
     if problems:
         raise CheckError("; ".join(problems))
     labelled = {name: ((item.get("metadata") or {}).get("labels") or {}).get("hosting.jarvis.io/app") for name, item in namespaces.items()}

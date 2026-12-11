@@ -5,6 +5,8 @@ repository: https://github.com/gordoncooper/jarvis-apps
 apps:
   hello-web:
     version: v0.3.0
+    grants:
+      - internet
   notes:
     version: v0.3.0
   lan-demo:
