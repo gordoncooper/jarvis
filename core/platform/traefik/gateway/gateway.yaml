@@ -3,7 +3,9 @@
 # attach here, and a namespace without it (a feature's left after it is switched off, or one
 # made by hand) gets nothing. A feature adds its own door beside it from its own Component.
 # Both doors share Traefik's websecure entrypoint (container port 8443, published on 443):
-# shared-address mode.
+# shared-address mode. Plain HTTP (the web entrypoint, container port 8000, published on 80) has
+# one listener, http, which takes routes from this namespace only: https-redirect below sends
+# every name to https, so nothing is served on 80. An app's LAN port is a LoadBalancer of its own.
 # platform-configs postBuild fills ${dns_suffix}.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -31,6 +33,33 @@ spec:
               - key: jarvis.io/layer
                 operator: In
                 values: [platform, feature]
+    - name: http
+      protocol: HTTP
+      port: 8000
+      hostname: "*.${dns_suffix}"
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Same
+---
+# 302, not 301: a browser keeps a 301 for good, so a name moved off this env later would still
+# be sent to https here.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: https-redirect
+  namespace: platform-gateway
+spec:
+  parentRefs:
+    - name: jarvis
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 302
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
