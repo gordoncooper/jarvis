@@ -286,21 +286,22 @@ def _egress_allow(app: str, name: str, rules: list[dict[str, Any]]) -> dict[str,
             "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": rules}}  # fmt: skip
 
 
-def network_documents(app: str, spec: dict[str, Any], grants: list[str], cluster_vars: dict[str, Any],
-                      settings: dict[str, Any], backups_allow: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """What the env opens for the app, each only where its file asks and the env grants: the
-    internet (any port to a public address, never the LAN or the cluster), the whole LAN, each
-    named LAN target on its lines' ports; and backups_allow, while the env registers its credential."""
+def network_documents(app: str, grants: list[str], cluster_vars: dict[str, Any], settings: dict[str, Any],
+                      backups_allow: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """What the env opens for the app, from its grants, each of which validate holds to an ask in the app's file: the
+    internet, the whole LAN, each named LAN target on its lines' ports; and backups_allow, while the env registers its
+    credential."""
     lan = lan_networks(settings)
     cluster = [str(ipaddress.ip_network(str(cluster_vars[key]), strict=True)) for key in ("pod_cidr", "service_cidr")]
     docs = []
-    if "internet" in grants and asks(spec, "internet"):
+    if "internet" in grants:
         docs.append(_egress_allow(app, "env-internet", [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [*_NOT_INTERNET, *cluster, *lan]}}]}]))
-    if "lan-all" in grants and asks(spec, "lan-all"):
+    # An egress rule with no peers opens every address, so the whole LAN opens only with ranges to name.
+    if "lan-all" in grants and lan:
         docs.append(_egress_allow(app, "env-lan-all", [{"to": [{"ipBlock": {"cidr": cidr}} for cidr in lan]}]))
     targets: dict[str, list[dict[str, Any]]] = {}
     for grant in sorted(grants):
-        if grant.startswith("lan-target ") and asks(spec, grant):
+        if grant.startswith("lan-target "):
             name, cidr, port = grant.split(" ")[1:]
             number, _, protocol = port.partition("/")
             targets.setdefault(name, []).append({"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"port": int(number), "protocol": protocol}]})
@@ -318,7 +319,7 @@ def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]]) -
     files = {f"{rel}/kustomization.yaml": _HEADER + "# The app's wiring: core's app template, and what the env opens for it.\n"
              + yaml.safe_dump(listing, sort_keys=False)}
     if network:
-        files[f"{rel}/{NETWORK}"] = (_HEADER + "# What the env opens for this app: each grant its app file asks for.\n"
+        files[f"{rel}/{NETWORK}"] = (_HEADER + "# What the env opens for this app.\n"
                                      + yaml.safe_dump_all(network, sort_keys=False, explicit_start=True))
     return files
 
@@ -365,11 +366,6 @@ def app_spec(apps_root: Path, app: str) -> dict[str, Any]:
     return yaml.safe_load((apps_root / app / "app.yaml").read_text(encoding="utf-8"))["spec"]
 
 
-def charts(data: dict[str, Any], apps_root: Path) -> dict[str, dict]:
-    """The chart of each listed app whose app file names one, read where apps_root holds it."""
-    return {app: spec["chart"] for app in app_names(data) if (spec := app_spec(apps_root, app)).get("chart")}
-
-
 class _Dumper(yaml.SafeDumper):
     """safe_dump, with a values file in a ConfigMap written as a block, as it reads in the app file."""
 
@@ -408,6 +404,6 @@ def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], setting
         docs += chart_documents(app, chart, (data[app] or {}).get("values"))
     files = {GENERATED_REL: header + yaml.dump_all(docs, Dumper=_Dumper, sort_keys=False, default_flow_style=False, explicit_start=True)}
     for app in app_names(data):
-        network = network_documents(app, specs[app], grants_for(data, app), cluster_vars, settings, backups_allows.get(app))
+        network = network_documents(app, grants_for(data, app), cluster_vars, settings, backups_allows.get(app))
         files.update(app_files(env, app, app not in found, network))
     return files

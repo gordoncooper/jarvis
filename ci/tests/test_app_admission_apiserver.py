@@ -235,7 +235,7 @@ def test_a_risky_item_needs_the_namespace_annotation(api: Api) -> None:
 def test_an_apps_routes_name_only_its_web_entries_hostnames(api: Api, name: str, app: str, hostnames: list[str],
                                                             user: str | None, refusals: set[str]) -> None:
     """Rule: a route in an app's namespace names its hostnames, each a web entry's <name>[-<entry>].apps.<suffix>, and no
-    custom one (NET-3); core's route (app-web, as app-derive names it) passes, an app's own only for ownRoute."""
+    custom one; core's route (app-web, as app-derive names it) passes, an app's own only for ownRoute."""
     assert api.refusal(app_route(name, app, *hostnames), as_user=user) in refusals
 
 
