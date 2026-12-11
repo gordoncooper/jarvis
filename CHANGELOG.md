@@ -107,6 +107,9 @@ On the core PR's branch, for each env:
 5. Once `jarvis verify` passes, delete the allows Kyverno made before and left behind (it deletes
    `app-backups` itself):
    `for name in app-internet app-lan-all app-lan app-backups; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
+6. `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
+   `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force
+   git+https://github.com/<owner>/jarvis@<tag>`) before you first remove an app.
 
 ## v0.8.7
 

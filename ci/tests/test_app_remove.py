@@ -57,10 +57,16 @@ class Cluster:
             names = argv[4:argv.index("--ignore-not-found")]
             found = [name for name in names if (kind, name) in self.objects]
             self.objects -= {(kind, name) for name in found}
-            return completed(argv, "".join(f"{kind.split('.')[0]}/{name}\n" for name in found))
+            return completed(argv, "".join(f"{_NAMED[kind]}/{name}\n" for name in found))
         if verb in ("delete", "label", "wait"):
             return completed(argv)
         raise AssertionError(argv)
+
+
+# How kubectl delete -o name names each kind.
+_NAMED = {"serviceaccount": "serviceaccount", "secret": "secret",
+          "gitrepositories.source.toolkit.fluxcd.io": "gitrepository.source.toolkit.fluxcd.io",
+          "ocirepositories.source.toolkit.fluxcd.io": "ocirepository.source.toolkit.fluxcd.io"}
 
 
 def _missing(argv: list[str], kind: str):
@@ -97,7 +103,8 @@ _REMOVES = [
     ["wait", "--for=delete", "namespace/app-notes", "--timeout=5m"],
 ]
 _SAID = ["DELETE namespace app-notes, its volumes with it", "DELETE flux-system/serviceaccount/app-notes",
-         "DELETE flux-system/gitrepositories/app-notes", "DELETE flux-system/gitrepositories/app-notes-file",
+         "DELETE flux-system/gitrepository.source.toolkit.fluxcd.io/app-notes",
+         "DELETE flux-system/gitrepository.source.toolkit.fluxcd.io/app-notes-file",
          "DELETE platform-backups/secret/backups-restic-app-notes", "PASS notes removed; its backups stay"]
 _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it up (docs/backups.md, Retire an app), or add --force"
 
