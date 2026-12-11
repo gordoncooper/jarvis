@@ -16,7 +16,7 @@ from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
-from support import REPO_ROOT, copy_sample
+from support import REPO_ROOT, copy_sample, sample_root
 
 
 def _tree(tmp_path: Path) -> Path:
@@ -45,6 +45,7 @@ _KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'int
         pytest.param("trust", f"'trust' {_KNOWN}", id="unknown-grant"),
         pytest.param("hostname photos.example.org", f"'hostname photos.example.org' {_KNOWN}", id="hostname-is-gone"),
         pytest.param("lan-port 70000/TCP", f"'lan-port 70000/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-lan-port"),
+        pytest.param("lan-port 0/TCP", f"'lan-port 0/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="port-zero"),
         pytest.param("lan-port 8080/SCTP", f"'lan-port 8080/SCTP' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-protocol"),
         pytest.param("lan-target all 10.200.0.0/24 445/TCP", f"'lan-target all 10.200.0.0/24 445/TCP' does not match"
                      f" {_FORMS[1]['then']['pattern']!r}", id="lan-target-all"),
@@ -189,6 +190,24 @@ def test_render_opens_what_the_app_asks_for_and_the_env_grants(asks: dict, grant
     grants, each under a name apart from Kyverno's app-*; the backups allow comes with the credential's registration."""
     spec = {"network": {"egress": asks}}
     assert _apps.network_documents("web", spec, grants, _RANGES, _LAN, backups) == expected
+
+
+def test_each_wiring_applies_the_apps_own_folder() -> None:
+    """Rule: the render gives each listed app a folder under flux/apps/ that its wiring applies: core's template for a
+    chart or deploy/ app, and what the env opens for it (hello-web's internet, notes' backups while its credential is
+    registered; lan-demo, granted only its LAN port, nothing)."""
+    flux = sample_root("app-hosting") / "envs" / "env-00" / "flux"
+    wirings = {doc["metadata"]["name"]: doc["spec"]["path"] for doc in yaml.safe_load_all((flux / _apps.GENERATED_REL).read_text(encoding="utf-8"))
+               if doc and doc["kind"] == "Kustomization"}
+    assert wirings == {f"app-{app}-wiring": f"./envs/env-00/flux/apps/{app}" for app in ("hello-web", "notes", "lan-demo")}
+    folders = {}
+    for app in ("hello-web", "notes", "lan-demo"):
+        listing = yaml.safe_load((flux / "apps" / app / "kustomization.yaml").read_text(encoding="utf-8"))["resources"]
+        opened = yaml.safe_load_all((flux / "apps" / app / "network.yaml").read_text(encoding="utf-8")) if "network.yaml" in listing else []
+        folders[app] = (listing[0], [doc["metadata"]["name"] for doc in opened])
+    template = "../../../../../core/feature/app-hosting/"
+    assert folders == {"hello-web": (template + "app-deploy", ["env-internet"]), "notes": (template + "app-deploy", ["env-backups"]),
+                       "lan-demo": (template + "app", [])}
 
 
 def _allows(policy: dict, address: str, port: int, protocol: str) -> bool:

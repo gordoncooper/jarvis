@@ -534,6 +534,9 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
                      _SCHEMA + "at '/spec': missing property 'volumes'", id="required-field"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(web=[{"service": "web", "port": "eighty"}])),
                      _SCHEMA + "at '/spec/network/web/0/port': got string, want integer", id="bad-web-port"),
+        pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(
+                         web=[{"service": "web", "port": 80, "hostnames": ["web.example.org"]}])),
+                     _SCHEMA + "at '/spec/network/web/0': additional properties 'hostnames' not allowed", id="custom-hostname"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(web=[{"name": "a" * 60, "service": "web", "port": 80}])),
                      f"web-demo/app.yaml: spec.network.web: entry '{'a' * 60}' makes host label web-demo-{'a' * 60}, longer than 63", id="web-name-too-long"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["metadata"].update(namespace="kube-system")),
