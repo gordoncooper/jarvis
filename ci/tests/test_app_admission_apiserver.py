@@ -26,6 +26,10 @@ BINDER = "system:serviceaccount:kube-system:persistent-volume-binder"
 PVC_PROTECTION = "system:serviceaccount:kube-system:pvc-protection-controller"
 TENANT_NOTES = "system:serviceaccount:flux-system:app-notes"
 TENANT_OWN = "system:serviceaccount:flux-system:app-own"
+TENANT_LAN = "system:serviceaccount:flux-system:app-lan"
+# The cloud controller's cleanup of a pruned LoadBalancer, as any account but an app's tenant writes it.
+SERVICE_CONTROLLER = "system:serviceaccount:kube-system:service-controller"
+CLEANUP = "service.kubernetes.io/load-balancer-cleanup"
 RS_CONTROLLER = "system:serviceaccount:kube-system:replicaset-controller"
 REVOKER = "system:serviceaccount:platform-app-hosting:app-grant-revoke"
 SELECTED_NODE = "volume.kubernetes.io/selected-node"
@@ -174,7 +178,8 @@ def api():
         server.create({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": {"name": "writers"},
                        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cluster-admin"},
                        "subjects": [{"kind": "User", "name": user, "apiGroup": "rbac.authorization.k8s.io"} for user in
-                                    (VOLSYNC, SCHEDULER, BINDER, PVC_PROTECTION, TENANT_NOTES, TENANT_OWN, RS_CONTROLLER)]})
+                                    (VOLSYNC, SCHEDULER, BINDER, PVC_PROTECTION, TENANT_NOTES, TENANT_OWN, TENANT_LAN, RS_CONTROLLER,
+                                     SERVICE_CONTROLLER)]})
         # The old per-app bindings, then the policies, app-identity last: once it refuses a namespace, the server holds
         # every one before it. The grants binding names a ConfigMap that does not exist, as one the operator has
         # deleted would not.
@@ -239,11 +244,30 @@ def test_an_apps_routes_name_only_its_web_entries_hostnames(api: Api, name: str,
     assert api.refusal(app_route(name, app, *hostnames), as_user=user) in refusals
 
 
-def test_an_apps_lan_egress_is_all_or_target_names(api: Api) -> None:
-    """Rule: the App CRD's own CEL rule, which the app check's kubeconform does not run:
-    network.egress.lan is [all] or a list of target names, never both."""
-    app = app_doc(APPS, "wired", network={"web": [{"service": "web", "port": 80}], "egress": {"lan": ["all", "nas"]}})
-    assert api.refusal(app) == "spec.network.egress.lan: Invalid value: lan is [all] or a list of target names"
+def test_only_core_makes_an_apps_loadbalancer_and_its_cleanup_passes_once_the_app_is_gone(api: Api) -> None:
+    """Rule: an app's tenant writes ClusterIP Services only, naming no host; core's LoadBalancer, which the app's wiring
+    applies, passes, and the cloud controller's last write on it once it is pruned (its cleanup finalizer dropped)
+    passes with the App gone, which app-file once refused as it refuses every write in a namespace with no App."""
+    _running(api, "lan", [], [_deployment("lan")])
+    service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "web", "namespace": "app-lan"},
+               "spec": {"selector": {"app": "web"}, "ports": [{"port": 8443, "targetPort": 8443}]}}
+    balancer = {**service, "metadata": {"name": "lan-https", "namespace": "app-lan"},
+                "spec": {**service["spec"], "type": "LoadBalancer", "allocateLoadBalancerNodePorts": False}}  # fmt: skip
+    named = {**service, "metadata": {**service["metadata"], "annotations": {"coredns.io/hostname": f"lan.apps.{SUFFIX}"}}}
+    assert [api.refusal(doc, as_user=TENANT_LAN) for doc in (service, balancer, named)] == [
+        "", _denied("app-tenant", "an app's Services are ClusterIP (headless included), with no externalIPs: no LoadBalancer, NodePort"
+                    " or ExternalName; the env places a named port on the LAN, and core makes its LoadBalancer"),
+        _denied("app-tenant", "an app's Service names no hostname (coredns.io/hostname, external-dns); App DNS names an app by its"
+                    " web and LAN ports")]
+    api.create({**balancer, "metadata": {**balancer["metadata"], "finalizers": [CLEANUP],
+                                         "annotations": {"coredns.io/hostname": f"lan.apps.{SUFFIX}"}}})
+    api.delete(app_doc(APPS, "lan"))
+    eventually(lambda: api.refusal(_deployment("lan")) == NO_APP, "app-file to refuse with no App")
+    api.delete(balancer)
+    pruned = api.get(balancer)
+    pruned["metadata"]["finalizers"] = []
+    api.update(pruned, as_user=SERVICE_CONTROLLER)
+    assert api.get(balancer) is None
 
 
 def test_old_per_app_bindings_a_live_env_keeps_change_nothing(api: Api) -> None:
@@ -359,9 +383,8 @@ def test_a_removed_apps_namespace_finishes_deleting_once_its_label_goes(api: Api
 
 
 # Asked for and granted at first, then revoked.
-REVOCABLE = ["privileged", "lan-port 8443/TCP"]
-ASKS = {"risky": {"privileged": True}, "volumes": [{"name": "data", "backup": False}],
-        "network": {"web": [{"service": "web", "port": 80}], "ports": [{"listen": 8443, "target": 8443, "protocol": "TCP"}]}}
+REVOCABLE = ["privileged"]
+ASKS = {"risky": {"privileged": True}, "volumes": [{"name": "data", "backup": False}], "network": {"web": [{"service": "web", "port": 80}]}}
 
 
 def _running(api: Api, app: str, grants: list[str], docs: list[dict], **asks: object) -> None:
@@ -409,8 +432,9 @@ def _lan_policy(namespace: str, name: str, **spec: object) -> dict:
 
 
 def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> None:
-    """Rule: once the env drops the exception lines, a run stops what runs on them and closes app-ports, keeping the
-    workload, a clean pod, VolSync's mover and the volume; the replacement waits for the grant; a second run changes nothing."""
+    """Rule: once the env drops the exception lines, a run stops what runs on them, keeping the workload, a clean pod,
+    VolSync's mover, the volume, and core's LoadBalancer and allows; the replacement waits for the grant; a second run
+    changes nothing."""
     app, ns = "revoked", "app-revoked"
     replicas = [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-1", "uid": "1", "controller": True}]
     risky, replacement = (app_pod(name, app, **PRIVILEGED) for name in ("web-1-a", "web-1-b"))
@@ -419,9 +443,9 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
     mover["metadata"]["ownerReferences"] = [VOLSYNC_OWNER]
     task_pod = app_pod("task-pod", app, owner_job=True, **PRIVILEGED)
     task_pod["metadata"]["ownerReferences"][0]["name"] = "task"
-    # Named as MutatingPolicy app-lan-name leaves it; this API server runs no Kyverno.
+    # Core's LoadBalancer for a named port the env places on the LAN, as the app's wiring applies it.
     service = {"apiVersion": "v1", "kind": "Service",
-               "metadata": {"name": "lan", "namespace": ns, "annotations": {"coredns.io/hostname": f"{app}.apps.{SUFFIX}"}},
+               "metadata": {"name": "lan-https", "namespace": ns, "annotations": {"coredns.io/hostname": f"{app}.apps.{SUFFIX}"}},
                "spec": {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False, "selector": {"a": "b"},
                         "ports": [{"port": 8443, "targetPort": 8443, "protocol": "TCP"}]}}
     _running(api, app, REVOCABLE, [
@@ -429,7 +453,7 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
         app_job("task", app, restartPolicy="Never", **PRIVILEGED), mover, app_pod("mover-pod", app, owner_job=True, **PRIVILEGED),
         task_pod, service,
         _lan_policy(ns, "app-web", policyTypes=["Ingress"], ingress=[{"ports": [{"port": 8080, "protocol": "TCP"}]}]),
-        _lan_policy(ns, "app-ports", policyTypes=["Ingress"], ingress=[{"ports": [{"port": 8443, "protocol": "TCP"}]}]),
+        _lan_policy(ns, "lan-https", policyTypes=["Ingress"], ingress=[{"ports": [{"port": 8443, "protocol": "TCP"}]}]),
     ], **ASKS)
     # Refused by a rule no grant decides, so a run leaves it: only a grant's denial stops anything.
     odd = app_pod("odd-memory", app, containers=[{
@@ -443,15 +467,14 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
     held = lambda: {kind: api.names(kind, ns) for kind in kinds}  # noqa: E731
     kept = held()
 
-    assert "stopping" not in (out := _reconcile(api)) and "closing" not in out, out
+    assert "stopping" not in (out := _reconcile(api)), out
     assert held() == kept
     _grant(api, app, [])
     eventually(lambda: api.refusal(replacement, as_user=RS_CONTROLLER) == _denied("app-grants", GRANT),
                "the revoke to refuse the replacement")
-    assert "stopping" in (out := _reconcile(api)) and "closing" in out, out
-    assert held() == {**kept, "Pod": {"clean", "mover-pod", "odd-memory"}, "Job": {"volsync-src-data"}, "Service": set(),
-                      "NetworkPolicy": {"app-web"}}
-    assert "stopping" not in (out := _reconcile(api)) and "closing" not in out, out
+    assert "stopping" in (out := _reconcile(api)), out
+    assert held() == {**kept, "Pod": {"clean", "mover-pod", "odd-memory"}, "Job": {"volsync-src-data"}}
+    assert "stopping" not in (out := _reconcile(api)), out
 
     _grant(api, app, REVOCABLE)
     eventually(lambda: not api.refusal(replacement, as_user=RS_CONTROLLER), "the restored grant to admit the replacement")

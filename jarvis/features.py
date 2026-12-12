@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import importlib
 import ipaddress
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,9 @@ class Row:
     settings: str = ""  # its values file under values/; its schema is its folder's values.schema.json
     publish: tuple[str, ...] = ()  # settings keys the features stage substitutes
     holds: str = ""  # a settings key that must be empty while the feature is off
+    # Named ports a hosted app's need may be provided from, as a listed app's: {name: {service, port, protocol}},
+    # each a Service its folder's build holds.
+    provides: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Hooks, as "module:function", resolved on first call: their modules read this table.
     problems: str = ""  # (env_dir, cluster_vars) -> lines: its rules across the env's files, once its settings pass
     render: str = ""  # (env_dir, cluster_vars) -> Rendered: what jarvis render writes for it beyond its folder
@@ -72,6 +76,15 @@ def folder(name: str) -> Path:
 def known() -> tuple[str, ...]:
     """The features this core ships: each row whose folder holds a kustomization.yaml."""
     return tuple(name for name in ROWS if (folder(name) / "kustomization.yaml").is_file())
+
+
+@functools.cache
+def objects(name: str) -> list[dict[str, Any]]:
+    """The feature folder's build, where render finds the Services it provides; one that fails builds nothing."""
+    from jarvis.checks.rendered import _tool
+
+    proc = subprocess.run([_tool("kustomize"), "build", str(folder(name))], capture_output=True, text=True, check=False)
+    return [doc for doc in yaml.safe_load_all(proc.stdout) if isinstance(doc, dict)] if proc.returncode == 0 else []
 
 
 def has_patches(name: str) -> bool:

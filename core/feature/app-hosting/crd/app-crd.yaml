@@ -37,8 +37,8 @@ spec:
               properties:
                 network:
                   description: >-
-                    What reaches the app and what it reaches. Absent or empty: no web address,
-                    no LAN port, no egress beyond DNS, no caller.
+                    What the app serves and what it asks to reach. Absent or empty: no web
+                    address, no named port, no need, no egress beyond DNS.
                   type: object
                   properties:
                     web:
@@ -78,29 +78,53 @@ spec:
                             type: boolean
                     ports:
                       description: >-
-                        LAN ports, each a LoadBalancer port listen forwarding to container
-                        port target. Each needs the env's lan-port <listen>/<protocol> line.
+                        Named ports: what the app serves, each a Service of its own and that
+                        Service's port, under a name the app picks (http, sql, mqtt-tls). On its
+                        own a named port opens nothing: the env places it on the LAN with
+                        lan-port <name> <number>, and gives it to another app's need with
+                        provide <need> <app>:<name>.
                       type: array
                       maxItems: 16
                       x-kubernetes-list-type: map
-                      x-kubernetes-list-map-keys: [listen, protocol]
+                      x-kubernetes-list-map-keys: [name]
                       items:
                         type: object
-                        required: [listen, target, protocol]
+                        required: [name, service, port, protocol]
                         properties:
-                          listen:
-                            type: integer
-                            minimum: 1
-                            maximum: 65535
-                          target:
+                          name:
+                            description: A DNS label; core names the port's LoadBalancer lan-<name>.
+                            type: string
+                            maxLength: 59
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          service:
+                            description: The Service in the app's objects that serves the port, with a selector.
+                            type: string
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          port:
+                            description: That Service's port.
                             type: integer
                             minimum: 1
                             maximum: 65535
                           protocol:
                             type: string
                             enum: [TCP, UDP]
+                    needs:
+                      description: >-
+                        What the app must reach, by names it picks (database, broker, hue-bridge).
+                        On its own a need opens nothing: the env provides each one with provide
+                        lines, from another app's named port or a LAN address. A deploy/ app reads
+                        the address of a need provided from inside the cluster as the variable
+                        need_<need>, dashes as underscores.
+                      type: array
+                      maxItems: 32
+                      x-kubernetes-list-type: set
+                      items:
+                        type: string
+                        maxLength: 54
+                        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                     egress:
-                      description: What the app reaches beyond cluster DNS. Default nothing.
+                      description: What the app asks to reach beyond cluster DNS and its needs. Default nothing.
                       type: object
                       properties:
                         internet:
@@ -109,31 +133,8 @@ spec:
                             cluster, which the env's grant internet opens. Default false.
                           type: boolean
                         lan:
-                          description: >-
-                            LAN targets by name, each needing the env's lan-target lines, or
-                            exactly [all] for the whole LAN, needing the env's lan-all.
-                          type: array
-                          maxItems: 32
-                          x-kubernetes-list-type: set
-                          x-kubernetes-validations:
-                            - rule: "!('all' in self) || self.size() == 1"
-                              message: lan is [all] or a list of target names
-                          items:
-                            type: string
-                            maxLength: 63
-                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                        apps: &app-names
-                          description: >-
-                            Other apps, by name. Traffic flows only when the caller lists the
-                            callee under egress.apps and the callee lists the caller under callers.
-                          type: array
-                          maxItems: 32
-                          x-kubernetes-list-type: set
-                          items:
-                            type: string
-                            maxLength: 59
-                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                    callers: *app-names
+                          description: Asks for the whole LAN, which the env's grant lan-all opens. Default false.
+                          type: boolean
                 volumes:
                   description: Every PVC the app keeps, each backed up or not.
                   type: array

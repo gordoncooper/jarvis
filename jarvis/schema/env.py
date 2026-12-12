@@ -318,7 +318,8 @@ def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
 
 def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
     """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules and
-    against its grants: every grant answers an ask, and a risky ask has its grant (an internet or LAN ask with none WARNs)."""
+    against its grants: every grant answers an ask, a risky ask has its grant (an internet, LAN or need ask with none
+    WARNs), and each lan-port and provide line opens a Service that exists."""
     rel = f"envs/{env_dir.name}/{_apps.APPS_VALUES}"
     settings = _features.settings(env_dir, "app-hosting")[0]
     data, _ = _apps.load_values(env_dir)
@@ -332,18 +333,25 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
         apps_root = _apps_checkout.apps_repo_root(env_dir)
     except _apps_checkout.AppsRepoError as exc:
         return [*errors, f"{rel}: {exc}"]
-    makers: dict[str, str] = {}
+    specs: dict[str, dict[str, Any]] = {}
     for app in apps:
-        where = f"{rel}: {app} {data[app]['version']}"
         if not (apps_root / app / "app.yaml").is_file():
-            errors.append(f"{where}: no {app}/app.yaml at tag {app}/{data[app]['version']}")
+            errors.append(f"{rel}: {app} {data[app]['version']}: no {app}/app.yaml at tag {app}/{data[app]['version']}")
             continue
-        env_values = data[app].get("values")
-        problems = check_folder(apps_root / app, env_values, release(cluster_vars)[0])
+        try:
+            specs[app] = dict(_apps.app_spec(apps_root, app) or {})
+        except (yaml.YAMLError, KeyError, TypeError):
+            specs[app] = {}  # check_folder reports the file
+    resolver = _apps.providers(env_dir, data, specs, cluster_vars)
+    makers: dict[str, str] = {}
+    for app, spec in specs.items():
+        where = f"{rel}: {app} {data[app]['version']}"
+        env_values, grants = data[app].get("values"), _apps.grants_for(data, app)
+        network = {} if spec.get("chart") else _apps.variables(grants, resolver)
+        problems = check_folder(apps_root / app, env_values, release(cluster_vars)[0], network)
         errors.extend(f"{where}: {problem}" for problem in problems)
         if problems:
             continue
-        spec, grants = _apps.app_spec(apps_root, app), _apps.grants_for(data, app)
         if env_values and not spec.get("chart"):
             errors.append(f"{where}: sets values, and the app runs no chart to take them")
         errors.extend(f"{where}: grants: {grant}: the app's file does not ask for it; remove the grant"
@@ -356,7 +364,8 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
             if label in makers:
                 errors.append(f"{where}: web name {label}.apps.<dns suffix> is also app {makers[label]}'s; rename a web entry")
             makers.setdefault(label, app)
-    return errors
+    # The Services the lines open, read once every app's own objects build.
+    return errors or [f"{rel}: {problem}" for problem in _apps.resolve(data, specs, resolver)[1]]
 
 
 def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:

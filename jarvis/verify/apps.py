@@ -25,7 +25,7 @@ def _key(item: dict) -> tuple[str, str]:
 
 def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None:
     """The cluster-wide admission bindings exist. Every listed app's namespace carries its label,
-    network baseline and LimitRange; its annotations hold exactly the env's grants; each web
+    network baseline and LimitRange; its annotations hold exactly the env's risky grants; each web
     entry its App does not route itself has core's route; every HTTPRoute hostname in it is a web
     entry's <name>[-<entry>].apps.<dns suffix>. A namespace app hosting's label
     names an app the env no longer lists is reported."""
@@ -113,6 +113,47 @@ def check_app_backups(kubectl: Kubectl, *, on: list[str]) -> None:
         raise CheckError(f"{', '.join(problems)}: the app's backups are on, and no ReplicationSource")
 
 
+def _copied(kind: str, item: dict) -> tuple[dict, object]:
+    """The selector and target port render copied into a LoadBalancer, a need's egress allow or an ingress allow."""
+    spec = item.get("spec") or {}
+    if kind == "Service":
+        return spec.get("selector") or {}, ((spec.get("ports") or [{}])[0]).get("targetPort")
+    rule = ((spec.get("egress") or spec.get("ingress") or [{}])[0]) or {}
+    pods = ((rule.get("to") or [{}])[0]).get("podSelector") if spec.get("egress") else spec.get("podSelector")
+    return (pods or {}).get("matchLabels") or {}, ((rule.get("ports") or [{}])[0]).get("port")
+
+
+def check_copies(kubectl: Kubectl) -> None:
+    """Each LoadBalancer and allow the render copied from a named port's Service still selects what that Service does,
+    on its target port, as the cluster holds it; and each LoadBalancer has an address."""
+    services = _list(kubectl, "services", "list Services")
+    problems, waiting = [], []
+    for kind, item in [*(("Service", item) for item in services),
+                       *(("NetworkPolicy", item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies"))]:
+        origin = ((item.get("metadata") or {}).get("annotations") or {}).get(_apps.COPIED_FROM)
+        if not origin:
+            continue
+        where = f"{kind} {'/'.join(_key(item))}"
+        namespace, _, rest = origin.partition("/")
+        service, _, port = rest.partition(":")
+        number, _, protocol = port.partition("/")
+        live = _apps.service_port(services, namespace, service, int(number), protocol)
+        selector, target = _copied(kind, item)
+        if isinstance(live, str):
+            problems.append(f"{where}: copied from {origin}, where the cluster has {live}")
+        elif (selector, target) != (live.selector, live.target):
+            problems.append(f"{where}: selects {selector} on {target}, and Service {namespace}/{service} selects {live.selector}"
+                            f" on {live.target}; run jarvis render, and if they still differ, the app's chart renders"
+                            " differently on the cluster")
+        elif kind == "Service" and not ((item.get("status") or {}).get("loadBalancer") or {}).get("ingress"):
+            waiting.append(f"{where} has no address yet: ServiceLB places port {(item['spec']['ports'][0])['port']}/{protocol}"
+                           " once no other LoadBalancer holds it")
+    if problems:
+        raise CheckError("; ".join(problems))
+    if waiting:
+        raise CheckWarning("; ".join(waiting))
+
+
 def app_namespaces(env_dir: Path) -> set[str]:
     """The listed apps' namespaces, whose volumes these checks judge. An unreadable apps file names
     none: apps_checks refuses it before any check runs."""
@@ -130,4 +171,5 @@ def apps_checks(ctx: Context) -> list[Check]:
         (70, "hosted app baseline", lambda: check_app_baseline(ctx.kubectl, data=data, dns_suffix=str(ctx.values["dns_suffix"]))),
         (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl, app_namespaces(env_dir))),
         (72, "hosted app backups", lambda: check_app_backups(ctx.kubectl, on=on)),
+        (73, "hosted app LAN ports and needs", lambda: check_copies(ctx.kubectl)),
     ]

@@ -6,9 +6,10 @@ the API server's to run. The objects meet the cluster's own admission as the app
 applies them: MutatingPolicy app-priority, then ValidatingAdmissionPolicies app-tenant and
 app-file, run by the Kyverno CLI with the App as the param. app-grants holds the env's grants,
 which the folder alone cannot decide, and stays the cluster's. A deploy/ app's objects are
-read as its Kustomization applies them (in app-<name>, with ${app_host}); a chart app's are the
+read as its Kustomization applies them (in app-<name>, with ${app_host} and the env's network
+values, or a stand-in for each need and named port its file declares); a chart app's are the
 chart's, rendered by `helm template` as helm-controller installs them (release <name> in
-app-<name>, the app's values, then the env's).
+app-<name>, the app's values, then the env's). Each named port gives a Service there with a selector.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from jarvis.apps import values as _apps
 from jarvis.paths import PRODUCT_ROOT, git_env
 
 HOSTING = PRODUCT_ROOT / "core" / "feature" / "app-hosting"
@@ -39,9 +41,12 @@ APP_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$")
 FOLDER_ZONE = "env.invalid"
 
 
-def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None) -> list[str]:
+def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None,
+                 network: dict[str, str] | None = None) -> list[str]:
     """Every problem with one app folder, or none. env_values: the env's values for the app's
-    chart, laid over the app's own; k3s: the env's release, which the chart renders for."""
+    chart, laid over the app's own; k3s: the env's release, which the chart renders for; network:
+    what the env gives a deploy/ app to read (its network ConfigMap), else a stand-in for each need
+    and named port its file declares."""
     folder = Path(folder)
     if not folder.is_dir():
         return [f"{folder}: not a folder"]
@@ -68,11 +73,38 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
     if chart and (folder / DEPLOY_DIR).exists():
         return [f"{name}/{DEPLOY_DIR}: an app with a chart ships no {DEPLOY_DIR}/; its objects are the chart's"]
     where = f"{name} chart {chart['version']}" if chart else f"{name}/{DEPLOY_DIR}"
-    objects, error = chart_objects(name, chart, env_values, k3s) if chart else _deploy_objects(folder / DEPLOY_DIR, name)
+    found, error = _objects(str(folder), json.dumps(env_values, sort_keys=True), k3s, json.dumps(
+        _stand_ins(app["spec"], name) if network is None else network, sort_keys=True))
     if error:
         return [f"{where}: {error}"]
-    errors.extend(f"{where}: {problem}" for problem in admission_problems(app, name, objects))
+    errors.extend(f"{where}: named port {port['name']}: {problem}"
+                  for port in (app["spec"].get("network") or {}).get("ports") or []
+                  if isinstance(problem := _apps.service_port(found, f"app-{name}", port["service"], port["port"], port["protocol"]), str))
+    errors.extend(f"{where}: {problem}" for problem in admission_problems(app, name, found))
     return errors
+
+
+def _stand_ins(spec: dict, name: str) -> dict[str, str]:
+    """A value for each variable the app's file lets deploy/ read, so the app check's strict substitution refuses any other."""
+    network = spec.get("network") or {}
+    return {**{f"need_{need.replace('-', '_')}": f"{need}.{name}.{FOLDER_ZONE}:1" for need in network.get("needs") or []},
+            **{f"lan_port_{port['name'].replace('-', '_')}": "1" for port in network.get("ports") or []}}
+
+
+def objects(folder: Path, env_values: dict | None, k3s: str | None, network: dict[str, str]) -> list[dict]:
+    """The app's objects as the env runs them (render reads its named ports' Services there); none if they fail to
+    build, which validate reports."""
+    return _objects(str(folder), json.dumps(env_values, sort_keys=True), k3s, json.dumps(network, sort_keys=True))[0]
+
+
+# validate's env-schema and render each read every listed app's objects in one process, so each build is kept by its input.
+@functools.cache
+def _objects(folder: str, env_values: str, k3s: str | None, network: str) -> tuple[list[dict], str | None]:
+    path = Path(folder)
+    chart = yaml.safe_load((path / APP_FILE).read_text(encoding="utf-8"))["spec"].get("chart")
+    if chart:
+        return chart_objects(path.name, chart, json.loads(env_values), k3s)
+    return _deploy_objects(path / DEPLOY_DIR, path.name, json.loads(network))
 
 
 def chart_objects(
@@ -138,10 +170,10 @@ _NO_REMOTE = {"GIT_ALLOW_PROTOCOL": "none", "HTTPS_PROXY": "http://127.0.0.1:9",
               "https_proxy": "", "http_proxy": "", "NO_PROXY": "", "no_proxy": ""}  # fmt: skip
 
 
-def _deploy_objects(deploy: Path, name: str) -> tuple[list[dict], str | None]:
+def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[list[dict], str | None]:
     """deploy/'s objects as the app's Kustomization applies them: kustomize when it holds a
-    kustomization.yaml, with remote resources off, Flux's strict substitution of the one value it
-    gives, app_host, and its targetNamespace, app-<name>."""
+    kustomization.yaml, with remote resources off, Flux's strict substitution of what it gives,
+    app_host and the network values, and its targetNamespace, app-<name>."""
     from jarvis.checks.rendered import _tool
 
     if not deploy.is_dir():
@@ -162,7 +194,7 @@ def _deploy_objects(deploy: Path, name: str) -> tuple[list[dict], str | None]:
             if path.is_file() and path.suffix in {".yaml", ".yml"}
         ]
     proc = subprocess.run([_tool("flux"), "envsubst", "--strict"], input="\n---\n".join(texts), capture_output=True, text=True,
-                          check=False, env={"PATH": os.environ.get("PATH", ""), "app_host": f"{name}.apps.{FOLDER_ZONE}"})  # fmt: skip
+                          check=False, env={"PATH": os.environ.get("PATH", ""), **network, "app_host": f"{name}.apps.{FOLDER_ZONE}"})  # fmt: skip
     if proc.returncode:
         return [], f"Flux's substitution failed: {proc.stderr.strip()}"
     try:
@@ -211,8 +243,7 @@ def mutated(docs: list[dict], username: str, names: tuple[str, ...] = ("app-prio
     Namespaces whose labels the policies select."""
     from jarvis.checks.rendered import _tool
 
-    files = {"policy": [doc for path in (HOSTING / "priority.yaml", HOSTING / "lan-name.yaml")
-                        for doc in yaml.safe_load_all(path.read_text(encoding="utf-8"))
+    files = {"policy": [doc for doc in yaml.safe_load_all((HOSTING / "priority.yaml").read_text(encoding="utf-8"))
                         if doc["kind"] == "MutatingPolicy" and doc["metadata"]["name"] in names],
              "resources": docs, "userinfo": [userinfo(username)],
              "context": [{"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "c"},

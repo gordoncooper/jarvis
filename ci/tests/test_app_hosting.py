@@ -43,17 +43,21 @@ _KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'int
     [
         pytest.param("trust", f"'trust' {_KNOWN}", id="unknown-grant"),
         pytest.param("hostname photos.example.org", f"'hostname photos.example.org' {_KNOWN}", id="hostname-is-gone"),
-        pytest.param("lan-port 70000/TCP", f"'lan-port 70000/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-lan-port"),
-        pytest.param("lan-port 0/TCP", f"'lan-port 0/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="port-zero"),
-        pytest.param("lan-port 8080/SCTP", f"'lan-port 8080/SCTP' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-protocol"),
-        pytest.param("lan-target all 10.200.0.0/24 445/TCP", f"'lan-target all 10.200.0.0/24 445/TCP' does not match"
-                     f" {_FORMS[1]['then']['pattern']!r}", id="lan-target-all"),
-        pytest.param("lan-target nas 10.200.0.10/32", f"'lan-target nas 10.200.0.10/32' does not match {_FORMS[1]['then']['pattern']!r}",
-                     id="lan-target-no-port"),
+        pytest.param("lan-target nas 10.200.0.10/32 445/TCP", f"'lan-target nas 10.200.0.10/32 445/TCP' {_KNOWN}", id="lan-target-is-gone"),
+        pytest.param("lan-port 8080/TCP", f"'lan-port 8080/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="lan-port-unnamed"),
+        pytest.param("lan-port http 70000", f"'lan-port http 70000' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-lan-port"),
+        pytest.param("lan-port http 0", f"'lan-port http 0' does not match {_FORMS[0]['then']['pattern']!r}", id="port-zero"),
+        pytest.param("provide db postgres", f"'provide db postgres' does not match {_FORMS[1]['then']['pattern']!r}",
+                     id="provider-without-named-port"),
+        pytest.param("provide nas 10.200.0.10/32", f"'provide nas 10.200.0.10/32' does not match {_FORMS[1]['then']['pattern']!r}",
+                     id="lan-address-without-port"),
+        pytest.param("provide nas 10.200.0.10/32 445/SCTP", f"'provide nas 10.200.0.10/32 445/SCTP' does not match"
+                     f" {_FORMS[1]['then']['pattern']!r}", id="bad-protocol"),
     ],
 )  # fmt: skip
 def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> None:
-    """Rule: each grant is one known item in its kind's form, held by app hosting's schema; there is no hostname grant."""
+    """Rule: each grant is one known item in its kind's form, held by app hosting's schema; there is no hostname or
+    lan-target grant."""
     settings = {"repository": "https://example.invalid/o/apps", "apps": _env(web=[grant])}
     assert _values.problems(_SETTINGS_SCHEMA, settings, "apps.yaml") == [f"apps.yaml: apps.web.grants.0: {message}"]
 
@@ -61,48 +65,46 @@ def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> No
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
-        (_env(web=["lan-target nas 10.99.0.10/32 445/TCP"]), "web: grants: lan-target nas 10.99.0.10/32 445/TCP: lan-target range"
-                                                             " 10.99.0.10/32 is outside the env's lan_cidrs"),
-        (_env(web=["lan-target nas 10.200.0.1/24 445/TCP"]), "web: grants: lan-target nas 10.200.0.1/24 445/TCP: 10.200.0.1/24 is not"
-                                                             " a network address and prefix"),
-        (_env(web=["lan-port 443/TCP"]), "web: grants: lan-port 443/TCP: 443/TCP is core's web door's; remap the app's listen port"),
-        (_env(web=["lan-port 6443/TCP"]), "web: grants: lan-port 6443/TCP: 6443/TCP is the Kubernetes API's; remap the app's listen port"),
-        (_env(web=["lan-port 8472/UDP"]), "web: grants: lan-port 8472/UDP: 8472/UDP is flannel's VXLAN's; remap the app's listen port"),
-        (_env(web=["lan-port 8080/TCP"], db=["lan-port 8080/TCP"]), "db: grants: lan-port 8080/TCP: app web already holds 8080/TCP;"
-                                                                    " remap one listen port"),
+        (_env(web=["provide nas 10.99.0.10/32 445/TCP"]), "web: grants: provide nas 10.99.0.10/32 445/TCP: 10.99.0.10/32 is outside"
+                                                          " the env's lan_cidrs"),
+        (_env(web=["provide nas 10.200.0.1/24 445/TCP"]), "web: grants: provide nas 10.200.0.1/24 445/TCP: 10.200.0.1/24 is not"
+                                                          " a network address and prefix"),
+        (_env(web=["provide nas 10.200.0.10/32 445/TCP", "provide nas files:smb"]), "web: need nas comes from both an app or feature"
+                                                                                    " and a LAN address; give it lines of one form"),
     ],
-    ids=["lan-target-off-lan", "lan-target-host-bits", "core-port", "node-port", "node-udp-port", "port-held-twice"],
+    ids=["lan-address-off-lan", "lan-address-host-bits", "need-of-two-forms"],
 )  # fmt: skip
 def test_env_grants_reject_what_they_do_not_hold(values: dict, expected: str) -> None:
-    """Rule: a lan-target range sits inside the env's LAN ranges, so it cannot open the internet; a LAN port is no port
-    core or the node holds, and one app's only."""
+    """Rule: a need's LAN address sits inside the env's LAN ranges, so it cannot open the internet; a need comes from
+    one place."""
     assert _apps.validate(values, ["10.200.0.0/24"]) == [expected]
 
 
-def test_lan_grant_needs_the_env_lan_ranges() -> None:
+@pytest.mark.parametrize("grant", ["lan-all", "provide nas 10.200.0.10/32 445/TCP"])
+def test_lan_grant_needs_the_env_lan_ranges(grant: str) -> None:
     """Rule: an env that grants a LAN item names its LAN ranges (lan_cidrs)."""
-    assert _apps.validate(_env(web=["lan-all"])) == [
-        "web: grants: lan-all: a LAN grant needs the env's LAN ranges: set lan_cidrs in values/apps.yaml"]
+    assert _apps.validate(_env(web=[grant])) == [
+        f"web: grants: {grant}: a LAN grant needs the env's LAN ranges: set lan_cidrs in values/apps.yaml"]
 
 
-def test_lan_target_against_an_invalid_lan_range_is_reported_not_raised() -> None:
-    """Rule: a lan_cidrs entry that is no network (reported as lan_cidrs) holds no lan-target."""
-    assert _apps.validate(_env(web=["lan-target nas 10.200.0.10/32 445/TCP"]), ["10.200.0.1/24"]) == [
-        "web: grants: lan-target nas 10.200.0.10/32 445/TCP: lan-target range 10.200.0.10/32 is outside the env's lan_cidrs"]
+def test_a_lan_address_against_an_invalid_lan_range_is_reported_not_raised() -> None:
+    """Rule: a lan_cidrs entry that is no network (reported as lan_cidrs) holds no need's address."""
+    assert _apps.validate(_env(web=["provide nas 10.200.0.10/32 445/TCP"]), ["10.200.0.1/24"]) == [
+        "web: grants: provide nas 10.200.0.10/32 445/TCP: 10.200.0.10/32 is outside the env's lan_cidrs"]
 
 
 def test_env_grants_that_fit_pass() -> None:
-    """Rule: each known grant passes the schema and the env's rules, and a protocol core does not hold on a port passes."""
-    lines = ["privileged", "root", "host-network", "host-path", "internet", "lan-port 8443/TCP", "lan-port 443/UDP", "lan-all",
-             "lan-target nas 10.200.0.10/32 445/TCP", "lan-target nas 10.200.0.10/32 137/UDP"]
+    """Rule: each known grant passes the schema and the env's rules."""
+    lines = ["privileged", "root", "host-network", "host-path", "internet", "lan-port http 8443", "lan-all",
+             "provide nas 10.200.0.10/32 445/TCP", "provide nas 10.200.0.10/32 137/UDP", "provide db postgres:sql"]
     data = _env(web=lines)
     settings = {"repository": "https://example.invalid/o/apps", "apps": data}
     assert (_values.problems(_SETTINGS_SCHEMA, settings, "apps.yaml"), _apps.validate(data, ["10.200.0.0/24"])) == ([], [])
 
 
 _ASKS = {"risky": {"privileged": True, "root": True, "hostNetwork": True, "hostPath": True},
-         "network": {"ports": [{"listen": 8443, "target": 8443, "protocol": "TCP"}],
-                     "egress": {"internet": True, "lan": ["nas"]}}}  # fmt: skip
+         "network": {"ports": [{"name": "https", "service": "web", "port": 8443, "protocol": "TCP"}], "needs": ["nas", "db"],
+                     "egress": {"internet": True, "lan": True}}}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -113,53 +115,118 @@ _ASKS = {"risky": {"privileged": True, "root": True, "hostNetwork": True, "hostP
           for grant, field in _apps.RISKY.items()),
         pytest.param(_ASKS, "internet", True, id="internet-asked"),
         pytest.param({"network": {"egress": {"internet": False}}}, "internet", False, id="internet-not-asked"),
-        pytest.param({"network": {"egress": {"lan": ["all"]}}}, "lan-all", True, id="lan-all-asked"),
-        pytest.param(_ASKS, "lan-all", False, id="lan-all-not-asked"),
-        pytest.param(_ASKS, "lan-target nas 10.200.0.10/32 445/TCP", True, id="lan-target-asked"),
-        pytest.param(_ASKS, "lan-target printer 10.200.0.20/32 631/TCP", False, id="lan-target-not-asked"),
-        pytest.param(_ASKS, "lan-port 8443/TCP", True, id="lan-port-asked"),
-        pytest.param(_ASKS, "lan-port 8443/UDP", False, id="lan-port-other-protocol"),
+        pytest.param(_ASKS, "lan-all", True, id="lan-all-asked"),
+        pytest.param({"network": {"egress": {"lan": False}}}, "lan-all", False, id="lan-all-not-asked"),
+        pytest.param(_ASKS, "provide nas 10.200.0.10/32 445/TCP", True, id="need-from-lan-asked"),
+        pytest.param(_ASKS, "provide db postgres:sql", True, id="need-from-app-asked"),
+        pytest.param(_ASKS, "provide printer 10.200.0.20/32 631/TCP", False, id="need-not-asked"),
+        pytest.param(_ASKS, "lan-port https 8443", True, id="lan-port-asked"),
+        pytest.param(_ASKS, "lan-port http 8080", False, id="lan-port-not-a-named-port"),
         pytest.param({}, "internet", False, id="nothing-asked"),
     ],
 )  # fmt: skip
 def test_each_grant_matches_its_own_ask(spec: dict, grant: str, asked: bool) -> None:
-    """Rule: a grant matches an ask only where the app's file asks for the item it opens."""
+    """Rule: a grant matches an ask only where the app's file asks for the item it opens: a lan-port its named port,
+    a provide its need."""
     assert _apps.asks(spec, grant) is asked
 
 
 @pytest.mark.parametrize(
     ("spec", "grants", "refused", "closed"),
     [
-        pytest.param(_ASKS, ["privileged", "root", "host-network", "host-path", "internet", "lan-target nas 10.200.0.10/32 445/TCP"],
-                     [], [], id="all-granted"),
+        pytest.param(_ASKS, ["privileged", "root", "host-network", "host-path", "internet", "lan-all",
+                             "provide nas 10.200.0.10/32 445/TCP", "provide db postgres:sql"], [], [], id="all-granted"),
         pytest.param({"risky": {"root": True, "hostPath": True}}, ["root"], [
             "asks for risky.hostPath, which the env does not grant: add grant host-path, or pin a version that does not ask for it"],
                      [], id="risky-ungranted"),
-        pytest.param({"network": {"egress": {"internet": True, "lan": ["nas", "printer"]}}}, ["lan-target nas 10.200.0.10/32 445/TCP"], [], [
+        pytest.param({"network": {"egress": {"internet": True}, "needs": ["nas", "db"]}}, ["provide nas 10.200.0.10/32 445/TCP"], [], [
             "asks for the internet (egress.internet), which stays closed until the env grants internet",
-            "asks for LAN target printer (egress.lan), which stays closed until the env grants lan-target printer <cidr> <port>/<TCP|UDP>"],
-                     id="internet-and-a-target-closed"),
-        pytest.param({"network": {"egress": {"lan": ["all"]}}}, [], [], [
-            "asks for the whole LAN (egress.lan: [all]), which stays closed until the env grants lan-all"], id="lan-all-closed"),
+            "needs db, which nobody provides: grant provide db <app>:<named port>, or provide db <cidr> <port>/<TCP|UDP>"],
+                     id="internet-and-a-need-closed"),
+        pytest.param({"network": {"egress": {"lan": True}}}, [], [], [
+            "asks for the whole LAN (egress.lan), which stays closed until the env grants lan-all"], id="lan-all-closed"),
+        pytest.param({"network": {"ports": _ASKS["network"]["ports"]}}, [], [], [], id="named-port-off-the-lan"),
     ],
 )  # fmt: skip
 def test_an_ask_with_no_grant_fails_if_risky_and_warns_if_it_stays_closed(spec: dict, grants: list[str], refused: list[str],
                                                                          closed: list[str]) -> None:
-    """Rule: a risky ask with no grant fails, since app-grants refuses the app's pods; an internet or LAN ask with
-    no grant stays closed and warns."""
+    """Rule: a risky ask with no grant fails, since app-grants refuses the app's pods; an internet, LAN or need ask with
+    no grant stays closed and warns; a named port the env keeps off the LAN is no ask."""
     assert _apps.unopened(spec, grants) == (refused, closed)
+
+
+def _service(name: str, namespace: str, selector: dict, port: int, target: object, protocol: str = "TCP") -> dict:
+    return {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "namespace": namespace},
+            "spec": {"selector": selector, "ports": [{"port": port, "targetPort": target, "protocol": protocol}]}}  # fmt: skip
+
+
+_WEB = {"network": {"ports": [{"name": "https", "service": "web", "port": 8443, "protocol": "TCP"},
+                              {"name": "dns", "service": "web-dns", "port": 53, "protocol": "UDP"}], "needs": ["db", "nas"]}}
+_DB = {"network": {"ports": [{"name": "sql", "service": "db", "port": 5432, "protocol": "TCP"}]}}
+_OBJECTS = {"web": [_service("web", "app-web", {"app": "web"}, 8443, "https"), _service("web-dns", "app-web", {"app": "dns"}, 53, 5353, "UDP")],
+            "db": [_service("db", "app-db", {"app": "db"}, 5432, 5432)]}  # fmt: skip
+# A listed feature's named port, as its row would give it: app hosting's own apps rest-server, from its folder's build.
+_FEATURE = {"app-hosting": {"rest": {"service": "restic-apps", "port": 8000, "protocol": "TCP"}}}
+
+
+def _resolver(objects: dict = _OBJECTS, provides: dict | None = None) -> _apps.Providers:
+    return _apps.Providers({"web": _WEB, "db": _DB}, lambda app: objects.get(app, []), provides or {}, _features.objects)
+
+
+def _grants(**grants: list[str]) -> dict:
+    return _env(**{"web": [], "db": [], **grants})
+
+
+@pytest.mark.parametrize(
+    ("data", "objects", "provides", "problem"),
+    [
+        pytest.param(_grants(web=["lan-port https 443"]), _OBJECTS, None,
+                     "web: grants: lan-port https 443: 443/TCP is core's web door's; give the port another number", id="core-port"),
+        pytest.param(_grants(web=["lan-port dns 53"]), _OBJECTS, None,
+                     "web: grants: lan-port dns 53: 53/UDP is the edge nodes' stub resolver's; give the port another number", id="stub-resolver"),
+        pytest.param(_grants(web=["lan-port dns 8472"]), _OBJECTS, None,
+                     "web: grants: lan-port dns 8472: 8472/UDP is flannel's VXLAN's; give the port another number", id="node-udp-port"),
+        pytest.param(_grants(web=["lan-port https 8443"], db=["lan-port sql 8443"]), _OBJECTS, None,
+                     "db: grants: lan-port sql 8443: app web already holds 8443/TCP; give one of them another number", id="port-held-twice"),
+        pytest.param(_grants(web=["lan-port https 8443"]), {}, None,
+                     "web: grants: lan-port https 8443: no Service web in the app's objects at its tag", id="no-service"),
+        pytest.param(_grants(web=["lan-port https 8443"]), {"web": [_service("web", "app-web", {}, 8443, 8443)]}, None,
+                     "web: grants: lan-port https 8443: Service web has no selector in the app's objects at its tag", id="no-selector"),
+        pytest.param(_grants(web=["lan-port https 8443"]), {"web": [_service("web", "app-web", {"app": "web"}, 443, 8443)]}, None,
+                     "web: grants: lan-port https 8443: Service web has no port 8443/TCP in the app's objects at its tag", id="no-port"),
+        pytest.param(_grants(web=["lan-port https 8443"]), {"web": [*_OBJECTS["web"], _service("lan-https", "app-web", {"a": "b"}, 1, 1)]},
+                     None, "web: grants: lan-port https 8443: the app's objects at its tag hold a Service lan-https, the name core gives"
+                     " this port's LoadBalancer; rename the app's Service", id="loadbalancer-name-taken"),
+        pytest.param(_grants(web=["provide db cache:redis"]), _OBJECTS, None,
+                     "web: grants: provide db cache:redis: cache is no listed app or feature", id="provider-unlisted"),
+        pytest.param(_grants(web=["provide db db:http"]), _OBJECTS, None,
+                     "web: grants: provide db db:http: app db has no named port http", id="provider-without-the-port"),
+        pytest.param(_grants(web=["provide db db:sql"]), {"db": [_service("db", "app-db", {}, 5432, 5432)]}, None,
+                     "web: grants: provide db db:sql: Service db has no selector", id="provider-service-without-selector"),
+        pytest.param(_grants(web=["provide db db:sql"]), _OBJECTS, {"db": {}},
+                     "web: grants: provide db db:sql: db is both a listed app and a listed feature", id="app-and-feature"),
+        pytest.param(_grants(web=["provide db app-hosting:sql"]), _OBJECTS, _FEATURE,
+                     "web: grants: provide db app-hosting:sql: feature app-hosting provides no named port sql", id="feature-without-the-port"),
+    ],
+)  # fmt: skip
+def test_lan_ports_and_needs_open_only_a_service_that_exists(data: dict, objects: dict, provides: dict | None, problem: str) -> None:
+    """Rule: a lan-port opens its named port's Service, with a selector and that port, under a LoadBalancer name the app's
+    objects leave free, at a number no port core or the node holds and one app's only; a provide line names a listed
+    app or feature, not both, that has the named port's Service."""
+    assert _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver(objects, provides))[1] == [problem]
 
 
 # Cluster ranges outside RFC 1918, so the internet allow's exclusion of them is seen.
 _NOT_INTERNET = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "198.18.0.0/16", "198.19.0.0/16",
                  "10.200.0.0/24"]
-_RANGES = {"pod_cidr": "198.18.0.0/16", "service_cidr": "198.19.0.0/16"}
+_RANGES = {"pod_cidr": "198.18.0.0/16", "service_cidr": "198.19.0.0/16", "dns_suffix": "lab.example"}
 _LAN = {"lan_cidrs": ["10.200.0.0/24"]}
-_LAN_TARGETS = ["lan-target nas 10.200.0.10/32 445/TCP", "lan-target nas 10.200.0.10/32 137/UDP", "lan-target scanner 10.200.0.20/32 80/TCP"]
+_LAN_NEEDS = ["provide nas 10.200.0.10/32 445/TCP", "provide nas 10.200.0.10/32 137/UDP", "provide db 10.200.0.20/32 5432/TCP"]
 
 
-def _allow(name: str, rules: list[dict]) -> dict:
-    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": name, "namespace": "app-web"},
+def _allow(name: str, rules: list[dict], origin: str | None = None) -> dict:
+    meta = {"name": name, "namespace": "app-web", **({"annotations": {_apps.COPIED_FROM: origin}} if origin else {})}
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta,
             "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": rules}}  # fmt: skip
 
 
@@ -167,34 +234,77 @@ _INTERNET = _allow("env-internet", [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "e
 _LAN_ALL = _allow("env-lan-all", [{"to": [{"ipBlock": {"cidr": "10.200.0.0/24"}}]}])
 _NAS = _allow("env-need-nas", [{"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 137, "protocol": "UDP"}]},
                                {"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 445, "protocol": "TCP"}]}])
-_SCANNER = _allow("env-need-scanner", [{"to": [{"ipBlock": {"cidr": "10.200.0.20/32"}}], "ports": [{"port": 80, "protocol": "TCP"}]}])
+_DB_LAN = _allow("env-need-db", [{"to": [{"ipBlock": {"cidr": "10.200.0.20/32"}}], "ports": [{"port": 5432, "protocol": "TCP"}]}])
+_DB_APP = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-db"}},
+                                          "podSelector": {"matchLabels": {"app": "db"}}}], "ports": [{"port": 5432, "protocol": "TCP"}]}],
+                 "app-db/db:5432/TCP")
+_DB_FEATURE = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-backups"}},
+                                              "podSelector": {"matchLabels": {"app.kubernetes.io/name": "restic-apps"}}}],
+                                      "ports": [{"port": "http", "protocol": "TCP"}]}], "platform-backups/restic-apps:8000/TCP")
+_LAN_HTTPS = [
+    {"apiVersion": "v1", "kind": "Service",
+     "metadata": {"name": "lan-https", "namespace": "app-web", "annotations": {"coredns.io/hostname": "web.apps.lab.example",
+                                                                                 _apps.COPIED_FROM: "app-web/web:8443/TCP"}},
+     "spec": {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False, "selector": {"app": "web"},
+              "ports": [{"name": "https", "port": 8443, "targetPort": "https", "protocol": "TCP"}]}},
+    {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+     "metadata": {"name": "lan-https", "namespace": "app-web", "annotations": {_apps.COPIED_FROM: "app-web/web:8443/TCP"}},
+     "spec": {"podSelector": {"matchLabels": {"app": "web"}}, "policyTypes": ["Ingress"],
+              "ingress": [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": "https", "protocol": "TCP"}]}]}},
+]  # fmt: skip
 _BACKUPS = {"kind": "NetworkPolicy", "metadata": {"name": "env-backups"}}
 
 
 @pytest.mark.parametrize(
-    ("grants", "settings", "backups", "expected"),
+    ("grants", "settings", "provides", "backups", "expected"),
     [
-        pytest.param(["internet"], _LAN, None, [_INTERNET], id="internet"),
-        pytest.param(["lan-all"], _LAN, None, [_LAN_ALL], id="lan-all"),
-        pytest.param(["lan-all"], {}, None, [], id="lan-all-with-no-ranges-opens-nothing"),
-        pytest.param(_LAN_TARGETS, _LAN, None, [_NAS, _SCANNER], id="lan-targets-by-name"),
-        pytest.param(["root", "lan-port 8443/TCP", *_LAN_TARGETS[:2], "internet"], _LAN, _BACKUPS, [_INTERNET, _NAS, _BACKUPS],
-                     id="all-of-it"),
-        pytest.param(["privileged"], _LAN, None, [], id="nothing-to-open"),
-        pytest.param([], _LAN, _BACKUPS, [_BACKUPS], id="backups-alone"),
+        pytest.param(["internet"], _LAN, None, None, [_INTERNET], id="internet"),
+        pytest.param(["lan-all"], _LAN, None, None, [_LAN_ALL], id="lan-all"),
+        pytest.param(["lan-all"], {}, None, None, [], id="lan-all-with-no-ranges-opens-nothing"),
+        pytest.param(_LAN_NEEDS, _LAN, None, None, [_DB_LAN, _NAS], id="needs-from-lan-addresses"),
+        pytest.param(["provide db db:sql"], _LAN, None, None, [_DB_APP], id="need-from-an-app"),
+        pytest.param(["provide db app-hosting:rest"], _LAN, _FEATURE, None, [_DB_FEATURE], id="need-from-a-feature"),
+        pytest.param(["lan-port https 443"], _LAN, None, None, [], id="reserved-lan-port-opens-nothing"),
+        pytest.param(["lan-port https 8443"], _LAN, None, None, _LAN_HTTPS, id="named-port-on-the-lan"),
+        pytest.param(["root", "lan-port https 8443", *_LAN_NEEDS[:2], "internet"], _LAN, None, _BACKUPS,
+                     [_INTERNET, _NAS, *_LAN_HTTPS, _BACKUPS], id="all-of-it"),
+        pytest.param(["privileged"], _LAN, None, None, [], id="nothing-to-open"),
+        pytest.param([], _LAN, None, _BACKUPS, [_BACKUPS], id="backups-alone"),
     ],
 )  # fmt: skip
-def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, backups: dict | None, expected: list[dict]) -> None:
-    """Rule: the internet, the whole LAN and each named LAN target open from the env's grants, each under a name apart from
-    Kyverno's app-*; the whole LAN never opens with no ranges to name; the backups allow comes with the credential's
+def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, provides: dict | None, backups: dict | None,
+                                          expected: list[dict]) -> None:
+    """Rule: the internet, the whole LAN, each need and each named port on the LAN open from the env's grants, each under
+    a name apart from Kyverno's app-*; a need from an app or a feature, and a LAN port, copy the selector and targetPort
+    of the named port's Service and name it, the LoadBalancer at the env's number and named for App DNS as the app's
+    web name; the whole LAN never opens with no ranges to name; the backups allow comes with the credential's
     registration."""
-    assert _apps.network_documents("web", grants, _RANGES, settings, backups) == expected
+    data = _grants(web=grants)
+    opened = _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver(_OBJECTS, provides))[0]
+    assert _apps.network_documents("web", grants, _RANGES, settings, backups, opened["web"]) == expected
+
+
+def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> None:
+    """Rule: each provide line from an app or feature lets the caller's namespace in to the named port's pods on its
+    targetPort; a deploy/ app reads each such need's address (the Service's own name and port) and each LAN port's
+    number, dashes as underscores, and nothing for a need from a LAN address."""
+    grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.10/32 445/TCP", "lan-port https 8443"]
+    resolver = _resolver(_OBJECTS, _FEATURE)
+    assert _apps.caller_allow("web", "db", resolver.port("db", "sql")) == {
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+        "metadata": {"name": "env-from-web-db", "namespace": "app-db", "annotations": {_apps.COPIED_FROM: "app-db/db:5432/TCP"}},
+        "spec": {"podSelector": {"matchLabels": {"app": "db"}}, "policyTypes": ["Ingress"],
+                 "ingress": [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-web"}}}],
+                              "ports": [{"port": 5432, "protocol": "TCP"}]}]}}  # fmt: skip
+    assert _apps.variables(grants, resolver) == {"lan_port_https": "8443", "need_back_up": "restic-apps.platform-backups.svc.cluster.local:8000",
+                                                 "need_db": "db.app-db.svc.cluster.local:5432"}  # fmt: skip
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
     """Rule: the render gives each listed app a folder under flux/apps/ that its wiring applies: core's template for a
-    chart or deploy/ app, and what the env opens for it (hello-web's internet, notes' backups while its credential is
-    registered; lan-demo, granted only its LAN port, nothing)."""
+    chart or deploy/ app, and what the env opens for it (hello-web's internet and files need, with the network ConfigMap
+    every deploy/ app reads; notes' backups while its credential is registered, and hello-web's way in, which lands with
+    the provider; lan-demo's LAN port)."""
     flux = sample_root("app-hosting") / "envs" / "env-00" / "flux"
     wirings = {doc["metadata"]["name"]: doc["spec"]["path"] for doc in yaml.safe_load_all((flux / _apps.GENERATED_REL).read_text(encoding="utf-8"))
                if doc and doc["kind"] == "Kustomization"}
@@ -203,10 +313,14 @@ def test_each_wiring_applies_the_apps_own_folder() -> None:
     for app in ("hello-web", "notes", "lan-demo"):
         listing = yaml.safe_load((flux / "apps" / app / "kustomization.yaml").read_text(encoding="utf-8"))["resources"]
         opened = yaml.safe_load_all((flux / "apps" / app / "network.yaml").read_text(encoding="utf-8")) if "network.yaml" in listing else []
-        folders[app] = (listing[0], [doc["metadata"]["name"] for doc in opened])
+        folders[app] = (listing[0], [(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]) for doc in opened])
     template = "../../../../../core/feature/app-hosting/"
-    assert folders == {"hello-web": (template + "app-deploy", ["env-internet"]), "notes": (template + "app-deploy", ["env-backups"]),
-                       "lan-demo": (template + "app", [])}
+    assert folders == {
+        "hello-web": (template + "app-deploy", [("NetworkPolicy", "app-hello-web", "env-internet"), ("NetworkPolicy", "app-hello-web", "env-need-files"),
+                                                ("ConfigMap", "flux-system", "app-hello-web-network")]),
+        "notes": (template + "app-deploy", [("NetworkPolicy", "app-notes", "env-backups"), ("NetworkPolicy", "app-notes", "env-from-hello-web-files"),
+                                            ("ConfigMap", "flux-system", "app-notes-network")]),
+        "lan-demo": (template + "app", [("Service", "app-lan-demo", "lan-http"), ("NetworkPolicy", "app-lan-demo", "lan-http")])}  # fmt: skip
 
 
 def _schema_errors(instance: Path) -> list[str]:
@@ -233,7 +347,6 @@ _APP_PIECES = {
     ("Deployment", "restic-apps"),
     ("Service", "restic-apps"),
     ("MutatingPolicy", "app-priority"),
-    ("MutatingPolicy", "app-lan-name"),
     ("PriorityClass", "hosted-app"),
     ("Certificate", "wildcard-apps"),
     ("Namespace", "platform-app-hosting"),
@@ -277,8 +390,8 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
     """Rule: with the switch, the features stage applies every app-hosting object and no platform object
     (core's backups, which app hosting copies from, are read and dropped), PriorityClass hosted-app is below every
     other class, preempts nothing and is no default, and its patches on platform-configs
-    add the apps door beside the core one and restic-check opening app repositories only with their own
-    passwords; nothing else of the platform changes."""
+    add the apps door beside the core one, restic-check opening app repositories only with their own
+    passwords, and core's load-balancers rule letting each app's LAN port through; nothing else of the platform changes."""
     from support import _kustomize_build
 
     folder = REPO_ROOT / "core/feature/app-hosting"
@@ -289,7 +402,9 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
     assert (priority["value"] < 0, priority["preemptionPolicy"], priority["globalDefault"]) == (True, "Never", False)
     on, off = render_platform(tmp_path, hosting=True), render_platform(tmp_path, hosting=False)
     assert set(on) == set(off)
-    gateway, check = ("Gateway", "jarvis"), ("CronJob", "restic-check")
+    gateway, check, balancers = ("Gateway", "jarvis"), ("CronJob", "restic-check"), ("ValidatingPolicy", "load-balancers")
+    assert [on[balancers]["spec"].pop("matchConditions"), off[balancers]["spec"].pop("matchConditions")] == [[{
+        "name": "not-an-app-lan-port", "expression": "!(object.metadata.namespace.startsWith('app-') && object.metadata.name.startsWith('lan-'))"}], []]
     assert on[gateway]["spec"]["listeners"][0] == off[gateway]["spec"]["listeners"][0]
     assert [listener["name"] for listener in on[gateway]["spec"]["listeners"]] == ["core", "http", "apps"]
     envs = [{item["name"]: item for item in doc[check]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0].pop("env")}
@@ -395,7 +510,7 @@ def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.M
     _edit(apps / "notes" / "app.yaml", "        port: 80\n", "        port: 80\n      - name: admin\n        service: notes\n        port: 80\n")
     sample.tag_apps(apps, {"notes": "v0.3.0", "notes-admin": "v0.3.0"})
     monkeypatch.setenv("APPS_REPO", str(apps))
-    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port 8080/TCP\n", "      - lan-port 8080/TCP\n  notes-admin:\n    version: v0.3.0\n")
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port http 18080\n", "      - lan-port http 18080\n  notes-admin:\n    version: v0.3.0\n")
     errors = _schema_errors(instance)
     assert any("notes-admin v0.3.0: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
 
@@ -416,7 +531,9 @@ def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
     ("app", "grants", "risky", "errors", "warned"),
     [
         pytest.param("hello-web", [], None, [], "WARN apps: envs/env-00/values/apps.yaml: hello-web v0.3.1: asks for the internet"
-                     " (egress.internet), which stays closed until the env grants internet\n", id="internet-ask-closed"),
+                     " (egress.internet), which stays closed until the env grants internet\nWARN apps: envs/env-00/values/apps.yaml:"
+                     " hello-web v0.3.1: needs files, which nobody provides: grant provide files <app>:<named port>, or provide files"
+                     " <cidr> <port>/<TCP|UDP>\n", id="internet-and-need-closed"),
         pytest.param("notes", ["internet"], None, ["envs/env-00/values/apps.yaml: notes v0.3.1: grants: internet: the app's file does"
                      " not ask for it; remove the grant"], "", id="grant-without-ask"),
         pytest.param("notes", [], {"root": True}, ["envs/env-00/values/apps.yaml: notes v0.3.1: asks for risky.root, which the env"
@@ -427,7 +544,8 @@ def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
 def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
                                               app: str, grants: list[str], risky: dict | None, errors: list[str], warned: str) -> None:
     """Rule: at an app's pinned tag every grant matches an ask and a risky ask has its grant, or validate fails; an
-    internet or LAN ask with no grant stays closed and warns once."""
+    internet, LAN or need ask with no grant stays closed and warns once, and a deploy/ app reads a need nobody
+    provides at its own default."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
     apps = sample.apps_repo(tmp_path / "apps")

@@ -73,7 +73,7 @@ App hosting's settings and the hosted apps an env runs, read while switches.yaml
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `apps` | no | object |  | The hosted apps the env runs, one entry each, keyed by the app's folder name in the repository. Listing an app turns it on and grants it nothing. |
-| `lan_cidrs` | no; yes when apps grants lan-all or lan-target | array |  | The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the render writes each app's allows from them. |
+| `lan_cidrs` | no; yes when apps grants lan-all, or provides a need from a LAN address | array |  | The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them, and a need provided from a LAN address sits inside them. Not published to the cluster; the render writes each app's allows from them. |
 | `repository` | no; yes when apps lists an app | string |  | The hosted apps repository, https, read with no credential. Anyone's: the example apps' (jarvis/kit/examples-apps.yaml), or your own. |
 
 ## `values/apps.yaml: each entry under apps`
@@ -81,6 +81,6 @@ App hosting's settings and the hosted apps an env runs, read while switches.yaml
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `backups` | no | boolean | `true` | Whether the app's backup: true volumes are backed up. On, jarvis secrets mints the app's own credential and validate requires it, once the app keeps such a volume. Off, none is sealed and nothing reports the volumes. |
-| `grants` | no | array |  | What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan: [all]), lan-target &lt;name&gt; &lt;cidr&gt; &lt;port&gt;/&lt;TCP\|UDP&gt; (the name in egress.lan; a line per port), lan-port &lt;port&gt;/&lt;TCP\|UDP&gt; (a network.ports entry's listen). jarvis validate fails a grant the file does not ask for, and a risky ask with no grant. |
+| `grants` | no | array |  | What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan), lan-port &lt;named port&gt; &lt;number&gt; (a network.ports name, on the LAN at that number), provide &lt;need&gt; &lt;app or feature&gt;:&lt;named port&gt; or provide &lt;need&gt; &lt;cidr&gt; &lt;port&gt;/&lt;TCP\|UDP&gt; (a network.needs name, from inside the cluster or from a LAN address; a line per port). jarvis validate fails a grant the file does not ask for, and a risky ask with no grant. |
 | `values` | no | object |  | Values for the app's chart, laid over the app file's own; only for an app whose file names a chart. jarvis validate renders the chart with them against core's app rules. |
 | `version` | yes | string |  | The app's release: v&lt;x.y.z&gt;, the apps repository's tag &lt;app&gt;/v&lt;x.y.z&gt;. The env runs that tag until this moves. |

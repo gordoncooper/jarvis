@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from jarvis.verify.apps import check_app_backups, check_app_baseline, check_declared_unbacked
+from jarvis.verify.apps import check_app_backups, check_app_baseline, check_copies, check_declared_unbacked
 from jarvis.verify.common import CheckError, CheckWarning
 from support import completed
 
 SUFFIX = "env-test.example"
-ENV = {"notes": {"version": "v0.1.0", "grants": ["lan-port 8443/TCP", "internet"]}}
+ENV = {"notes": {"version": "v0.1.0", "grants": ["lan-port http 8443", "internet"]}}
 # The env's grants for notes that admission reads, as its namespace's annotations carry them.
-GRANTS = {"apps-domain": f"apps.{SUFFIX}", "privileged": "false", "root": "false", "host-network": "false",
-          "host-path": "false", "lan-ports": "8443/TCP"}
+GRANTS = {"apps-domain": f"apps.{SUFFIX}", "privileged": "false", "root": "false", "host-network": "false", "host-path": "false"}
+COPIED = {"hosting.jarvis.io/copied-from": "app-notes/notes:80/TCP"}
 
 
 def _item(kind: str, namespace: str, name: str, **body: object) -> dict:
@@ -33,6 +33,7 @@ class Cluster:
                                                              "volumes": [{"name": "cache", "backup": False}, {"name": "data", "backup": True}]})]
         self.pvcs = [_item("PersistentVolumeClaim", "app-notes", "cache", metadata={"namespace": "app-notes", "name": "cache", "annotations": {"backup": "none"}})]
         self.sources: list[dict] = []
+        self.services = [_item("Service", "app-notes", "notes", spec={"selector": {"app": "notes"}, "ports": [{"port": 80, "targetPort": "http"}]})]
 
     def kubectl(self, args, input=None):
         argv = list(args)
@@ -40,7 +41,7 @@ class Cluster:
         lists = {
             "namespaces": self.namespaces, "networkpolicies": self.policies, "limitranges": self.ranges,
             "validatingadmissionpolicybindings": self.bindings, "apps.hosting.jarvis.io": self.apps, "pvc": self.pvcs,
-            "replicationsource": self.sources,
+            "replicationsource": self.sources, "services": self.services,
             "httproutes.gateway.networking.k8s.io": self.routes,
         }
         if argv[0] == "get" and argv[1] in lists and argv[2:] == ["-A", "-o", "json"]:
@@ -67,8 +68,6 @@ def test_listed_app_with_its_baseline_and_grants_passes() -> None:
         (lambda c: c.bindings.pop(1), "no ValidatingAdmissionPolicyBinding app-grants"),
         (lambda c: c.namespaces[0]["metadata"]["annotations"].update({"hosting.jarvis.io/privileged": "true"}),
          "app-notes: annotation hosting.jarvis.io/privileged is 'true', not the env's 'false'"),
-        (lambda c: c.namespaces[0]["metadata"]["annotations"].update({"hosting.jarvis.io/lan-ports": "9090/TCP"}),
-         "app-notes: annotation hosting.jarvis.io/lan-ports is '9090/TCP', not the env's '8443/TCP'"),
         (lambda c: c.namespaces[0]["metadata"].pop("annotations"),
          "; ".join(f"app-notes: annotation hosting.jarvis.io/{key} is None, not the env's {value!r}" for key, value in GRANTS.items())),
         (lambda c: c.hosts.append(f"grafana.{SUFFIX}"),
@@ -78,7 +77,7 @@ def test_listed_app_with_its_baseline_and_grants_passes() -> None:
         (lambda c: c.routes.clear(), "app-notes: no HTTPRoute app-web"),
     ],
     ids=["no-default-deny", "no-cluster-dns", "no-same-namespace", "unlabelled", "no-file-binding", "no-grants-binding",
-         "grant-without-line", "lan-port-without-line", "no-annotations", "host-outside-apps", "custom-host", "no-limitrange",
+         "grant-without-line", "no-annotations", "host-outside-apps", "custom-host", "no-limitrange",
          "no-core-route"],
 )
 def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
@@ -126,3 +125,59 @@ def test_an_app_volume_with_backups_on_needs_its_source() -> None:
     assert str(raised.value) == "app-notes/data: the app's backups are on, and no ReplicationSource"
     cluster.sources.append(_item("ReplicationSource", "app-notes", "data"))
     check_app_backups(cluster.kubectl, on=["app-notes"])
+
+
+def _copies(cluster: Cluster) -> None:
+    """notes' named port http on the LAN at 8443, and given to hello-web's files need, as the render copies it."""
+    cluster.services.append(_item("Service", "app-notes", "lan-http", metadata={"namespace": "app-notes", "name": "lan-http", "annotations": COPIED},
+                                  spec={"type": "LoadBalancer", "selector": {"app": "notes"}, "ports": [{"port": 8443, "targetPort": "http"}]},
+                                  status={"loadBalancer": {"ingress": [{"ip": "192.0.2.10"}]}}))
+    cluster.policies += [
+        _item("NetworkPolicy", "app-notes", "lan-http", metadata={"namespace": "app-notes", "name": "lan-http", "annotations": COPIED},
+              spec={"podSelector": {"matchLabels": {"app": "notes"}}, "ingress": [{"ports": [{"port": "http"}]}]}),
+        _item("NetworkPolicy", "app-hello-web", "env-need-files", metadata={"namespace": "app-hello-web", "name": "env-need-files", "annotations": COPIED},
+              spec={"podSelector": {}, "egress": [{"to": [{"podSelector": {"matchLabels": {"app": "notes"}}}], "ports": [{"port": "http"}]}]}),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("seed", "error", "warning"),
+    [
+        pytest.param(lambda c: None, None, None, id="copies-match"),
+        pytest.param(lambda c: c.services[0]["spec"].update(selector={"app": "notes-v2"}), (
+            "Service app-notes/lan-http: selects {'app': 'notes'} on http, and Service app-notes/notes selects {'app': 'notes-v2'} on http;"
+            " run jarvis render, and if they still differ, the app's chart renders differently on the cluster; NetworkPolicy"
+            " app-notes/lan-http: selects {'app': 'notes'} on http, and Service app-notes/notes selects {'app': 'notes-v2'} on http; run"
+            " jarvis render, and if they still differ, the app's chart renders differently on the cluster; NetworkPolicy"
+            " app-hello-web/env-need-files: selects {'app': 'notes'} on http, and Service app-notes/notes selects {'app': 'notes-v2'} on"
+            " http; run jarvis render, and if they still differ, the app's chart renders differently on the cluster"), None,
+                     id="provider-selector-changed"),
+        pytest.param(lambda c: c.policies[-1]["spec"]["egress"][0]["ports"][0].update(port=8080), (
+            "NetworkPolicy app-hello-web/env-need-files: selects {'app': 'notes'} on 8080, and Service app-notes/notes selects"
+            " {'app': 'notes'} on http; run jarvis render, and if they still differ, the app's chart renders differently on the cluster"),
+                     None, id="need-target-differs"),
+        pytest.param(lambda c: c.policies[-2]["spec"].update(podSelector={}), (
+            "NetworkPolicy app-notes/lan-http: selects {} on http, and Service app-notes/notes selects {'app': 'notes'} on http; run"
+            " jarvis render, and if they still differ, the app's chart renders differently on the cluster"), None, id="lan-allow-differs"),
+        pytest.param(lambda c: c.services[0]["spec"]["ports"][0].update(port=81), "; ".join(
+            f"{where}: copied from app-notes/notes:80/TCP, where the cluster has Service notes has no port 80/TCP"
+            for where in ("Service app-notes/lan-http", "NetworkPolicy app-notes/lan-http", "NetworkPolicy app-hello-web/env-need-files")),
+                     None, id="provider-port-gone"),
+        pytest.param(lambda c: c.services[-1].pop("status"), None,
+                     "Service app-notes/lan-http has no address yet: ServiceLB places port 8443/TCP once no other LoadBalancer holds it",
+                     id="loadbalancer-without-address"),
+    ],
+)  # fmt: skip
+def test_each_copy_selects_what_its_service_does_and_each_loadbalancer_gets_an_address(seed, error: str | None, warning: str | None) -> None:
+    """Rule: a LoadBalancer or allow the render copied from a named port's Service fails once it no longer selects what the
+    live Service does, on its target port, naming both; a LoadBalancer with no address yet warns; a Service or allow with
+    no copy is not read."""
+    cluster = Cluster()
+    _copies(cluster)
+    seed(cluster)
+    if error is None and warning is None:
+        check_copies(cluster.kubectl)
+        return
+    with pytest.raises(CheckError if error else CheckWarning) as raised:
+        check_copies(cluster.kubectl)
+    assert str(raised.value) == (error or warning)

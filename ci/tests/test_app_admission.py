@@ -93,9 +93,8 @@ ENV = {
     "photos": (app_doc(APPS, "photos"), ["host-path"]),
     "granted": (app_doc(APPS, "granted", risky={"privileged": True}), ["privileged"]),
     "ungranted": (app_doc(APPS, "ungranted", risky={"privileged": True}), []),
-    "lan": (app_doc(APPS, "lan", network={"ports": [{"listen": 8443, "target": 8443, "protocol": "TCP"},
-                                                   {"listen": 443, "target": 8080, "protocol": "TCP"}]}),
-            ["lan-port 8443/TCP", "lan-port 443/TCP"]),
+    "lan": (app_doc(APPS, "lan", network={"ports": [{"name": "https", "service": "lan", "port": 8443, "protocol": "TCP"}]}),
+            ["lan-port https 8443"]),
 }
 
 
@@ -287,50 +286,36 @@ def test_each_controller_carve_out_admits_its_controller_only(tmp_path: Path, us
     run_admission(tmp_path, ENV, "carve-outs", user, cases)
 
 
-def test_volumes_hosts_and_services_match_the_file_and_the_env(tmp_path: Path) -> None:
-    """Rule: a PVC is a declared volume with its backup; a Service is ClusterIP with no Traefik annotation, or a granted
-    LoadBalancer on network.ports (listen, protocol, numeric target); none names a host but <app>.apps.<dns suffix>."""
-    lb = {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False,
-          "ports": [{"port": 8443, "protocol": "TCP"}], "selector": {"app": "x"}}
-    with_node_ports = {**lb, "allocateLoadBalancerNodePorts": True}
-    mapped = {**lb, "ports": [{"port": 443, "protocol": "TCP", "targetPort": 8080}]}
-    wrong_target = {**lb, "ports": [{"port": 443, "protocol": "TCP", "targetPort": 9090}]}
-    unset_target = {**lb, "ports": [{"port": 443, "protocol": "TCP"}]}
-    named_target = {**lb, "ports": [{"port": 443, "protocol": "TCP", "targetPort": "http"}]}
-    other_protocol = {**lb, "ports": [{"port": 8443, "protocol": "UDP"}]}
-    other_port = {**lb, "ports": [{"port": 9443, "protocol": "TCP", "targetPort": 8443}]}
-    traefik_service = _annotated(_object("Service", "traefik-annotated", "web-demo", ports=[{"port": 80}]),
-                                 "traefik.ingress.kubernetes.io/service.serverstransport", "x")
+def test_volumes_match_the_file_and_services_are_cluster_ip(tmp_path: Path) -> None:
+    """Rule: a PVC is a declared volume with its backup; the app's own Service is ClusterIP (headless included), names no
+    host and carries no Traefik annotation; core's LoadBalancer, which the platform account writes, meets none of it."""
     claims = _workload("StatefulSet", "db", "notes")
     claims["spec"]["volumeClaimTemplates"] = [{"metadata": {"name": "pgdata"}, "spec": {}}]
-    # Named as app-lan-name names them, so app-grants refuses only a port it does not grant.
-    (unlisted,) = app_mutated(ENV, [_object("Service", "lb", "web-demo", **lb)])
-    granted, granted_mapped, wrong_protocol, wrong_listen = app_mutated(ENV, [
-        _object("Service", "lan", "lan", **lb), _object("Service", "lan-mapped", "lan", **mapped),
-        _object("Service", "lan-other-protocol", "lan", **other_protocol), _object("Service", "lan-other-port", "lan", **other_port)])
-    cases = [
+    run_admission(tmp_path, ENV, "volumes", None, [
         (_pvc("undeclared", "notes"), FILE_FAILS),
         (_pvc("cache", "notes"), FILE_FAILS),
         (_pvc("data", "notes", unbacked=True), FILE_FAILS),
         (claims, FILE_FAILS),
-        (traefik_service, FILE_FAILS),
-        (unlisted, BOTH_FAIL), (granted, PASS), (granted_mapped, PASS), (wrong_protocol, BOTH_FAIL), (wrong_listen, BOTH_FAIL),
-        # Unnamed (Kyverno down), or named another app's or core's name: App DNS would answer it.
-        (_object("Service", "lan-unnamed", "lan", **lb), GRANT_FAILS),
-        (_annotated(_object("Service", "lan-other-name", "lan", **lb), "coredns.io/hostname", f"testapp.{SUFFIX}"), GRANT_FAILS),
-        (_annotated(_object("Service", "web-own-name", "web-demo", ports=[{"port": 80}]), "coredns.io/hostname", f"notes.apps.{SUFFIX}"), GRANT_FAILS),
-        (_annotated(_object("Service", "web-external-dns", "web-demo", ports=[{"port": 80}]),
-                "external-dns.alpha.kubernetes.io/hostname", f"testapp.{SUFFIX}"), GRANT_FAILS),
-        (_annotated(_object("Service", "web-external-dns-stable", "web-demo", ports=[{"port": 80}]),
-                "external-dns.kubernetes.io/hostname", f"testapp.{SUFFIX}"), GRANT_FAILS),
-        (_object("Service", "lan-wrong-target", "lan", **wrong_target), FILE_FAILS),
-        (_object("Service", "lan-unset-target", "lan", **unset_target), FILE_FAILS),
-        (_object("Service", "lan-named-target", "lan", **named_target), FILE_FAILS),
-        (_object("Service", "lan-node-ports", "lan", **with_node_ports), FILE_FAILS),
-        (_object("Service", "nodeport", "web-demo", type="NodePort", ports=[{"port": 80}]), {**FILE_FAILS, "app-grants": "pass"}),
-        (_object("Service", "external-ips", "web-demo", ports=[{"port": 80}], externalIPs=["192.0.2.1"]), {**FILE_FAILS, "app-grants": "pass"}),
-    ]
-    run_admission(tmp_path, ENV, "objects", None, cases)
+    ])
+    lb = {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False, "ports": [{"port": 8443}], "selector": {"app": "x"}}
+    plain = _object("Service", "plain", "lan", ports=[{"port": 80}])
+    refused = {"app-tenant": "fail"}
+    run_admission(tmp_path, ENV, "tenant-services", "system:serviceaccount:flux-system:app-lan", [
+        (plain, {"app-tenant": "pass"}),
+        (_object("Service", "headless", "lan", clusterIP="None", ports=[{"port": 80}]), {"app-tenant": "pass"}),
+        (_object("Service", "lan-https", "lan", **lb), refused),
+        (_object("Service", "nodeport", "lan", type="NodePort", ports=[{"port": 80}]), refused),
+        (_object("Service", "external-name", "lan", type="ExternalName", externalName="db.example.org"), refused),
+        (_object("Service", "external-ips", "lan", ports=[{"port": 80}], externalIPs=["192.0.2.1"]), refused),
+        *((_annotated(_object("Service", name, "lan", ports=[{"port": 80}]), key, f"lan.apps.{SUFFIX}"), refused)
+          for name, key in (("own-name", "coredns.io/hostname"), ("external-dns", "external-dns.alpha.kubernetes.io/hostname"),
+                            ("external-dns-stable", "external-dns.kubernetes.io/hostname"))),
+        (_annotated(_object("Service", "traefik-annotated", "lan", ports=[{"port": 80}]),
+                    "traefik.ingress.kubernetes.io/service.serverstransport", "x"), refused),
+    ])
+    run_admission(tmp_path, ENV, "core-services", "system:serviceaccount:flux-system:flux-platform", [
+        (_annotated(_object("Service", "lan-https", "lan", **lb), "coredns.io/hostname", f"lan.apps.{SUFFIX}"),
+         {"app-tenant": "skip", **PASS})])
 
 
 _SHIPS_ONLY = ("an app ships only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes,"
@@ -407,7 +392,8 @@ _ASKS_PRIVILEGED = ("grant: anything beyond Pod Security restricted (privileged 
                     " not false, capabilities not dropping ALL or adding more than NET_BIND_SERVICE, a seccomp profile not RuntimeDefault"
                     " or Localhost, procMount Unmasked, AppArmor unconfined, SELinux options beyond a container type) needs the app file's"
                     " risky.privileged")
-_CLUSTER_IP = "an app's Services are ClusterIP, or LoadBalancer for its network.ports; no NodePort or ExternalName"
+_CLUSTER_IP = ("an app's Services are ClusterIP (headless included), with no externalIPs: no LoadBalancer, NodePort or"
+               " ExternalName; the env places a named port on the LAN, and core makes its LoadBalancer")
 
 
 @pytest.mark.parametrize(
@@ -417,9 +403,11 @@ _CLUSTER_IP = "an app's Services are ClusterIP, or LoadBalancer for its network.
         pytest.param("web-demo", _object("NetworkPolicy", "n", "web-demo", "networking.k8s.io/v1"),
                      f"app-tenant: app-web-demo/NetworkPolicy: {_SHIPS_ONLY}", id="networkpolicy"),
         pytest.param("web-demo", _object("Service", "s", "web-demo", type="NodePort", ports=[{"port": 80}]),
-                     f"app-file: app-web-demo/Service/s: {_CLUSTER_IP}", id="nodeport"),
+                     f"app-tenant: app-web-demo/Service/s: {_CLUSTER_IP}", id="nodeport"),
+        pytest.param("web-demo", _object("Service", "s", "web-demo", type="LoadBalancer", ports=[{"port": 80}]),
+                     f"app-tenant: app-web-demo/Service/s: {_CLUSTER_IP}", id="loadbalancer"),
         pytest.param("web-demo", _annotated(_object("Service", "s", "web-demo", type="NodePort", ports=[{"port": 80}]), "since", datetime.date(2026, 1, 1)),
-                     f"app-file: app-web-demo/Service/s: {_CLUSTER_IP}", id="dated-value"),
+                     f"app-tenant: app-web-demo/Service/s: {_CLUSTER_IP}", id="dated-value"),
         pytest.param("notes", app_route("r", "notes", f"notes.apps.{SUFFIX}"),
                      "app-file: app-notes/HTTPRoute/r: an app ships an HTTPRoute only for a web entry marked ownRoute; core makes every"
                      " other entry's route", id="stray-route"),
@@ -432,6 +420,64 @@ def test_app_check_refuses_what_admission_refuses(tmp_path: Path, app: str, doc:
     """Rule: the app check holds the folder's objects to app-tenant and app-file as its tenant applies them (its route
     at ${app_host}, a YAML date as its string), and a kind the CLI cannot map stops it."""
     assert check_folder(_folder(tmp_path, app, doc)) == [f"{app}/deploy: {problem}"]
+
+
+def _web_demo(tmp_path: Path, network: dict, **edits: str) -> Path:
+    """web-demo's folder with network over its file's, and each edit (old, new pairs as old=new) made to deploy/web.yaml."""
+    folder = tmp_path / "web-demo"
+    shutil.copytree(APPS / "web-demo", folder)
+    app = yaml.safe_load((folder / "app.yaml").read_text(encoding="utf-8"))
+    app["spec"]["network"].update(network)
+    (folder / "app.yaml").write_text(yaml.safe_dump(app), encoding="utf-8")
+    text = (folder / "deploy" / "web.yaml").read_text(encoding="utf-8")
+    for old, new in edits.values():
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    (folder / "deploy" / "web.yaml").write_text(text, encoding="utf-8")
+    return folder
+
+
+_HTTP = {"name": "http", "service": "web", "port": 80, "protocol": "TCP"}
+_NAMED = "metadata:\n  name: web\n"
+_UNKNOWN = "problem validating schema. Check JSON formatting: jsonschema validation failed with"
+
+
+@pytest.mark.parametrize(
+    ("network", "edits", "problem"),
+    [
+        pytest.param({"ports": [_HTTP]}, {}, None, id="named-port-at-its-service"),
+        pytest.param({"ports": [{**_HTTP, "service": "api"}]}, {}, "web-demo/deploy: named port http: no Service api", id="no-service"),
+        pytest.param({"ports": [{**_HTTP, "port": 8080}]}, {}, "web-demo/deploy: named port http: Service web has no port 8080/TCP",
+                     id="no-such-port"),
+        pytest.param({"ports": [_HTTP]}, {"selector": ("  selector:\n    app: web\n  ports:", "  ports:")},
+                     "web-demo/deploy: named port http: Service web has no selector", id="no-selector"),
+        pytest.param({"needs": ["db"], "ports": [_HTTP]}, {"env": (_NAMED, _NAMED + "  annotations: {db: '${need_db}-${lan_port_http}'}\n")}, None,
+                     id="reads-what-its-file-declares"),
+        pytest.param({}, {"env": (_NAMED, _NAMED + "  annotations: {db: '${need_db}'}\n")},
+                     "web-demo/deploy: Flux's substitution failed: ✗ variable not set (strict mode): \"need_db\"", id="reads-an-undeclared-need"),
+        pytest.param({}, {"env": (_NAMED, _NAMED + "  annotations: {ssh: '${lan_port_ssh:=22}'}\n")}, None, id="reads-with-a-default"),
+    ],
+)  # fmt: skip
+def test_app_check_holds_named_ports_and_variables_to_the_file(tmp_path: Path, network: dict, edits: dict, problem: str | None) -> None:
+    """Rule: each named port is a Service in the app's objects, with a selector and that port; deploy/ reads only the
+    variables its needs and named ports declare, or gives one a default."""
+    assert check_folder(_web_demo(tmp_path, network, **edits)) == ([problem] if problem else [])
+
+
+@pytest.mark.parametrize(
+    ("network", "where"),
+    [
+        pytest.param({"ports": [{"listen": 8080, "target": 8080, "protocol": "TCP"}]}, "/spec/network/ports/0", id="listen-and-target"),
+        pytest.param({"callers": ["notes"]}, "/spec/network", id="callers"),
+        pytest.param({"egress": {"apps": ["notes"]}}, "/spec/network/egress", id="egress-apps"),
+        pytest.param({"egress": {"lan": ["all"]}}, "/spec/network/egress/lan", id="lan-targets"),
+    ],
+)
+def test_app_check_refuses_the_old_app_file_shape(tmp_path: Path, network: dict, where: str) -> None:
+    """Rule: an app file names ports by name, its needs under needs, and asks for the whole LAN with a boolean; the old
+    shape (a port's listen and target, callers, egress.apps, LAN targets) is refused."""
+    found = check_folder(_web_demo(tmp_path, network))
+    assert len(found) == 1 and found[0].startswith(f"web-demo/app.yaml: App web-demo: {_UNKNOWN}") and f"at '{where}'" in found[0], found
 
 
 # What each fetch's refusal says: Go's for the proxy that refuses HTTP, git's own for a transport GIT_ALLOW_PROTOCOL
@@ -562,8 +608,7 @@ def _namespaces(apps: dict[str, list[str]]) -> list[dict]:
     return [next(doc for doc in app_wiring(app, grants) if doc["kind"] == "Namespace") for app, grants in apps.items()]
 
 
-_DERIVED = {"quota": ("ResourceQuota", "app"), "web": ("NetworkPolicy", "app-web"), "apps": ("NetworkPolicy", "app-apps"),
-            "callers": ("NetworkPolicy", "app-callers"), "ports": ("NetworkPolicy", "app-ports"), "route": ("HTTPRoute", "app-web"),
+_DERIVED = {"quota": ("ResourceQuota", "app"), "web": ("NetworkPolicy", "app-web"), "route": ("HTTPRoute", "app-web"),
             "route-admin": ("HTTPRoute", "app-web-admin")}
 
 
@@ -582,10 +627,10 @@ def _derive_test(tmp_path: Path, triggers: list[dict], apps: dict[str, list[str]
     assert made == expected
 
 
-def _quota(app: str, cpu: str, memory: str, lbs: str = "0") -> dict:
+def _quota(app: str, cpu: str, memory: str) -> dict:
     return {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "app", "namespace": f"app-{app}"},
             "spec": {"hard": {"limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory,
-                              "services.loadbalancers": lbs, "services.nodeports": "0"}}}
+                              "services.nodeports": "0"}}}
 
 
 def _derived_route(app: str, name: str, hosts: list[str], service: str, port: int) -> dict:
@@ -595,53 +640,35 @@ def _derived_route(app: str, name: str, hosts: list[str], service: str, port: in
 
 
 def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
-    """Rule: the quota, each web entry's route but an ownRoute one, and each allow the App alone decides come from its
-    network section only, app to app one side each, LAN ports as granted; what the env opens (the internet, the LAN,
-    backups) is the render's, so app-derive makes nothing else, notes' internet ask included."""
+    """Rule: the quota (no LoadBalancer in it: core makes those), each web entry's route but an ownRoute one, and
+    Traefik's allow come from the App alone; what the env opens (the internet, the LAN, needs, named ports on the LAN,
+    backups) is the render's, so app-derive makes nothing else, notes' internet ask and need, photos' and lan's named
+    ports included."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
     wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80}, {"name": "admin", "service": "wiki-admin", "port": 8080}]})
-    peers = lambda names: {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": [f"app-{n}" for n in names]}]}  # noqa: E731
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]}]})
-    ports = _network_policy("lan", "app-ports", {"policyTypes": ["Ingress"], "ingress": [{
-        "from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
-        "ports": [{"port": 8443, "protocol": "TCP"}, {"port": 8080, "protocol": "TCP"}]}]})
-    # The same ports as lan, with the env granting one of them, or none.
-    partial, ungranted = (app_doc(APPS, name, network=lan["spec"]["network"]) for name in ("lan-partial", "lan-ungranted"))
-    partial_ports = _network_policy("lan-partial", "app-ports", {"policyTypes": ["Ingress"], "ingress": [{
-        "from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 8080, "protocol": "TCP"}]}]})
-    assert notes["spec"]["network"]["egress"]["internet"] is True
-    _derive_test(tmp_path, [notes, photos, web, lan, wiki, partial, ungranted],
-                 {"notes": [], "photos": [], "web-demo": [], "lan": ENV["lan"][1], "wiki": [],
-                  "lan-partial": ["lan-port 443/TCP"], "lan-ungranted": []}, [
+    assert (notes["spec"]["network"]["egress"]["internet"], notes["spec"]["network"]["needs"], photos["spec"]["network"]["ports"][0]["name"]) == (
+        True, ["pictures"], "http")
+    _derive_test(tmp_path, [notes, photos, web, lan, wiki], {"notes": [], "photos": [], "web-demo": [], "lan": ENV["lan"][1], "wiki": []}, [
         ("quota", (notes, _quota("notes", "1", "1Gi"))),
         ("quota", (photos, _quota("photos", "500m", "512Mi"))),
         ("quota", (web, _quota("web-demo", "500m", "512Mi"))),
-        ("quota", (lan, _quota("lan", "500m", "512Mi", "2"))),
+        ("quota", (lan, _quota("lan", "500m", "512Mi"))),
         ("quota", (wiki, _quota("wiki", "500m", "512Mi"))),
-        ("quota", (partial, _quota("lan-partial", "500m", "512Mi", "2"))),
-        ("quota", (ungranted, _quota("lan-ungranted", "500m", "512Mi", "2"))),
-        ("apps", (notes, _network_policy("notes", "app-apps", {"policyTypes": ["Egress"], "egress": [{"to": [{"namespaceSelector": peers(["photos"])}]}]}))),
-        ("callers", (photos, _network_policy("photos", "app-callers", {"policyTypes": ["Ingress"], "ingress": [{"from": [{"namespaceSelector": peers(["notes"])}]}]}))),
-        ("apps", (photos, None)),
-        ("callers", (notes, None)),
         ("web", (web, web_allow)),
         ("web", (notes, _network_policy("notes", "app-web", web_allow["spec"]))),
         ("web", (photos, _network_policy("photos", "app-web", web_allow["spec"]))),
         ("web", (wiki, _network_policy("wiki", "app-web", web_allow["spec"]))),
         ("web", (lan, None)),
-        ("ports", (lan, ports)),
-        ("ports", (partial, partial_ports)),
-        ("ports", (ungranted, None)),
-        ("ports", (web, None)),
         ("route", (notes, _derived_route("notes", "app-web", [f"notes.apps.{SUFFIX}"], "notes", 80))),
         ("route", (photos, _derived_route("photos", "app-web", [f"photos.apps.{SUFFIX}"], "photos", 80))),
         ("route", (web, None)),
         ("route", (lan, None)),
         ("route", (wiki, _derived_route("wiki", "app-web", [f"wiki.apps.{SUFFIX}"], "wiki", 80))),
         ("route-admin", (wiki, _derived_route("wiki", "app-web-admin", [f"wiki-admin.apps.{SUFFIX}"], "wiki-admin", 8080))),
-    ])
+    ])  # fmt: skip
 
 
 def test_app_namespace_lets_backup_movers_run_privileged() -> None:

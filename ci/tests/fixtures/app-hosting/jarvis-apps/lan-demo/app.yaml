@@ -4,13 +4,13 @@ metadata:
   name: lan-demo
 spec:
   network:
-    # No web: section, so no web address: reached only on its LAN port.
-    # The risky item: TCP 8080 on the LAN, forwarded to container port 8080.
-    # The cluster refuses the LoadBalancer Service for it unless the env holds the line
-    #   - lan-demo: lan-port 8080/TCP
+    # No web: section, so no web address: reached only on the LAN, where the env places its
+    # named port http with a line such as lan-port http 8080. Core makes that port's
+    # LoadBalancer, at the env's number; the app names no number of its own.
     ports:
-      - listen: 8080
-        target: 8080
+      - name: http
+        service: lan-demo
+        port: 8080
         protocol: TCP
   volumes: []
   # An image with no chart of its own, run by a generic upstream chart: no deploy/ folder.
@@ -66,14 +66,13 @@ spec:
                 requests: {cpu: 10m, memory: 32Mi}
                 limits: {memory: 32Mi}
       service:
-        # The LAN port from network.ports: port is its listen, targetPort its target (a number,
-        # which the cluster checks). ServiceLB needs no node port, and the cluster refuses one.
+        # The named port http: a ClusterIP Service, as every app Service is. Core copies its
+        # selector and targetPort into the LoadBalancer it makes.
         lan-demo:
           controller: lan-demo
-          type: LoadBalancer
-          allocateLoadBalancerNodePorts: false
+          type: ClusterIP
           ports:
-            lan:
+            http:
               port: 8080
               targetPort: 8080
               protocol: TCP

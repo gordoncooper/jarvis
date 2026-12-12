@@ -35,20 +35,22 @@ In the apps repository:
          backup: true
    ```
 
-   The rest of `network`, all closed by default:
+   The rest of `network` says what the app serves and what it must reach, in its own words. None of it opens anything: the env decides each opening ([Turn it on](#turn-it-on-in-an-env), step 3).
 
    ```yaml
    network:
-     ports:                 # LAN ports; each needs the env's lan-port line
-       - listen: 25565      # the LoadBalancer port
-         target: 25565      # the container port; the Service's targetPort, as a number
+     ports:                 # named ports: what the app serves, under names it picks
+       - name: game         # a DNS label that says what the port is: http, sql, mqtt-tls, game
+         service: minecraft # a ClusterIP Service of the app's, with a selector
+         port: 25565        # that Service's port
          protocol: TCP      # or UDP
+     needs: [database]      # what the app must reach; the env says where each comes from
      egress:
        internet: true       # asks for any port to the internet, never the LAN or the cluster; default false
-       lan: [nas]           # asks for LAN targets the env names, or [all]; default none
-       apps: [notes]        # apps this app calls at <service>.app-<other>.svc
-     callers: [web-ui]      # apps that may call this one; both sides list each other
+       lan: true            # asks for the whole LAN; default false
    ```
+
+   An app never names another app, a LAN address or a LAN port number. A `deploy/` app reads the address of a need the env provides from inside the cluster as `${need_<need>}` (`<service>.<namespace>.svc.cluster.local:<port>`), and the number the env gives one of its named ports as `${lan_port_<named port>}`, dashes as underscores; one that must also run where the env provides none gives a default, `${need_database:=db.invalid}`. `jarvis.apps.check` refuses a `deploy/` that reads any other variable. A chart app gets an address or number from the env's `values`.
 
    Also optional: `resources` (500m CPU, 512Mi memory for the whole app) and `risky` (nothing). Probes stay with the app's objects.
 
@@ -63,7 +65,7 @@ In the apps repository:
        values: {}                               # the chart's values, adapted to the rules below
    ```
 
-   An app that ships only an image uses a generic chart such as [bjw-s app-template](https://bjw-s-labs.github.io/helm-charts/docs/app-template/), as lan-demo does. The chart's output meets the same rules as `deploy/`: turn off its ServiceAccount, Ingress, route and CRDs, and leave its namespace to the release. Either way, leave `metadata.namespace` unset. Only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes (an `ownRoute` entry's only), PodDisruptionBudgets and HorizontalPodAutoscalers. Pods meet Pod Security `restricted`: each container runs as non-root (`runAsNonRoot: true`) with `allowPrivilegeEscalation: false` and `capabilities.drop: [ALL]` (adding back only `NET_BIND_SERVICE`), a `seccompProfile` of `RuntimeDefault` (or `Localhost`) is set on the pod or every container, and pods use only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi or ephemeral volumes. Each container's memory request equals its memory limit (or set the limit alone): the app reserves all the memory it may use, and a container past its limit is OOM-killed and restarted. Set no `priorityClassName`: core runs every app pod at `hosted-app`, below everything else, so core preempts it when space runs out. A PVC is named like a declared volume, carries annotation `backup: none` exactly when declared `backup: false`, and sets no `volumeName`, `dataSource` or `dataSourceRef`. The Gateway serves each web address's TLS, and a Service carries no Traefik annotation. A LAN port is a `LoadBalancer` Service with `allocateLoadBalancerNodePorts: false`, each port a `network.ports` entry: `port` its `listen`, `targetPort` its `target` as a number.
+   An app that ships only an image uses a generic chart such as [bjw-s app-template](https://bjw-s-labs.github.io/helm-charts/docs/app-template/), as lan-demo does. The chart's output meets the same rules as `deploy/`: turn off its ServiceAccount, Ingress, route and CRDs, and leave its namespace to the release. Either way, leave `metadata.namespace` unset. Only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes (an `ownRoute` entry's only), PodDisruptionBudgets and HorizontalPodAutoscalers. Pods meet Pod Security `restricted`: each container runs as non-root (`runAsNonRoot: true`) with `allowPrivilegeEscalation: false` and `capabilities.drop: [ALL]` (adding back only `NET_BIND_SERVICE`), a `seccompProfile` of `RuntimeDefault` (or `Localhost`) is set on the pod or every container, and pods use only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi or ephemeral volumes. Each container's memory request equals its memory limit (or set the limit alone): the app reserves all the memory it may use, and a container past its limit is OOM-killed and restarted. Set no `priorityClassName`: core runs every app pod at `hosted-app`, below everything else, so core preempts it when space runs out. A PVC is named like a declared volume, carries annotation `backup: none` exactly when declared `backup: false`, and sets no `volumeName`, `dataSource` or `dataSourceRef`. The Gateway serves each web address's TLS. Every Service is ClusterIP (headless included), names no host (`coredns.io/hostname`, external-dns) and carries no Traefik annotation: core makes the LoadBalancer of each named port an env places on the LAN, copying its Service's selector and targetPort, so set a chart's Service type to ClusterIP in its values.
 4. Run `<core checkout>/.venv/bin/python -m jarvis.apps.check <name>`. It holds the app file to the CRD and each object to the cluster's admission as the app's tenant applies it, one message per policy and object, the cluster's own; the apps repository's CI runs the same tool through the app-check Action at a core tag (`uses: <owner>/jarvis/.github/actions/app-check@<tag>`).
 
 ## Turn it on in an env
@@ -89,15 +91,35 @@ In the env's repository:
 
    For an app with a chart, the entry's `values:` lay the env's values over the app file's, such as a hostname the app must know; `jarvis validate` renders the chart with both against the same rules.
 
-3. If the app's file asks for a risky item in `spec.risky`, a LAN port, the internet or LAN egress, add the matching grant under its entry's `grants:`, one item each: `privileged`, `root`, `host-network`, `host-path`, `lan-port <listen>/<TCP|UDP>`, `internet`, `lan-all` (for `lan: [all]`) or `lan-target <target> <cidr> <port>/<TCP|UDP>` (one line per port of a named target). The file only asks, and the env decides: `jarvis validate` fails a risky ask with no grant, since the cluster would refuse the objects that use it, and warns of an internet or LAN ask with no grant, which stays closed. Every grant matches an ask in the app's file at its tag, so when a new tag stops asking for an item, its Renovate PR fails until you remove the grant. A LAN grant needs the env's ranges, `lan_cidrs` in `values/apps.yaml`, and a `lan-target` range inside them. A LAN port is refused when core or the node holds it, or another app already does. The render writes what the env opens into `flux/apps/<name>/network.yaml`, so adding or removing `internet` or a LAN grant opens or closes it on Flux's next reconcile, with no new app tag. Removing a risky grant fails `jarvis validate` while the app's file asks for it. Removing a `lan-port` grant doesn't, and the cluster then refuses the app's LoadBalancer. Once a grant is gone, what runs on it stops within minutes (pods, Jobs and Services that need it), and the app's volumes stay; adding it back restores them. `internet` is not the only way out: cluster DNS forwards any name, so an app with none can still send data through lookups. `host-network` is more than binding host ports: it voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports.
+3. If the app's file asks for a risky item in `spec.risky`, the internet, the whole LAN or a need, or serves a named port you want on the LAN, add the matching grant under its entry's `grants:`, one item each: `privileged`, `root`, `host-network`, `host-path`, `internet`, `lan-all` (for `egress.lan: true`), `lan-port <named port> <number>` (the named port on the LAN at that number, with the port's protocol), or a `provide` line for a need.
+
+   How to read a `provide` line: the word after `provide` is one of the app's needs, and the rest says where it comes from. Either a listed app and one of its named ports, joined by a colon as a host and port are (`provide database postgres:sql`), or a LAN range and a port, one line per port (`provide hue-bridge 192.168.20.5/32 443/TCP`). A need comes from one place. A provide from an app lets this app's pods reach that app's pods behind the named port, and nothing else of it; the providing app needs no grant, and its named port need not be on the LAN. For example:
+
+   ```yaml
+   apps:
+     postgres:
+       version: v0.4.0                  # serves named port sql; on no LAN, reached only where provided
+     gitea:
+       version: v1.2.0
+       grants:
+         - lan-port ssh 2222            # gitea's named port ssh on the LAN at 2222 (22 is the node's)
+         - provide database postgres:sql
+         - internet
+     node-red:
+       version: v2.1.0
+       grants:
+         - provide hue-bridge 192.168.20.5/32 443/TCP
+   ```
+
+   The file only asks, and the env decides: `jarvis validate` fails a risky ask with no grant, since the cluster would refuse the objects that use it, and warns of an internet, LAN or need ask with no grant, which stays closed. Every grant matches an ask in the app's file at its tag, so when a new tag stops asking for an item, its Renovate PR fails until you remove the grant. A LAN grant (`lan-all`, or a `provide` from a LAN address) needs the env's ranges, `lan_cidrs` in `values/apps.yaml`, and a provide's range sits inside them. A `lan-port` number is refused when core or the node holds it, or another app already does. The render writes what the env opens into `flux/apps/<name>/network.yaml`, and a `deploy/` app's addresses and numbers into ConfigMap `app-<name>-network`, so adding or removing a grant opens or closes it on Flux's next reconcile, with no new app tag. Removing a risky grant fails `jarvis validate` while the app's file asks for it. Once it is gone, what runs on it stops within minutes (pods and Jobs that need it), and the app's volumes stay; adding it back restores them. `internet` is not the only way out: cluster DNS forwards any name, so an app with none can still send data through lookups. `host-network` is more than binding host ports: it voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports.
 4. A `backup: true` volume is backed up with the app's own credential while the entry's `backups` is on (the default): `jarvis secrets --env <env>` mints it, and `jarvis validate` fails until it is sealed ([backups.md](backups.md#app-credentials)). The first release of an app that adds a `backup: true` volume brings a Renovate PR that stays red until you run `jarvis secrets` for it and push the sealed credential: CI cannot mint the password. To keep the app's volumes out of backups, set `backups: false`.
 5. Render the wiring: `jarvis render --env <env>`.
-6. Run `jarvis validate`, then commit and push. `jarvis verify --env <env>` then checks the app's namespace, network baseline, grants and hosts.
+6. Run `jarvis validate`, then commit and push. `jarvis verify --env <env>` then checks the app's namespace, network baseline, grants and hosts, and that each LAN port's LoadBalancer and each need's allow select what their Service does.
 
 Changing the app later is a new tag in the apps repository; the env runs it once the app's `version` moves, and `jarvis validate` checks it at that tag against the core the env pins.
 
 ## Turn it off
 
 1. To keep its data, back it up first ([Retire an app](backups.md#app-credentials)). Remove its entry from `apps` in `values/apps.yaml`, and with it any `secrets/app-<name>/` (`jarvis validate` fails a sealed file nothing reads), and render again. Commit and push. Flux prunes the app's Kustomizations, which prune its objects, or its HelmRelease, which uninstalls the chart; it keeps the app's namespace and volumes.
-2. Once Flux has pruned the App, run `jarvis app remove <name>` as the cluster admin. It deletes namespace `app-<name>` with its volumes, the tenant account, the app's Git and chart sources and its backup credential, and leaves its backups, here and off-host. It refuses while the env lists the app, its App exists or its namespace lacks the label `hosting.jarvis.io/app=<name>`, and while a volume backups cover has no fresh backup, as `jarvis verify` judges it: to keep the data, list the app again and back it up first ([Retire an app](backups.md#app-credentials)), or add `--force`. Run it soon after the App goes: about two backup intervals after the app is unlisted, `jarvis verify` judges its last backup stale, and `remove` then needs `--force`. Its repositories stay on the backup host until you delete them (step 3 there).
+2. Once Flux has pruned the App, run `jarvis app remove <name>` as the cluster admin. It deletes namespace `app-<name>` with its volumes, the tenant account, the app's Git and chart sources and its backup credential, and leaves its backups, here and off-host. It refuses while the env lists the app or provides another app's need from it, its App exists or its namespace lacks the label `hosting.jarvis.io/app=<name>`, and while a volume backups cover has no fresh backup, as `jarvis verify` judges it: to keep the data, list the app again and back it up first ([Retire an app](backups.md#app-credentials)), or add `--force`. Run it soon after the App goes: about two backup intervals after the app is unlisted, `jarvis verify` judges its last backup stale, and `remove` then needs `--force`. Its repositories stay on the backup host until you delete them (step 3 there).
 3. With no app left, the env may turn app hosting off: remove `app-hosting` from `values/switches.yaml` and render again. Its objects prune but the App CRD, which keeps `prune: disabled`: delete it by hand once no App is left ([Turn it off](../core/feature/app-hosting/CONTRACT.md#turn-it-off)).

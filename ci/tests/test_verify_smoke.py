@@ -17,6 +17,9 @@ TRAEFIK = "10.43.0.10"
 APP_DNS = "10.43.0.53"
 TOKEN = "abc123"
 IMAGE = "x@sha256:" + "a" * 64
+TENANT = "system:serviceaccount:flux-system:app-hello-web"
+TENANT_REFUSAL = ("ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request: an app's Services are ClusterIP"
+                  " (headless included), with no externalIPs")
 
 
 class Cluster:
@@ -37,6 +40,10 @@ class Cluster:
         self.route_accepted = {"type": "Accepted", "status": "True", "reason": "Accepted"}
         # More fields of the running pod's container.
         self.container: dict = {}
+        # The tenant's Service dry runs, (user, namespace, type), and each type's answer.
+        self.tenant_runs: list[tuple[str, str, str]] = []
+        self.tenant_rc = {"ClusterIP": 0, "LoadBalancer": 1}
+        self.tenant_stderr = TENANT_REFUSAL
 
     def __call__(self, args, input=None):  # noqa: A002 - kubectl's own keyword
         args = list(args)
@@ -79,6 +86,11 @@ class Cluster:
                 "status": {"phase": "Running"},
             }
             return completed(args, {"items": [pod]})
+        if args[:2] == ["create", "--dry-run=server"] and (user := next((a for a in args if a.startswith("--as=")), None)):
+            body = json.loads(input)
+            self.tenant_runs.append((user.removeprefix("--as="), body["metadata"]["namespace"], body["spec"]["type"]))
+            rc = self.tenant_rc[body["spec"]["type"]]
+            return completed(args, "" if rc else "service/x", returncode=rc, stderr=self.tenant_stderr if rc else "")
         if args[:2] == ["create", "--dry-run=server"]:
             body = json.loads(input)
             self.dry_runs.append(body)
@@ -219,11 +231,12 @@ def test_the_app_dns_probe_refuses_a_route_the_core_door_does_not_accept(tmp_pat
 )
 def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, container: dict, risky: dict) -> None:
     """Rule: the copy keeps the pod's spec (not its node or owner), and the risky copy differs by one ungranted item,
-    kept a valid pod beside the pod's own settings."""
+    kept a valid pod beside the pod's own settings; the app's tenant writes a ClusterIP Service and a LoadBalancer."""
     cluster = Cluster()
     cluster.container = container
     smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
     assert cluster.dry_runs == [_copy("app-hello-web", **container), _copy("app-hello-web", securityContext=risky)]
+    assert cluster.tenant_runs == [(TENANT, "app-hello-web", "ClusterIP"), (TENANT, "app-hello-web", "LoadBalancer")]
 
 
 @pytest.mark.parametrize(
@@ -236,6 +249,13 @@ def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, con
                      id="refused-for-another-rule"),
         pytest.param(smoke.probe_admission, {"plain_rc": 1},
                      "a copy of running pod app-hello-web/hello-web-abc was refused: denied: other", id="copy-refused"),
+        pytest.param(smoke.probe_admission, {"tenant_rc": {"ClusterIP": 0, "LoadBalancer": 0}},
+                     "app-hello-web's tenant was admitted a LoadBalancer, which only core makes", id="tenant-loadbalancer-admitted"),
+        pytest.param(smoke.probe_admission, {"tenant_stderr": "denied: other"},
+                     "app-hello-web refused its tenant's LoadBalancer, but not for its type: denied: other",
+                     id="tenant-loadbalancer-refused-for-another-rule"),
+        pytest.param(smoke.probe_admission, {"tenant_rc": {"ClusterIP": 1, "LoadBalancer": 1}},
+                     f"app-hello-web's tenant was refused a ClusterIP Service: {TENANT_REFUSAL}", id="tenant-cluster-ip-refused"),
         pytest.param(smoke.probe_core_admission, {"refusals": [""]},
                      "platform-testapp still admitted the unpinned copy within 180 s", id="core-unpinned-admitted"),
         pytest.param(smoke.probe_core_admission, {"refusals": ["", "denied: other"]},
@@ -287,8 +307,8 @@ def test_core_admission_wants_each_copy_refused_for_its_own_reason(tmp_path: Pat
         pytest.param([], [], id="core-only"),
         # Alerts brings no probe.
         pytest.param(["alerts", "app-dns"], ["smoke: a new HTTPRoute name answers at App DNS"], id="app-dns"),
-        pytest.param(["app-hosting"], ["smoke: app admission admits a running pod's copy and refuses an ungranted risk"],
-                     id="app-hosting"),
+        pytest.param(["app-hosting"], ["smoke: app admission admits a running pod's copy and refuses an ungranted risk and a tenant"
+                                       " LoadBalancer"], id="app-hosting"),
     ],
 )
 def test_a_listed_feature_brings_its_probe(tmp_path: Path, listed: list[str], labels: list[str]) -> None:

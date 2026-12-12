@@ -38,3 +38,16 @@ patches:
                 matchExpressions:
                   - key: hosting.jarvis.io/app
                     operator: Exists
+  # Each named port an env places on the LAN: core's own LoadBalancer lan-<named port>, which the
+  # render writes into the app's namespace. At admission core's rules hold no app namespace;
+  # this is for jarvis validate, which reads them over every object an env deploys.
+  - target:
+      group: policies.kyverno.io
+      kind: ValidatingPolicy
+      name: load-balancers
+    patch: |-
+      - op: add
+        path: /spec/matchConditions/-
+        value:
+          name: not-an-app-lan-port
+          expression: "!(object.metadata.namespace.startsWith('app-') && object.metadata.name.startsWith('lan-'))"

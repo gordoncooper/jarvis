@@ -240,10 +240,27 @@ def _dry_run(ctx: Context, body: dict):
     return ctx.kubectl(["create", "--dry-run=server", "-o", "name", "-f", "-"], input=json.dumps(body))
 
 
+def _tenant_service(ctx: Context, app: str, kind: str):
+    body = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": f"smoke-{_token()}", "namespace": f"app-{app}"},
+            "spec": {"type": kind, "selector": {"smoke": _token()}, "ports": [{"port": 8080}]}}
+    return ctx.kubectl(["create", "--dry-run=server", "-o", "name", f"--as=system:serviceaccount:flux-system:app-{app}", "-f", "-"],
+                       input=json.dumps(body))
+
+
 def probe_admission(ctx: Context) -> None:
     data, errors = _apps.load_values(ctx.repo_root / "envs" / ctx.env)
     if errors:
         raise CheckError(f"values: {'; '.join(errors)}")
+    # Only core makes a LoadBalancer: the app's own tenant may write a ClusterIP Service, and no other.
+    for app in _apps.app_names(data)[:1]:
+        proc = _tenant_service(ctx, app, "ClusterIP")
+        if proc.returncode:
+            raise CheckError(f"app-{app}'s tenant was refused a ClusterIP Service: {reason(proc)}")
+        proc = _tenant_service(ctx, app, "LoadBalancer")
+        if not proc.returncode:
+            raise CheckError(f"app-{app}'s tenant was admitted a LoadBalancer, which only core makes")
+        if "an app's Services are ClusterIP" not in (proc.stderr or ""):
+            raise CheckError(f"app-{app} refused its tenant's LoadBalancer, but not for its type: {reason(proc)}")
     for app in _apps.app_names(data):
         pod = _running_pod(ctx, f"app-{app}")
         if pod is None:
@@ -308,4 +325,5 @@ def app_dns_probes(ctx: Context) -> list[Check]:
 
 def admission_probes(ctx: Context) -> list[Check]:
     """App hosting's probe (its row in jarvis/features.py)."""
-    return [(30, "smoke: app admission admits a running pod's copy and refuses an ungranted risk", lambda: probe_admission(ctx))]
+    return [(30, "smoke: app admission admits a running pod's copy and refuses an ungranted risk and a tenant LoadBalancer",
+             lambda: probe_admission(ctx))]

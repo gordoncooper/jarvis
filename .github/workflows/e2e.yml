@@ -228,8 +228,8 @@ jobs:
             done
             kubectl -n "app-${app}" wait --for=condition=Available deployment --all --timeout=10m
           done <<<"${pins}"
-          # hello-web through Traefik, on the cluster CA's certificate; then the app-to-app rules:
-          # notes is granted both ways, lan-demo is not (the default-deny egress drops it: 502 or 504).
+          # hello-web through Traefik, on the cluster CA's certificate; then its needs: the env provides its
+          # files from notes:http, and nothing from lan-demo (the default-deny egress drops it: 502 or 504).
           # /notes/ can read 502 for a moment after / answers, so both are waited for, within one bound.
           host="hello-web.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
           code() { curl -sS --cacert "${env_dir}/ca.crt" -o /dev/null -w '%{http_code}' --max-time 20 "https://${host}$1" || true; }
@@ -241,21 +241,29 @@ jobs:
           echo "${host}: / ${root}, /notes/ ${notes}, /blocked/ ${blocked}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${root}" == 200 && "${notes}" == 200 && "${blocked}" =~ ^50[24]$ ]]
 
-      # What the env opens is the render's: hello-web asks for the internet, and the env's internet grant
-      # opens it as NetworkPolicy env-internet. Without the grant the render drops it, Flux prunes it, and
-      # hello-web's connection to github.com (a host e2e already reaches) is refused; with it back, the
-      # connection opens again. No app tag moves.
-      - name: hello-web's internet opens and closes with the env's grant
+      # What the env opens is the render's: hello-web asks for the internet and needs files, and the env's
+      # internet and provide files notes:http open them (env-internet; env-need-files, with notes' env-from-hello-web-files).
+      # Without the grants the render drops them, Flux prunes them, and hello-web's connection to github.com (a host e2e
+      # already reaches) and its /notes/ are refused; with them back, both open again. No app tag moves.
+      - name: hello-web's internet and files open and close with the env's grants
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
-          reach() { kubectl -n app-hello-web exec deploy/hello-web -c web -- nc -z -w 5 github.com 443 >/dev/null 2>&1; }
-          until_reach() {
+          host="hello-web.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+          reach() {
+            kubectl -n app-hello-web exec deploy/hello-web -c web -- nc -z -w 5 github.com 443 >/dev/null 2>&1 &&
+              [[ "$(curl -sS --cacert "${env_dir}/ca.crt" -o /dev/null -w '%{http_code}' --max-time 20 "https://${host}/notes/" || true)" == 200 ]]
+          }
+          refused() {
+            ! kubectl -n app-hello-web exec deploy/hello-web -c web -- nc -z -w 5 github.com 443 >/dev/null 2>&1 &&
+              [[ "$(curl -sS --cacert "${env_dir}/ca.crt" -o /dev/null -w '%{http_code}' --max-time 20 "https://${host}/notes/" || true)" =~ ^50[24]$ ]]
+          }
+          until_() {
             for attempt in $(seq 1 30); do
-              if reach; then [[ "$1" == open ]] && return; else [[ "$1" == closed ]] && return; fi
+              "$1" && return
               sleep 10
             done
-            echo "::error::hello-web's internet is not ${1}"
+            echo "::error::hello-web's internet and files are not ${1}"
             return 1
           }
           grant() {
@@ -276,14 +284,18 @@ jobs:
             done
             kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
           }
-          until_reach open
+          until_ reach
           grant
-          kubectl -n app-hello-web wait --for=delete networkpolicy/env-internet --timeout=10m
-          until_reach closed
-          grant internet
-          kubectl -n app-hello-web wait --for=create networkpolicy/env-internet --timeout=10m
-          until_reach open
-          echo "hello-web: internet open with the env's grant, closed without it, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
+          for policy in app-hello-web/env-internet app-hello-web/env-need-files app-notes/env-from-hello-web-files; do
+            kubectl -n "${policy%/*}" wait --for=delete "networkpolicy/${policy#*/}" --timeout=10m
+          done
+          until_ refused
+          grant internet "provide files notes:http"
+          for policy in app-hello-web/env-internet app-hello-web/env-need-files app-notes/env-from-hello-web-files; do
+            kubectl -n "${policy%/*}" wait --for=create "networkpolicy/${policy#*/}" --timeout=10m
+          done
+          until_ reach
+          echo "hello-web: internet and files open with the env's grants, closed without them, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # Each app's tenant, flux-system/app-<name>, which kustomize-controller impersonates for the
       # app, read live: what it may do, what admission refuses it, how its Kustomizations and
@@ -373,7 +385,8 @@ jobs:
               \"subjects\": [{\"kind\": \"ServiceAccount\", \"name\": \"app-${app}\", \"namespace\": \"flux-system\"}]}" rolebindings
             refused "${app}" "app-${other}" '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e2e-tenant"}}' configmaps
             for ns in "app-${app}" "app-${other}"; do kubectl -n "${ns}" delete rolebinding e2e-tenant-admin >/dev/null; done
-            # How Flux runs it: as the tenant, into its namespace, from its own source, decrypting and substituting nothing but app_host.
+            # How Flux runs it: as the tenant, into its namespace, from its own source, decrypting nothing and substituting
+            # app_host, and for deploy/ the network ConfigMap the render writes in flux-system, which the tenant cannot.
             kustomizations=("app-${app}-file")
             if kubectl -n flux-system get helmrelease "app-${app}" >/dev/null 2>&1; then
               holds "$(kubectl -n flux-system get helmrelease "app-${app}" -o json)" \
@@ -387,7 +400,8 @@ jobs:
               holds "$(kubectl -n flux-system get kustomization "${name}" -o json)" \
                 '.spec | .serviceAccountName == $ns and .targetNamespace == $ns
                    and .sourceRef.kind == "GitRepository" and .sourceRef.name == $name and (.sourceRef.namespace // "flux-system") == "flux-system"
-                   and .decryption == null and .postBuild.substituteFrom == null
+                   and .decryption == null
+                   and .postBuild.substituteFrom == (if $name == $ns then [{kind: "ConfigMap", name: ($ns + "-network")}] else null end)
                    and ((.postBuild.substitute // {}) | keys - ["app_host"]) == []' \
                 "Kustomization ${name}" --arg ns "app-${app}" --arg name "${name}"
             done
@@ -448,19 +462,28 @@ jobs:
             [[ "${answer}" == "302 https://${host}/a/b?c=d" ]] || { echo "::error::port 80 did not redirect ${host} to https"; exit 1; }
           done
 
-      # A granted LAN port by its app's name: App DNS answers lan-demo.apps.<dns suffix> with its
-      # LoadBalancer's address. With App DNS off the LAN's DNS names it; here the address stands in.
-      - name: lan-demo's LAN port answers at its name
+      # lan-demo's named port http on the LAN at the env's number, by its app's name: core's LoadBalancer lan-http takes
+      # the number from the env's lan-port line and the target from lan-demo's Service (8080), and App DNS answers
+      # lan-demo.apps.<dns suffix> with its address. With App DNS off the LAN's DNS names it; here the address stands in.
+      - name: lan-demo's LAN port answers at its name, on the env's number
         env:
           APP_DNS: ${{ matrix.app_dns }}
         run: |
           set -euo pipefail
-          host="lan-demo.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
-          lb_address() { kubectl -n "$1" get services -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].status.loadBalancer.ingress[0].ip}'; }
-          lb="$(lb_address app-lan-demo)"
+          env_dir="envs/${E2E_ENV}"
+          host="lan-demo.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+          port="$(.venv/bin/python -c 'import sys, yaml; print(next(g.split()[2] for g in yaml.safe_load(open(sys.argv[1]))["apps"]["lan-demo"]["grants"]
+            if g.startswith("lan-port http ")))' "${env_dir}/values/apps.yaml")"
+          [[ "$(kubectl -n app-lan-demo get service lan-demo -o jsonpath='{.spec.type}/{.spec.ports[0].port}')" == ClusterIP/8080 && "${port}" != 8080 ]] \
+            || { echo "::error::lan-demo's own Service is not ClusterIP on 8080, or the env's number is not another"; exit 1; }
+          for attempt in $(seq 1 30); do
+            lb="$(kubectl -n app-lan-demo get service lan-http -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+            [[ -n "${lb}" ]] && break
+            sleep 5
+          done
           address="${lb}"
           if [[ "${APP_DNS}" == on ]]; then
-            server="$(lb_address platform-app-dns)"
+            server="$(kubectl -n platform-app-dns get services -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].status.loadBalancer.ingress[0].ip}')"
             for attempt in $(seq 1 30); do
               address="$(dig +short "@${server}" "${host}" A | head -1)"
               [[ -n "${address}" ]] && break
@@ -471,11 +494,11 @@ jobs:
           # The LoadBalancer can refuse for a moment after k3s gives it its address: retry, within the
           # same bound as the dig loop.
           for attempt in $(seq 1 30); do
-            curl -sS -f -o /dev/null --max-time 20 --resolve "${host}:8080:${address}" "http://${host}:8080/health" && break
+            curl -sS -f -o /dev/null --max-time 20 --resolve "${host}:${port}:${address}" "http://${host}:${port}/health" && break
             [ "${attempt}" -lt 30 ] || exit 1
             sleep 5
           done
-          echo "${host}:8080 answers at ${address}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # A hosted app's backup and restore, with its own credential on the apps rest-server: a file
       # written to notes reaches a fresh backup. jarvis restore puts it back twice: once deleted
@@ -606,19 +629,21 @@ jobs:
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
       # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose volume Flux keeps until
-      # jarvis app remove takes it with its namespace, and lan-demo, whose LoadBalancer the cloud
-      # controller's cleanup holds until the namespace loses app hosting's label.
+      # jarvis app remove takes it with its namespace (hello-web's files, which the env provided from it, go with
+      # it), and lan-demo, whose LoadBalancer lan-http Flux prunes, the cloud controller's cleanup of it passing.
       - name: Two apps turned off as the docs say, and their namespaces go
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           gone=(notes lan-demo)
-          # Step 1: out of values/apps.yaml, with notes' sealed backup credential.
+          # Step 1: out of values/apps.yaml, with notes' sealed backup credential and each line providing a need from them.
           .venv/bin/python -c '
           import sys, yaml
           path, gone = sys.argv[1], sys.argv[2:]
           values = yaml.safe_load(open(path))
           values["apps"] = {name: entry for name, entry in values["apps"].items() if name not in gone}
+          for entry in values["apps"].values():
+              entry["grants"] = [g for g in entry.get("grants") or [] if not (g.startswith("provide ") and g.split()[2].split(":")[0] in gone)]
           open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
           ' "${env_dir}/values/apps.yaml" "${gone[@]}"
           git rm -rq "${env_dir}/secrets/app-notes"
@@ -634,6 +659,8 @@ jobs:
           for app in "${gone[@]}"; do
             kubectl -n "app-${app}" wait --for=delete "apps.hosting.jarvis.io/${app}" --timeout=10m
           done
+          # Core's LoadBalancer goes with the wiring's prune, its cleanup finalizer dropped by a writer that is not the tenant.
+          kubectl -n app-lan-demo wait --for=delete service/lan-http --timeout=5m
           # Flux's prune of notes is over once its Kustomization is gone; notes' volume stays: bound, and not being deleted.
           kubectl -n flux-system wait --for=delete kustomization/app-notes --timeout=5m
           [[ -z "$(kubectl -n app-notes get deployment notes --ignore-not-found -o name)" ]] \
