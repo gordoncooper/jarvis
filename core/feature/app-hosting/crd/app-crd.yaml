@@ -71,17 +71,6 @@ spec:
                             type: integer
                             minimum: 1
                             maximum: 65535
-                          hostnames:
-                            description: >-
-                              Custom hostnames the entry also answers on, outside the env's zone.
-                              Each needs the env's grant hostname <name>.
-                            type: array
-                            maxItems: 8
-                            x-kubernetes-list-type: set
-                            items:
-                              type: string
-                              maxLength: 253
-                              pattern: "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                           ownRoute:
                             description: >-
                               The app ships this entry's HTTPRoute itself, for routing one service
@@ -116,8 +105,8 @@ spec:
                       properties:
                         internet:
                           description: >-
-                            Any port and protocol to the internet, never the LAN or the cluster.
-                            Default false.
+                            Asks for any port and protocol to the internet, never the LAN or the
+                            cluster, which the env's grant internet opens. Default false.
                           type: boolean
                         lan:
                           description: >-

@@ -1,8 +1,8 @@
 # Hosted apps' backups. Each app's data has its own restic password and its own login on the
 # apps rest-server (rest-server.yaml), which confines that login to the app's own folder
 # ns-<namespace>/. An app's backups are on unless its entry in values/apps.yaml says backups:
-# false; jarvis secrets --env mints its credential and the render registers it
-# (core/feature/app-hosting/CONTRACT.md).
+# false; jarvis secrets --env mints its credential, and the render registers it and writes the
+# app's allow to the apps server, env-backups (core/feature/app-hosting/CONTRACT.md).
 # Core's pvc-backup enrolls only namespaces labelled with a core layer, which an app's never is,
 # so core's credential never reaches one.
 #
@@ -59,42 +59,3 @@ spec:
     - expression: >-
         size(variables.credentials) == 0
         || generator.apply(object.metadata.namespace, variables.generated)
----
-# app-derive-backups: an app reaches the apps rest-server only once the env registers its
-# credential (platform-backups/backups-restic-app-<name>), and only in a namespace app hosting's
-# label marks. Removing the credential removes the allow.
-apiVersion: policies.kyverno.io/v1
-kind: GeneratingPolicy
-metadata:
-  name: app-derive-backups
-spec:
-  evaluation:
-    generateExisting:
-      enabled: true
-    synchronize:
-      enabled: true
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: [v1]
-        operations: [CREATE, UPDATE]
-        resources: [secrets]
-  matchConditions:
-    - name: app-credential
-      expression: >-
-        object.metadata.namespace == "platform-backups"
-        && object.metadata.name.startsWith("backups-restic-app-")
-  variables:
-    - name: labelled
-      expression: >-
-        "hosting.jarvis.io/app" in resource.get("v1", "namespaces", "", object.metadata.name.substring(15)).metadata.?labels.orValue({})
-    - name: allow
-      expression: >-
-        {"apiVersion": dyn("networking.k8s.io/v1"), "kind": dyn("NetworkPolicy"),
-         "metadata": dyn({"name": "app-backups", "namespace": object.metadata.name.substring(15)}),
-         "spec": dyn({"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
-           "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-backups"}},
-                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "restic-apps"}}}],
-           "ports": [{"port": 8000, "protocol": "TCP"}]}]})}
-  generate:
-    - expression: "!variables.labelled || generator.apply(object.metadata.name.substring(15), [variables.allow])"

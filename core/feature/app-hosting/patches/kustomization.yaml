@@ -10,9 +10,8 @@ patches:
       metadata: {name: restic-check, namespace: platform-backups}
       spec: {jobTemplate: {spec: {template: {spec: {containers: [
         {name: restic, env: [{name: OWN_PASSWORD_REPOSITORIES, value: "ns-app-*/*"}]}]}}}}}
-  # The apps door: HTTPS for <name>.apps.${dns_suffix}, and apps-granted for a custom hostname
-  # the env grants (outside dns_suffix, so no core name falls to it), from app namespaces only.
-  # Its own listeners, so moving it to its own address later is a listener move, not a reroute.
+  # The apps door: HTTPS for <name>.apps.${dns_suffix}, from app namespaces only. Its own
+  # listener, so moving it to its own address later is a listener move, not a reroute.
   - target:
       group: gateway.networking.k8s.io
       kind: Gateway
@@ -26,25 +25,6 @@ patches:
           protocol: HTTPS
           port: 8443
           hostname: "*.apps.${dns_suffix}"
-          tls:
-            mode: Terminate
-            certificateRefs:
-              - name: wildcard-apps-tls
-          allowedRoutes:
-            kinds:
-              - kind: HTTPRoute
-            namespaces:
-              from: Selector
-              selector:
-                matchExpressions:
-                  - key: hosting.jarvis.io/app
-                    operator: Exists
-      - op: add
-        path: /spec/listeners/-
-        value:
-          name: apps-granted
-          protocol: HTTPS
-          port: 8443
           tls:
             mode: Terminate
             certificateRefs:

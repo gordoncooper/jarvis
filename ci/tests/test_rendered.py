@@ -156,7 +156,7 @@ SOUND = [
     # decrypts; a tenant's health check may name another namespace, as Flux allows. (The root, as kustomize-controller,
     # is every env's own: jarvis init's passes every check in test_init.)
     _flux("Kustomization", "platform-configs", "flux-platform", decryption={"provider": "sops"}),
-    _flux("Kustomization", "app-web-wiring", "flux-platform", path="./core/feature/app-hosting/app"),
+    _flux("Kustomization", "app-web-wiring", "flux-platform", path="./envs/env-00/flux/apps/web"),
     _flux("HelmRelease", "cert-manager", "flux-platform", by="platform-configs"),
     _flux("HelmRelease", "k8s-gateway", "flux-platform", by="features"),
     _flux("Kustomization", "app-web", "app-web", healthChecks=[{"kind": "Service", "name": "x", "namespace": "other"}]),

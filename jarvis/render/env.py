@@ -4,8 +4,9 @@
 
 From values/cluster-vars.yaml, values/switches.yaml and values/apps.yaml it writes the env's
 whole flux/: sync.yaml, kustomization.yaml, kustomizations/features.yaml, the
-platform-configs/ and features/ lists with their halves of the app backup registrations, and
-generated/ (the cluster-vars ConfigMap and the app wiring). flux/ is render output only: a
+platform-configs/ and features/ lists with their halves of the app backup registrations,
+generated/ (the cluster-vars ConfigMap and the app wiring), and apps/ (each app's folder, with what
+the env opens for it). flux/ is render output only: a
 render replaces it whole, so a file core moved or retired leaves on the next render, and a file
 nobody renders is reported stale. The render runs on a copy and swaps flux/ in only when it
 succeeds, so a refused render leaves the env as it was. --check writes nothing: it lists each file
@@ -13,8 +14,9 @@ under flux/ that is missing, extra or different from a fresh render (exit 1). IN
 (set by the jarvis CLI) points it at an instance repository.
 
 Why a render and not a Flux ResourceSet: the app wiring's values are computed, not copied. Each
-grant becomes an annotation, a LAN grant is checked against lan_cidrs and the ports core holds, a
-pin becomes a tag ref, and each app is checked at that tag against core's app rules. That logic is Python
+grant becomes an annotation or an allow where the app's file asks for it, a LAN grant is checked
+against lan_cidrs and the ports core holds, a pin becomes a tag ref, and each app is checked at
+that tag against core's app rules. That logic is Python
 (jarvis.apps.values) and runs before anything reaches the cluster, where a bad value fails a PR instead
 of a reconcile. A ResourceSet would still need those values handed to it from a generated file, so it
 would remove no file and move checks from CI to the cluster. One render with a --check keeps the

@@ -74,7 +74,8 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     after = _tree(copy)
     assert "app-hello-web-wiring" in after["flux/generated/apps.yaml"]
     assert "refs/tags/hello-web/v0.3.0" in after["flux/generated/apps.yaml"]
-    assert {path for path in after if after[path] != before.get(path)} == {"values/apps.yaml", "flux/generated/apps.yaml"}
+    assert {path for path in after if after[path] != before.get(path)} == {
+        "values/apps.yaml", "flux/generated/apps.yaml", "flux/apps/hello-web/kustomization.yaml"}
     validate_one_env(copy.root, copy.name)
     render_switches(copy.env_dir, copy.root)
     assert _tree(copy) == after
@@ -89,8 +90,8 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
         pytest.param((), "switches", {"apps": ["notes"]}, "(top level): Additional properties are not allowed ('apps' was unexpected)",
                      id="apps-listed"),
         pytest.param(("app-hosting",), "apps", {"apps": {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}}},
-                     "hello-web: grants: trust: unknown grant (known: privileged, root, host-network, host-path, lan-all,"
-                     " hostname <value>, lan-port <value>, lan-target <value>)", id="unknown-grant"),
+                     "apps.hello-web.grants.0: 'trust' is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet',"
+                     " 'lan-all']", id="unknown-grant"),
         pytest.param(("alerts",), "alerts", _MALFORMED, f"invalid YAML: {yaml_error(_MALFORMED)}", id="malformed-settings"),
         pytest.param(("alerts",), "alerts", "provider: discord\n",
                      "(top level): Additional properties are not allowed ('provider' was unexpected)", id="unknown-settings-key"),

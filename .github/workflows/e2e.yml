@@ -241,6 +241,50 @@ jobs:
           echo "${host}: / ${root}, /notes/ ${notes}, /blocked/ ${blocked}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${root}" == 200 && "${notes}" == 200 && "${blocked}" =~ ^50[24]$ ]]
 
+      # What the env opens is the render's: hello-web asks for the internet, and the env's internet grant
+      # opens it as NetworkPolicy env-internet. Without the grant the render drops it, Flux prunes it, and
+      # hello-web's connection to github.com (a host e2e already reaches) is refused; with it back, the
+      # connection opens again. No app tag moves.
+      - name: hello-web's internet opens and closes with the env's grant
+        run: |
+          set -euo pipefail
+          env_dir="envs/${E2E_ENV}"
+          reach() { kubectl -n app-hello-web exec deploy/hello-web -c web -- nc -z -w 5 github.com 443 >/dev/null 2>&1; }
+          until_reach() {
+            for attempt in $(seq 1 30); do
+              if reach; then [[ "$1" == open ]] && return; else [[ "$1" == closed ]] && return; fi
+              sleep 10
+            done
+            echo "::error::hello-web's internet is not ${1}"
+            return 1
+          }
+          grant() {
+            .venv/bin/python -c '
+          import sys, yaml
+          path, grants = sys.argv[1], sys.argv[2:]
+          values = yaml.safe_load(open(path))
+          values["apps"]["hello-web"]["grants"] = grants
+          open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
+          ' "${env_dir}/values/apps.yaml" "$@"
+            .venv/bin/jarvis --env "${E2E_ENV}" render
+            git add -f "${env_dir}"
+            git commit -q -m "e2e: hello-web's grants: ${*:-none}"
+            for try in 1 2 3 4; do
+              git push -q origin "${E2E_BRANCH}" && break
+              (( try < 4 )) || return 1
+              sleep 10
+            done
+            kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
+          }
+          until_reach open
+          grant
+          kubectl -n app-hello-web wait --for=delete networkpolicy/env-internet --timeout=10m
+          until_reach closed
+          grant internet
+          kubectl -n app-hello-web wait --for=create networkpolicy/env-internet --timeout=10m
+          until_reach open
+          echo "hello-web: internet open with the env's grant, closed without it, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
+
       # Each app's tenant, flux-system/app-<name>, which kustomize-controller impersonates for the
       # app, read live: what it may do, what admission refuses it, how its Kustomizations and
       # release run, what its sources hold, and the bindings that hold it.

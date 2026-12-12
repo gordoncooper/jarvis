@@ -30,7 +30,6 @@ In the apps repository:
          - name: admin      # optional: https://<name>-admin.apps.<dns suffix>
            service: admin
            port: 8080
-           hostnames: [wiki.example.org]   # optional custom hostnames; each needs the env's hostname grant
      volumes:               # every PVC the app keeps; [] for none
        - name: data
          backup: true
@@ -45,15 +44,15 @@ In the apps repository:
          target: 25565      # the container port; the Service's targetPort, as a number
          protocol: TCP      # or UDP
      egress:
-       internet: true       # any port to the internet, never the LAN or the cluster; default false
-       lan: [nas]           # LAN targets the env names and grants, or [all]; default none
+       internet: true       # asks for any port to the internet, never the LAN or the cluster; default false
+       lan: [nas]           # asks for LAN targets the env names, or [all]; default none
        apps: [notes]        # apps this app calls at <service>.app-<other>.svc
      callers: [web-ui]      # apps that may call this one; both sides list each other
    ```
 
    Also optional: `resources` (500m CPU, 512Mi memory for the whole app) and `risky` (nothing). Probes stay with the app's objects.
 
-   An app whose routing one Service and port cannot express (several paths or backends) marks its entry `ownRoute: true` and ships that entry's HTTPRoute in `deploy/`: `hostnames: [${app_host}]` (or a granted custom hostname) and `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]` (`apps-granted` for a custom hostname). The cluster refuses any other route an app ships, such as a chart's own route left on.
+   An app whose routing one Service and port cannot express (several paths or backends) marks its entry `ownRoute: true` and ships that entry's HTTPRoute in `deploy/`: `hostnames: [${app_host}]` and `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]`. The cluster refuses any other route an app ships, such as a chart's own route left on.
 3. Put the app's objects in `<name>/deploy/`: plain manifests, or a kustomization. Or, for an app with an upstream Helm chart, ship no `deploy/` and name the chart in `app.yaml`; core installs it as the app, as is, with no fork:
 
    ```yaml
@@ -90,8 +89,8 @@ In the env's repository:
 
    For an app with a chart, the entry's `values:` lay the env's values over the app file's, such as a hostname the app must know; `jarvis validate` renders the chart with both against the same rules.
 
-3. If the app asks for a risky item in `spec.risky`, a custom hostname, a LAN port or LAN egress, add the matching grant under its entry's `grants:`, one item each: `privileged`, `root`, `host-network`, `host-path`, `hostname <host>`, `lan-port <listen>/<TCP|UDP>`, `lan-all` (for `lan: [all]`) or `lan-target <target> <cidr> <port>/<TCP|UDP>` (one line per port of a named target). Without it the cluster refuses the objects that use that item, or opens no LAN path. A LAN grant needs the env's ranges, `lan_cidrs` in `values/apps.yaml`, and a `lan-target` range inside them. A LAN port is refused when core or the node holds it, or another app already does. Removing a grant stops what runs on it within minutes (pods, Jobs, Services and HTTPRoutes that need it, and its LAN allows), and keeps the app's volumes; adding it back restores them.
-4. A `backup: true` volume is backed up with the app's own credential while the entry's `backups` is on (the default): `jarvis secrets --env <env>` mints it, and `jarvis validate` fails until it is sealed ([backups.md](backups.md#app-credentials)). To keep the app's volumes out of backups, set `backups: false`.
+3. If the app's file asks for a risky item in `spec.risky`, a LAN port, the internet or LAN egress, add the matching grant under its entry's `grants:`, one item each: `privileged`, `root`, `host-network`, `host-path`, `lan-port <listen>/<TCP|UDP>`, `internet`, `lan-all` (for `lan: [all]`) or `lan-target <target> <cidr> <port>/<TCP|UDP>` (one line per port of a named target). The file only asks, and the env decides: `jarvis validate` fails a risky ask with no grant, since the cluster would refuse the objects that use it, and warns of an internet or LAN ask with no grant, which stays closed. Every grant matches an ask in the app's file at its tag, so when a new tag stops asking for an item, its Renovate PR fails until you remove the grant. A LAN grant needs the env's ranges, `lan_cidrs` in `values/apps.yaml`, and a `lan-target` range inside them. A LAN port is refused when core or the node holds it, or another app already does. The render writes what the env opens into `flux/apps/<name>/network.yaml`, so adding or removing `internet` or a LAN grant opens or closes it on Flux's next reconcile, with no new app tag. Removing a risky grant fails `jarvis validate` while the app's file asks for it. Removing a `lan-port` grant doesn't, and the cluster then refuses the app's LoadBalancer. Once a grant is gone, what runs on it stops within minutes (pods, Jobs and Services that need it), and the app's volumes stay; adding it back restores them. `internet` is not the only way out: cluster DNS forwards any name, so an app with none can still send data through lookups. `host-network` is more than binding host ports: it voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports.
+4. A `backup: true` volume is backed up with the app's own credential while the entry's `backups` is on (the default): `jarvis secrets --env <env>` mints it, and `jarvis validate` fails until it is sealed ([backups.md](backups.md#app-credentials)). The first release of an app that adds a `backup: true` volume brings a Renovate PR that stays red until you run `jarvis secrets` for it and push the sealed credential: CI cannot mint the password. To keep the app's volumes out of backups, set `backups: false`.
 5. Render the wiring: `jarvis render --env <env>`.
 6. Run `jarvis validate`, then commit and push. `jarvis verify --env <env>` then checks the app's namespace, network baseline, grants and hosts.
 
