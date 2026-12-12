@@ -401,7 +401,7 @@ jobs:
                 '.spec | .serviceAccountName == $ns and .targetNamespace == $ns
                    and .sourceRef.kind == "GitRepository" and .sourceRef.name == $name and (.sourceRef.namespace // "flux-system") == "flux-system"
                    and .decryption == null
-                   and .postBuild.substituteFrom == (if $name == $ns then [{kind: "ConfigMap", name: ($ns + "-network")}] else null end)
+                   and .postBuild.substituteFrom == (if $name == $ns then [{kind: "ConfigMap", name: ($ns + "-network"), optional: false}] else null end)
                    and ((.postBuild.substitute // {}) | keys - ["app_host"]) == []' \
                 "Kustomization ${name}" --arg ns "app-${app}" --arg name "${name}"
             done
