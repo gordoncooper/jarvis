@@ -43,10 +43,7 @@ FOLDER_ZONE = "env.invalid"
 
 def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None,
                  network: dict[str, str] | None = None) -> list[str]:
-    """Every problem with one app folder, or none. env_values: the env's values for the app's
-    chart, laid over the app's own; k3s: the env's release, which the chart renders for; network:
-    what the env gives a deploy/ app to read (its network ConfigMap), else a stand-in for each need
-    and named port its file declares."""
+    """Every problem with one app folder, or none; given the env's chart values, k3s release and network ConfigMap, as the env runs it."""
     folder = Path(folder)
     if not folder.is_dir():
         return [f"{folder}: not a folder"]
@@ -87,8 +84,8 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
 def _stand_ins(spec: dict, name: str) -> dict[str, str]:
     """A value for each variable the app's file lets deploy/ read, so the app check's strict substitution refuses any other."""
     network = spec.get("network") or {}
-    return {**{f"need_{need.replace('-', '_')}": f"{need}.{name}.{FOLDER_ZONE}:1" for need in network.get("needs") or []},
-            **{f"lan_port_{port['name'].replace('-', '_')}": "1" for port in network.get("ports") or []}}
+    return {**{_apps.var("need", need): f"{need}.{name}.{FOLDER_ZONE}:1" for need in network.get("needs") or []},
+            **{_apps.var("lan_port", port["name"]): "1" for port in network.get("ports") or []}}
 
 
 def objects(folder: Path, env_values: dict | None, k3s: str | None, network: dict[str, str]) -> list[dict]:

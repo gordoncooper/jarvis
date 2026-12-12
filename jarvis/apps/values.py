@@ -130,17 +130,15 @@ def from_lan(value: str) -> bool:
 
 
 def validate(data: dict[str, Any], lan_cidrs: list[str] | None = None) -> list[str]:
-    """The rules that span the env's entries and settings (the schema holds each grant's shape, resolve the providers
-    and the LAN ports): a LAN grant needs the env's lan_cidrs, a need's LAN address sits inside them, and a need comes
-    from one place."""
+    """What is wrong with the env's LAN grants against its lan_cidrs, and with a need that comes from more than one place."""
     errors: list[str] = []
     lan = _networks(lan_cidrs or [])
     for app in app_names(data):
-        forms: dict[str, set[bool]] = {}
+        forms: dict[str, list[bool]] = {}
         for grant in grants_for(data, app):
             kind, _, value = grant.partition(" ")
             if kind == "provide":
-                forms.setdefault(value.split(" ")[0], set()).add(from_lan(value))
+                forms.setdefault(value.split(" ")[0], []).append(from_lan(value))
             if (kind == "lan-all" or (kind == "provide" and from_lan(value))) and not lan_cidrs:
                 errors.append(f"{app}: grants: {grant}: a LAN grant needs the env's LAN ranges: set {LAN_CIDRS} in {APPS_VALUES}")
             elif kind == "provide" and from_lan(value):
@@ -153,7 +151,9 @@ def validate(data: dict[str, Any], lan_cidrs: list[str] | None = None) -> list[s
                 if not any(network.version == 4 and network.subnet_of(range_) for range_ in lan):
                     errors.append(f"{app}: grants: {grant}: {cidr} is outside the env's {LAN_CIDRS}")
         errors += [f"{app}: need {need} comes from both an app or feature and a LAN address; give it lines of one form"
-                   for need, kinds in forms.items() if len(kinds) > 1]
+                   if len(set(kinds)) > 1 else f"{app}: need {need} comes from {kinds.count(False)} providers; keep one"
+                   f" provide {need} <provider>:<named port> line" for need, kinds in forms.items()
+                   if len(set(kinds)) > 1 or kinds.count(False) > 1]
     return errors
 
 
@@ -364,23 +364,23 @@ class Providers:
         return f"{port.service}.{port.namespace}.svc.cluster.local:{port.port}" if isinstance(port, Port) else None
 
 
-def _var(name: str) -> str:
-    return name.replace("-", "_")
+def var(kind: str, name: str) -> str:
+    """The variable a deploy/ app reads for one of its needs (kind need) or named ports (lan_port)."""
+    return f"{kind}_{name.replace('-', '_')}"
 
 
 def variables(grants: list[str], providers: Providers) -> dict[str, str]:
-    """What a deploy/ app reads from the env, its network ConfigMap: need_<need> for each need provided from inside
-    the cluster, and lan_port_<named port> for each lan-port, dashes as underscores."""
+    """What a deploy/ app reads from its network ConfigMap: each need's address inside the cluster, each LAN port's number."""
     found = {}
     for grant in grants:
         kind, _, value = grant.partition(" ")
         if kind == "provide" and not from_lan(value):
             need, provider, port = provide_source(value)
             if address := providers.address(provider, port):
-                found[f"need_{_var(need)}"] = address
+                found[var("need", need)] = address
         elif kind == "lan-port":
             name, number = value.split(" ")
-            found[f"lan_port_{_var(name)}"] = number
+            found[var("lan_port", name)] = number
     return dict(sorted(found.items()))
 
 
@@ -394,9 +394,7 @@ class Openings:
 
 
 def resolve(data: dict[str, Any], specs: dict[str, dict[str, Any]], providers: Providers) -> tuple[dict[str, Openings], list[str]]:
-    """Each app's lan-port and provide lines resolved to the Services they open, and what is wrong with them: a port's
-    Service, its LoadBalancer's name clear of the app's own Services, a number no port core or the node holds and one
-    app's only, a provider listed with that named port."""
+    """Each app's lan-port and provide lines resolved to the Services they open, and what is wrong with them."""
     found, errors, held = {}, [], {}
     for app in app_names(data):
         spec, opened = specs[app], Openings([], [], {})
@@ -462,10 +460,9 @@ def _lan_port(app: str, name: str, number: int, port: Port, dns_suffix: str) -> 
 
 
 def network_documents(app: str, grants: list[str], cluster_vars: dict[str, Any], settings: dict[str, Any],
-                      backups_allow: dict[str, Any] | None, opened: Openings | None = None) -> list[dict[str, Any]]:
+                      backups_allow: dict[str, Any] | None, opened: Openings) -> list[dict[str, Any]]:
     """What the app's grants open in its namespace, then backups_allow if given: the internet, the whole LAN, each
     need, and each named port on the LAN."""
-    opened = opened or Openings([], [], {})
     lan = lan_networks(settings)
     cluster = [str(ipaddress.ip_network(str(cluster_vars[key]), strict=True)) for key in ("pod_cidr", "service_cidr")]
     docs = []

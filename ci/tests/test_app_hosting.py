@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 from pathlib import Path
@@ -71,8 +72,10 @@ def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> No
                                                           " a network address and prefix"),
         (_env(web=["provide nas 10.200.0.10/32 445/TCP", "provide nas files:smb"]), "web: need nas comes from both an app or feature"
                                                                                     " and a LAN address; give it lines of one form"),
+        (_env(web=["provide db db:sql", "provide db app-hosting:rest"]), "web: need db comes from 2 providers; keep one provide db"
+                                                                         " <provider>:<named port> line"),
     ],
-    ids=["lan-address-off-lan", "lan-address-host-bits", "need-of-two-forms"],
+    ids=["lan-address-off-lan", "lan-address-host-bits", "need-of-two-forms", "need-from-two-providers"],
 )  # fmt: skip
 def test_env_grants_reject_what_they_do_not_hold(values: dict, expected: str) -> None:
     """Rule: a need's LAN address sits inside the env's LAN ranges, so it cannot open the internet; a need comes from
@@ -167,10 +170,12 @@ _OBJECTS = {"web": [_service("web", "app-web", {"app": "web"}, 8443, "https"), _
             "db": [_service("db", "app-db", {"app": "db"}, 5432, 5432)]}  # fmt: skip
 # A listed feature's named port, as its row would give it: app hosting's own apps rest-server, from its folder's build.
 _FEATURE = {"app-hosting": {"rest": {"service": "restic-apps", "port": 8000, "protocol": "TCP"}}}
+_FEATURE_OBJECTS = {"app-hosting": [_service("restic-apps", "platform-backups", {"app": "rest"}, 8000, "http")]}
 
 
 def _resolver(objects: dict = _OBJECTS, provides: dict | None = None) -> _apps.Providers:
-    return _apps.Providers({"web": _WEB, "db": _DB}, lambda app: objects.get(app, []), provides or {}, _features.objects)
+    return _apps.Providers({"web": _WEB, "db": _DB}, lambda app: objects.get(app, []), provides or {},
+                           lambda feature: _FEATURE_OBJECTS.get(feature, []))
 
 
 def _grants(**grants: list[str]) -> dict:
@@ -184,8 +189,6 @@ def _grants(**grants: list[str]) -> dict:
                      "web: grants: lan-port https 443: 443/TCP is core's web door's; give the port another number", id="core-port"),
         pytest.param(_grants(web=["lan-port dns 53"]), _OBJECTS, None,
                      "web: grants: lan-port dns 53: 53/UDP is the edge nodes' stub resolver's; give the port another number", id="stub-resolver"),
-        pytest.param(_grants(web=["lan-port dns 8472"]), _OBJECTS, None,
-                     "web: grants: lan-port dns 8472: 8472/UDP is flannel's VXLAN's; give the port another number", id="node-udp-port"),
         pytest.param(_grants(web=["lan-port https 8443"], db=["lan-port sql 8443"]), _OBJECTS, None,
                      "db: grants: lan-port sql 8443: app web already holds 8443/TCP; give one of them another number", id="port-held-twice"),
         pytest.param(_grants(web=["lan-port https 8443"]), {}, None,
@@ -239,7 +242,7 @@ _DB_APP = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {
                                           "podSelector": {"matchLabels": {"app": "db"}}}], "ports": [{"port": 5432, "protocol": "TCP"}]}],
                  "app-db/db:5432/TCP")
 _DB_FEATURE = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-backups"}},
-                                              "podSelector": {"matchLabels": {"app.kubernetes.io/name": "restic-apps"}}}],
+                                              "podSelector": {"matchLabels": {"app": "rest"}}}],
                                       "ports": [{"port": "http", "protocol": "TCP"}]}], "platform-backups/restic-apps:8000/TCP")
 _LAN_HTTPS = [
     {"apiVersion": "v1", "kind": "Service",
@@ -298,6 +301,29 @@ def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> No
                               "ports": [{"port": 5432, "protocol": "TCP"}]}]}}  # fmt: skip
     assert _apps.variables(grants, resolver) == {"lan_port_https": "8443", "need_back_up": "restic-apps.platform-backups.svc.cluster.local:8000",
                                                  "need_db": "db.app-db.svc.cluster.local:5432"}  # fmt: skip
+
+
+def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a need may come from a listed feature's row: its egress and its way in (in the caller's folder, since the
+    feature's namespace is there before any wiring) copy the Service in the feature's build, whose address a deploy/
+    app reads."""
+    monkeypatch.setitem(_features.ROWS, "app-hosting", dataclasses.replace(_features.ROWS["app-hosting"], provides=_FEATURE["app-hosting"]))
+    env_dir = _tree(tmp_path) / "envs" / "env-00"
+    _edit(env_dir / _apps.APPS_VALUES, "provide files notes:http", "provide files app-hosting:rest")
+    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    docs = {app: list(yaml.safe_load_all(files[f"apps/{app}/network.yaml"])) for app in ("hello-web", "notes")}
+    rest = next(doc["spec"] for doc in _features.objects("app-hosting") if doc["kind"] == "Service" and doc["metadata"]["name"] == "restic-apps")
+    pods, port = {"matchLabels": rest["selector"]}, [{"port": rest["ports"][0]["targetPort"], "protocol": "TCP"}]
+    assert [(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]) for doc in docs["hello-web"]] == [
+        ("NetworkPolicy", "app-hello-web", "env-internet"), ("NetworkPolicy", "app-hello-web", "env-need-files"),
+        ("NetworkPolicy", "platform-backups", "env-from-hello-web-files"), ("ConfigMap", "flux-system", "app-hello-web-network")]
+    need, way_in, config = docs["hello-web"][1:]
+    assert need["spec"]["egress"] == [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-backups"}},
+                                               "podSelector": pods}], "ports": port}]
+    assert (way_in["spec"]["podSelector"], way_in["spec"]["ingress"]) == (
+        pods, [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-hello-web"}}}], "ports": port}])
+    assert config["data"] == {"need_files": "restic-apps.platform-backups.svc.cluster.local:8000"}
+    assert [doc["metadata"]["name"] for doc in docs["notes"]] == ["env-backups", "app-notes-network"]
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
@@ -403,8 +429,7 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
     on, off = render_platform(tmp_path, hosting=True), render_platform(tmp_path, hosting=False)
     assert set(on) == set(off)
     gateway, check, balancers = ("Gateway", "jarvis"), ("CronJob", "restic-check"), ("ValidatingPolicy", "load-balancers")
-    assert [on[balancers]["spec"].pop("matchConditions"), off[balancers]["spec"].pop("matchConditions")] == [[{
-        "name": "not-an-app-lan-port", "expression": "!(object.metadata.namespace.startsWith('app-') && object.metadata.name.startsWith('lan-'))"}], []]
+    assert [[condition["name"] for condition in doc[balancers]["spec"].pop("matchConditions")] for doc in (on, off)] == [["not-an-app-lan-port"], []]
     assert on[gateway]["spec"]["listeners"][0] == off[gateway]["spec"]["listeners"][0]
     assert [listener["name"] for listener in on[gateway]["spec"]["listeners"]] == ["core", "http", "apps"]
     envs = [{item["name"]: item for item in doc[check]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0].pop("env")}

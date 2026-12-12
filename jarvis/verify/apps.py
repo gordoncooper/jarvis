@@ -128,7 +128,8 @@ def check_copies(kubectl: Kubectl) -> None:
     on its target port, as the cluster holds it; and each LoadBalancer has an address."""
     services = _list(kubectl, "services", "list Services")
     problems, waiting = [], []
-    for kind, item in [*(("Service", item) for item in services),
+    # Only core makes a LoadBalancer or a NetworkPolicy in an app namespace; a tenant's own Service can carry any annotation.
+    for kind, item in [*(("Service", item) for item in services if (item.get("spec") or {}).get("type") == "LoadBalancer"),
                        *(("NetworkPolicy", item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies"))]:
         origin = ((item.get("metadata") or {}).get("annotations") or {}).get(_apps.COPIED_FROM)
         if not origin:

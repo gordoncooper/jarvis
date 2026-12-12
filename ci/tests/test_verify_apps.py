@@ -163,6 +163,9 @@ def _copies(cluster: Cluster) -> None:
             f"{where}: copied from app-notes/notes:80/TCP, where the cluster has Service notes has no port 80/TCP"
             for where in ("Service app-notes/lan-http", "NetworkPolicy app-notes/lan-http", "NetworkPolicy app-hello-web/env-need-files")),
                      None, id="provider-port-gone"),
+        pytest.param(lambda c: c.services.append(_item("Service", "app-notes", "notes-admin", spec={"type": "ClusterIP"}, metadata={
+            "namespace": "app-notes", "name": "notes-admin", "annotations": {"hosting.jarvis.io/copied-from": "x"}})), None, None,
+                     id="tenant-service-annotation-not-read"),
         pytest.param(lambda c: c.services[-1].pop("status"), None,
                      "Service app-notes/lan-http has no address yet: ServiceLB places port 8443/TCP once no other LoadBalancer holds it",
                      id="loadbalancer-without-address"),

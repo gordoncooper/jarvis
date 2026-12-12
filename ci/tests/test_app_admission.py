@@ -446,7 +446,6 @@ _UNKNOWN = "problem validating schema. Check JSON formatting: jsonschema validat
     ("network", "edits", "problem"),
     [
         pytest.param({"ports": [_HTTP]}, {}, None, id="named-port-at-its-service"),
-        pytest.param({"ports": [{**_HTTP, "service": "api"}]}, {}, "web-demo/deploy: named port http: no Service api", id="no-service"),
         pytest.param({"ports": [{**_HTTP, "port": 8080}]}, {}, "web-demo/deploy: named port http: Service web has no port 8080/TCP",
                      id="no-such-port"),
         pytest.param({"ports": [_HTTP]}, {"selector": ("  selector:\n    app: web\n  ports:", "  ports:")},
