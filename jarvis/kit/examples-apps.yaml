@@ -5,15 +5,15 @@
 repository: https://github.com/gordoncooper/jarvis-apps
 apps:
   hello-web:
-    version: v0.3.0
+    version: v0.4.0
     grants:
       - internet
       # hello-web's files need, from notes' named port http: /notes/ calls it.
       - provide files notes:http
   notes:
-    version: v0.3.0
+    version: v0.4.0
   lan-demo:
-    version: v0.2.0
+    version: v0.3.0
     grants:
       # lan-demo's named port http (its Service's 8080) on the LAN at 18080, the env's number.
       - lan-port http 18080

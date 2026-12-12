@@ -495,9 +495,9 @@ def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pyte
     assert _schema_errors(instance) == []
     # A new release of hello-web that core refuses, and the env's pin moved to it.
     _edit(apps / "hello-web" / "app.yaml", "        port: 80\n", "")
-    sample.tag_apps(apps, {"hello-web": "v0.3.1"})
-    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "  hello-web:\n    version: v0.3.0\n", "  hello-web:\n    version: v0.3.1\n")
-    assert any("hello-web v0.3.1: hello-web/app.yaml:" in error and "missing property 'port'" in error for error in _schema_errors(instance))
+    sample.tag_apps(apps, {"hello-web": "v0.4.1"})
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "  hello-web:\n    version: v0.4.0\n", "  hello-web:\n    version: v0.4.1\n")
+    assert any("hello-web v0.4.1: hello-web/app.yaml:" in error and "missing property 'port'" in error for error in _schema_errors(instance))
 
 
 def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -508,11 +508,11 @@ def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.M
     shutil.copytree(apps / "hello-web", apps / "notes-admin")
     _edit(apps / "notes-admin" / "app.yaml", "name: hello-web", "name: notes-admin")
     _edit(apps / "notes" / "app.yaml", "        port: 80\n", "        port: 80\n      - name: admin\n        service: notes\n        port: 80\n")
-    sample.tag_apps(apps, {"notes": "v0.3.0", "notes-admin": "v0.3.0"})
+    sample.tag_apps(apps, {"notes": "v0.4.0", "notes-admin": "v0.4.0"})
     monkeypatch.setenv("APPS_REPO", str(apps))
-    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port http 18080\n", "      - lan-port http 18080\n  notes-admin:\n    version: v0.3.0\n")
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port http 18080\n", "      - lan-port http 18080\n  notes-admin:\n    version: v0.4.0\n")
     errors = _schema_errors(instance)
-    assert any("notes-admin v0.3.0: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
+    assert any("notes-admin v0.4.0: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
 
 
 def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
@@ -523,7 +523,7 @@ def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
     assert _schema_errors(instance) == []
     (instance / "envs" / "env-00" / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").unlink()
     assert any("notes: backups are on" in error for error in _schema_errors(instance))
-    _edit(values, "  notes:\n    version: v0.3.0\n", "  notes:\n    version: v0.3.0\n    backups: false\n")
+    _edit(values, "  notes:\n    version: v0.4.0\n", "  notes:\n    version: v0.4.0\n    backups: false\n")
     assert _schema_errors(instance) == []
 
 
