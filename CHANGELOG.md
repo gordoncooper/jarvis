@@ -7,6 +7,13 @@ the upgrade.
 
 ## Unreleased
 
+### Added
+
+- Port 80 redirects to https: core's Gateway gains listener `http` on Traefik's `web` entrypoint,
+  taking routes from `platform-gateway` only, and HTTPRoute `https-redirect` answers every
+  `*.<dns_suffix>` name with a 302 to the same URL on https, through Gateway API's own
+  `RequestRedirect`. An app's LAN port, a LoadBalancer of its own, is untouched.
+
 ### Changed
 
 - App hosting's settings live in its own file, `values/apps.yaml`, held to

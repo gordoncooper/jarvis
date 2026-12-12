@@ -135,10 +135,10 @@ def _keyed(text: str) -> dict[tuple[str, str], dict]:
 
 def test_app_hosting_off_renders_none_of_it(tmp_path: Path) -> None:
     """Rule: without the switch, an env gets no app-hosting object and no apps door: the Gateway
-    has the core listener only."""
+    has core's listeners only."""
     off = render_platform(tmp_path, hosting=False)
     assert not _APP_PIECES & set(off)
-    assert [listener["name"] for listener in off[("Gateway", "jarvis")]["spec"]["listeners"]] == ["core"]
+    assert [listener["name"] for listener in off[("Gateway", "jarvis")]["spec"]["listeners"]] == ["core", "http"]
 
 
 def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
@@ -154,7 +154,7 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
     assert set(on) == set(off)
     gateway, check = ("Gateway", "jarvis"), ("CronJob", "restic-check")
     assert on[gateway]["spec"]["listeners"][0] == off[gateway]["spec"]["listeners"][0]
-    assert [listener["name"] for listener in on[gateway]["spec"]["listeners"]] == ["core", "apps", "apps-granted"]
+    assert [listener["name"] for listener in on[gateway]["spec"]["listeners"]] == ["core", "http", "apps", "apps-granted"]
     envs = [{item["name"]: item for item in doc[check]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0].pop("env")}
             for doc in (on, off)]  # fmt: skip
     assert envs[0].pop("OWN_PASSWORD_REPOSITORIES") == {"name": "OWN_PASSWORD_REPOSITORIES", "value": "ns-app-*/*"}

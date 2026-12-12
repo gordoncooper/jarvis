@@ -366,34 +366,43 @@ jobs:
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # The core door admits routes only from namespaces labelled with a core layer, which an app's
-      # never is: one offered from an app's namespace, for a name the core listener covers, is refused.
-      - name: An app's route does not attach to the core door
+      # never is, and port 80's listener only from core's Gateway namespace: a route offered from an
+      # app's namespace, for a name each listener covers, is refused by both. Port 80 answers a core
+      # name and an app's with a redirect to https.
+      - name: An app's route attaches to neither the core door nor port 80, and port 80 redirects
         run: |
           set -euo pipefail
-          host="notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
-          kubectl apply -f - <<EOF
+          suffix="$(sed -n 's/^dns_suffix:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+          for section in core http; do
+            kubectl apply -f - <<EOF
           apiVersion: gateway.networking.k8s.io/v1
           kind: HTTPRoute
           metadata:
-            name: e2e-core-door
+            name: e2e-${section}-door
             namespace: app-notes
           spec:
             parentRefs:
-              - {name: jarvis, namespace: platform-gateway, sectionName: core}
-            hostnames: ["${host}"]
+              - {name: jarvis, namespace: platform-gateway, sectionName: ${section}}
+            hostnames: ["notes.apps.${suffix}"]
           EOF
-          accepted() {
-            kubectl -n app-notes get httproute e2e-core-door -o json \
-              | jq -r '.status.parents[]? | select(.parentRef.sectionName == "core") | .conditions[]? | select(.type == "Accepted") | .status'
-          }
-          for attempt in $(seq 1 30); do
-            [[ -n "$(accepted)" ]] && break
-            [ "${attempt}" -lt 30 ] || { kubectl -n app-notes get httproute e2e-core-door -o yaml || true; exit 1; }
-            sleep 5
+            accepted() {
+              kubectl -n app-notes get httproute "e2e-${section}-door" -o json \
+                | jq -r --arg section "${section}" '.status.parents[]? | select(.parentRef.sectionName == $section) | .conditions[]? | select(.type == "Accepted") | "\(.status) \(.reason)"'
+            }
+            for attempt in $(seq 1 30); do
+              [[ -n "$(accepted)" ]] && break
+              [ "${attempt}" -lt 30 ] || { kubectl -n app-notes get httproute "e2e-${section}-door" -o yaml || true; exit 1; }
+              sleep 5
+            done
+            [[ "$(accepted)" == "False NotAllowedByListeners" ]] || { echo "::error::listener ${section} did not refuse a route from app-notes: $(accepted)"; exit 1; }
+            kubectl -n app-notes delete httproute "e2e-${section}-door"
+            echo "listener ${section}: a route from app-notes is not accepted" | tee -a "${GITHUB_STEP_SUMMARY}"
           done
-          [[ "$(accepted)" == False ]] || { echo "::error::the core door accepted a route from app-notes"; exit 1; }
-          kubectl -n app-notes delete httproute e2e-core-door
-          echo "core door: a route from app-notes is not accepted" | tee -a "${GITHUB_STEP_SUMMARY}"
+          for host in "testapp.${suffix}" "hello-web.apps.${suffix}"; do
+            answer="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "http://${host}/a/b?c=d")"
+            echo "http://${host}/a/b?c=d: ${answer}" | tee -a "${GITHUB_STEP_SUMMARY}"
+            [[ "${answer}" == "302 https://${host}/a/b?c=d" ]] || { echo "::error::port 80 did not redirect ${host} to https"; exit 1; }
+          done
 
       # A granted LAN port by its app's name: App DNS answers lan-demo.apps.<dns suffix> with its
       # LoadBalancer's address. With App DNS off the LAN's DNS names it; here the address stands in.
