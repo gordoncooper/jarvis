@@ -6,9 +6,10 @@ namespace app-<name> with its volumes, tenant account flux-system/app-<name>, th
 sources, and its backup credential platform-backups/backups-restic-app-<name>. Its backups, local and
 off-host, stay: they are the way back.
 
-It refuses while values/apps.yaml lists the app or its App exists, and while a volume backups cover
-has no backup that jarvis verify judges fresh. --force only removes the app without that backup; once
-the namespace is being deleted (a run cut short), its volumes are going already and none is checked.
+It refuses while values/apps.yaml lists the app or its App exists, while namespace app-<name> lacks
+the label hosting.jarvis.io/app=<name>, and while a volume backups cover has no backup that jarvis
+verify judges fresh. --force only removes the app without that backup; once the namespace is being
+deleted (a run cut short), its volumes are going already and neither is checked.
 """
 
 from __future__ import annotations
@@ -93,10 +94,14 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         raise Refused(f"App {namespace}/{name} still exists: once Flux applies the push that took {name} out, it goes; run this again then")
     found = kubectl_(["get", "namespace", namespace, "-o", "json"])
     exists = _found(found, f"read namespace {namespace}")
-    going = exists and bool((json.loads(found.stdout).get("metadata") or {}).get("deletionTimestamp"))
-    if exists and not going and not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
-        raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again and"
-                      f" back it up (docs/backups.md, Retire an app), or add --force to remove it without one")
+    meta = (json.loads(found.stdout).get("metadata") or {}) if exists else {}
+    if exists and not meta.get("deletionTimestamp"):
+        if (meta.get("labels") or {}).get(LABEL) != name:
+            raise Refused(f"namespace {namespace} is not an app's: it has no label {LABEL}={name}. If nothing in it is needed,"
+                          " delete it by hand, then run this again")
+        if not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
+            raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again"
+                          f" and back it up (docs/backups.md, Retire an app), or add --force to remove it without one")
     removed = False
     if exists:
         _step(kubectl_(["delete", "namespace", namespace, "--wait=false"]), f"delete namespace {namespace}")

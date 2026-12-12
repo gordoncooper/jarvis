@@ -16,8 +16,9 @@ the upgrade.
 - `jarvis app remove <name> [--force]`: once `values/apps.yaml` no longer lists an app and Flux has
   pruned its App, it deletes what the app left: its namespace with its volumes, its tenant
   account, its Git and chart sources and its backup credential, never its backups. It refuses
-  while the env lists the app or its App exists, and, without `--force`, while a volume backups
-  cover has no backup `jarvis verify` judges fresh. It replaces **Turn it off**'s `kubectl` steps.
+  while the env lists the app, its App exists or its namespace lacks the label
+  `hosting.jarvis.io/app=<name>`, and, without `--force`, while a volume backups cover has no
+  backup `jarvis verify` judges fresh. It replaces **Turn it off**'s `kubectl` steps.
 
 ### Changed
 

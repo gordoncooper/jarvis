@@ -50,8 +50,10 @@ class Cluster:
         if argv[:2] == ["get", "apps.hosting.jarvis.io"]:
             return completed(argv, "app.hosting.jarvis.io/notes\n") if self.app else _missing(argv, "apps.hosting.jarvis.io")
         if argv[:2] == ["get", "namespace"]:
-            going = {"deletionTimestamp": "2026-12-11T11:59:00Z"} if self.namespace == "terminating" else {}
-            return completed(argv, {"metadata": {"name": "app-notes", **going}}) if self.namespace else _missing(argv, "namespaces")
+            # A run cut short takes the label off a namespace already going.
+            meta = {"terminating": {"deletionTimestamp": "2026-12-11T11:59:00Z"}, "unlabelled": {}}.get(
+                self.namespace, {"labels": {"hosting.jarvis.io/app": "notes"}})
+            return completed(argv, {"metadata": {"name": "app-notes", **meta}}) if self.namespace else _missing(argv, "namespaces")
         if verb == "get" and kind in ("pvc", "replicationsource"):
             return completed(argv, {"items": self.pvcs if kind == "pvc" else self.sources})
         if verb == "delete" and "--ignore-not-found" in argv:
@@ -137,6 +139,9 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
                      " render, commit and push, then run this again", id="still-listed"),
         pytest.param(Cluster(app=True), None, "App app-notes/notes still exists: once Flux applies the push that took notes out,"
                      " it goes; run this again then", id="app-not-pruned"),
+        pytest.param(Cluster(namespace="unlabelled"), None, "namespace app-notes is not an app's: it has no label"
+                     " hosting.jarvis.io/app=notes. If nothing in it is needed, delete it by hand, then run this again",
+                     id="not-an-apps-namespace"),
         pytest.param(Cluster(sources=[]), None, f"no fresh backup: app-notes/data: no ReplicationSource. {_KEEP} to remove it"
                      " without one", id="no-source"),
         pytest.param(Cluster(sources=[_source("data", **STALE)]), None, "no fresh backup: app-notes/data: last sync"
@@ -147,7 +152,7 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
 def test_remove_refuses_before_any_change(tmp_path: Path, cluster: Cluster, apps: dict | None, message: str) -> None:
     """Rule: remove refuses while the env lists the app or its App exists (--force or not), and while a volume backups cover
     has no backup verify judges fresh, naming both ways forward; it changes nothing then."""
-    for force in (False, True) if apps or cluster.app else (False,):
+    for force in (False, True) if apps or cluster.app or cluster.namespace == "unlabelled" else (False,):
         with pytest.raises(remove.Refused) as refused:
             _run(tmp_path, cluster, force=force, apps=apps)
         assert (str(refused.value), _changes(cluster)) == (message, [])
