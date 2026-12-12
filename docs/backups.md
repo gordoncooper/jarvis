@@ -149,8 +149,9 @@ An app's backups are on unless its entry in `values/apps.yaml` sets `backups: fa
 
 **Retire an app.**
 
-1. Take it out of `apps` in `values/apps.yaml` (or set its `backups: false`) and delete `secrets/app-<name>/` (`jarvis validate` fails a sealed file nothing reads), re-render, commit and push. Then `kubectl -n platform-backups delete secret backups-restic-app-<name>` (Flux does not prune it). Git history keeps the credential: restore the file before listing the name again, and its repositories open again.
-2. Once the data is not needed, remove `<backup_path>/restic/ns-app-<name>` as root on the backup node. Until then `restic-check` prints `FAIL … no backup credential registered for it`, or, once app hosting is off, `FAIL … core's password does not open it`, and `restic-offsite` prints `FAIL … no backup credential registered for its app`.
+1. To keep data written since the last scheduled backup, back it up first: `kubectl -n app-<name> delete replicationsource <pvc>`, and the source Kyverno makes again backs up at once.
+2. Take it out of `apps` in `values/apps.yaml` and delete `secrets/app-<name>/` (`jarvis validate` fails a sealed file nothing reads), re-render, commit and push. Once Flux has pruned its App, `jarvis app remove <name>` deletes its credential's Secret with the rest of the app ([Turn it off](add-a-hosted-app.md#turn-it-off)). To keep the app with its backups off, set its `backups: false` instead, and delete the Secret yourself: `kubectl -n platform-backups delete secret backups-restic-app-<name>` (Flux does not prune it). Git history keeps the credential: restore the file before listing the name again, and its repositories open again.
+3. Once the data is not needed, remove `<backup_path>/restic/ns-app-<name>` as root on the backup node. Until then `restic-check` prints `FAIL … no backup credential registered for it`, or, once app hosting is off, `FAIL … core's password does not open it`, and `restic-offsite` prints `FAIL … no backup credential registered for its app`.
 
 ## Off-host copy
 

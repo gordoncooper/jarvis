@@ -322,6 +322,12 @@ def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]]) -
     return files
 
 
+# Helm's own keep: the chart's volumes stay when the env drops the app (an uninstall) or a release
+# stops shipping one, so their data goes only with the namespace (jarvis app remove).
+_KEEP_VOLUMES = {"kustomize": {"patches": [{"target": {"kind": "PersistentVolumeClaim"}, "patch": yaml.safe_dump({
+    "apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "any", "annotations": {"helm.sh/resource-policy": "keep"}}})}]}}
+
+
 def _retry() -> dict[str, Any]:
     """A failed install or upgrade (the app's admission params not applied yet, say) is retried,
     not stalled. Helm does not wait on the objects, as an app's deploy/ Kustomization does not."""
@@ -346,7 +352,7 @@ def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] 
         "spec": {
             "interval": "10m", "releaseName": app, "serviceAccountName": name, "targetNamespace": name, "storageNamespace": name,
             "chartRef": {"kind": "OCIRepository", "name": name}, "install": _retry(), "upgrade": _retry(),
-            "valuesFrom": [{"kind": "ConfigMap", "name": f"{name}-values"}],
+            "valuesFrom": [{"kind": "ConfigMap", "name": f"{name}-values"}], "postRenderers": [_KEEP_VOLUMES],
             **({"values": env_values} if env_values else {}),
         },
     }  # fmt: skip

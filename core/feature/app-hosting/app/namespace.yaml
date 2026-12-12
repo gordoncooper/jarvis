@@ -4,7 +4,7 @@
 # nothing), and app-derive the apps domain and LAN ports. No tenant can edit a Namespace. What
 # the env opens on the network is the render's (network.yaml beside the app's Kustomization).
 # Prune stays off: removing the app from the env's list keeps the namespace and its volumes
-# until the operator deletes them.
+# until jarvis app remove deletes them.
 # The backup movers run privileged (local-path ignores fsGroup). Only pvc-backup-app makes a
 # ReplicationSource here, and only once the env registers the app's backup credential.
 # Pod Security warns and audits at restricted; app-file and app-grants enforce the baseline,

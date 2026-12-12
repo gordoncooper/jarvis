@@ -72,8 +72,8 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
     leftover = sorted(name for name, app in labelled.items() if app is not None and app not in listed)
     if leftover:
         raise CheckWarning(
-            f"{', '.join(leftover)}: the env no longer lists these apps; delete what they left "
-            "(docs/add-a-hosted-app.md, Turn it off)"
+            f"{', '.join(leftover)}: the env no longer lists these apps; delete what each left with "
+            f"{', '.join(f'jarvis app remove {labelled[name]}' for name in leftover)} (docs/add-a-hosted-app.md, Turn it off)"
         )
 
 

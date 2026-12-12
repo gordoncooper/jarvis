@@ -13,6 +13,12 @@ the upgrade.
   taking routes from `platform-gateway` only, and HTTPRoute `https-redirect` answers every
   `*.<dns_suffix>` name with a 302 to the same URL on https, through Gateway API's own
   `RequestRedirect`. An app's LAN port, a LoadBalancer of its own, is untouched.
+- `jarvis app remove <name> [--force]`: once `values/apps.yaml` no longer lists an app and Flux has
+  pruned its App, it deletes what the app left: its namespace with its volumes, its tenant
+  account, its Git and chart sources and its backup credential, never its backups. It refuses
+  while the env lists the app, its App exists or its namespace lacks the label
+  `hosting.jarvis.io/app=<name>`, and, without `--force`, while a volume backups cover has no
+  backup `jarvis verify` judges fresh. It replaces **Turn it off**'s `kubectl` steps.
 
 ### Changed
 
@@ -59,6 +65,12 @@ the upgrade.
   reconcile, with no new app tag, and an app's backups allow comes with its credential's
   registration, in the same apply as its namespace.
 - `egress.internet` in an app's file only asks: the new grant `internet` opens it.
+- Taking an app out of `values/apps.yaml` keeps its volumes until `jarvis app remove`: core gives
+  each claim a `deploy/` app ships `kustomize.toolkit.fluxcd.io/prune: disabled`, and each a chart
+  ships `helm.sh/resource-policy: keep`. Before, Flux's prune deleted a `deploy/` app's claims, which
+  then waited, terminating, until their namespace went. The keep also holds a claim a new release of
+  the app stops shipping: it stays, unused, until `jarvis app remove` or a hand-made delete. Each
+  chart app's HelmRelease upgrades once, in place, for the new post-render step.
 - Every grant matches an ask in the app's file at its tag, and every risky ask has its grant:
   `validate` fails `grants: <grant>: the app's file does not ask for it; remove the grant` and
   `asks for risky.<field>, which the env does not grant: add grant <grant>, or pin a version that
@@ -98,6 +110,9 @@ On the core PR's branch, for each env:
 5. Kyverno deletes the allows it made before as the new core reaches its policies. Once
    `jarvis verify` passes, delete any left behind:
    `for name in app-internet app-lan-all app-lan app-backups; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
+6. `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
+   `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force
+   git+https://github.com/<owner>/jarvis@<tag>`) before you first remove an app.
 
 ## v0.8.7
 
