@@ -148,17 +148,23 @@ On the core PR's branch, for each env:
    and lan-demo's `lan-port http 8080` keeps its number.
 5. Run `jarvis render --env <env>`, commit and push. The render adds `flux/apps/<app>/` for each
    app and moves each wiring's `path` there.
-6. Once the `features` stage has applied the new App CRD, Flux's apply of an App that still holds
-   `ports` in the old shape fails (`associative list with keys has an element that omits all key
-   fields ["name"]`): delete each one, `kubectl -n app-<app> delete app <app>` (the examples:
-   lan-demo), and its file Kustomization applies the new one within a minute. Meanwhile `app-file`
-   refuses every write in that namespace and the grant reconciler may stop the app's pods; its
-   volumes stay.
+6. Once the `features` stage has applied the new App CRD and policies, two things for each app that
+   had a LAN port (the examples: lan-demo):
+   - Flux's apply of an App that still holds `ports` in the old shape fails (`associative list with
+     keys has an element that omits all key fields ["name"]`): delete it, `kubectl -n app-<app>
+     delete app <app>`, and its file Kustomization applies the new one within a minute. Meanwhile
+     `app-file` refuses every write in that namespace and the grant reconciler may stop the app's
+     pods; its volumes stay.
+   - Remove the hostname the old `app-lan-name` gave the app's own LoadBalancer, `kubectl -n
+     app-lan-demo annotate service lan-demo coredns.io/hostname-`. No field manager owns it, so the
+     app's next apply keeps it and `app-tenant` refuses that apply (`an app's Service names no
+     hostname`), leaving the old LoadBalancer on its number.
 7. Kyverno deletes the allows it made before as the new core reaches its policies and the new tags
    reach each App. Once `jarvis verify` passes, delete any left behind:
    `for name in app-internet app-lan-all app-lan app-backups app-ports app-apps app-callers; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
-   A LAN port can go unanswered for up to one reconcile while the app's old LoadBalancer gives up its
-   number to `lan-<named port>`; `verify` warns meanwhile.
+   A LAN port can go unanswered until the app's next apply makes its own Service ClusterIP (a chart
+   app's, within its release's 10 minutes) and `lan-<named port>` takes the number; `verify` warns
+   meanwhile.
 8. `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
    `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force
    git+https://github.com/<owner>/jarvis@<tag>`) before you first remove an app.
