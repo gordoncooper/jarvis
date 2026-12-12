@@ -10,7 +10,7 @@
 k3d = "5.9.0"
 # The admission test's loopback API server (Linux only): kube-apiserver at kubectl's release,
 # and the etcd kubeadm pairs with that minor.
-"aqua:kubernetes/kubernetes/kube-apiserver" = { version = "1.37.3", os = ["linux"] }
+"aqua:kubernetes/kubernetes/kube-apiserver" = { version = "1.37.4", os = ["linux"] }
 etcd = { version = "3.7.4", os = ["linux"] }
 
 [vars]
