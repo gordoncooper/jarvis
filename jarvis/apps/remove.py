@@ -64,13 +64,10 @@ def _found(proc: CompletedProcess[str], what: str) -> bool:
 
 def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str) -> list[str]:
     """Each volume in namespace that backups cover and that has no fresh backup, with why."""
-    try:
-        pvcs = backed_up(items(kubectl_(["get", "pvc", "-n", namespace, "-o", "json"]), f"list {namespace} PVCs"))
-        sources = {(source.get("metadata") or {}).get("name"): source
-                   for source in items(kubectl_(["get", "replicationsource", "-n", namespace, "-o", "json"]),
-                                       f"list {namespace} ReplicationSources")}  # fmt: skip
-    except CheckError as exc:
-        raise Failed(str(exc)) from exc
+    pvcs = backed_up(items(kubectl_(["get", "pvc", "-n", namespace, "-o", "json"]), f"list {namespace} PVCs"))
+    sources = {(source.get("metadata") or {}).get("name"): source
+               for source in items(kubectl_(["get", "replicationsource", "-n", namespace, "-o", "json"]),
+                                   f"list {namespace} ReplicationSources")}  # fmt: skip
     found = []
     for pvc in pvcs:
         try:
@@ -84,7 +81,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         kubectl_line: str) -> None:
     """Remove what app name left, once Git lists it no more, saying each step.
 
-    Refused before any change; Failed names the step that failed, and a second run picks up from there.
+    Refused before any change; any other failure names its step, and a second run picks up from there.
     """
     namespace = f"app-{name}"
     data, errors = _apps.load_values(env_dir)
@@ -154,7 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Refused as exc:
         print(f"REFUSE app remove: {exc}", flush=True)
         return REFUSED
-    except (Failed, EnvError) as exc:
+    except (CheckError, EnvError, Failed) as exc:
         print(f"FAIL app remove: {exc}", flush=True)
         return 1
     return 0
