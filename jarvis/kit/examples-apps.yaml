@@ -9,7 +9,7 @@ apps:
     grants:
       - internet
   notes:
-    version: v0.3.0
+    version: v0.4.0
   lan-demo:
     version: v0.2.0
     grants:
