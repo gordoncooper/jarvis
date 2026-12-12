@@ -125,9 +125,7 @@ _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it 
 )  # fmt: skip
 def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tmp_path: Path, cluster: Cluster,
                                                                               force: bool) -> None:
-    """Rule: once Git lists the app no more and its App is gone, remove deletes its namespace (volumes with it, after its
-    label comes off), tenant account, sources and credential, and nothing of its backups; --force only skips the backup
-    check, and a namespace already being deleted has nothing left to check."""
+    """Rule: remove deletes what an unlisted app left, never its backups."""
     assert _run(tmp_path, cluster, force=force) == _SAID
     assert _changes(cluster) == _REMOVES
 
@@ -150,8 +148,7 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
     ],
 )  # fmt: skip
 def test_remove_refuses_before_any_change(tmp_path: Path, cluster: Cluster, apps: dict | None, message: str) -> None:
-    """Rule: remove refuses while the env lists the app or its App exists (--force or not), and while a volume backups cover
-    has no backup verify judges fresh, naming both ways forward; it changes nothing then."""
+    """Rule: remove refuses before any change, and --force skips only the backup check."""
     for force in (False, True) if apps or cluster.app or cluster.namespace == "unlabelled" else (False,):
         with pytest.raises(remove.Refused) as refused:
             _run(tmp_path, cluster, force=force, apps=apps)
@@ -208,8 +205,7 @@ def _chart_patches() -> list[dict]:
     pytest.param(_chart_patches, "helm.sh/resource-policy", "keep", id="chart"),
 ])
 def test_an_apps_volumes_outlive_the_env_dropping_it(tmp_path: Path, patches, key: str, value: str) -> None:
-    """Rule: every claim an app ships carries the keep its applier honours, so taking the app out of values/apps.yaml
-    stops it and keeps its volumes for jarvis app remove; nothing else carries it."""
+    """Rule: unlisting an app keeps its volumes for jarvis app remove."""
     claim = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "data", "annotations": {"backup": "none"}}}
     other = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "cache"}}
     deployment = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}}
