@@ -9,7 +9,7 @@ patches:
       name: load-balancers
     patch: |-
       - op: add
-        path: /spec/matchConditions
+        path: /spec/matchConditions/-
         value:
-          - name: not-app-dns
-            expression: object.metadata.namespace + '/' + object.metadata.name != 'platform-app-dns/k8s-gateway'
+          name: not-app-dns
+          expression: object.metadata.namespace + '/' + object.metadata.name != 'platform-app-dns/k8s-gateway'

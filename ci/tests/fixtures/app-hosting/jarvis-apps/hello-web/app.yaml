@@ -8,9 +8,10 @@ spec:
     web:
       - service: hello-web
         port: 80
+    # What it must reach, in its own words: files. The env provides it (from notes:http in the
+    # examples), and deploy/ reads the address as ${need_files}.
+    needs: [files]
     egress:
-      # Granted pair: hello-web calls notes (notes lists hello-web under callers).
-      apps: [notes]
       # Any port to a public address, never the LAN or the cluster.
       internet: true
   # No volumes, no risky item, 500m CPU and 512Mi memory for the whole app (the default).

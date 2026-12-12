@@ -264,7 +264,8 @@ class Cluster:
         # App hosting's reads (jarvis/verify/apps.py): its bindings, and a namespace for each volume's.
         hosting = {"namespaces": [{"metadata": {"name": namespace}} for namespace in dict.fromkeys(ns for ns, _ in self.pvcs)],
                    "validatingadmissionpolicybindings": [{"metadata": {"name": name}} for name in ("app-file", "app-grants")],
-                   "networkpolicies": [], "limitranges": [], "httproutes.gateway.networking.k8s.io": [], "apps.hosting.jarvis.io": []}
+                   "networkpolicies": [], "limitranges": [], "httproutes.gateway.networking.k8s.io": [], "apps.hosting.jarvis.io": [],
+                   "services": []}
         if argv[0] == "get" and argv[1] in hosting and argv[2:] == ["-A", "-o", "json"]:
             return completed(argv, {"items": hosting[argv[1]]})
         if read == "get replicationsource -A -o json":
@@ -315,7 +316,7 @@ _LINES = {
     "flux": "PASS Flux Ready", "secret": "PASS backups-restic present", "roles": "PASS node roles and enablelb",
     "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "charts": "PASS k3s charts deployed",
     "pods": "PASS pod health", "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
-    "offsite": None, "baseline": None, "volumes": None, "app_backups": None, "app_dns": None,
+    "offsite": None, "baseline": None, "volumes": None, "app_backups": None, "app_copies": None, "app_dns": None,
     "https": "PASS LAN HTTPS and certificate issuer=CN = fixture-ca",
 }
 
@@ -549,14 +550,15 @@ _STATES = {
     # A listed feature's checks run, each on its own line, and app hosting's with no app listed; an app the env lists
     # but whose feature it doesn't adds none, and core judges its volumes.
     "app-hosting-with-no-app": ({"switches": "features: [app-hosting]\n"}, _out(baseline="PASS hosted app baseline",
-                                volumes="PASS hosted app volumes", app_backups="PASS hosted app backups")),
+                                volumes="PASS hosted app volumes", app_backups="PASS hosted app backups",
+                                app_copies="PASS hosted app LAN ports and needs")),
     "an-app-without-app-hosting": ({"apps": "apps:\n  shop:\n    version: v1.0.0\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                    _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource")),
     # An app- namespace no listed app holds, without app hosting's label, is core's to judge: its volume with no source fails.
     "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
                                 _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource",
                                      baseline="PASS hosted app baseline", volumes="PASS hosted app volumes",
-                                     app_backups="PASS hosted app backups")),
+                                     app_backups="PASS hosted app backups", app_copies="PASS hosted app LAN ports and needs")),
     # App DNS's check fails unless testapp's name resolves here to Traefik's address (its PASS: the HTTPS test's app-dns).
     "app-dns-names-unresolved": ({"switches": "features: [app-dns]\n", "lan_dns": {}}, _out(app_dns="FAIL App DNS names: "
                                  "testapp.test.example resolves here to nothing, not Traefik's 192.0.2.10: make the LAN's DNS "

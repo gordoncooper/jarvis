@@ -7,7 +7,8 @@ spec:
     web:
       - service: photos
         port: 80
-    callers: [notes]
+    ports:
+      - {name: http, service: photos, port: 80, protocol: TCP}
   volumes: []
   risky:
     hostPath: true

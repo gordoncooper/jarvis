@@ -480,13 +480,13 @@ def app_deploy(apps: Path, app: str) -> list[dict]:
 
 
 def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: str | None = None) -> list[dict]:
-    """docs as both MutatingPolicies leave them at admission in env, written by user (default: the
+    """docs as app-priority leaves them at admission in env, written by user (default: the
     tenant of the first doc's namespace). resource.get reads each app's Namespace, as its wiring renders it."""
     from jarvis.apps.app_file import mutated
 
     user = user or _TENANT.format(app=docs[0]["metadata"]["namespace"].removeprefix("app-"))
     namespaces = tuple(doc for app, (_doc, grants) in env.items() for doc in app_wiring(app, grants) if doc["kind"] == "Namespace")
-    found, error = mutated(docs, user, ("app-priority", "app-lan-name"), namespaces)
+    found, error = mutated(docs, user, ("app-priority",), namespaces)
     assert not error, error
     return found
 

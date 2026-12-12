@@ -1,6 +1,7 @@
 # The app's deploy/ objects, as its tenant identity, from a source holding only that folder at
 # the same pinned tag as the app file. They wait on the app file, which admission reads.
-# No substitution source and no decryption: the one value an app reads is ${app_host}.
+# The network ConfigMap is required, so a missing one fails the Kustomization rather than
+# filling empty strings.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
@@ -51,3 +52,6 @@ spec:
   postBuild:
     substitute:
       app_host: ${app_name}.apps.${dns_suffix}
+    substituteFrom:
+      - kind: ConfigMap
+        name: app-${app_name}-network
