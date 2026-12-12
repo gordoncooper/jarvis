@@ -72,10 +72,8 @@ ASK = ("grant: anything beyond Pod Security restricted (privileged mode, host PI
        "or Localhost, procMount Unmasked, AppArmor unconfined, SELinux options beyond a container type) needs the app file's "
        "risky.privileged")
 GRANT = "grant: anything beyond Pod Security restricted (see app-file) needs the env's grant privileged"
-FILE_HOSTS = _denied("app-file", "grant: an app's HTTPRoute hostname is one of its web entries': <name>[-<entry>].apps.<dns "
-                     "suffix>, or a custom hostname the entry asks for")
-GRANT_HOSTS = _denied("app-grants", "grant: an app's HTTPRoute names its hostnames, each one label under apps.<dns suffix> or "
-                      "a custom hostname the env grants as 'hostname <name>'")
+FILE_HOSTS = _denied("app-file", "an app's HTTPRoute hostname is one of its web entries': <name>[-<entry>].apps.<dns suffix>")
+GRANT_HOSTS = _denied("app-grants", "an app's HTTPRoute names its hostnames, each one label under apps.<dns suffix>")
 
 
 class Api(_Api):
@@ -232,11 +230,12 @@ def test_a_risky_item_needs_the_namespace_annotation(api: Api) -> None:
     pytest.param("look-alike-host", "notes", [f"notes.apps.{SUFFIX}.evil.example"], None, {GRANT_HOSTS}, id="look-alike-host"),
     pytest.param("second-host", "notes", [f"notes.apps.{SUFFIX}", f"wired.apps.{SUFFIX}"], None, {FILE_HOSTS}, id="second-host"),
     pytest.param("no-hostnames", "notes", [], None, {GRANT_HOSTS}, id="no-hostnames"),
+    pytest.param("custom-host", "notes", ["notes.example.org"], None, {FILE_HOSTS, GRANT_HOSTS}, id="custom-host"),
 ])
 def test_an_apps_routes_name_only_its_web_entries_hostnames(api: Api, name: str, app: str, hostnames: list[str],
                                                             user: str | None, refusals: set[str]) -> None:
-    """Rule: a route in an app's namespace names its hostnames, each a web entry's <name>[-<entry>].apps.<suffix> or a custom
-    one an entry asks for and the env grants; core's route (app-web, as app-derive names it) passes, an app's own only for ownRoute."""
+    """Rule: a route in an app's namespace names its hostnames, each a web entry's <name>[-<entry>].apps.<suffix>, and no
+    custom one; core's route (app-web, as app-derive names it) passes, an app's own only for ownRoute."""
     assert api.refusal(app_route(name, app, *hostnames), as_user=user) in refusals
 
 
@@ -360,10 +359,9 @@ def test_a_removed_apps_namespace_finishes_deleting_once_its_label_goes(api: Api
 
 
 # Asked for and granted at first, then revoked.
-REVOCABLE = ["privileged", "hostname custom.example.test", "lan-port 8443/TCP", "lan-all", "lan-target nas 10.200.0.10/32 445/TCP"]
+REVOCABLE = ["privileged", "lan-port 8443/TCP"]
 ASKS = {"risky": {"privileged": True}, "volumes": [{"name": "data", "backup": False}],
-        "network": {"web": [{"service": "web", "port": 80, "ownRoute": True, "hostnames": ["custom.example.test"]}],
-                    "ports": [{"listen": 8443, "target": 8443, "protocol": "TCP"}]}}
+        "network": {"web": [{"service": "web", "port": 80}], "ports": [{"listen": 8443, "target": 8443, "protocol": "TCP"}]}}
 
 
 def _running(api: Api, app: str, grants: list[str], docs: list[dict], **asks: object) -> None:
@@ -411,7 +409,7 @@ def _lan_policy(namespace: str, name: str, **spec: object) -> dict:
 
 
 def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> None:
-    """Rule: once the env drops the exception lines, a run stops what runs on them and closes the LAN allows, keeping the
+    """Rule: once the env drops the exception lines, a run stops what runs on them and closes app-ports, keeping the
     workload, a clean pod, VolSync's mover and the volume; the replacement waits for the grant; a second run changes nothing."""
     app, ns = "revoked", "app-revoked"
     replicas = [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-1", "uid": "1", "controller": True}]
@@ -426,15 +424,11 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
                "metadata": {"name": "lan", "namespace": ns, "annotations": {"coredns.io/hostname": f"{app}.apps.{SUFFIX}"}},
                "spec": {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False, "selector": {"a": "b"},
                         "ports": [{"port": 8443, "targetPort": 8443, "protocol": "TCP"}]}}
-    lan_range = [{"ipBlock": {"cidr": "10.200.0.0/24"}}]
     _running(api, app, REVOCABLE, [
         _deployment(app, **PRIVILEGED), risky, app_pod("clean", app), _pvc(ns, name="data", annotations={"backup": "none"}),
         app_job("task", app, restartPolicy="Never", **PRIVILEGED), mover, app_pod("mover-pod", app, owner_job=True, **PRIVILEGED),
-        task_pod, service, app_route("custom", app, "custom.example.test"),
+        task_pod, service,
         _lan_policy(ns, "app-web", policyTypes=["Ingress"], ingress=[{"ports": [{"port": 8080, "protocol": "TCP"}]}]),
-        _lan_policy(ns, "app-lan-all", policyTypes=["Egress"], egress=[{"to": lan_range}]),
-        _lan_policy(ns, "app-lan", policyTypes=["Egress"], egress=[
-            {"to": [{"ipBlock": {"cidr": "10.200.0.10/32"}}], "ports": [{"port": 445, "protocol": "TCP"}]}]),
         _lan_policy(ns, "app-ports", policyTypes=["Ingress"], ingress=[{"ports": [{"port": 8443, "protocol": "TCP"}]}]),
     ], **ASKS)
     # Refused by a rule no grant decides, so a run leaves it: only a grant's denial stops anything.
@@ -456,7 +450,7 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
                "the revoke to refuse the replacement")
     assert "stopping" in (out := _reconcile(api)) and "closing" in out, out
     assert held() == {**kept, "Pod": {"clean", "mover-pod", "odd-memory"}, "Job": {"volsync-src-data"}, "Service": set(),
-                      "HTTPRoute": set(), "NetworkPolicy": {"app-web"}}
+                      "NetworkPolicy": {"app-web"}}
     assert "stopping" not in (out := _reconcile(api)) and "closing" not in out, out
 
     _grant(api, app, REVOCABLE)

@@ -61,16 +61,18 @@ def _when(stamp: object, what: str) -> datetime:
         raise CheckError(f"{what}: invalid timestamp {stamp!r}") from exc
 
 
-def _source(pvc: dict, source: dict, now: datetime, kubectl_line: str) -> str | None:
+def freshness(pvc: dict, source: dict | None, now: datetime, kubectl_line: str) -> str | None:
     """VolSync starts a new source's first sync at once, then sets nextSyncTime from its own
     schedule after each success. A synced source is stale once now is past nextSyncTime by more
     than the gap from that sync's start: VolSync's own deadline, two scheduled starts after the
-    last sync, on an even schedule. A paused source fails, and so does a first sync VolSync
+    last sync, on an even schedule. A missing or paused source fails, and so does a first sync VolSync
     reports an error for, whose mover failed, or that is not done FIRST_SYNC_LIMIT after it began,
     or after its source was made if it never began."""
     meta = pvc.get("metadata") or {}
     namespace, name = meta.get("namespace"), meta.get("name")
     where = f"{namespace}/{name}"
+    if source is None:
+        raise CheckError(f"{where}: no ReplicationSource")
     status = source.get("status") or {}
     if (source.get("spec") or {}).get("paused") is True:
         if (meta.get("annotations") or {}).get("backup") == "paused":
@@ -167,9 +169,7 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
         source = indexed.get((namespace, name))
         if source is None and namespace in judged:
             continue
-        if source is None:
-            raise CheckError(f"{namespace}/{name}: no ReplicationSource")
-        notes.append(_source(pvc, source, now, kubectl_line))
+        notes.append(freshness(pvc, source, now, kubectl_line))
     notes.append(_scheduled(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line))
     return "; ".join(note for note in notes if note) or None
 

@@ -1,7 +1,8 @@
 # One hosted app's wiring. The env's generated apps file holds one Flux Kustomization per
-# listed app, app-<name>-wiring, which applies this directory (an app with a chart) or ../app-deploy
-# (an app with deploy/ objects) as the platform account with inline values from the env (the
-# app's name and the env's grants for it) and the env's published cluster-vars. Nothing here
+# listed app, app-<name>-wiring, which applies the env's flux/apps/<name>/: this directory (an app
+# with a chart) or ../app-deploy (an app with deploy/ objects), and what the env opens for the
+# app, as the platform account with inline values from the env (the app's name and the grants
+# admission reads) and the env's published cluster-vars. Nothing here
 # reads the apps repository: the app's own objects come from it as its tenant, through
 # file.yaml's Kustomization and app-deploy's, or the chart's HelmRelease the env renders.
 apiVersion: kustomize.config.k8s.io/v1beta1

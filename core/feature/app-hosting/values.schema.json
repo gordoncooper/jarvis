@@ -29,7 +29,7 @@
       "pattern": "^https://[^/@?#\\s]+(/[^/?#\\s]+){2,}/?$"
     },
     "lan_cidrs": {
-      "description": "The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the app wiring render carries it.",
+      "description": "The LAN's ranges: IPv4 CIDRs inside RFC 1918, clear of pod_cidr and service_cidr. Hosted apps' internet egress excludes them; lan-all opens them and a lan-target range sits inside them. Not published to the cluster; the render writes each app's allows from them.",
       "x-required": "when apps grants lan-all or lan-target",
       "type": "array",
       "minItems": 1,
@@ -61,7 +61,7 @@
             "pattern": "^v\\d+\\.\\d+\\.\\d+$"
           },
           "grants": {
-            "description": "What the env allows the app, one item per line, each taking effect only where the app file asks for the same item: privileged, root, host-network, host-path, hostname <name>, lan-port <port>/<TCP|UDP>, lan-all, lan-target <name> <cidr> <port>/<TCP|UDP>.",
+            "description": "What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan: [all]), lan-target <name> <cidr> <port>/<TCP|UDP> (the name in egress.lan; a line per port), lan-port <port>/<TCP|UDP> (a network.ports entry's listen). jarvis validate fails a grant the file does not ask for, and a risky ask with no grant.",
             "type": [
               "array",
               "null"
@@ -69,7 +69,41 @@
             "uniqueItems": true,
             "items": {
               "type": "string",
-              "minLength": 1
+              "allOf": [
+                {
+                  "if": {
+                    "pattern": "^lan-port "
+                  },
+                  "then": {
+                    "pattern": "^lan-port ([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/(TCP|UDP)$"
+                  }
+                },
+                {
+                  "if": {
+                    "pattern": "^lan-target "
+                  },
+                  "then": {
+                    "pattern": "^lan-target (?!all )[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])? [0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2} ([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/(TCP|UDP)$"
+                  }
+                },
+                {
+                  "if": {
+                    "not": {
+                      "pattern": "^lan-(port|target) "
+                    }
+                  },
+                  "then": {
+                    "enum": [
+                      "privileged",
+                      "root",
+                      "host-network",
+                      "host-path",
+                      "internet",
+                      "lan-all"
+                    ]
+                  }
+                }
+              ]
             }
           },
           "backups": {

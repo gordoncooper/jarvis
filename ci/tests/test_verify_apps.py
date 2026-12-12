@@ -9,10 +9,10 @@ from jarvis.verify.common import CheckError, CheckWarning
 from support import completed
 
 SUFFIX = "env-test.example"
-ENV = {"notes": {"version": "v0.1.0", "grants": ["hostname notes.example.org"]}}
-# The env's grants for notes, as its namespace's annotations carry them.
+ENV = {"notes": {"version": "v0.1.0", "grants": ["lan-port 8443/TCP", "internet"]}}
+# The env's grants for notes that admission reads, as its namespace's annotations carry them.
 GRANTS = {"apps-domain": f"apps.{SUFFIX}", "privileged": "false", "root": "false", "host-network": "false",
-          "host-path": "false", "hostnames": "notes.example.org", "lan-ports": "", "lan-all": "false", "lan-targets": ""}
+          "host-path": "false", "lan-ports": "8443/TCP"}
 
 
 def _item(kind: str, namespace: str, name: str, **body: object) -> dict:
@@ -27,7 +27,7 @@ class Cluster:
         self.policies = [_item("NetworkPolicy", "app-notes", name) for name in ("default-deny", "cluster-dns", "same-namespace")]
         self.ranges = [_item("LimitRange", "app-notes", "app")]
         self.bindings = [{"metadata": {"name": "app-file"}}, {"metadata": {"name": "app-grants"}}]
-        self.hosts = [f"notes.apps.{SUFFIX}", "notes.example.org"]
+        self.hosts = [f"notes.apps.{SUFFIX}"]
         self.routes = [_item("HTTPRoute", "app-notes", "app-web", spec={"hostnames": self.hosts})]
         self.apps = [_item("App", "app-notes", "notes", spec={"network": {"web": [{"service": "notes", "port": 80}]},
                                                              "volumes": [{"name": "cache", "backup": False}, {"name": "data", "backup": True}]})]
@@ -67,17 +67,19 @@ def test_listed_app_with_its_baseline_and_grants_passes() -> None:
         (lambda c: c.bindings.pop(1), "no ValidatingAdmissionPolicyBinding app-grants"),
         (lambda c: c.namespaces[0]["metadata"]["annotations"].update({"hosting.jarvis.io/privileged": "true"}),
          "app-notes: annotation hosting.jarvis.io/privileged is 'true', not the env's 'false'"),
-        (lambda c: c.namespaces[0]["metadata"]["annotations"].update({"hosting.jarvis.io/lan-all": "true"}),
-         "app-notes: annotation hosting.jarvis.io/lan-all is 'true', not the env's 'false'"),
+        (lambda c: c.namespaces[0]["metadata"]["annotations"].update({"hosting.jarvis.io/lan-ports": "9090/TCP"}),
+         "app-notes: annotation hosting.jarvis.io/lan-ports is '9090/TCP', not the env's '8443/TCP'"),
         (lambda c: c.namespaces[0]["metadata"].pop("annotations"),
          "; ".join(f"app-notes: annotation hosting.jarvis.io/{key} is None, not the env's {value!r}" for key, value in GRANTS.items())),
         (lambda c: c.hosts.append(f"grafana.{SUFFIX}"),
-         "app-notes/app-web: hostname 'grafana.env-test.example' is not a web entry's or granted"),
+         "app-notes/app-web: hostname 'grafana.env-test.example' is not a web entry's"),
+        (lambda c: c.hosts.append("notes.example.org"), "app-notes/app-web: hostname 'notes.example.org' is not a web entry's"),
         (lambda c: c.ranges.clear(), "app-notes: no LimitRange app"),
         (lambda c: c.routes.clear(), "app-notes: no HTTPRoute app-web"),
     ],
     ids=["no-default-deny", "no-cluster-dns", "no-same-namespace", "unlabelled", "no-file-binding", "no-grants-binding",
-         "grant-without-line", "lan-grant-without-line", "no-annotations", "host-outside-apps", "no-limitrange", "no-core-route"],
+         "grant-without-line", "lan-port-without-line", "no-annotations", "host-outside-apps", "custom-host", "no-limitrange",
+         "no-core-route"],
 )
 def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
     """Rule: each missing baseline object, a grant the env did not give, a host that is no web
@@ -97,7 +99,7 @@ def test_app_namespace_the_env_dropped_is_reported() -> None:
                            {"metadata": {"name": "app-hand-made"}}]
     with pytest.raises(CheckWarning) as raised:
         check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
-    assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what they left "
+    assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what each left with jarvis app remove old "
                                  "(docs/add-a-hosted-app.md, Turn it off)")
 
 

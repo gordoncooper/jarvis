@@ -30,6 +30,8 @@ Commands:
   drill                  Scratch-volume and etcd restore drill
   restore (--namespace <ns> | --all) [--as-of <time>]
                          Restore backed-up volumes
+  app remove <name> [--force]
+                         Delete what a hosted app the env no longer lists left in the cluster
 
 Each command's own options: jarvis <command> --help or jarvis help <command>, from inside the
 instance repo (they are those of the release the env pins). jarvis passes --env itself when the
@@ -169,6 +171,14 @@ def _node(instance: Path, env: str, args: list[str]) -> int:
     return prep.main(["--env", env, *args[1:]])
 
 
+def _app(instance: Path, env: str, args: list[str]) -> int:
+    if args[:1] != ["remove"]:
+        raise UsageError("usage: jarvis app remove <name> [--force]")
+    from jarvis.apps import remove
+
+    return remove.main(["--env", env, *args[1:]])
+
+
 def _doctor(instance: Path, env: str) -> int:
     from jarvis.cli import doctor
 
@@ -200,6 +210,7 @@ COMMANDS: dict[str, Command] = {
     "verify": _module_main("jarvis.verify.run"),
     "drill": _module_main("jarvis.backups.drill"),
     "restore": _module_main("jarvis.backups.restore"),
+    "app": Command("jarvis.apps.remove", _app),
 }
 def _help(name: str, command: Command) -> int:
     """A command's own help: its options, or its docstring when it takes none."""

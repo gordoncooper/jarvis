@@ -36,6 +36,18 @@ spec:
     name: app-${app_name}
   dependsOn:
     - name: app-${app_name}-file
+  # Flux keeps the app's volumes when the env drops the app (or a release stops shipping one), so
+  # its data goes only with its namespace, through jarvis app remove and its check of their backups.
+  patches:
+    - target:
+        kind: PersistentVolumeClaim
+      patch: |
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: any
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
   postBuild:
     substitute:
       app_host: ${app_name}.apps.${dns_suffix}

@@ -79,7 +79,7 @@ jobs:
       - name: Install the pinned CLIs (mise.lock), k3d included
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.5
           install_args: --locked
           # mise.dev.toml's tools too (k3d), for this step and every later one (MISE_ENV).
           mise_env: dev
@@ -241,6 +241,50 @@ jobs:
           echo "${host}: / ${root}, /notes/ ${notes}, /blocked/ ${blocked}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${root}" == 200 && "${notes}" == 200 && "${blocked}" =~ ^50[24]$ ]]
 
+      # What the env opens is the render's: hello-web asks for the internet, and the env's internet grant
+      # opens it as NetworkPolicy env-internet. Without the grant the render drops it, Flux prunes it, and
+      # hello-web's connection to github.com (a host e2e already reaches) is refused; with it back, the
+      # connection opens again. No app tag moves.
+      - name: hello-web's internet opens and closes with the env's grant
+        run: |
+          set -euo pipefail
+          env_dir="envs/${E2E_ENV}"
+          reach() { kubectl -n app-hello-web exec deploy/hello-web -c web -- nc -z -w 5 github.com 443 >/dev/null 2>&1; }
+          until_reach() {
+            for attempt in $(seq 1 30); do
+              if reach; then [[ "$1" == open ]] && return; else [[ "$1" == closed ]] && return; fi
+              sleep 10
+            done
+            echo "::error::hello-web's internet is not ${1}"
+            return 1
+          }
+          grant() {
+            .venv/bin/python -c '
+          import sys, yaml
+          path, grants = sys.argv[1], sys.argv[2:]
+          values = yaml.safe_load(open(path))
+          values["apps"]["hello-web"]["grants"] = grants
+          open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
+          ' "${env_dir}/values/apps.yaml" "$@"
+            .venv/bin/jarvis --env "${E2E_ENV}" render
+            git add -f "${env_dir}"
+            git commit -q -m "e2e: hello-web's grants: ${*:-none}"
+            for try in 1 2 3 4; do
+              git push -q origin "${E2E_BRANCH}" && break
+              (( try < 4 )) || return 1
+              sleep 10
+            done
+            kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
+          }
+          until_reach open
+          grant
+          kubectl -n app-hello-web wait --for=delete networkpolicy/env-internet --timeout=10m
+          until_reach closed
+          grant internet
+          kubectl -n app-hello-web wait --for=create networkpolicy/env-internet --timeout=10m
+          until_reach open
+          echo "hello-web: internet open with the env's grant, closed without it, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
+
       # Each app's tenant, flux-system/app-<name>, which kustomize-controller impersonates for the
       # app, read live: what it may do, what admission refuses it, how its Kustomizations and
       # release run, what its sources hold, and the bindings that hold it.
@@ -366,34 +410,43 @@ jobs:
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # The core door admits routes only from namespaces labelled with a core layer, which an app's
-      # never is: one offered from an app's namespace, for a name the core listener covers, is refused.
-      - name: An app's route does not attach to the core door
+      # never is, and port 80's listener only from core's Gateway namespace: a route offered from an
+      # app's namespace, for a name each listener covers, is refused by both. Port 80 answers a core
+      # name and an app's with a redirect to https.
+      - name: An app's route attaches to neither the core door nor port 80, and port 80 redirects
         run: |
           set -euo pipefail
-          host="notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
-          kubectl apply -f - <<EOF
+          suffix="$(sed -n 's/^dns_suffix:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+          for section in core http; do
+            kubectl apply -f - <<EOF
           apiVersion: gateway.networking.k8s.io/v1
           kind: HTTPRoute
           metadata:
-            name: e2e-core-door
+            name: e2e-${section}-door
             namespace: app-notes
           spec:
             parentRefs:
-              - {name: jarvis, namespace: platform-gateway, sectionName: core}
-            hostnames: ["${host}"]
+              - {name: jarvis, namespace: platform-gateway, sectionName: ${section}}
+            hostnames: ["notes.apps.${suffix}"]
           EOF
-          accepted() {
-            kubectl -n app-notes get httproute e2e-core-door -o json \
-              | jq -r '.status.parents[]? | select(.parentRef.sectionName == "core") | .conditions[]? | select(.type == "Accepted") | .status'
-          }
-          for attempt in $(seq 1 30); do
-            [[ -n "$(accepted)" ]] && break
-            [ "${attempt}" -lt 30 ] || { kubectl -n app-notes get httproute e2e-core-door -o yaml || true; exit 1; }
-            sleep 5
+            accepted() {
+              kubectl -n app-notes get httproute "e2e-${section}-door" -o json \
+                | jq -r --arg section "${section}" '.status.parents[]? | select(.parentRef.sectionName == $section) | .conditions[]? | select(.type == "Accepted") | "\(.status) \(.reason)"'
+            }
+            for attempt in $(seq 1 30); do
+              [[ -n "$(accepted)" ]] && break
+              [ "${attempt}" -lt 30 ] || { kubectl -n app-notes get httproute "e2e-${section}-door" -o yaml || true; exit 1; }
+              sleep 5
+            done
+            [[ "$(accepted)" == "False NotAllowedByListeners" ]] || { echo "::error::listener ${section} did not refuse a route from app-notes: $(accepted)"; exit 1; }
+            kubectl -n app-notes delete httproute "e2e-${section}-door"
+            echo "listener ${section}: a route from app-notes is not accepted" | tee -a "${GITHUB_STEP_SUMMARY}"
           done
-          [[ "$(accepted)" == False ]] || { echo "::error::the core door accepted a route from app-notes"; exit 1; }
-          kubectl -n app-notes delete httproute e2e-core-door
-          echo "core door: a route from app-notes is not accepted" | tee -a "${GITHUB_STEP_SUMMARY}"
+          for host in "testapp.${suffix}" "hello-web.apps.${suffix}"; do
+            answer="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "http://${host}/a/b?c=d")"
+            echo "http://${host}/a/b?c=d: ${answer}" | tee -a "${GITHUB_STEP_SUMMARY}"
+            [[ "${answer}" == "302 https://${host}/a/b?c=d" ]] || { echo "::error::port 80 did not redirect ${host} to https"; exit 1; }
+          done
 
       # A granted LAN port by its app's name: App DNS answers lan-demo.apps.<dns suffix> with its
       # LoadBalancer's address. With App DNS off the LAN's DNS names it; here the address stands in.
@@ -552,15 +605,15 @@ jobs:
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose claim the PVC protection
-      # controller holds, and lan-demo, whose LoadBalancer the cloud controller's cleanup holds.
-      # With each App gone, only its namespace's label coming off lets those last writes through.
+      # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose volume Flux keeps until
+      # jarvis app remove takes it with its namespace, and lan-demo, whose LoadBalancer the cloud
+      # controller's cleanup holds until the namespace loses app hosting's label.
       - name: Two apps turned off as the docs say, and their namespaces go
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           gone=(notes lan-demo)
-          # Step 1: out of values/apps.yaml, with notes' backup credential retired as the backups docs say.
+          # Step 1: out of values/apps.yaml, with notes' sealed backup credential.
           .venv/bin/python -c '
           import sys, yaml
           path, gone = sys.argv[1], sys.argv[2:]
@@ -581,23 +634,23 @@ jobs:
           for app in "${gone[@]}"; do
             kubectl -n "app-${app}" wait --for=delete "apps.hosting.jarvis.io/${app}" --timeout=10m
           done
-          # Step 2: what prune: disabled kept, as the cluster admin.
+          # Flux's prune of notes is over once its Kustomization is gone; notes' volume stays: bound, and not being deleted.
+          kubectl -n flux-system wait --for=delete kustomization/app-notes --timeout=5m
+          [[ -z "$(kubectl -n app-notes get deployment notes --ignore-not-found -o name)" ]] \
+            || { echo "::error::notes kept running once notes was dropped"; exit 1; }
+          kept="$(kubectl -n app-notes get pvc data -o jsonpath='{.status.phase}/{.metadata.deletionTimestamp}')"
+          [[ "${kept}" == "Bound/" ]] || { echo "::error::notes' volume did not stay once notes was dropped: ${kept}"; exit 1; }
+          # Step 2: jarvis app remove; notes' backup from the step above is fresh, and lan-demo keeps no volume.
           for app in "${gone[@]}"; do
-            kubectl delete namespace "app-${app}" --wait=false
-            kubectl label namespace "app-${app}" hosting.jarvis.io/app- || ! kubectl get namespace "app-${app}" >/dev/null 2>&1
-            kubectl -n flux-system delete serviceaccount "app-${app}" --ignore-not-found
-            kubectl -n flux-system delete gitrepositories.source.toolkit.fluxcd.io "app-${app}" "app-${app}-file" --ignore-not-found
-            kubectl -n flux-system delete ocirepositories.source.toolkit.fluxcd.io "app-${app}" --ignore-not-found
-          done
-          kubectl -n platform-backups delete secret backups-restic-app-notes
-          for app in "${gone[@]}"; do
-            kubectl wait --for=delete "namespace/app-${app}" --timeout=5m || {
+            .venv/bin/jarvis --env "${E2E_ENV}" app remove "${app}" || {
               kubectl get namespace "app-${app}" -o yaml || true
-              kubectl -n "app-${app}" get all,pvc -o wide || true
+              kubectl -n "app-${app}" get all,pvc,replicationsources -o wide || true
               exit 1
             }
           done
-          echo "turned off ${gone[*]}: each namespace finished deleting" | tee -a "${GITHUB_STEP_SUMMARY}"
+          [[ -z "$(kubectl -n platform-backups get secret backups-restic-app-notes --ignore-not-found -o name)" ]] \
+            || { echo "::error::notes' backup credential outlived jarvis app remove"; exit 1; }
+          echo "turned off ${gone[*]}: notes' volume stayed until jarvis app remove took each namespace" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Show Flux state
         if: failure()

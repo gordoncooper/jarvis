@@ -232,6 +232,20 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
     assert str(raised.value) == "this command takes no arguments: --extra"
 
 
+def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
+    from jarvis.apps import remove
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(remove, "main", lambda argv: seen.append(argv) or 0)
+    assert cli.COMMANDS["app"].run(Path("."), "lab", ["remove", "notes", "--force"]) == 0
+    assert seen == [["--env", "lab", "notes", "--force"]]
+    for args in ([], ["rm", "notes"]):
+        with pytest.raises(cli.UsageError) as raised:
+            cli.COMMANDS["app"].run(Path("."), "lab", args)
+        assert str(raised.value) == "usage: jarvis app remove <name> [--force]"
+
+
 def test_doctor_fails_an_age_key_others_can_read(tmp_path: Path) -> None:
     """Rule: the age key must be yours and mode 0600; a missing one says where it goes."""
     env_dir = tmp_path / "envs" / "home"
