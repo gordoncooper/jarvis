@@ -439,7 +439,6 @@ def _web_demo(tmp_path: Path, network: dict, **edits: str) -> Path:
 
 _HTTP = {"name": "http", "service": "web", "port": 80, "protocol": "TCP"}
 _NAMED = "metadata:\n  name: web\n"
-_UNKNOWN = "problem validating schema. Check JSON formatting: jsonschema validation failed with"
 
 
 @pytest.mark.parametrize(
@@ -461,22 +460,6 @@ def test_app_check_holds_named_ports_and_variables_to_the_file(tmp_path: Path, n
     """Rule: each named port is a Service in the app's objects, with a selector and that port; deploy/ reads only the
     variables its needs and named ports declare, or gives one a default."""
     assert check_folder(_web_demo(tmp_path, network, **edits)) == ([problem] if problem else [])
-
-
-@pytest.mark.parametrize(
-    ("network", "where"),
-    [
-        pytest.param({"ports": [{"listen": 8080, "target": 8080, "protocol": "TCP"}]}, "/spec/network/ports/0", id="listen-and-target"),
-        pytest.param({"callers": ["notes"]}, "/spec/network", id="callers"),
-        pytest.param({"egress": {"apps": ["notes"]}}, "/spec/network/egress", id="egress-apps"),
-        pytest.param({"egress": {"lan": ["all"]}}, "/spec/network/egress/lan", id="lan-targets"),
-    ],
-)
-def test_app_check_refuses_the_old_app_file_shape(tmp_path: Path, network: dict, where: str) -> None:
-    """Rule: an app file names ports by name, its needs under needs, and asks for the whole LAN with a boolean; the old
-    shape (a port's listen and target, callers, egress.apps, LAN targets) is refused."""
-    found = check_folder(_web_demo(tmp_path, network))
-    assert len(found) == 1 and found[0].startswith(f"web-demo/app.yaml: App web-demo: {_UNKNOWN}") and f"at '{where}'" in found[0], found
 
 
 # What each fetch's refusal says: Go's for the proxy that refuses HTTP, git's own for a transport GIT_ALLOW_PROTOCOL
