@@ -73,19 +73,11 @@ def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str
         raise Failed(str(exc)) from exc
     found = []
     for pvc in pvcs:
-        name = (pvc.get("metadata") or {}).get("name")
-        source = sources.get(name)
-        if source is None:
-            found.append(f"{namespace}/{name}: no ReplicationSource")
-            continue
         try:
-            note = freshness(pvc, source, now, kubectl_line)
+            found.append(freshness(pvc, sources.get((pvc.get("metadata") or {}).get("name")), now, kubectl_line))
         except CheckError as exc:
             found.append(str(exc))
-            continue
-        if note:
-            found.append(note)
-    return found
+    return [line for line in found if line]
 
 
 def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: str, force: bool, now: datetime,
