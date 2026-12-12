@@ -36,9 +36,7 @@ class Row:
     settings: str = ""  # its values file under values/; its schema is its folder's values.schema.json
     publish: tuple[str, ...] = ()  # settings keys the features stage substitutes
     holds: str = ""  # a settings key that must be empty while the feature is off
-    # Named ports a hosted app's need may be provided from, as a listed app's: {name: {service, port, protocol}},
-    # each a Service its folder's build holds.
-    provides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    provides: dict[str, dict[str, Any]] = field(default_factory=dict)  # {name: {service, port, protocol}}, in its folder's build
     # Hooks, as "module:function", resolved on first call: their modules read this table.
     problems: str = ""  # (env_dir, cluster_vars) -> lines: its rules across the env's files, once its settings pass
     render: str = ""  # (env_dir, cluster_vars) -> Rendered: what jarvis render writes for it beyond its folder

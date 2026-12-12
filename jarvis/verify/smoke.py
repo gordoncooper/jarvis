@@ -251,7 +251,7 @@ def probe_admission(ctx: Context) -> None:
     data, errors = _apps.load_values(ctx.repo_root / "envs" / ctx.env)
     if errors:
         raise CheckError(f"values: {'; '.join(errors)}")
-    # Only core makes a LoadBalancer: the app's own tenant may write a ClusterIP Service, and no other.
+    # The ClusterIP body admitted, app-tenant refusing the LoadBalancer refuses its type.
     for app in _apps.app_names(data)[:1]:
         proc = _tenant_service(ctx, app, "ClusterIP")
         if proc.returncode:

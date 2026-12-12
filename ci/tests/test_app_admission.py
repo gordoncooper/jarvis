@@ -620,10 +620,7 @@ def _derived_route(app: str, name: str, hosts: list[str], service: str, port: in
 
 
 def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
-    """Rule: the quota (no LoadBalancer in it: core makes those), each web entry's route but an ownRoute one, and
-    Traefik's allow come from the App alone; what the env opens (the internet, the LAN, needs, named ports on the LAN,
-    backups) is the render's, so app-derive makes nothing else, notes' internet ask and need, photos' and lan's named
-    ports included."""
+    """Rule: app-derive makes only the quota, web routes and Traefik's allow; what the env opens is the render's."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
     wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80}, {"name": "admin", "service": "wiki-admin", "port": 8080}]})
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{

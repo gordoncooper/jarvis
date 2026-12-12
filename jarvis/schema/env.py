@@ -364,7 +364,7 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
             if label in makers:
                 errors.append(f"{where}: web name {label}.apps.<dns suffix> is also app {makers[label]}'s; rename a web entry")
             makers.setdefault(label, app)
-    # The Services the lines open, read once every app's own objects build.
+    # Only once every app passed: an app whose objects fail to build would read as missing its Services.
     return errors or [f"{rel}: {problem}" for problem in _apps.resolve(data, specs, resolver)[1]]
 
 

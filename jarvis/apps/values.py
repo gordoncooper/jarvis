@@ -118,8 +118,7 @@ def lan_networks(settings: dict[str, Any]) -> list[str]:
 
 
 def provide_source(value: str) -> tuple[str, str, str]:
-    """A provide line's need and where it comes from: (need, provider, named port) from <provider>:<named port>,
-    or (need, cidr, '<port>/<protocol>') from a LAN address. The schema holds the two forms apart."""
+    """(need, provider, named port) from <provider>:<named port>, or (need, cidr, '<port>/<protocol>'); the schema holds them apart."""
     need, _, source = value.partition(" ")
     provider, colon, port = source.partition(":")
     return (need, provider, port) if colon else (need, *source.split(" "))  # type: ignore[return-value]
@@ -335,9 +334,9 @@ class Providers:
     """The one resolver of <provider>:<named port>, for a listed app (its file's named port, its objects at its tag)
     and a listed feature (its row's provides, its folder's build) alike."""
 
-    specs: dict[str, dict[str, Any]]  # each listed app's file
+    specs: dict[str, dict[str, Any]]
     app_objects: Callable[[str], list[dict[str, Any]]]
-    provides: dict[str, dict[str, dict[str, Any]]]  # each listed feature's named ports: {name: {service, port, protocol}}
+    provides: dict[str, dict[str, dict[str, Any]]]
     feature_objects: Callable[[str], list[dict[str, Any]]]
 
     def port(self, provider: str, name: str) -> Port | str:
@@ -388,9 +387,9 @@ def variables(grants: list[str], providers: Providers) -> dict[str, str]:
 class Openings:
     """What the env opens for one app that needs another's Service or the LAN's addresses."""
 
-    lan: list[tuple[str, int, Port]]  # each lan-port: its named port, the env's number, the port's Service
-    needs: list[tuple[str, str, Port]]  # each need from inside the cluster: the need, its provider, the provider's Service
-    lan_needs: dict[str, list[dict[str, Any]]]  # each need from LAN addresses: its egress rules
+    lan: list[tuple[str, int, Port]]
+    needs: list[tuple[str, str, Port]]
+    lan_needs: dict[str, list[dict[str, Any]]]
 
 
 def resolve(data: dict[str, Any], specs: dict[str, dict[str, Any]], providers: Providers) -> tuple[dict[str, Openings], list[str]]:
@@ -461,8 +460,7 @@ def _lan_port(app: str, name: str, number: int, port: Port, dns_suffix: str) -> 
 
 def network_documents(app: str, grants: list[str], cluster_vars: dict[str, Any], settings: dict[str, Any],
                       backups_allow: dict[str, Any] | None, opened: Openings) -> list[dict[str, Any]]:
-    """What the app's grants open in its namespace, then backups_allow if given: the internet, the whole LAN, each
-    need, and each named port on the LAN."""
+    """What the app's grants open in its namespace, then backups_allow if given."""
     lan = lan_networks(settings)
     cluster = [str(ipaddress.ip_network(str(cluster_vars[key]), strict=True)) for key in ("pod_cidr", "service_cidr")]
     docs = []
@@ -489,8 +487,6 @@ def caller_allow(caller: str, need: str, port: Port) -> dict[str, Any]:
 
 
 def network_config(app: str, values: dict[str, str]) -> dict[str, Any]:
-    """A deploy/ app's network ConfigMap, in flux-system where the tenant writes nothing; empty when the env provides
-    and places nothing, since the app's Kustomization requires it."""
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": f"app-{app}-network", "namespace": "flux-system"}, "data": values}
 
 

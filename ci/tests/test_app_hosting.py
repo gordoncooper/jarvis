@@ -211,9 +211,7 @@ def _grants(**grants: list[str]) -> dict:
     ],
 )  # fmt: skip
 def test_lan_ports_and_needs_open_only_a_service_that_exists(data: dict, objects: dict, provides: dict | None, problem: str) -> None:
-    """Rule: a lan-port opens its named port's Service, with a selector and that port, under a LoadBalancer name the app's
-    objects leave free, at a number no port core or the node holds and one app's only; a provide line names a listed
-    app or feature, not both, that has the named port's Service."""
+    """Rule: a lan-port or provide line fails unless it opens a Service that exists, under a name and number free for it."""
     assert _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver(objects, provides))[1] == [problem]
 
 
@@ -270,20 +268,14 @@ _BACKUPS = {"kind": "NetworkPolicy", "metadata": {"name": "env-backups"}}
     ],
 )  # fmt: skip
 def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, backups: dict | None, expected: list[dict]) -> None:
-    """Rule: the internet, the whole LAN, each need and each named port on the LAN open from the env's grants, each under
-    a name apart from Kyverno's app-*; a need from an app or a feature, and a LAN port, copy the selector and targetPort
-    of the named port's Service and name it, the LoadBalancer at the env's number and named for App DNS as the app's
-    web name; the whole LAN never opens with no ranges to name; the backups allow comes with the credential's
-    registration."""
+    """Rule: render opens what each grant asks and nothing else; the whole LAN never opens with no ranges to name."""
     data = _grants(web=grants)
     opened = _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver())[0]
     assert _apps.network_documents("web", grants, _RANGES, settings, backups, opened["web"]) == expected
 
 
 def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> None:
-    """Rule: each provide line from an app or feature lets the caller's namespace in to the named port's pods on its
-    targetPort; a deploy/ app reads each such need's address (the Service's own name and port) and each LAN port's
-    number, dashes as underscores, and nothing for a need from a LAN address."""
+    """Rule: a provided need lets the caller in at the provider, and a deploy/ app reads its address and each LAN port's number."""
     grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.10/32 445/TCP", "lan-port https 8443"]
     resolver = _resolver(_OBJECTS, _FEATURE)
     assert _apps.caller_allow("web", "db", resolver.port("db", "sql")) == {
@@ -297,9 +289,7 @@ def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> No
 
 
 def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a need may come from a listed feature's row: its egress and its way in (in the caller's folder, since the
-    feature's namespace is there before any wiring) copy the Service in the feature's build, whose address a deploy/
-    app reads."""
+    """Rule: a listed feature's row provides a need through render as an app's named port does, its way in with the caller."""
     monkeypatch.setitem(_features.ROWS, "app-hosting", dataclasses.replace(_features.ROWS["app-hosting"], provides=_FEATURE["app-hosting"]))
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     _edit(env_dir / _apps.APPS_VALUES, "provide files notes:http", "provide files app-hosting:rest")
@@ -569,9 +559,7 @@ _NO_DEFAULT = ("hello-web/deploy/hello-web.yaml", "${need_files:=files.invalid}"
 )  # fmt: skip
 def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, app: str,
                                               grants: list[str], edit: tuple[str, str, str] | None, errors: list[str], warned: str) -> None:
-    """Rule: at an app's pinned tag every grant matches an ask and a risky ask has its grant, or validate fails; an
-    internet, LAN or need ask with no grant stays closed and warns once, and a deploy/ app reads a need nobody
-    provides at its own default."""
+    """Rule: validate fails a pinned tag the env's grants don't fit, and only warns, once, for an ask left closed."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
     apps = sample.apps_repo(tmp_path / "apps")
