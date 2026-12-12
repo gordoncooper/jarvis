@@ -160,19 +160,29 @@ def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
     assert _changes(cluster) == _REMOVES[2:-1]
 
 
-def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a refusal prints one REFUSE line and exits 3; a removal prints each step and exits 0; both on the env's own cluster."""
-    env_dir = _env(tmp_path, {})
+@pytest.mark.parametrize(
+    ("cluster", "marker", "code", "out"),
+    [
+        pytest.param(Cluster(sources=[]), "lab", 3, f"REFUSE app remove: no fresh backup: app-notes/data: no ReplicationSource."
+                     f" {_KEEP} to remove it without one\n", id="refused"),
+        pytest.param(Cluster(), "lab", 0, "".join(f"{line}\n" for line in _SAID), id="removed"),
+        pytest.param(Cluster(), "other", 1, "FAIL app remove: refusing cluster whose environment marker is not ENV=lab\n",
+                     id="wrong-cluster"),
+    ],
+)  # fmt: skip
+def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
+                                                             cluster: Cluster, marker: str, code: int, out: str) -> None:
+    """Rule: remove reaches only the cluster whose marker names its env, and exits 3 refused, 0 removed, 1 failed."""
+    _env(tmp_path, {})
     config = tmp_path / "kubeconfig"
     config.write_text("", encoding="utf-8")
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     monkeypatch.setattr(remove, "kubeconfig_for", lambda env: config)
-    marker = completed([], {"data": {"jarvis_env": env_dir.name}})
-    for cluster, code, out in ((Cluster(sources=[]), 3, f"REFUSE app remove: no fresh backup: app-notes/data: no ReplicationSource."
-                                f" {_KEEP} to remove it without one\n"), (Cluster(), 0, "".join(f"{line}\n" for line in _SAID))):
-        monkeypatch.setattr(remove, "kubectl", lambda args, input=None, cluster=cluster, **kw: marker if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
-        assert remove.main(["--env", "lab", "notes"]) == code
-        assert capsys.readouterr().out == out
+    reply = completed([], {"data": {"jarvis_env": marker}})
+    monkeypatch.setattr(remove, "kubectl", lambda args, input=None, **kw: reply if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
+    assert remove.main(["--env", "lab", "notes"]) == code
+    assert capsys.readouterr().out == out
+    assert (cluster.calls == []) == (marker != "lab")
 
 
 def _deploy_patches() -> list[dict]:
