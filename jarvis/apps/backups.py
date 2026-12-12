@@ -53,8 +53,7 @@ def registered(env_dir: Path, data: dict[str, Any]) -> list[str]:
 
 
 def allow(namespace: str) -> dict[str, Any]:
-    """NetworkPolicy env-backups: the app's pods, its movers among them, reach the apps server. The
-    render writes it with the credential's registration, so the app's wiring applies both."""
+    """NetworkPolicy env-backups: the app's pods, its movers among them, reach the apps server."""
     return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": "env-backups", "namespace": namespace},
             "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
                 "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": SECRET_NAMESPACE}},

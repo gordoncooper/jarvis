@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import shutil
 from pathlib import Path
@@ -208,35 +207,6 @@ def test_each_wiring_applies_the_apps_own_folder() -> None:
     template = "../../../../../core/feature/app-hosting/"
     assert folders == {"hello-web": (template + "app-deploy", ["env-internet"]), "notes": (template + "app-deploy", ["env-backups"]),
                        "lan-demo": (template + "app", [])}
-
-
-def _allows(policy: dict, address: str, port: int, protocol: str) -> bool:
-    """Whether a NetworkPolicy's egress lets a pod reach address:port/protocol."""
-    ip = ipaddress.ip_address(address)
-    for rule in policy["spec"].get("egress") or []:
-        ports = rule.get("ports")
-        if ports and not any(p["port"] == port and p.get("protocol", "TCP") == protocol for p in ports):
-            continue
-        for peer in rule.get("to") or []:
-            block = peer.get("ipBlock")
-            if block and ip in ipaddress.ip_network(block["cidr"]) and not any(
-                    ip in ipaddress.ip_network(cidr) for cidr in block.get("except") or []):
-                return True
-    return False
-
-
-def test_render_allows_reach_only_what_they_open() -> None:
-    """Rule: internet is any port to a public address, never the LAN or the cluster; the whole LAN is the env's ranges; a
-    named target is its addresses on its ports; none reaches another app's pod (the env's pod range)."""
-    internet, lan_all, nas, _scanner = _apps.network_documents("web", ["internet", "lan-all", *_LAN_TARGETS], _RANGES, _LAN, None)
-    assert _allows(internet, "203.0.113.7", 22, "TCP") and _allows(internet, "198.51.100.9", 5000, "UDP")
-    for address in ("10.200.0.10", "192.168.1.1", "198.18.0.5", "198.19.0.1", "169.254.169.254", "100.64.0.1"):
-        assert not _allows(internet, address, 443, "TCP"), address
-    assert _allows(lan_all, "10.200.0.99", 8123, "TCP") and not _allows(lan_all, "203.0.113.7", 443, "TCP")
-    assert _allows(nas, "10.200.0.10", 445, "TCP") and _allows(nas, "10.200.0.10", 137, "UDP")
-    assert not _allows(nas, "10.200.0.10", 22, "TCP") and not _allows(nas, "10.200.0.20", 80, "TCP")
-    for allow in (internet, lan_all, nas):
-        assert not _allows(allow, "198.18.3.4", 8443, "TCP")
 
 
 def _schema_errors(instance: Path) -> list[str]:

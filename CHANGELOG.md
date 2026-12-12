@@ -106,8 +106,8 @@ On the core PR's branch, for each env:
    `hostname` grant, and any grant the app's file does not ask for: `validate` names each.
 4. Run `jarvis render --env <env>`, commit and push. The render adds `flux/apps/<app>/` for each
    app and moves each wiring's `path` there.
-5. Kyverno deletes the allows it made before as the new core reaches its policies (on env-02,
-   with the env's grants: within the move). Once `jarvis verify` passes, delete any left behind:
+5. Kyverno deletes the allows it made before as the new core reaches its policies. Once
+   `jarvis verify` passes, delete any left behind:
    `for name in app-internet app-lan-all app-lan app-backups; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
 6. `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
    `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force

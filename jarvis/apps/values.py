@@ -288,9 +288,7 @@ def _egress_allow(app: str, name: str, rules: list[dict[str, Any]]) -> dict[str,
 
 def network_documents(app: str, grants: list[str], cluster_vars: dict[str, Any], settings: dict[str, Any],
                       backups_allow: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """What the env opens for the app, from its grants, each of which validate holds to an ask in the app's file: the
-    internet, the whole LAN, each named LAN target on its lines' ports; and backups_allow, while the env registers its
-    credential."""
+    """The egress allows the app's grants open, then backups_allow if given."""
     lan = lan_networks(settings)
     cluster = [str(ipaddress.ip_network(str(cluster_vars[key]), strict=True)) for key in ("pod_cidr", "service_cidr")]
     docs = []
