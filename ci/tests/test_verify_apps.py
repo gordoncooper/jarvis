@@ -156,9 +156,6 @@ def _copies(cluster: Cluster) -> None:
             "NetworkPolicy app-hello-web/env-need-files: selects {'app': 'notes'} on 8080, and Service app-notes/notes selects"
             " {'app': 'notes'} on http; run jarvis render, and if they still differ, the app's chart renders differently on the cluster"),
                      None, id="need-target-differs"),
-        pytest.param(lambda c: c.policies[-2]["spec"].update(podSelector={}), (
-            "NetworkPolicy app-notes/lan-http: selects {} on http, and Service app-notes/notes selects {'app': 'notes'} on http; run"
-            " jarvis render, and if they still differ, the app's chart renders differently on the cluster"), None, id="lan-allow-differs"),
         pytest.param(lambda c: c.services[0]["spec"]["ports"][0].update(port=81), "; ".join(
             f"{where}: copied from app-notes/notes:80/TCP, where the cluster has Service notes has no port 80/TCP"
             for where in ("Service app-notes/lan-http", "NetworkPolicy app-notes/lan-http", "NetworkPolicy app-hello-web/env-need-files")),

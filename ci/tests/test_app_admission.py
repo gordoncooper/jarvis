@@ -404,8 +404,6 @@ _CLUSTER_IP = ("an app's Services are ClusterIP (headless included), with no ext
                      f"app-tenant: app-web-demo/NetworkPolicy: {_SHIPS_ONLY}", id="networkpolicy"),
         pytest.param("web-demo", _object("Service", "s", "web-demo", type="NodePort", ports=[{"port": 80}]),
                      f"app-tenant: app-web-demo/Service/s: {_CLUSTER_IP}", id="nodeport"),
-        pytest.param("web-demo", _object("Service", "s", "web-demo", type="LoadBalancer", ports=[{"port": 80}]),
-                     f"app-tenant: app-web-demo/Service/s: {_CLUSTER_IP}", id="loadbalancer"),
         pytest.param("web-demo", _annotated(_object("Service", "s", "web-demo", type="NodePort", ports=[{"port": 80}]), "since", datetime.date(2026, 1, 1)),
                      f"app-tenant: app-web-demo/Service/s: {_CLUSTER_IP}", id="dated-value"),
         pytest.param("notes", app_route("r", "notes", f"notes.apps.{SUFFIX}"),

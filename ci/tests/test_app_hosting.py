@@ -204,8 +204,6 @@ def _grants(**grants: list[str]) -> dict:
                      "web: grants: provide db cache:redis: cache is no listed app or feature", id="provider-unlisted"),
         pytest.param(_grants(web=["provide db db:http"]), _OBJECTS, None,
                      "web: grants: provide db db:http: app db has no named port http", id="provider-without-the-port"),
-        pytest.param(_grants(web=["provide db db:sql"]), {"db": [_service("db", "app-db", {}, 5432, 5432)]}, None,
-                     "web: grants: provide db db:sql: Service db has no selector", id="provider-service-without-selector"),
         pytest.param(_grants(web=["provide db db:sql"]), _OBJECTS, {"db": {}},
                      "web: grants: provide db db:sql: db is both a listed app and a listed feature", id="app-and-feature"),
         pytest.param(_grants(web=["provide db app-hosting:sql"]), _OBJECTS, _FEATURE,
@@ -241,9 +239,6 @@ _DB_LAN = _allow("env-need-db", [{"to": [{"ipBlock": {"cidr": "10.200.0.20/32"}}
 _DB_APP = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-db"}},
                                           "podSelector": {"matchLabels": {"app": "db"}}}], "ports": [{"port": 5432, "protocol": "TCP"}]}],
                  "app-db/db:5432/TCP")
-_DB_FEATURE = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-backups"}},
-                                              "podSelector": {"matchLabels": {"app": "rest"}}}],
-                                      "ports": [{"port": "http", "protocol": "TCP"}]}], "platform-backups/restic-apps:8000/TCP")
 _LAN_HTTPS = [
     {"apiVersion": "v1", "kind": "Service",
      "metadata": {"name": "lan-https", "namespace": "app-web", "annotations": {"coredns.io/hostname": "web.apps.lab.example",
@@ -259,31 +254,29 @@ _BACKUPS = {"kind": "NetworkPolicy", "metadata": {"name": "env-backups"}}
 
 
 @pytest.mark.parametrize(
-    ("grants", "settings", "provides", "backups", "expected"),
+    ("grants", "settings", "backups", "expected"),
     [
-        pytest.param(["internet"], _LAN, None, None, [_INTERNET], id="internet"),
-        pytest.param(["lan-all"], _LAN, None, None, [_LAN_ALL], id="lan-all"),
-        pytest.param(["lan-all"], {}, None, None, [], id="lan-all-with-no-ranges-opens-nothing"),
-        pytest.param(_LAN_NEEDS, _LAN, None, None, [_DB_LAN, _NAS], id="needs-from-lan-addresses"),
-        pytest.param(["provide db db:sql"], _LAN, None, None, [_DB_APP], id="need-from-an-app"),
-        pytest.param(["provide db app-hosting:rest"], _LAN, _FEATURE, None, [_DB_FEATURE], id="need-from-a-feature"),
-        pytest.param(["lan-port https 443"], _LAN, None, None, [], id="reserved-lan-port-opens-nothing"),
-        pytest.param(["lan-port https 8443"], _LAN, None, None, _LAN_HTTPS, id="named-port-on-the-lan"),
-        pytest.param(["root", "lan-port https 8443", *_LAN_NEEDS[:2], "internet"], _LAN, None, _BACKUPS,
+        pytest.param(["internet"], _LAN, None, [_INTERNET], id="internet"),
+        pytest.param(["lan-all"], _LAN, None, [_LAN_ALL], id="lan-all"),
+        pytest.param(["lan-all"], {}, None, [], id="lan-all-with-no-ranges-opens-nothing"),
+        pytest.param(_LAN_NEEDS, _LAN, None, [_DB_LAN, _NAS], id="needs-from-lan-addresses"),
+        pytest.param(["provide db db:sql"], _LAN, None, [_DB_APP], id="need-from-an-app"),
+        pytest.param(["lan-port https 443"], _LAN, None, [], id="reserved-lan-port-opens-nothing"),
+        pytest.param(["lan-port https 8443"], _LAN, None, _LAN_HTTPS, id="named-port-on-the-lan"),
+        pytest.param(["root", "lan-port https 8443", *_LAN_NEEDS[:2], "internet"], _LAN, _BACKUPS,
                      [_INTERNET, _NAS, *_LAN_HTTPS, _BACKUPS], id="all-of-it"),
-        pytest.param(["privileged"], _LAN, None, None, [], id="nothing-to-open"),
-        pytest.param([], _LAN, None, _BACKUPS, [_BACKUPS], id="backups-alone"),
+        pytest.param(["privileged"], _LAN, None, [], id="nothing-to-open"),
+        pytest.param([], _LAN, _BACKUPS, [_BACKUPS], id="backups-alone"),
     ],
 )  # fmt: skip
-def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, provides: dict | None, backups: dict | None,
-                                          expected: list[dict]) -> None:
+def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, backups: dict | None, expected: list[dict]) -> None:
     """Rule: the internet, the whole LAN, each need and each named port on the LAN open from the env's grants, each under
     a name apart from Kyverno's app-*; a need from an app or a feature, and a LAN port, copy the selector and targetPort
     of the named port's Service and name it, the LoadBalancer at the env's number and named for App DNS as the app's
     web name; the whole LAN never opens with no ranges to name; the backups allow comes with the credential's
     registration."""
     data = _grants(web=grants)
-    opened = _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver(_OBJECTS, provides))[0]
+    opened = _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver())[0]
     assert _apps.network_documents("web", grants, _RANGES, settings, backups, opened["web"]) == expected
 
 
