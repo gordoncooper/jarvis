@@ -545,30 +545,38 @@ def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
     assert _schema_errors(instance) == []
 
 
+_ASKS_ROOT = ("notes/app.yaml", "  volumes:", "  risky: {root: true}\n  volumes:")
+_NO_DEFAULT = ("hello-web/deploy/hello-web.yaml", "${need_files:=files.invalid}", "${need_files}")
+
+
 @pytest.mark.parametrize(
-    ("app", "grants", "risky", "errors", "warned"),
+    ("app", "grants", "edit", "errors", "warned"),
     [
         pytest.param("hello-web", [], None, [], "WARN apps: envs/env-00/values/apps.yaml: hello-web v0.3.1: asks for the internet"
                      " (egress.internet), which stays closed until the env grants internet\nWARN apps: envs/env-00/values/apps.yaml:"
                      " hello-web v0.3.1: needs files, which nobody provides: grant provide files <app>:<named port>, or provide files"
                      " <cidr> <port>/<TCP|UDP>\n", id="internet-and-need-closed"),
+        pytest.param("hello-web", ["internet"], _NO_DEFAULT, ["envs/env-00/values/apps.yaml: hello-web v0.3.1: hello-web/deploy: Flux's"
+                     ' substitution failed: ✗ variable not set (strict mode): "need_files"'], "", id="need-read-with-no-default"),
         pytest.param("notes", ["internet"], None, ["envs/env-00/values/apps.yaml: notes v0.3.1: grants: internet: the app's file does"
                      " not ask for it; remove the grant"], "", id="grant-without-ask"),
-        pytest.param("notes", [], {"root": True}, ["envs/env-00/values/apps.yaml: notes v0.3.1: asks for risky.root, which the env"
+        pytest.param("notes", [], _ASKS_ROOT, ["envs/env-00/values/apps.yaml: notes v0.3.1: asks for risky.root, which the env"
                      " does not grant: add grant root, or pin a version that does not ask for it"], "", id="risky-ask-ungranted"),
-        pytest.param("notes", ["root"], {"root": True}, [], "", id="risky-ask-granted"),
+        pytest.param("notes", ["root"], _ASKS_ROOT, [], "", id="risky-ask-granted"),
+        pytest.param("notes", ["lan-port http 443"], None, ["envs/env-00/values/apps.yaml: notes: grants: lan-port http 443: 443/TCP is"
+                     " core's web door's; give the port another number"], "", id="lan-port-at-a-reserved-number"),
     ],
 )  # fmt: skip
-def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
-                                              app: str, grants: list[str], risky: dict | None, errors: list[str], warned: str) -> None:
+def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, app: str,
+                                              grants: list[str], edit: tuple[str, str, str] | None, errors: list[str], warned: str) -> None:
     """Rule: at an app's pinned tag every grant matches an ask and a risky ask has its grant, or validate fails; an
     internet, LAN or need ask with no grant stays closed and warns once, and a deploy/ app reads a need nobody
     provides at its own default."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
     apps = sample.apps_repo(tmp_path / "apps")
-    if risky:
-        _edit(apps / app / "app.yaml", "  volumes:", f"  risky: {risky}\n  volumes:")
+    if edit:
+        _edit(apps / edit[0], *edit[1:])
     sample.tag_apps(apps, {app: "v0.3.1"})
     monkeypatch.setenv("APPS_REPO", str(apps))
     path = env_dir / _apps.APPS_VALUES
