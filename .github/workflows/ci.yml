@@ -34,7 +34,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.5
+          version: 2026.12.6
           install: false
           # mise.dev.toml's tools too, for this step and every later one (MISE_ENV).
           mise_env: dev
