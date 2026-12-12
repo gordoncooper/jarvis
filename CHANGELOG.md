@@ -156,8 +156,9 @@ On the core PR's branch, for each env:
      `app-file` refuses every write in that namespace and the grant reconciler may stop the app's
      pods; its volumes stay.
    - Remove the hostname the old `app-lan-name` gave the app's own LoadBalancer, `kubectl -n
-     app-lan-demo annotate service lan-demo coredns.io/hostname-`. No field manager owns it, so the
-     app's next apply keeps it and `app-tenant` refuses that apply (`an app's Service names no
+     app-<app> annotate service <its Service> coredns.io/hostname-` (lan-demo's: `kubectl -n
+     app-lan-demo annotate service lan-demo coredns.io/hostname-`). No field manager owns it, so
+     the app's next apply keeps it and `app-tenant` refuses that apply (`an app's Service names no
      hostname`), leaving the old LoadBalancer on its number.
 7. Kyverno deletes the allows it made before as the new core reaches its policies and the new tags
    reach each App. Once `jarvis verify` passes, delete any left behind:
