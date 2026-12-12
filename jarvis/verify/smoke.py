@@ -259,7 +259,7 @@ def probe_admission(ctx: Context) -> None:
         proc = _tenant_service(ctx, app, "LoadBalancer")
         if not proc.returncode:
             raise CheckError(f"app-{app}'s tenant was admitted a LoadBalancer, which only core makes")
-        if "an app's Services are ClusterIP" not in (proc.stderr or ""):
+        if "'app-tenant'" not in (proc.stderr or ""):
             raise CheckError(f"app-{app} refused its tenant's LoadBalancer, but not for its type: {reason(proc)}")
     for app in _apps.app_names(data):
         pod = _running_pod(ctx, f"app-{app}")

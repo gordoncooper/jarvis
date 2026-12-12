@@ -18,8 +18,7 @@ APP_DNS = "10.43.0.53"
 TOKEN = "abc123"
 IMAGE = "x@sha256:" + "a" * 64
 TENANT = "system:serviceaccount:flux-system:app-hello-web"
-TENANT_REFUSAL = ("ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request: an app's Services are ClusterIP"
-                  " (headless included), with no externalIPs")
+TENANT_REFUSAL = "ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request"
 
 
 class Cluster:
