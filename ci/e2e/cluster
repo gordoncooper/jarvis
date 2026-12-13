@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# The e2e job's k3d cluster for the env $E2E_ENV, in the three steps the job runs to bring it up, and again to
+# rebuild it over its backups. The node's backup_path is the runner's own, mounted at the same path, so a deleted
+# cluster leaves its backups where the flux-operator role's rebuild hold looks for them (ci/e2e/hosts.yml).
+#
+#   ci/e2e/cluster create      k3d at the env's k3s release, its node labelled and named in /etc/hosts
+#   ci/e2e/cluster bootstrap   Flux, by the flux-operator role, as jarvis site runs it (ci/e2e/flux.yml)
+#   ci/e2e/cluster wait        every Kustomization and HelmRelease Ready
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${ROOT}"
+env_dir="envs/${E2E_ENV:?}"
+vars="${env_dir}/values/cluster-vars.yaml"
+read_var() { sed -n "s/^$1:[[:space:]]*//p" "${vars}" | tr -d "\"'"; }
+node="k3d-${E2E_ENV}-server-0"
+
+create() {
+  local image backup_path suffix address
+  # The env's k3s release: core's unless its cluster-vars overrides it.
+  image="rancher/k3s:$(.venv/bin/python -m jarvis.env.k3s "${vars}" | tr '+' '-')"
+  backup_path="$(read_var backup_path)"
+  sudo mkdir -p "${backup_path}"
+  mkdir -p "$(dirname "${KUBECONFIG:?}")"
+  k3d cluster create "${E2E_ENV}" --image "${image}" --wait --timeout 300s \
+    --volume "${backup_path}:${backup_path}@server:0" \
+    --k3s-arg "--cluster-cidr=$(read_var pod_cidr)@server:0" \
+    --k3s-arg "--service-cidr=$(read_var service_cidr)@server:0" \
+    --k3s-arg "--cluster-init@server:0" \
+    --k3s-arg "--etcd-snapshot-dir=${backup_path}/etcd-snapshots@server:0" \
+    --kubeconfig-update-default=false --kubeconfig-switch-context=false
+  k3d kubeconfig get "${E2E_ENV}" > "${KUBECONFIG}"
+  chmod 600 "${KUBECONFIG}"
+  # What site.yml's label play sets from the inventory's node_roles, and ServiceLB on the edge host.
+  kubectl label node "${node}" node-role.jarvis.io/control_plane=true node-role.jarvis.io/backup=true \
+    node-role.jarvis.io/edge=true svccontroller.k3s.cattle.io/enablelb=true --overwrite
+  # The LAN's DNS stand-in: the canary host and the apps at the node, where ServiceLB serves Traefik. A rebuilt
+  # node's address takes the place of the last one's.
+  suffix="$(read_var dns_suffix)"
+  address="$(kubectl get node "${node}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
+  sudo sed -i '/ # e2e node$/d' /etc/hosts
+  echo "${address} testapp.${suffix} hello-web.apps.${suffix} notes.apps.${suffix} # e2e node" | sudo tee -a /etc/hosts
+}
+
+bootstrap() {
+  local site_vars="${RUNNER_TEMP:?}/site-vars.json"
+  # What jarvis site passes every play: the env, validated, with what it resolves.
+  .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.node.site import write_vars; write_vars(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))' \
+    "${ROOT}" "${E2E_ENV}" "${site_vars}"
+  cd infra/ansible
+  ../../.venv/bin/ansible-playbook ../../ci/e2e/flux.yml \
+    -i ../../ci/e2e/hosts.yml \
+    -e @"${site_vars}" \
+    -e jarvis_env_dir="${ROOT}/${env_dir}" \
+    -e flux_instance_file="${ROOT}/core/flux/flux-instance.yaml" \
+    -e flux_sync_file="${ROOT}/${env_dir}/flux/sync.yaml" \
+    -e k3s_kubeconfig_path="${KUBECONFIG:?}"
+}
+
+wait_ready() {
+  local layers name
+  # The root source first: a source that cannot build its artifact fails here in minutes.
+  kubectl -n flux-system wait --for=condition=Ready gitrepository/core gitrepository/flux-system --timeout=5m
+  kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=10m
+  # The root applies the layer Kustomizations, which apply the HelmReleases: wait for each to exist first.
+  layers="flux-system platform-controllers platform-configs features"
+  for name in ${layers}; do
+    for _ in $(seq 1 90); do
+      kubectl -n flux-system get kustomization "${name}" >/dev/null 2>&1 && break
+      sleep 10
+    done
+  done
+  for name in ${layers}; do
+    kubectl -n flux-system wait --for=condition=Ready "kustomization/${name}" --timeout=20m
+  done
+  # Every Kustomization (app wiring included) and every HelmRelease, once the layers are up.
+  kubectl wait --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io --all -A --timeout=10m
+  kubectl wait --for=condition=Ready helmreleases.helm.toolkit.fluxcd.io --all -A --timeout=10m
+}
+
+case "${1:-}" in
+  create) create ;;
+  bootstrap) bootstrap ;;
+  wait) wait_ready ;;
+  *) echo "usage: ci/e2e/cluster create|bootstrap|wait" >&2; exit 2 ;;
+esac

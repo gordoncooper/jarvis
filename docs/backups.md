@@ -40,8 +40,11 @@ Owner-run, as root on the server node, never as a drill on the live env. It uses
 
 1. `ls -l <backup_path>/etcd-snapshots` and choose a file.
 2. `systemctl stop k3s`, then once `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<file>`, then `systemctl start k3s`.
+3. From the controller, `jarvis up --env <env>`: it waits for the cluster and Flux, which applies what Git holds now over what the snapshot held.
 
-k3s secrets-encryption is on, so a rebuilt node also needs the original server token (next section).
+k3s keeps the datastore it replaced in `/var/lib/rancher/k3s/server/db/etcd-old-<time>`: delete it once `jarvis verify` passes. k3s secrets-encryption is on, so a rebuilt node also needs the original server token (next section).
+
+Done: `jarvis up` exits 0, then `jarvis verify --env <env>` passes.
 
 ## Roll back k3s
 
@@ -59,9 +62,22 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 
 **Server.**
 
-1. Reinstall the node, mount the surviving data disk at `/var/lib/jarvis`, and run `jarvis node prep` ([deploy.md](deploy.md)). If the disk is lost too, prepare a new one and `restic restore` a file from `host-etcd-snapshots` into `<backup_path>/etcd-snapshots` first.
+1. Reinstall the node, mount the surviving data disk at `/var/lib/jarvis`, and run `jarvis node prep` ([deploy.md](deploy.md)). If the disk is lost too, prepare a new one and restore the repositories from the off-host copy first (below).
 2. `jarvis site --env <env>`. With restic repositories on the backup host and no root GitRepository yet, it creates the rebuild hold.
 3. Once Flux has reconciled: `jarvis restore --all --env <env>`.
+
+**Data disk lost: restore the repositories from the off-host copy first**, before `jarvis site`: it makes the rebuild hold only over `ns-*/pvc-*` repositories already in `<backup_path>/restic`, and `jarvis restore --all` restores from them.
+
+1. On the controller, with the env's working key, read each password: `sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
+2. As root on the backup node, with the target's login exported, for `host-etcd-snapshots` and each `ns-<namespace>/pvc-<pvc>` the copy holds:
+
+   ```bash
+   restic --repo <backup_path>/restic/<repo> init --from-repo <target><repo> --copy-chunker-params --password-file <local> --from-password-file <off-host>
+   restic --repo <backup_path>/restic/<repo> copy --from-repo <target><repo> --password-file <local> --from-password-file <off-host>
+   ```
+
+   `<local>` is core's password and `<off-host>` the copy's; for an `ns-app-*` repository both are that app's own, which the copy keeps.
+3. To keep an etcd snapshot too, pick one from `restic --repo <backup_path>/restic/host-etcd-snapshots --password-file <local> ls latest` and write it with `restic --repo <backup_path>/restic/host-etcd-snapshots --password-file <local> dump latest /snapshots/<file> > <backup_path>/etcd-snapshots/<file>`. Delete the password files.
 
 **Rebuild in place (OS kept).** As root on a single node whose backups share the OS disk:
 

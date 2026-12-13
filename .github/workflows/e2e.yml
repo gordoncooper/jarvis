@@ -5,8 +5,8 @@ name: e2e
 # feature on: the sample hosted apps running at their pinned tags from the apps repository, an app
 # kept off core's door and core's backups, one app's lost volume restored, jarvis verify --smoke,
 # App DNS switched off and on again on the running cluster, one alert delivered, one off-host copy
-# that holds an app's file, jarvis drill, and two apps turned off. Core only: jarvis verify --smoke
-# and jarvis drill.
+# that holds an app's file, jarvis drill, the cluster rebuilt from its backups, and two apps turned
+# off. Core only: jarvis verify --smoke and jarvis drill.
 # The env is a throwaway one written by jarvis init's code (ci/e2e/make-env), whose root source is
 # a temporary branch of this repository; its core source is that branch too, or on a release tag
 # push the tag itself. The job deletes the branch.
@@ -145,65 +145,15 @@ jobs:
           git commit -q -m "e2e env for run ${GITHUB_RUN_ID}"
           push "${E2E_BRANCH}"
 
+      # ci/e2e/cluster's three steps, which the rebuild below runs again.
       - name: Create the k3d cluster at the env's k3s version
-        run: |
-          set -euo pipefail
-          vars="envs/${E2E_ENV}/values/cluster-vars.yaml"
-          read_var() { sed -n "s/^$1:[[:space:]]*//p" "${vars}" | tr -d "\"'"; }
-          # The env's k3s release: core's unless its cluster-vars overrides it.
-          image="rancher/k3s:$(.venv/bin/python -m jarvis.env.k3s "${vars}" | tr '+' '-')"
-          mkdir -p "$(dirname "${KUBECONFIG}")"
-          k3d cluster create "${E2E_ENV}" --image "${image}" --wait --timeout 300s \
-            --k3s-arg "--cluster-cidr=$(read_var pod_cidr)@server:0" \
-            --k3s-arg "--service-cidr=$(read_var service_cidr)@server:0" \
-            --k3s-arg "--cluster-init@server:0" \
-            --k3s-arg "--etcd-snapshot-dir=$(read_var backup_path)/etcd-snapshots@server:0" \
-            --kubeconfig-update-default=false --kubeconfig-switch-context=false
-          k3d kubeconfig get "${E2E_ENV}" > "${KUBECONFIG}"
-          chmod 600 "${KUBECONFIG}"
-          node="k3d-${E2E_ENV}-server-0"
-          # What site.yml's label play sets from the inventory's node_roles, and ServiceLB on the edge host.
-          kubectl label node "${node}" node-role.jarvis.io/control_plane=true node-role.jarvis.io/backup=true \
-            node-role.jarvis.io/edge=true svccontroller.k3s.cattle.io/enablelb=true --overwrite
-          # The LAN's DNS stand-in: the canary host at the node, where ServiceLB serves Traefik.
-          address="$(kubectl get node "${node}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
-          echo "${address} testapp.$(read_var dns_suffix) hello-web.apps.$(read_var dns_suffix) notes.apps.$(read_var dns_suffix)" | sudo tee -a /etc/hosts
+        run: ci/e2e/cluster create
 
       - name: Bootstrap Flux with the flux-operator role
-        working-directory: infra/ansible
-        run: |
-          set -euo pipefail
-          # What jarvis site passes every play: the env, validated, with what it resolves.
-          ../../.venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.node.site import write_vars; write_vars(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))' \
-            "${GITHUB_WORKSPACE}" "${E2E_ENV}" "${RUNNER_TEMP}/site-vars.json"
-          ../../.venv/bin/ansible-playbook ../../ci/e2e/flux.yml \
-            -i ../../ci/e2e/hosts.yml \
-            -e @"${RUNNER_TEMP}/site-vars.json" \
-            -e jarvis_env_dir="${GITHUB_WORKSPACE}/envs/${E2E_ENV}" \
-            -e flux_instance_file="${GITHUB_WORKSPACE}/core/flux/flux-instance.yaml" \
-            -e flux_sync_file="${GITHUB_WORKSPACE}/envs/${E2E_ENV}/flux/sync.yaml" \
-            -e k3s_kubeconfig_path="${KUBECONFIG}"
+        run: ci/e2e/cluster bootstrap
 
       - name: Wait for every Kustomization and HelmRelease
-        run: |
-          set -euo pipefail
-          # The root source first: a source that cannot build its artifact fails here in minutes.
-          kubectl -n flux-system wait --for=condition=Ready gitrepository/core gitrepository/flux-system --timeout=5m
-          kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=10m
-          # The root applies the layer Kustomizations, which apply the HelmReleases: wait for each to exist first.
-          layers="flux-system platform-controllers platform-configs features"
-          for name in ${layers}; do
-            for attempt in $(seq 1 90); do
-              kubectl -n flux-system get kustomization "${name}" >/dev/null 2>&1 && break
-              sleep 10
-            done
-          done
-          for name in ${layers}; do
-            kubectl -n flux-system wait --for=condition=Ready "kustomization/${name}" --timeout=20m
-          done
-          # Every Kustomization (app wiring included) and every HelmRelease, once the layers are up.
-          kubectl wait --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io --all -A --timeout=10m
-          kubectl wait --for=condition=Ready helmreleases.helm.toolkit.fluxcd.io --all -A --timeout=10m
+        run: ci/e2e/cluster wait
 
       # The off-host copy's target: a rest-server in the cluster, at the address the env sealed (ci/tests/sample.py,
       # OFFSITE_TARGET), as testapp stands in for the alerts target. It runs core's rest-server image, with no login.
@@ -829,6 +779,41 @@ jobs:
 
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
+
+      # The node lost and rebuilt over its backups, as docs/backups.md's Rebuild a dead node says: the k3d cluster deleted,
+      # its backup folder kept, made again and Flux bootstrapped, where the rebuild hold appears over the repositories it
+      # finds. jarvis restore --all puts notes' file back, notes' backups go on from the restored volume, and verify passes.
+      - name: The cluster rebuilt from its backups
+        if: matrix.features == 'all'
+        run: |
+          set -euo pipefail
+          env_dir="envs/${E2E_ENV}"
+          backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+          k3d cluster delete "${E2E_ENV}"
+          # Core's layout: one repository per PVC, ns-<namespace>/pvc-<pvc>.
+          sudo test -f "${backup_path}/restic/ns-app-notes/pvc-data/config" \
+            || { echo "::error::notes' repository did not outlive the cluster"; exit 1; }
+          ci/e2e/cluster create
+          ci/e2e/cluster bootstrap
+          held="$(kubectl -n kube-system get configmap backup-rebuild-hold -o jsonpath='{.data.repos}')"
+          echo "rebuild hold: ${held//$'\n'/ }" | tee -a "${GITHUB_STEP_SUMMARY}"
+          grep -qx 'ns-app-notes/pvc-data' <<<"${held}" || { echo "::error::the rebuild hold does not hold notes' repository"; exit 1; }
+          ci/e2e/cluster wait
+          .venv/bin/jarvis --env "${E2E_ENV}" restore --all
+          url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
+          for attempt in $(seq 1 30); do
+            [[ "$(curl -sS --cacert "${env_dir}/ca.crt" --max-time 20 "${url}" || true)" == "${E2E_MARKER}" ]] && break
+            [ "${attempt}" -lt 30 ] || { echo "::error::${url} did not come back after the rebuild"; exit 1; }
+            sleep 5
+          done
+          # With the hold lifted, notes' source is no longer paused and syncs from the restored volume.
+          for attempt in $(seq 1 60); do
+            [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
+            [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
+            sleep 10
+          done
+          .venv/bin/jarvis --env "${E2E_ENV}" verify
+          echo "rebuilt: ${url} came back from notes' repository, which backs up again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose volume Flux keeps until
       # jarvis app remove takes it with its namespace (hello-web's files, which the env provided from it, go with
