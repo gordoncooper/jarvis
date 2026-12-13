@@ -68,7 +68,7 @@ def _pinned_view(checkout: Path, env_dir: Path, then: str) -> Path:
     for app, version in pins:
         archive = _archive(checkout, f"refs/tags/{app}/{version}", app)
         if archive.returncode:
-            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with an {app}/ folder"
+            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with a {app}/ folder"
                                 f" ({archive.stderr.decode(errors='replace').strip()}){then}")
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(view, filter="data")
@@ -95,7 +95,7 @@ def apps_repo_root(env_dir: Path) -> Path:
     if not url:
         raise AppsRepoError(f"envs/{env_dir.name}/{_apps.APPS_VALUES}: no {_apps.REPOSITORY} to read the apps from")
     checkout, unreachable = _fetch(url)
-    then = f"; pin a version {url} tags"
+    then = f"; pin a version that {url} tags"
     if unreachable:
         then = f"; it is not cached, and {url} could not be reached ({unreachable}): pin a version cached there, or retry once it is reachable"
     return _pinned_view(checkout, env_dir, then)

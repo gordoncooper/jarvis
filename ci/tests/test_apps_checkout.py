@@ -98,6 +98,14 @@ def _write_env(instance: Path, name: str, url: str, apps: list[str]) -> Path:
     return values.parent
 
 
+def _retag(remote: Path, marker: str) -> None:
+    """Move remote's notes/v0.1.0 to a commit that adds notes/<marker>."""
+    git(remote, "checkout", "-q", "notes/v0.1.0")
+    (remote / "notes" / marker).write_text("", encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-q", "-m", marker], ["tag", "-f", "-a", "notes/v0.1.0", "-m", marker]):
+        git(remote, *args)
+
+
 @pytest.fixture
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """No APPS_REPO, the user's cache at tmp_path/cache, and no repository fetched yet this run."""
@@ -115,15 +123,28 @@ def test_each_env_reads_its_own_apps_repository(tmp_path: Path, cache: Path, mon
     from jarvis.apps import checkout as _checkout
 
     urls = {name: _apps_remote(tmp_path / name, monkeypatch) for name in ("one", "two")}
-    git(tmp_path / "two", "checkout", "-q", "notes/v0.1.0")
-    (tmp_path / "two" / "notes" / "two").write_text("", encoding="utf-8")
-    for args in (["add", "-A"], ["commit", "-q", "-m", "two"], ["tag", "-f", "-a", "notes/v0.1.0", "-m", "two"]):
-        git(tmp_path / "two", *args)
+    _retag(tmp_path / "two", "two")
     instance = tmp_path / "instance"
     views = [_checkout.apps_repo_root(_write_env(instance, f"env-{name}", url, ["notes"])) for name, url in urls.items()]
     assert [[(view / "notes" / name).is_file() for name in ("app.yaml", "two")] for view in views] == [[True, False], [True, True]]
     assert [(set(git(checkout, "for-each-ref", "--format=%(refname)").split()), [path.name for path in checkout.iterdir()])
             for checkout in cache.iterdir()] == [({"refs/tags/notes/v0.1.0"}, [".git"])] * 2
+
+
+def test_a_tag_moved_upstream_is_read_where_it_now_points(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    """Rule: a later run reads a pinned tag where the apps repository now points it, not the cached copy."""
+    from jarvis.apps import checkout as _checkout
+
+    env_dir = _write_env(tmp_path / "instance", "env-b", _apps_remote(tmp_path / "remote", monkeypatch), ["notes"])
+    first = _checkout.apps_repo_root(env_dir)
+    _retag(tmp_path / "remote", "moved")
+    monkeypatch.setattr(_checkout, "_FETCHED", {})
+    monkeypatch.setattr(_checkout, "_PINNED_VIEWS", {})
+    capsys.readouterr()
+    view = _checkout.apps_repo_root(env_dir)
+    assert [(path / "notes" / "moved").is_file() for path in (first, view)] == [False, True]
+    assert capsys.readouterr().err == ""
 
 
 def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, cache: Path,
@@ -177,7 +198,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
     missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
-    assert str(raised.value) == (f"{checkout}: no tag notes/v9.9.9 with an notes/ folder ({missing}); it is not cached, and {url}"
+    assert str(raised.value) == (f"{checkout}: no tag notes/v9.9.9 with a notes/ folder ({missing}); it is not cached, and {url}"
                                  f" could not be reached ({reason}): pin a version cached there, or retry once it is reachable")
 
 
@@ -192,7 +213,7 @@ def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch
         _checkout.apps_repo_root(env_dir)
     [checkout] = cache.iterdir()
     missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
-    assert str(raised.value) == f"{checkout}: no tag notes/v9.9.9 with an notes/ folder ({missing}); pin a version {url} tags"
+    assert str(raised.value) == f"{checkout}: no tag notes/v9.9.9 with a notes/ folder ({missing}); pin a version that {url} tags"
 
 
 def test_a_pin_newer_than_the_clone_fetches_its_tags_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,4 +243,4 @@ def test_an_app_missing_from_the_checkout_names_the_pinned_tag(tmp_path: Path) -
     stale = sample.tag_apps(shutil.copytree(sample.FIXTURE_APPS_REPO, tmp_path / "apps", ignore=shutil.ignore_patterns("notes")))
     proc = _env_schema(instance, stale)
     assert proc.returncode != 0
-    assert "no tag notes/v0.4.0 with an notes/ folder" in proc.stdout + proc.stderr
+    assert "no tag notes/v0.4.0 with a notes/ folder" in proc.stdout + proc.stderr

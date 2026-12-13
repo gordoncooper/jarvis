@@ -17,11 +17,12 @@ import yaml
 
 from jarvis.backups.restore import HOLD_NAME
 from jarvis.env import flux_state
+from jarvis.verify import apps as verify_apps
 from jarvis.verify import backups as verify_backups
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
-from jarvis.verify.common import Context
+from jarvis.verify.common import CheckError, Context
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
 from support import REPO_ROOT, completed, write_env_marker, yaml_error
 
@@ -590,17 +591,29 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     assert _verbs(cluster.calls) <= {"get", "rollout status"}
 
 
-def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path) -> None:
-    """Rule: core's backup check leaves a volume with no source to app hosting's own checks while the env lists app
-    hosting and the app (its row's namespaces); any other app- volume with no source fails (the standing states
-    an-app-without-app-hosting and hand-made-app-namespace)."""
+@pytest.mark.parametrize(("checks", "label", "pvc", "annotations", "outcome"), [
+    pytest.param(verify_backups.backups_checks, "backup freshness", ("app-shop", "db"), {}, None, id="left-to-app-hosting"),
+    pytest.param(verify_apps.apps_checks, "hosted app volumes", ("app-hand-made", "data"), {"backup": "none"}, None, id="unlisted-namespace"),
+    pytest.param(verify_apps.apps_checks, "hosted app volumes", ("app-shop", "data"), {"backup": "none"},
+                 "app-shop/data: annotated backup: none, and the app file does not declare them backup: false", id="listed-app"),
+])  # fmt: skip
+def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, checks, label: str, pvc: tuple[str, str],
+                                                        annotations: dict[str, str], outcome: str | None) -> None:
+    """Rule: while the env lists app hosting and the app (its row's namespaces), core's backup check leaves the app's
+    volume with no source to hosted app volumes, which judges each listed app's namespace and no other; core fails any
+    other app- volume with no source (the standing states an-app-without-app-hosting and hand-made-app-namespace)."""
     env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
     (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
-    (env_dir / "values" / "apps.yaml").write_text("apps:\n  shop:\n    version: v1.0.0\n", encoding="utf-8")
-    cluster = Cluster(pvcs=[("app", "data"), ("app-shop", "db")])
+    (env_dir / "values" / "apps.yaml").write_text("repository: https://example.invalid/o/apps\napps:\n  shop:\n    version: v1.0.0\n",
+                                                  encoding="utf-8")
+    cluster = Cluster(pvcs=[("app", "data"), pvc], claim_annotations=annotations)
     ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
-    [freshness] = [check for _order, label, check in verify_backups.backups_checks(ctx) if label == "backup freshness"]
-    assert freshness() is None
+    [check] = [check for _order, name, check in checks(ctx) if name == label]
+    try:
+        judged = check()
+    except CheckError as exc:
+        judged = str(exc)
+    assert judged == outcome
 
 
 _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/restic-check-2 -n platform-backups"
