@@ -34,15 +34,15 @@ Not as an app, by design:
 - A name that isn't one of its web entries' (under `apps.<dns suffix>`), public or internal.
 - NFS, iSCSI or Ceph volumes in the app's own pods: the node would mount them outside every NetworkPolicy.
 
-Not yet, each with the way round it today:
+Not yet, each with what brings it and the way round today:
 
-- NAS storage as a volume. Until a core feature names a share as a storage class, reach the NAS's API as a LAN device.
-- GPUs.
-- The app's own secrets (API keys, tokens) sealed in the env's repository: an env's `values` reach a chart in plaintext.
-- A core service as a need: the mechanism exists, but no feature provides one yet.
-- Calling another app's HTTPS web name with the env's CA trusted: pods don't get the CA. Use a need, over cluster HTTP.
-- An HTTPS-only backend as a web entry: web entries are plain HTTP. Use a `lan-port`.
-- One app listed twice.
+- NAS storage as a volume: a core feature will name a share as a storage class, with the first app that needs NAS data (media, models, datasets). Until then, reach the NAS's API as a LAN device.
+- GPUs: a core feature, right after v0.9.0.
+- The app's own secrets (API keys, tokens) sealed in the env's repository: planned, built with the first app that needs one. An env's `values` reach a chart in plaintext.
+- A core service as a need: it comes once a core feature provides one. The mechanism exists, but no feature provides one yet.
+- Calling another app's HTTPS web name with the env's CA trusted: it comes with the first app that needs it. Until then pods don't get the CA; use a need, over cluster HTTP.
+- An HTTPS-only backend as a web entry: it comes with the first app that needs it. Until then web entries are plain HTTP; use a `lan-port`.
+- One app listed twice: it comes with the first env that needs it.
 
 Limits worth knowing: a volume lives on the node that made it, so on more than one node a stateful app stays there; each app has a quota, 500m CPU and 512Mi memory unless `resources` raises it; an app's first backed-up volume takes one operator step, `jarvis secrets`; web names answer on the LAN only; images and probes are the app's own.
 
