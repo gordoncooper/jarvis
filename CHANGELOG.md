@@ -146,15 +146,18 @@ An env on v0.8.7 moves straight to this release; an env on an earlier one first 
 release's steps in this file, in order.
 
 In this order, in the instance repository. The move is the env's core PR (`docs/releasing.md`, "Move
-an env to a release"). Step 1's changes fail v0.8.7's `validate`, and an app in the new shape fails
-an older core's checks, as one in the old shape fails this core's, so make them on that PR's branch,
-not before it, with the app pins moving in the same PR.
+an env to a release"). Make step 1's changes on that PR's branch, not before it: the new shape fails
+v0.8.7's `validate` (`expected one entry per app, <app>: {version: v<x.y.z>}`), the old shape fails
+this release's, and the app pins move in the same PR.
 
 1. **On the core PR's branch,** for each env:
    - In `values/apps.yaml`, indent each app under `apps:`, and move `apps_git_repo_url` from
-     `values/cluster-vars.yaml` there as `repository`, and `lan_cidrs` as it is.
+     `values/cluster-vars.yaml` there as `repository`, and `lan_cidrs` as it is. Both leave
+     `cluster-vars.yaml`, which now refuses either (`Additional properties are not allowed`).
    - Delete the `jarvis-app` packageRule from the instance's `renovate.json`: the preset reads each
-     app's package from `repository`.
+     app's package from `repository`. The preset moves in Renovate's PR for the instance workflow
+     and the preset; the earlier one finds no app in the new file and this one none in the old, so
+     the env's app PRs wait until both have moved.
    - Add `internet` to the grants of each app whose file asks for it (`egress.internet: true`) and
      should keep it, as the examples' hello-web does. Without the grant its internet stays closed,
      with one `WARN` from `validate`. Drop any `hostname` grant, and any grant the app's file does
