@@ -239,7 +239,7 @@ def test_the_opening_play_warns_of_what_it_can_go_on_with(
 
 
 def test_a_run_that_leaves_the_control_plane_out_counts_the_cluster_as_running(tmp_path: Path) -> None:
-    """A --limit that leaves the control plane out refuses on a missing sync.yaml instead of warning and going on."""
+    """A --limit that leaves the control plane out (an agent's run, which can't tell whether the cluster runs) refuses on a missing sync.yaml instead of warning and going on."""
     run, calls = _site(tmp_path, "--check", "--limit", "wk-1", flux_sync_file="/nonexistent/sync.yaml")
     assert (run.returncode, _failures(run), said(run, _NO_FLUX_SYNC)) == (0, {}, {"wk-1": _SYNC_SAID}), run.output
     assert (changed(run), calls) == ({"wk-1": 0}, ["is-active k3s-agent"])

@@ -39,7 +39,7 @@ def _pools(chrony: str) -> list[str]:
 
 
 def test_chrony_nts_off_renders_pools_without_nts() -> None:
-    """chrony_nts off, or the string false, still renders NTS, so a LAN time source without it serves no time."""
+    """chrony_nts off, or the string false, still renders NTS, so chrony gets no time from a LAN source without it."""
     on, off, string_off = _chrony(True), _chrony(False), _chrony("false")
     assert _pools(on) == ["pool time.example iburst maxsources 4 nts", "pool lan.example iburst maxsources 4 nts"]
     assert "4460/tcp" in on, on

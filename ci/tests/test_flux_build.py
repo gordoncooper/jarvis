@@ -80,7 +80,7 @@ def test_walking_the_sample_writes_nothing_to_the_repository(tmp_path: Path) -> 
 
 
 def test_the_sample_tree_holds_every_layer_built() -> None:
-    """The root misses a stage, or a stage doesn't build."""
+    """The root misses a stage, or a stage doesn't build (the sample lists no feature, so the features stage applies nothing)."""
     tree = env_tree(sample_root(), "envs/env-00/flux")
     assert tree.error is None, tree.error
     built = {path.kustomization["metadata"]["name"]: path for path in tree.paths}

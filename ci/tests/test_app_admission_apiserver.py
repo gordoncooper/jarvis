@@ -287,7 +287,7 @@ def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True)
 ])
 def test_scheduler_prebind_update_on_volsync_cache_pvc(api: Api, user: str, owner: dict | None, metadata: dict, spec: dict,
                                                        refusal: str) -> None:
-    """The scheduler's or binder's prebind UPDATE on an undeclared VolSync claim is refused, or passes on another claim, as the tenant or as a CREATE."""
+    """The scheduler's or binder's prebind UPDATE on an undeclared VolSync claim (kubernetes v1.36.5 binder.go:450→565) is refused, or passes on another claim, as the tenant or as a CREATE."""
     live, made = _claim(api, owner, deleted=False), _pvc(owner=owner)
     for claim in (live, made):
         claim["metadata"].update(metadata)
@@ -507,6 +507,7 @@ def test_a_deleted_app_keeps_nothing_running(api: Api) -> None:
     api.delete(app_doc(APPS, "app-gone"))
     eventually(lambda: api.refusal({**pod, "metadata": {"name": "next", "namespace": "app-app-gone"}}) == NO_APP,
                "the bindings to refuse")
+    # The server reports one denial in no set order, so app-file's must stop the pod too; the grant stays, so app-file is the only refusal.
     _reconcile(api)
     assert api.names("Pod", "app-app-gone") == set()
 

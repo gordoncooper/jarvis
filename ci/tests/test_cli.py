@@ -66,7 +66,7 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, list[str]]]:
 
 @pytest.fixture
 def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A core checkout at annotated tag v1.0.0; the CLI's own checkout becomes a folder git knows nothing of."""
+    """A core checkout at annotated tag v1.0.0; the CLI's own checkout becomes a folder git knows nothing of, so an env pinned to it hands off whatever checkout the suite runs in."""
     monkeypatch.setattr(cli_core, "PRODUCT_ROOT", tmp_path)
     repo = tmp_path / "core"
     repo.mkdir()

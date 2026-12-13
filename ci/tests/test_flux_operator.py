@@ -89,7 +89,7 @@ def test_sops_age_tasks_use_no_log() -> None:
     ],
 )
 def test_untagged_check_run_skips_the_flux_operator_play(check_mode: bool, tags: list[str], runs: bool) -> None:
-    """An untagged --check run reaches the flux-operator role without its pre-task saying so, or jarvis site --tags flux-operator, or a run that is not a check, skips it."""
+    """An untagged --check run reaches the flux-operator role or its pre-task doesn't say so, or jarvis site --tags flux-operator, or a run that is not a check, skips it."""
     plays = yaml.safe_load((ANSIBLE_DIR / "site.yml").read_text(encoding="utf-8"))
     play, role = next((play, role) for play in plays for role in play.get("roles", [])
                       if isinstance(role, dict) and role["role"] == "flux-operator")
@@ -456,7 +456,7 @@ def test_missing_age_keygen_is_named_before_no_log(api: apiserver.Api, tmp_path:
 
 
 def test_sops_age_is_made_from_a_key_file_not_0600(api: apiserver.Api, tmp_path: Path) -> None:
-    """An age key file not mode 0600 stops the role, or an identity prints."""
+    """An age key file not mode 0600 stops the role, an identity prints, or the role warns of it again (the opening play warns once a run)."""
     identity = _identity()
     keyfile = _key_file(tmp_path, identity)
     keyfile.chmod(0o644)

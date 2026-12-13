@@ -125,7 +125,7 @@ def test_seal_refuses_before_sops(
 
 
 def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """sops runs before a refusal, or a failed encrypt writes a file or doesn't name the file and sops's reason."""
+    """A call past every refusal doesn't reach sops, or a failed encrypt writes a file or doesn't name the file and sops's reason (the fake prints none: its exit status)."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, _marker = support.marker_sops(tmp_path)

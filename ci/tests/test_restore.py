@@ -237,7 +237,7 @@ def test_cli_takes_one_namespace_or_all(argv: list[str], error: str, capsys) -> 
 
 
 def test_kubectl_is_bound_to_the_environment_file(tmp_path: Path, monkeypatch, capsys) -> None:
-    """restore runs kubectl on the default kubeconfig instead of the env's own."""
+    """restore runs kubectl on the default kubeconfig instead of the env's own (the marker read first names another env, so that is its only call)."""
     kubeconfig = tmp_path / ".kube" / "jarvis-env-00.yaml"
     kubeconfig.parent.mkdir()
     kubeconfig.touch()
@@ -458,7 +458,7 @@ def test_restore_that_fails_after_writing_keeps_the_pause_for_a_rerun(knobs: dic
 def test_restore_all_fails_closed_on_no_snapshot(
     accept_empty: list[str], rc: int, lines: list[str], hold: list[str] | None, resumed: set[str], capsys
 ) -> None:
-    """restore-all passes a PVC with no snapshot that --accept-empty doesn't name, or lifts the hold."""
+    """restore-all passes, or lifts the hold for, a PVC with no snapshot that --accept-empty doesn't name, or doesn't accept and lift one it names."""
     cluster = _Cluster(logs=_NO_SNAPSHOT_LOG, hold=["ns-demo/pvc-drill"])
     assert _run(cluster, **_ALL, accept_empty=accept_empty) == rc
     assert capsys.readouterr().out.splitlines() == [*_DRILL_WRITTEN, *lines]
@@ -602,7 +602,7 @@ def test_pvc_unbound_after_selection_fails_unplaced(capsys) -> None:
 def test_hold_stays_until_restore_all_restores_or_retires_every_repo(
     hold: list[str], flags: dict, rc: int, lines: list[str], changes: list[list[str]], capsys
 ) -> None:
-    """A source resumes before restore --all has restored or retired each repo in the hold, or the hold outlives the run."""
+    """A source resumes before restore --all has restored or retired every repo in the hold, or once it has, the hold isn't deleted before the resume."""
     cluster = _Cluster(hold=hold)
     assert _run(cluster, **flags) == rc
     assert capsys.readouterr().out.splitlines() == [*_restored("demo/drill"), *lines]

@@ -148,7 +148,7 @@ elif command != "daemon-reload":
 
 
 def fake_systemctl(bin_dir: Path, *, running: bool = True, fail: str = "", is_active_rc: int | None = None) -> Path:
-    """A systemctl in bin_dir for one unit (fail: a command that exits 1; is_active_rc: is-active's exit); returns its log, one line per call."""
+    """A systemctl in bin_dir for one unit (fail: a command that exits 1; is_active_rc: is-active's exit, 3 inactive, 4 no such unit); returns its log, one line per call."""
     fake_tool(bin_dir, "systemctl", f"#!{sys.executable}\nFAIL, IS_ACTIVE_RC = {fail!r}, {is_active_rc!r}{_SYSTEMCTL}")
     (bin_dir / "state").write_text("active enabled" if running else "inactive disabled", encoding="utf-8")
     log = bin_dir / "systemctl.log"

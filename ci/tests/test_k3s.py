@@ -275,7 +275,7 @@ def test_k3s_writes_mount_dropin_and_disables_opposite_unit(tmp_path: Path, mode
 def test_k3s_opposite_unit_missing_is_fine_and_its_error_fails(
     tmp_path: Path, unit: bool, fail: str, calls: list[str], refusal: tuple[str, str] | None
 ) -> None:
-    """A missing opposite unit fails the run, or a systemctl error on it doesn't."""
+    """A missing opposite unit fails the run or is asked about (a show fails here), or a systemctl error on it doesn't."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin", fail=fail)
     (tmp_path / "systemd").mkdir()
@@ -375,7 +375,7 @@ def test_token_read_stops_visibly_before_any_decrypt(tmp_path: Path, broken, ref
 
 
 def test_a_loose_key_file_is_still_read(tmp_path: Path) -> None:
-    """A key file that is not mode 0600 stops a k3s play."""
+    """A key file that is not mode 0600 stops a k3s play, or warns of it again (the opening play warns once a run)."""
     tokens = _tokens(tmp_path)
     Path(tokens["sops_age_key_file"]).chmod(0o644)
     run = _read_tokens(tmp_path, tokens)

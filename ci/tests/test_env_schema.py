@@ -248,7 +248,7 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
     ],
 )  # fmt: skip
 def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:
-    """A .sops.yaml with an edited, extra or missing env rule passes validate_env_tree or validate_one_env (#167)."""
+    """A .sops.yaml with an edited, extra or missing env rule passes validate_env_tree or validate_one_env (#167); SOPS would apply an edited one too."""
     _write_env(tmp_path)
     text = sops_yaml if isinstance(sops_yaml, str) else yaml.safe_dump(sops_yaml, sort_keys=False)
     (tmp_path / ".sops.yaml").write_text(text, encoding="utf-8")
