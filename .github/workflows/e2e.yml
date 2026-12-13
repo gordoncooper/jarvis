@@ -215,6 +215,7 @@ jobs:
           [[ "${target}" =~ ^rest:http://([a-z0-9-]+)\.([a-z0-9-]+)\.svc\.cluster\.local:([0-9]+)/$ ]] \
             || { echo "::error::the env's off-host target is not a rest-server in the cluster"; exit 1; }
           service="${BASH_REMATCH[1]}" namespace="${BASH_REMATCH[2]}" port="${BASH_REMATCH[3]}"
+          printf 'OFFSITE_SERVICE=%s\nOFFSITE_NAMESPACE=%s\nOFFSITE_PORT=%s\n' "${service}" "${namespace}" "${port}" >> "${GITHUB_ENV}"
           image="$(.venv/bin/python -c 'import sys, yaml; print(next(yaml.safe_load_all(open(sys.argv[1])))["spec"]["template"]["spec"]["containers"][0]["image"])' \
             core/platform/backups/rest-server.yaml)"
           kubectl create namespace "${namespace}"
@@ -710,7 +711,8 @@ jobs:
           before="$(applied)"
           made_before="$(made)"
           switch off
-          gone="$(LC_ALL=C comm -23 <(printf '%s\n' "${before}") <(applied))"
+          after="$(applied)"
+          gone="$(LC_ALL=C comm -23 <(printf '%s\n' "${before}") <(printf '%s\n' "${after}"))"
           [[ -n "${gone}" ]] || fail "switching App DNS off took nothing out of Flux's inventories"
           printf '%s\n' "${gone}" | sed 's/^/pruned: /' | tee -a "${GITHUB_STEP_SUMMARY}"
           # What each pruned HelmRelease's Helm made, as found while it ran: "<kind>/<namespace or ->/<name>" lines.
@@ -721,7 +723,8 @@ jobs:
             helm_made+="${found}"$'\n'
           done
           for attempt in $(seq 1 30); do
-            still="$(left "${gone}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(made | cut -d' ' -f2- | LC_ALL=C sort))"
+            now="$(made | cut -d' ' -f2-)"
+            still="$(left "${gone}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(LC_ALL=C sort <<<"${now}"))"
             [[ -z "${still}" ]] && break
             [ "${attempt}" -lt 30 ] || fail "still there 5 minutes after App DNS went off: ${still//$'\n'/; }"
             sleep 10
@@ -806,9 +809,7 @@ jobs:
             || { kubectl -n platform-backups logs job/restic-offsite-e2e --tail 50 || true; exit 1; }
           kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":false}}'
           kubectl -n platform-backups logs job/restic-offsite-e2e | tee -a "${GITHUB_STEP_SUMMARY}"
-          target="$(kubectl -n platform-backups get secret backups-offsite -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
-          [[ "${target}" =~ ^rest:http://([a-z0-9-]+)\.([a-z0-9-]+)\.svc\.cluster\.local:([0-9]+)/$ ]]
-          kubectl -n "${BASH_REMATCH[2]}" port-forward "service/${BASH_REMATCH[1]}" "18000:${BASH_REMATCH[3]}" >/dev/null 2>&1 &
+          kubectl -n "${OFFSITE_NAMESPACE}" port-forward "service/${OFFSITE_SERVICE}" "18000:${OFFSITE_PORT}" >/dev/null 2>&1 &
           forward=$!
           trap 'kill "${forward}" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
@@ -816,14 +817,15 @@ jobs:
             [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
             sleep 1
           done
-          # Core's layout: one repository per PVC, ns-<namespace>/pvc-<pvc>, here as on the backup host.
-          export RESTIC_REPOSITORY="rest:http://127.0.0.1:18000/ns-app-notes/pvc-data"
+          # notes' repository at the same path on the target as on the apps server.
+          repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
+          export RESTIC_REPOSITORY="rest:http://127.0.0.1:18000/${repository#rest:http://*/}"
           RESTIC_PASSWORD="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d)"
           export RESTIC_PASSWORD
           file="$(restic ls latest --json | jq -r 'select((.type? // "") == "file" and ((.path? // "") | endswith("/e2e-restore.txt"))) | .path')"
           [[ -n "${file}" && "$(restic dump latest "${file}")" == "${E2E_MARKER}" ]] \
             || { echo "::error::notes' e2e-restore.txt does not read back from the off-host copy"; exit 1; }
-          echo "off-host copy: notes' ${file} reads back from ns-app-notes/pvc-data's copy" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "off-host copy: notes' ${file} reads back from ${repository#rest:http://*/}'s copy" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill

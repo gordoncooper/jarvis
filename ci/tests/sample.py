@@ -2,7 +2,7 @@
 
 Core ships no env of its own. Tests and the env-level rule checks run on an instance written by
 the same code jarvis init runs (jarvis/env/scaffold.py), then edited as an owner would: more
-nodes, the sample hosted apps from the apps fixture, and placeholder sealed files for what an
+nodes, the sample hosted apps from the apps fixture, and stand-in sealed files for what an
 owner seals by hand. Its secrets are sealed to a throwaway age key that stays in the instance's
 own .age/ folder. Like an env jarvis init writes with no --feature, it is core only unless its
 caller lists features; this script lists every one.
@@ -17,7 +17,6 @@ import atexit
 import dataclasses
 import functools
 import os
-import secrets
 import shutil
 import subprocess
 import sys
@@ -194,7 +193,7 @@ def _render_sealed(root: Path, sample: scaffold.EnvSpec, env_dir: Path) -> None:
     if "offsite-backup-copy" in sample.features:
         # The owner seals the target's login by hand; e2e's rest-server stands in, with no login.
         _seal(root, name, "backups-offsite", "platform-backups",
-              {"RESTIC_REPOSITORY": OFFSITE_TARGET, "RESTIC_PASSWORD": secrets.token_urlsafe(32)})  # fmt: skip
+              {"RESTIC_REPOSITORY": OFFSITE_TARGET, "RESTIC_PASSWORD": "placeholder"})  # fmt: skip
     if "alerts" in sample.features:
         # The owner seals the target's webhook; testapp stands in for it.
         _seal(root, name, "alerts-notify", "flux-system", {"address": ALERTS_TARGET})
