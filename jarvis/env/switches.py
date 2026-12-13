@@ -79,7 +79,7 @@ def _kustomize(kind: str, resources: list[str], components: list[str]) -> dict[s
 
 
 def platform_configs(data: dict[str, Any], *, extra_components: Sequence[str] = ()) -> str:
-    """The env's platform-configs list: core configs, the two sealed files bootstrap-secrets writes, features' patches, extra_components."""
+    """The env's platform-configs list: core configs, the two sealed files jarvis secrets writes, features' patches, extra_components."""
     enabled = names(data)
     components = [_CORE_PATH + f"{_features.FOLDER}/{name}/{_features.PATCHES}" for name in _features.ROWS
                   if name in enabled and _features.has_patches(name)]  # fmt: skip

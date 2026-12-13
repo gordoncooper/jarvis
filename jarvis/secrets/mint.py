@@ -424,7 +424,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
             created.append(str(ca_root.relative_to(_repo_root())))
     if not ca_root.exists() and ca_secret.exists():
         print(
-            f"bootstrap-secrets: {ca_root.relative_to(_repo_root())} is missing; "
+            f"secrets: {ca_root.relative_to(_repo_root())} is missing; "
             "decrypting tls.crt needs the age key",
             file=sys.stderr,
         )
@@ -500,7 +500,7 @@ def _apps_needing_credentials(env_dir: Path) -> list[str]:
     try:
         apps_root = _apps_checkout.apps_repo_root(env_dir)
     except _apps_checkout.AppsRepoError as exc:
-        raise SystemExit(f"bootstrap-secrets: the env's apps decide which credentials to mint: {exc}") from exc
+        raise SystemExit(f"secrets: the env's apps decide which credentials to mint: {exc}") from exc
     return _app_backups.needing_credentials(data, apps_root)
 
 
@@ -641,7 +641,7 @@ def main(argv: list[str] | None = None) -> int:
         for rel in created:
             print(f"created {rel}")
     else:
-        print("bootstrap-secrets: all files present; nothing changed")
+        print("secrets: all files present; nothing changed")
     return 0
 
 

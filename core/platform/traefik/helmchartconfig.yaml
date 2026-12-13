@@ -1,6 +1,6 @@
 # Routes are Gateway API only: without the Ingress and CRD providers, an Ingress or a Traefik
 # IngressRoute routes nothing. The chart reads the Service type from service.spec.type, and copies
-# its LoadBalancer Service's address to each Gateway's status.addresses, which App DNS answers with.
+# its LoadBalancer Service's address to each Gateway's status.addresses.
 # websecure's readTimeout: Traefik 3's 60 s default covers the whole request body, so it cut off
 # any upload that took longer. An hour is room for a multi-GB upload on a slow LAN link, and
 # still bounds a request's headers, which Traefik gives no timeout of their own.
@@ -14,7 +14,7 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   # k3s's own value for the chart. A HelmChartConfig defaults it to reinstall, which overrides the
-  # chart's: a failed upgrade would uninstall Traefik, both doors with it, before reinstalling it.
+  # chart's: a failed upgrade would uninstall Traefik, the Gateway with it, before reinstalling it.
   failurePolicy: retry
   valuesContent: |-
     ingressClass:

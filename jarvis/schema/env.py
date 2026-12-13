@@ -33,7 +33,7 @@ ROOT_SOURCE = "flux-system"
 SYNC_FILE = "sync.yaml"
 # The sealed read-only deploy key an ssh:// root reads with.
 DEPLOY_KEY_FILE = "flux-deploy-key.sops.yaml"
-# Sealed once bootstrap-secrets has run; platform-configs applies the last two.
+# Sealed once jarvis secrets has run; platform-configs applies the last two.
 _BOOTSTRAP_SEALED = ("k3s-token", "cert-manager-ca", "backups-restic")
 # Each values file and the schema that holds its shape. switches_problems applies switches'.
 _FILES = {

@@ -1,4 +1,4 @@
-"""Shared SOPS encryption helpers (bootstrap-secrets, seal)."""
+"""Shared SOPS encryption helpers (jarvis secrets, jarvis encrypt)."""
 
 from __future__ import annotations
 
