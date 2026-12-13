@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 import sample
 import yaml
+from ansible_role_proof import fake_tool
 
+from jarvis.checks import rendered
 from jarvis.checks.rendered import _chart, _key, core_rules, git_rules, kubeconform, policies
-from support import REPO_ROOT, ExampleCopy, flux_built, render_switches, set_switches
+from support import REPO_ROOT, ExampleCopy, flux_built, render_switches, sample_root, set_switches
 
 PINNED = "registry.example/app:1.0@sha256:" + "a" * 64
 PROBE = {"httpGet": {"path": "/", "port": 80}}
@@ -255,3 +259,76 @@ def test_an_oci_chart_is_rendered_from_the_digest_flux_pulls(ref: dict, pulled: 
     release = {"apiVersion": RELEASE, "kind": "HelmRelease", "metadata": {"name": "demo", "namespace": "flux-system"},
                "spec": {"chartRef": {"kind": "OCIRepository", "name": "demo"}}}  # fmt: skip
     assert _chart(release, {_key(source): source}) == pulled
+
+
+# helm pull: a stand-in chart for every release (FAKE_PULL=copy) or a failure (fail); anything else is the real helm.
+_HELM = """#!/bin/sh
+if [ "$1" = pull ]; then
+  [ "$FAKE_PULL" = fail ] && { echo "Error: registry unreachable" >&2; exit 1; }
+  for arg; do [ "$prev" = --destination ] && cp "$STAND_IN" "$arg"; prev=$arg; done
+  exit 0
+fi
+exec "$REAL_HELM" "$@"
+"""
+
+
+@pytest.fixture
+def chart_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """An empty jarvis cache, every chart host out of reach, and the run's chart reads forgotten before and after."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    rendered._pulled.cache_clear()
+    rendered.helm_template.cache_clear()
+    yield tmp_path / "cache" / "jarvis" / "charts"
+    rendered._pulled.cache_clear()
+    rendered.helm_template.cache_clear()
+
+
+def _pull_as(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """helm pull, from here on, does what mode says (_HELM)."""
+    chart = tmp_path / "stand-in"
+    (chart / "templates").mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: stand-in\nversion: 0.0.1\n", encoding="utf-8")
+    (chart / "templates" / "cached.yaml").write_text(
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-cached\n  namespace: {{ .Release.Namespace }}\n",
+        encoding="utf-8")
+    real = shutil.which("helm")
+    subprocess.run([real, "package", str(chart), "--destination", str(tmp_path)], check=True, capture_output=True)
+    fake_tool(tmp_path / "bin", "helm", _HELM)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("REAL_HELM", str(real))
+    monkeypatch.setenv("STAND_IN", str(tmp_path / "stand-in-0.0.1.tgz"))
+    monkeypatch.setenv("FAKE_PULL", mode)
+
+
+_RELEASES = {"flux-operator": "flux-system", "volsync": "volsync", "kyverno": "kyverno", "cert-manager": "platform-cert-manager"}
+
+
+def test_validate_renders_each_chart_from_the_cache_with_its_host_out_of_reach(
+    chart_cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: once a run has pulled the env's charts, validate renders each from the cache with every chart host out of
+    reach, and pulls none again."""
+    path = os.environ["PATH"]
+    _pull_as(tmp_path, monkeypatch, "copy")
+    assert rendered.env_objects(sample_root(), "env-00")[1] == []
+    monkeypatch.setenv("PATH", path)
+    rendered._pulled.cache_clear()
+    rendered.helm_template.cache_clear()
+    docs, problems, _k3s = rendered.env_objects(sample_root(), "env-00")
+    assert problems == []
+    assert {(doc["metadata"]["namespace"], doc["metadata"]["name"]) for doc in docs if doc["metadata"]["name"].endswith("-cached")} == {
+        (namespace, f"{name}-cached") for name, namespace in _RELEASES.items()}
+
+
+def test_validate_fails_each_chart_it_cannot_pull(chart_cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a chart the cache lacks and its host can't serve fails validate, naming its release, rather than going
+    unchecked; the failed pull leaves nothing a later run would read as cached."""
+    _pull_as(tmp_path, monkeypatch, "fail")
+    docs, problems, _k3s = rendered.env_objects(sample_root(), "env-00")
+    assert sorted(problems) == sorted(f"HelmRelease flux-system/{name}: Error: registry unreachable" for name in _RELEASES)
+    assert [doc for doc in docs if doc["metadata"]["name"].endswith("-cached")] == []
+    assert list(chart_cache.iterdir()) == []

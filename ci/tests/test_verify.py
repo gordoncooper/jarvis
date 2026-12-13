@@ -17,11 +17,12 @@ import yaml
 
 from jarvis.backups.restore import HOLD_NAME
 from jarvis.env import flux_state
+from jarvis.verify import apps as verify_apps
 from jarvis.verify import backups as verify_backups
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
-from jarvis.verify.common import Context
+from jarvis.verify.common import CheckError, Context
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
 from support import REPO_ROOT, completed, write_env_marker, yaml_error
 
@@ -601,6 +602,27 @@ def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path) -> None
     ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
     [freshness] = [check for _order, label, check in verify_backups.backups_checks(ctx) if label == "backup freshness"]
     assert freshness() is None
+
+
+@pytest.mark.parametrize(("namespace", "outcome"), [
+    pytest.param("app-hand-made", None, id="unlisted-namespace"),
+    pytest.param("app-shop", "app-shop/data: annotated backup: none, and the app file does not declare them backup: false",
+                 id="listed-app"),
+])  # fmt: skip
+def test_hosted_app_volumes_judges_only_listed_apps(tmp_path: Path, namespace: str, outcome: str | None) -> None:
+    """Rule: hosted app volumes judges each listed app's namespace, and no other app- namespace."""
+    env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
+    (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
+    (env_dir / "values" / "apps.yaml").write_text("repository: https://example.invalid/o/apps\napps:\n  shop:\n    version: v1.0.0\n",
+                                                  encoding="utf-8")
+    cluster = Cluster(pvcs=[("app", "data"), (namespace, "data")], claim_annotations={"backup": "none"})
+    ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
+    [volumes] = [check for _order, label, check in verify_apps.apps_checks(ctx) if label == "hosted app volumes"]
+    try:
+        judged = volumes()
+    except CheckError as exc:
+        judged = str(exc)
+    assert judged == outcome
 
 
 _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/restic-check-2 -n platform-backups"

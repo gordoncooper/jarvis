@@ -95,7 +95,7 @@ def apps_repo_root(env_dir: Path) -> Path:
     if not url:
         raise AppsRepoError(f"envs/{env_dir.name}/{_apps.APPS_VALUES}: no {_apps.REPOSITORY} to read the apps from")
     checkout, unreachable = _fetch(url)
-    then = f"; pin a version {url} tags"
+    then = f"; pin a version that {url} tags"
     if unreachable:
         then = f"; it is not cached, and {url} could not be reached ({unreachable}): pin a version cached there, or retry once it is reachable"
     return _pinned_view(checkout, env_dir, then)

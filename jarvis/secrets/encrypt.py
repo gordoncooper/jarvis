@@ -46,7 +46,7 @@ def seal(
         raise SystemExit(f"{out} exists; pass --force to replace")
     namespace = _sops.clear_namespace(out)
     if namespace is not None and meta.get("namespace") not in (None, namespace):
-        raise SystemExit(f"metadata.namespace must be {namespace}")
+        raise SystemExit(f"{out} holds a Secret in namespace {namespace}; to seal it in {meta['namespace']}, delete the file and seal it again")
     meta["name"] = name
     if namespace is not None:
         meta["namespace"] = namespace

@@ -18,7 +18,7 @@ from jarvis.secrets.sops import SopsError
 
 CREDENTIAL = "backups-restic-app-demo"
 SEGMENTS = "refusing env, namespace or name: only [a-z0-9-] segments are allowed"
-NAMESPACE = "metadata.namespace must be platform-backups"
+NAMESPACE = "{} holds a Secret in namespace platform-backups; to seal it in app-demo, delete the file and seal it again"
 NOT_A_SECRET = "stdin must be a Kubernetes Secret manifest (kind: Secret)"
 
 
@@ -223,7 +223,7 @@ def test_a_replaced_secret_keeps_its_namespace(root: Path, namespace: str | None
     if outcome == NAMESPACE:
         with pytest.raises(SystemExit) as refused:
             encrypt.main(argv)
-        assert (refused.value.code, (root / rel).read_bytes()) == (NAMESPACE, sealed)
+        assert (refused.value.code, (root / rel).read_bytes()) == (NAMESPACE.format(root / rel), sealed)
     else:
         assert encrypt.main(argv) == 0
         assert _opened(root, rel) == _doc(CREDENTIAL, outcome, token="SECOND-VALUE")
