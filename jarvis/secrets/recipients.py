@@ -150,7 +150,8 @@ def add_recovery(instance: Path, env: str) -> str | None:
 
 
 def rotate(instance: Path, env: str, key_file: Path) -> tuple[str, str]:
-    """A new working key in place of the rule's first recipient, the recovery key kept; returns (old, new) public keys."""
+    """A new working key in place of the rule's first recipient, the recovery key kept; returns (old, new) public keys
+    (init and add_recovery put the working key first; key_file may be the recovery key when the working key is lost)."""
     sops_config = instance / ".sops.yaml"
     keys = _age.recipients(sops_config, env)
     if not any(key in keys for key in _age.public_keys(key_file)):

@@ -169,6 +169,7 @@ def kubeconform(docs: list[dict], k3s: str) -> list[str]:
         return [f"k3s version {k3s} names no Kubernetes release"]
     with tempfile.TemporaryDirectory(prefix="jarvis-schemas-") as work:
         _crd_schemas(docs, Path(work))
+        # No CRD is sent: kubernetes-json-schema has none for them, and e2e's API server checks them.
         docs = [doc for doc in docs if doc.get("kind") != "CustomResourceDefinition" and not (doc.get("kind") == "Secret" and "sops" in doc)]
         proc = subprocess.run(
             [_tool("kubeconform"), "-strict", "-output", "json", "-kubernetes-version", kube,

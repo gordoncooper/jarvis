@@ -216,7 +216,8 @@ def _unreported(kubectl: Kubectl, names: list[str]) -> dict[str, str]:
     """Each named node whose kubelet has not renewed its Lease within the Lease's own duration, with since when."""
     # The node controller still shows such a node Ready for a minute after a control-plane restart. Now is the
     # cluster's, the newest kube-system Lease renewal (the API server and each leader renew every few seconds), so
-    # this machine's clock plays no part.
+    # this machine's clock plays no part. renewTime is the node's own clock, so a node whose clock is off by more than
+    # the Lease's duration reads as fresh.
     clock = [at for spec in _leases(kubectl, "kube-system").values() if (at := _renewed(spec))]
     if not clock:
         raise CheckError("no Lease in kube-system to read the cluster's time from")

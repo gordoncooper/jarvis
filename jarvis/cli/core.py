@@ -29,6 +29,8 @@ def _run(command: list[str], what: str, *, hint: str = "", cwd: Path | None = No
     proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
     if proc.returncode:
         lines = [line.strip() for line in (proc.stderr or proc.stdout).splitlines() if line.strip()]
+        # uv prints `error:`, mise `ERROR`: from the first, so mise's closing `[deps] ERROR task failed` doesn't
+        # replace the cause; else every line, as git's reason spans lines.
         first = next((i for i, line in enumerate(lines) if "ERROR" in line or line.startswith("error:")), 0)
         detail = " ".join(lines[first:]) or "no output"
         raise CoreError(f"{what}: {detail}" + (f"; {hint}" if hint else ""))

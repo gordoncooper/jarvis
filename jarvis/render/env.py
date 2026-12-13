@@ -31,8 +31,6 @@ from jarvis.render.cluster_vars import render_document
 REPO_ROOT = PRODUCT_ROOT
 CONFIGMAP_REL = Path("flux") / "generated" / "cluster-vars-configmap.yaml"
 FLUX_DIR = "flux"
-# A render, not a Flux ResourceSet: the app wiring's values are computed and checked (jarvis.apps.values) before
-# anything reaches the cluster, and a ResourceSet would still need them from a generated file.
 
 
 def _render_into(env_dir: Path, repo_root: Path) -> None:
@@ -54,6 +52,8 @@ def _fresh(env_dir: Path, work: Path, repo_root: Path) -> Path:
     return copy
 
 
+# A render, not a Flux ResourceSet: the app wiring's values are computed and checked (jarvis.apps.values) before
+# anything reaches the cluster, and a ResourceSet would still need them from a generated file.
 def render_env(env_dir: Path, repo_root: Path) -> None:
     """Replace env_dir's flux/ with a fresh render; SystemExit names what the values get wrong, and leaves flux/ as it was."""
     with tempfile.TemporaryDirectory() as work:

@@ -48,7 +48,8 @@ class SopsError(Exception):
 
 
 def reason(result: subprocess.CompletedProcess[str]) -> str:
-    """sops's own reason for a failed run, on one line; sops prints no secret value on a failure."""
+    """sops's own reason for a failed run: every line it printed, as a failed decrypt's cause comes before its generic tail."""
+    # sops prints no secret value on a failure.
     lines = [line.strip() for line in (result.stderr or result.stdout or "").splitlines() if line.strip()]
     return " ".join(lines) or f"exit status {result.returncode}"
 
