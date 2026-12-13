@@ -74,7 +74,9 @@ the upgrade.
   `app-<x>` no longer fails it; the dropped namespace is still reported, and core's backup check
   still fails any volume there not marked `backup: none`.
 - `jarvis encrypt` always takes `--name`. With `--force` it keeps the replaced Secret in the
-  namespace its sealed file names, and refuses a manifest that names another.
+  namespace its sealed file names, and refuses a manifest that names another with `<file> holds a
+  Secret in namespace <namespace>; to seal it in <other>, delete the file and seal it again`, where
+  it said `metadata.namespace must be <namespace>`.
 - What the env opens for a hosted app is the render's: `jarvis render` writes each app's folder,
   `flux/apps/<app>/` (core's app template and `network.yaml`), and the app's wiring applies it.
   NetworkPolicies `env-internet`, `env-lan-all`, `env-need-<need>` and `env-backups` replace

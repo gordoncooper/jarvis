@@ -13,6 +13,7 @@ import yaml
 
 from jarvis import features as _features
 from jarvis.apps import values as _apps
+from jarvis.checks.flux_build import env_tree
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
@@ -310,13 +311,13 @@ def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, mon
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
-    """Rule: the render gives each listed app a folder under flux/apps/ that its wiring applies: core's template for a
-    chart or deploy/ app, and what the env opens for it (hello-web's internet and files need, with the network ConfigMap
+    """Rule: the env's root applies the apps' wirings, and the render gives each listed app a folder under flux/apps/ that
+    its wiring applies: core's template for a chart or deploy/ app, and what the env opens for it (hello-web's internet and files need, with the network ConfigMap
     every deploy/ app reads; notes' backups while its credential is registered, and hello-web's way in, which lands with
     the provider; lan-demo's LAN port)."""
     flux = sample_root("app-hosting") / "envs" / "env-00" / "flux"
-    wirings = {doc["metadata"]["name"]: doc["spec"]["path"] for doc in yaml.safe_load_all((flux / _apps.GENERATED_REL).read_text(encoding="utf-8"))
-               if doc and doc["kind"] == "Kustomization"}
+    wirings = {doc["metadata"]["name"]: doc["spec"]["path"] for doc in env_tree(flux.parents[2], "envs/env-00/flux").env_docs
+               if doc["kind"] == "Kustomization" and doc["metadata"]["name"].startswith("app-")}
     assert wirings == {f"app-{app}-wiring": f"./envs/env-00/flux/apps/{app}" for app in ("hello-web", "notes", "lan-demo")}
     folders = {}
     for app in ("hello-web", "notes", "lan-demo"):

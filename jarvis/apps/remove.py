@@ -44,6 +44,8 @@ from jarvis.verify.common import CheckError, items
 LABEL = "hosting.jarvis.io/app"
 # How long the namespace may take to go, its volumes' finalizers included.
 NAMESPACE_TIMEOUT = "5m"
+# Kept as a module name so the tests can replace it.
+_now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
 class Refused(Exception):
@@ -156,7 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise Failed(f"kubeconfig does not exist: {config}")
         validate_cluster(kubectl_, args.env)
         run(kubectl_, lambda line: print(line, flush=True), env_dir=repo_root / "envs" / args.env, name=args.name,
-            force=args.force, now=datetime.now(UTC), kubectl_line=kubectl_command(config))
+            force=args.force, now=_now(), kubectl_line=kubectl_command(config))
     except Refused as exc:
         print(f"REFUSE app remove: {exc}", flush=True)
         return REFUSED

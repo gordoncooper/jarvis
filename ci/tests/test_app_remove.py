@@ -175,21 +175,25 @@ def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
         pytest.param(Cluster(), "lab", 0, "".join(f"{line}\n" for line in _SAID), id="removed"),
         pytest.param(Cluster(), "other", 1, "FAIL app remove: refusing cluster whose environment marker is not ENV=lab\n",
                      id="wrong-cluster"),
+        pytest.param(Cluster(pvcs=["data"]), "lab", 1, "FAIL app remove: list app-notes PVCs: invalid items\n", id="unreadable-volumes"),
     ],
 )  # fmt: skip
 def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                              cluster: Cluster, marker: str, code: int, out: str) -> None:
-    """Rule: remove reaches only the cluster whose marker names its env, and exits 3 refused, 0 removed, 1 failed."""
+    """Rule: remove reaches only the cluster whose marker names its env, and exits 3 refused, 0 removed, 1 failed, changing
+    nothing unless it removes."""
     _env(tmp_path, {})
     config = tmp_path / "kubeconfig"
     config.write_text("", encoding="utf-8")
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     monkeypatch.setattr(remove, "kubeconfig_for", lambda env: config)
+    monkeypatch.setattr(remove, "_now", lambda: NOW)
     reply = completed([], {"data": {"jarvis_env": marker}})
     monkeypatch.setattr(remove, "kubectl", lambda args, input=None, **kw: reply if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
     assert remove.main(["--env", "lab", "notes"]) == code
     assert capsys.readouterr().out == out
     assert (cluster.calls == []) == (marker != "lab")
+    assert _changes(cluster) == (_REMOVES if code == 0 else [])
 
 
 def _deploy_patches() -> list[dict]:
