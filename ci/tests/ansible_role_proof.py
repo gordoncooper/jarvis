@@ -34,7 +34,8 @@ def _ansible_env(env: Mapping[str, str | None] | None = None) -> dict[str, str]:
 def playbook(
     *args: object, env: Mapping[str, str | None] | None = None, json: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    """ansible-playbook from the Ansible directory with become off; env goes over os.environ (None unsets), and json=True parses the json callback's document into .json."""
+    """ansible-playbook from the Ansible directory with become off; env goes over os.environ (None unsets), and
+    json=True parses the json callback's document into .json. .output is then JSON: escaped values, no banners."""
     env = {**({"ANSIBLE_STDOUT_CALLBACK": "ansible.posix.json"} if json else {}), **(env or {})}
     command = ["ansible-playbook", *map(str, args)]
     proc = subprocess.run(command, cwd=ANSIBLE_DIR, capture_output=True, text=True, check=False, env=_ansible_env(env))
