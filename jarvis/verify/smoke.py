@@ -87,6 +87,7 @@ def open_scratch(ctx: Context) -> None:
         raise CheckError(f"namespace {NAMESPACE} exists and is not jarvis verify's (label {OWNER_LABEL}); nothing was changed")
     if owner == OWNER:
         _remove_namespace(ctx)
+    # jarvis.io/layer: platform is why the core door takes the probe's route and core's rules hold here.
     labels = {OWNER_LABEL: OWNER, "jarvis.io/layer": "platform"}
     body = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NAMESPACE, "labels": labels}}
     _apply(ctx, body, f"create namespace {NAMESPACE}")

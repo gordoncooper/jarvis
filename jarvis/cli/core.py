@@ -109,6 +109,7 @@ def at_tag(core_root: Path, tag: str) -> bool:
 
 def own_release() -> tuple[str, str] | None:
     """(core URL, tag) of the core this CLI came from, from its install record (PEP 610 direct_url.json), or None."""
+    # A core checkout's remotes are its own business: it is told --core-url and --core-ref.
     try:
         record = json.loads(distribution("jarvis").read_text("direct_url.json") or "{}")
     except (PackageNotFoundError, ValueError):

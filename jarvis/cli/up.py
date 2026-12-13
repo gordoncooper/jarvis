@@ -111,7 +111,8 @@ def _server(env: str) -> str:
 
 def wait_for_flux(instance: Path, env: str) -> int:
     """Wait until everything the pushed commit's tree applies is current and Ready, so verify meets no chart still installing."""
-    # The pushed commit's tree, what Flux reads, says what to wait for, whatever this checkout holds.
+    # The pushed commit's tree, what Flux reads, says what to wait for, whatever this checkout holds, so
+    # a layer that applies its children only once it is Ready is waited for like any other.
     with tempfile.TemporaryDirectory() as tip:
         revision, unread = read_tip(instance, env, Path(tip))
         expected, error = expected_objects(Path(tip), env) if not unread else ({}, None)

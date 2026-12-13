@@ -1,4 +1,4 @@
-"""Create-if-missing SOPS bootstrap secrets for an env. Never overwrites.
+"""Create-if-missing SOPS bootstrap secrets for an env. Never overwrites a sealed file, except under `--rotate`.
 
 Also writes envs/<env>/ca.crt, the public CA certificate, and never the key.
 A new CA permits only that env's dns_suffix. A backups-restic file git already
