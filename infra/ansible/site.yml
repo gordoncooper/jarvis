@@ -103,7 +103,7 @@
   pre_tasks:
     - name: Say the flux-operator play is skipped in check mode
       ansible.builtin.debug:
-        msg: "check mode: skipping the Flux Operator play; run jarvis site --tags flux-operator to include it"
+        msg: "check mode: skipping the Flux Operator play; run jarvis site --check --tags flux-operator to include it"
       when: ansible_check_mode and 'flux-operator' not in ansible_run_tags
       tags: [always]
   roles:

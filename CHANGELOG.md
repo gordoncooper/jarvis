@@ -12,6 +12,8 @@ the upgrade.
 - `jarvis secrets` starts its lines with `secrets:` where it said `bootstrap-secrets:`, the pre-CLI
   name, and `jarvis encrypt --help` names `jarvis secrets` where it named `bootstrap-secrets` and
   `seal`.
+- `jarvis site --check` tells an operator to run `jarvis site --check --tags flux-operator` to
+  include the Flux Operator play, where it said "run with TAGS=flux-operator".
 
 ## v0.8.8
 
