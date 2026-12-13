@@ -1,22 +1,4 @@
-"""What an env's Flux Kustomizations apply, built by Flux itself (`flux build kustomization`).
-
-The env checks read the objects the cluster would get. Flux does the work: the kustomize build of
-each path (a directory with no kustomization file included), its components, and postBuild
-substitution, strictly, so a variable with no value and no default fails the build as it fails
-the reconcile. This module does two things Flux's offline build cannot:
-
-- lay out the root artifact once: the env repository's files, with core's core/ where sync.yaml's
-  root GitRepository includes it (fromPath core);
-- walk the tree. `flux build --recursive --dry-run` builds a child before its parent's
-  substitution reaches it, and skips substituteFrom, so each Kustomization is built on its own:
-  first the root (sync.yaml's), then every Kustomization a built path applies. Before each build,
-  its substituteFrom ConfigMaps are read from the objects already built (the env's cluster-vars
-  ConfigMap is one) and handed to Flux as substitute values, its inline substitute winning, as on
-  the cluster.
-
-A Kustomization that reads another source (a hosted app's, from the apps repository) is listed
-with no objects, as partial: the app checks read those.
-"""
+"""What an env's Flux Kustomizations apply, built by Flux itself (`flux build kustomization`)."""
 
 from __future__ import annotations
 
@@ -46,9 +28,7 @@ _SOPS_MASK = "**SOPS**"
 
 @dataclass(frozen=True)
 class FluxPath:
-    """What one Flux Kustomization applies, as Flux builds it. parent is the Kustomization whose
-    path applies it, or None for one the env's flux tree applies. partial: its source is not the
-    root artifact, so its objects are not built here."""
+    """What one Flux Kustomization applies, as Flux builds it; partial: from another source, so not built here."""
 
     kustomization: dict
     parent: dict | None
@@ -80,8 +60,7 @@ def _name(doc: dict) -> str:
 
 @contextlib.contextmanager
 def root_artifact(root: Path, env_rel: str) -> Iterator[Path]:
-    """The root artifact Flux reads for the env, in a temporary folder: the env's files, with the
-    core tree of the core running this code (core_root, the env's pin) where sync.yaml includes it."""
+    """The root artifact Flux reads for the env, in a temporary folder: the env's files and this core's core/."""
     core = _paths.core_root() / CORE_SOURCE_DIR
     with tempfile.TemporaryDirectory(prefix="jarvis-artifact-") as work:
         stage = Path(work)
@@ -93,8 +72,7 @@ def root_artifact(root: Path, env_rel: str) -> Iterator[Path]:
 
 
 def _substitute_from(doc: dict, built: list[dict]) -> tuple[dict[str, str], list[str]]:
-    """doc's postBuild values as Flux merges them: each substituteFrom ConfigMap or Secret in order,
-    found among the objects already built, then the inline substitute over them."""
+    """doc's postBuild values as Flux merges them: each substituteFrom in order, then the inline substitute."""
     post_build = (doc.get("spec") or {}).get("postBuild") or {}
     values: dict[str, str] = {}
     problems: list[str] = []
@@ -126,10 +104,7 @@ def _substitute_from(doc: dict, built: list[dict]) -> tuple[dict[str, str], list
 
 
 def build(artifact: Path, doc: dict, values: dict[str, str]) -> tuple[list[dict], str | None]:
-    """The objects doc applies, built by `flux build kustomization --dry-run --strict-substitute`
-    from the artifact, with values as its substitute (substituteFrom resolved by the caller).
-    --in-memory-build: Flux writes the kustomization file it generates for a plain directory in
-    memory, never into the repository."""
+    """The objects doc applies, built by `flux build kustomization` with values as its substitute."""
     flux = shutil.which("flux")
     if flux is None:
         return [], "flux not found on PATH (run jarvis doctor)"
@@ -144,6 +119,7 @@ def build(artifact: Path, doc: dict, values: dict[str, str]) -> tuple[list[dict]
     target = artifact / path.strip().removeprefix("./")
     if not target.is_dir():
         return [], f"spec.path {path} is not a directory in the root artifact"
+    # --in-memory-build: the kustomization file Flux generates for a plain directory never lands in the repository.
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", prefix="jarvis-ks-") as handle:
         yaml.safe_dump({**doc, "spec": spec}, handle)
         handle.flush()
@@ -180,6 +156,8 @@ def _walk(root: Path, env_rel: str) -> EnvTree:
             return EnvTree(env_docs, [], error)
         built = list(env_docs)
         paths: list[FluxPath] = []
+        # Each Kustomization is built on its own, its substituteFrom read from what is built already:
+        # `flux build --recursive` builds a child before its parent's substitution reaches it, and skips substituteFrom.
         queue: list[tuple[dict, dict | None]] = [(doc, None) for doc in env_docs if is_flux_kustomization(doc) and _name(doc) != ROOT_SOURCE]
         while queue:
             doc, parent = queue.pop(0)
@@ -196,8 +174,7 @@ def _walk(root: Path, env_rel: str) -> EnvTree:
 
 
 def _fingerprint(root: Path, env_rel: str) -> str:
-    """Every file the walk can read for the env: its tree and core's, so a cached walk is redone
-    whenever one changes (the tests edit trees between checks)."""
+    """Every file the walk can read for the env, so a cached walk is redone whenever one changes."""
     digest = hashlib.sha256()
     for base in (root / env_rel.rstrip("/").rsplit("/flux", 1)[0], _paths.core_root() / CORE_SOURCE_DIR):
         if not base.exists():

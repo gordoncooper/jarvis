@@ -1,10 +1,4 @@
-"""The env's age keys: the working key on the controller, and the recipients in .sops.yaml.
-
-Every env's secrets are encrypted to two recipients of its own: the working key, kept on the
-controller at age_key_file, and an offline recovery key, whose private half jarvis init or env
-add shows once and then lives only where the owner keeps it. Losing the working key is then not
-fatal, and no env's key opens another env's secrets.
-"""
+"""The env's age keys: the working key on the controller, and the recipients in .sops.yaml."""
 
 from __future__ import annotations
 
@@ -43,8 +37,7 @@ def key_path(raw: str | None) -> Path:
 
 
 def public_keys(path: Path) -> list[str]:
-    """The public key of each identity in a key file, newest first (jarvis secrets --rotate age
-    puts the new identity first and leaves the old one until the owner retires it)."""
+    """The public key of each identity in a key file, newest first (jarvis secrets --rotate age puts the new one first)."""
     proc = subprocess.run(["age-keygen", "-y", str(path)], capture_output=True, text=True, check=False)
     found = proc.stdout.split()
     if proc.returncode or not found or not all(PUBLIC_KEY.fullmatch(key) for key in found):
@@ -87,8 +80,7 @@ def _rule_for(env: str) -> dict[str, str]:
 
 
 def is_rule_for(rule: object, env: str) -> bool:
-    """True when rule is exactly the creation rule jarvis writes for env, whatever its recipients.
-    A rule edited by hand is no env's, so it fails validate rather than being half read."""
+    """True when rule is exactly the creation rule jarvis writes for env, whatever its recipients; a hand edit is no env's."""
     return isinstance(rule, dict) and {key: value for key, value in rule.items() if key != "age"} == _rule_for(env)
 
 
@@ -103,8 +95,7 @@ def creation_rules(sops_config: Path) -> list:
 
 
 def write_creation_rules(sops_config: Path, rules: list) -> None:
-    """Write .sops.yaml's creation rules, keeping its other keys. jarvis writes it as YAML, with no
-    comments."""
+    """Write .sops.yaml's creation rules, keeping its other keys (as YAML, with no comments)."""
     data = (yaml.safe_load(sops_config.read_text(encoding="utf-8")) or {}) if sops_config.is_file() else {}
     sops_config.write_text(yaml.safe_dump({**data, "creation_rules": rules}, sort_keys=False), encoding="utf-8")
 

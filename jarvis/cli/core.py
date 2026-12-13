@@ -1,11 +1,4 @@
-"""Which core checkout runs a command: the core the env pins.
-
-An env pins core with core_git_ref (refs/tags/<tag>, or a branch it follows) and core_git_repo_url
-in its values/cluster-vars.yaml. A command runs here when this checkout is exactly that tag.
-Otherwise, and always for a branch, it runs from a checkout of the tag, or of the branch's tip, in
-the user's cache, set up from that checkout's own mise.lock and uv.lock. So the CLI, the checks and
-the cluster run the same core, and two envs in one repo can pin different releases.
-"""
+"""Which core checkout runs a command: the core the env pins, so the CLI, the checks and the cluster run the same core."""
 
 from __future__ import annotations
 
@@ -32,10 +25,7 @@ class CoreError(Exception):
 
 
 def _run(command: list[str], what: str, *, hint: str = "", cwd: Path | None = None, env: dict[str, str] | None = None) -> str:
-    """One step of setting up a core checkout; returns what it printed. A failure names the step
-    (what) and keeps the tool's own reason: from its first error line on (uv's `error:` or mise's
-    `ERROR`, before mise's closing `[deps] ERROR task failed`), else all it printed, as git's reason
-    spans lines."""
+    """One step of setting up a core checkout; returns what it printed, or fails naming the step and the tool's reason."""
     proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
     if proc.returncode:
         lines = [line.strip() for line in (proc.stderr or proc.stdout).splitlines() if line.strip()]
@@ -57,8 +47,7 @@ def runs_here(instance: Path, env: str, ref: str) -> bool:
 
 
 def checkout(env_dir: Path, ref: str, url: str | None) -> Path:
-    """The cached checkout of the core the env pins (ref, from url), cloned and set up on first use:
-    its tag, or the tip of the branch it follows, which a WARN names, as --core names its checkout."""
+    """The cached checkout of the core the env pins (ref, from url): its tag, or the tip of the branch it follows."""
     tag = ref.removeprefix(TAG_PREFIX) if ref.startswith(TAG_PREFIX) else None
     if url is None:
         # Nothing to fetch from: only a tag's checkout already in the cache runs.
@@ -117,12 +106,7 @@ def at_tag(core_root: Path, tag: str) -> bool:
 
 
 def own_release() -> tuple[str, str] | None:
-    """(core URL, tag) of the core this CLI came from, or None when it cannot tell.
-
-    An installed CLI (uv tool install git+<url>@<tag>) knows both from its install record (PEP 610
-    direct_url.json). A core checkout's remotes are its own business: it is told --core-url and
-    --core-ref.
-    """
+    """(core URL, tag) of the core this CLI came from, from its install record (PEP 610 direct_url.json), or None."""
     try:
         record = json.loads(distribution("jarvis").read_text("direct_url.json") or "{}")
     except (PackageNotFoundError, ValueError):
@@ -156,9 +140,7 @@ def setup(core: Path) -> None:
 
 
 def hand_off(core: Path, argv: list[str]) -> None:
-    """Run the command with that checkout's own CLI, replacing this process. One without its CLI is
-    named with its fix: a cached checkout is made again, and --core's is set up with its deps task, its
-    venv in the checkout as setup puts it, whatever UV_PROJECT_ENVIRONMENT the user's shell exports."""
+    """Run the command with that checkout's own CLI, replacing this process; one without its CLI is named with its fix."""
     program = core / ".venv" / "bin" / "jarvis"
     if not program.is_file():
         fix = (f"delete {core} and run again" if core.is_relative_to(cache_dir() / "core")

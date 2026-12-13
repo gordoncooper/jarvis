@@ -1,10 +1,4 @@
-"""Env validation for envs/<env>/ (CONTRACT: schema/CONTRACT.md).
-
-Each values file's shape is its JSON Schema's (schema/*.schema.json, applied by
-jarvis.schema.values). What is here spans fields or files: names against core and the apps
-repository, sealed files against what reads them, and the .sops.yaml rules. That the committed
-flux/ is the render of the values is jarvis render --check's, which jarvis validate also runs.
-"""
+"""Env validation for envs/<env>/ (CONTRACT: schema/CONTRACT.md)."""
 
 from __future__ import annotations
 
@@ -122,8 +116,7 @@ def validate_one_env(repo_root: Path | str, name: str) -> dict[str, Any]:
 
 
 def _sops_problems(root: Path, checked: list[str]) -> list[str]:
-    """One age creation rule per checked env, encrypting only to core's kind of age key, and no rule
-    but the ones jarvis writes for the env folders that exist."""
+    """One age creation rule per checked env, to core's kind of age key, and no rule but the ones jarvis writes."""
     path = root / ".sops.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -232,8 +225,7 @@ def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
 
 
 def _known_hosts_problems(value: str, root_url: str) -> list[str]:
-    """An ssh:// root's host is among flux_known_hosts (by default GitHub's key), so Flux trusts
-    the env repository's host."""
+    """An ssh:// root's host is among flux_known_hosts (by default GitHub's key), so Flux trusts it."""
     host = urlparse(root_url).hostname if root_url.startswith("ssh://") else None
     hosts = {name for line in value.strip().splitlines() for name in line.split()[0].split(",")}
     return [] if host is None or host in hosts else [f"flux_known_hosts holds no key for {host}, the host of flux_git_repo_url"]
@@ -268,8 +260,7 @@ def _feature_sealed(env_dir: Path) -> list[tuple[str, str]]:
 
 
 def switches_problems(env_dir: Path, repo_root: Path) -> list[str]:
-    """Why the env's switches cannot render: a shape its schema refuses, or a feature core does not
-    ship."""
+    """Why the env's switches cannot render: a shape its schema refuses, or a feature core does not ship."""
     rel = _rel(env_dir / _switches.SWITCHES_FILE, repo_root)
     data, errors = _switches.load(env_dir)
     errors = [f"{rel}: {problem}" for problem in errors] or _values.problems("switches", data, rel)
@@ -317,9 +308,7 @@ def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
 
 
 def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules and
-    against its grants: every grant answers an ask, a risky ask has its grant (an internet, LAN or need ask with none
-    WARNs), and each lan-port and provide line opens a Service that exists."""
+    """App hosting's problems hook: its LAN ranges and grants, and each app at its pinned tag against core's rules and its grants."""
     rel = f"envs/{env_dir.name}/{_apps.APPS_VALUES}"
     settings = _features.settings(env_dir, "app-hosting")[0]
     data, _ = _apps.load_values(env_dir)
@@ -383,8 +372,7 @@ def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:
 
 
 def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list[str]:
-    """Each listed feature has its sealed files, and what its secrets hook says it lacks. A sealed file nothing reads is
-    a credential with no owner, so it fails."""
+    """Each listed feature's sealed files and what its secrets hook says it lacks; a sealed file nothing reads fails."""
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [

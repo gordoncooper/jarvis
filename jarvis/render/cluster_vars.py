@@ -1,8 +1,4 @@
-"""Render flux-system/cluster-vars from an allow-list of cluster keys.
-
-Ansible keeps reading values/cluster-vars.yaml. Host-only keys are not published.
-Lists and maps are JSON-encoded strings so postBuild substitution can reference them.
-"""
+"""Render flux-system/cluster-vars from an allow-list of cluster keys."""
 
 from __future__ import annotations
 
@@ -32,6 +28,7 @@ CLUSTER_VARS_PUBLISHED = frozenset(
 
 
 def _flatten_value(value: Any) -> str:
+    # Lists and maps as JSON strings, so postBuild substitution can reference them.
     if isinstance(value, (list, dict)):
         return json.dumps(value, separators=(",", ":"))
     if isinstance(value, bool):

@@ -124,8 +124,7 @@ def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
 
 
 def check_hook(instance: Path) -> list[tuple[str, str]]:
-    """The pre-commit hook jarvis init installs: a fresh clone does not have it, and one an older
-    release installed is replaced with this one's."""
+    """The pre-commit hook jarvis init installs, put in a clone that lacks it or in place of an older release's."""
     from jarvis.env.scaffold import HOOK_MARK, PRE_COMMIT, hook_path, install_hook
 
     hook = hook_path(instance)

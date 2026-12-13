@@ -129,8 +129,7 @@ def _wait(
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Poll until predicate holds. On timeout, status says what the object waited on showed, read
-    before cleanup deletes it."""
+    """Poll until predicate holds; on timeout, status says what the waited-on object showed, before cleanup deletes it."""
     deadline = monotonic() + (WAIT_SECONDS if timeout is None else timeout)
     while True:
         if predicate():
@@ -586,8 +585,7 @@ def _restore_command(args: Sequence[str]) -> CompletedProcess[str]:
 
 
 def _raise_for_etcd_pod(kubectl: Kubectl) -> None:
-    """Explain a failed etcd pod before cleanup deletes it: no k3s snapshot yet, a snapshot not
-    yet copied, or else its log, so the reason outlives the pod."""
+    """Explain a failed etcd pod before cleanup deletes it, so the reason outlives the pod."""
     proc = kubectl(["logs", ETCD_POD, "-n", BACKUP_NAMESPACE])
     if proc.returncode:
         return

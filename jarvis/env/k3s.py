@@ -1,5 +1,4 @@
-"""The k3s release an env runs: core's (infra/ansible/group_vars/all.yml) unless its cluster-vars sets
-k3s_version and k3s_sha256, which then override both."""
+"""The k3s release an env runs: core's (infra/ansible/group_vars/all.yml), unless cluster-vars sets k3s_version and k3s_sha256."""
 
 from __future__ import annotations
 

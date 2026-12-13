@@ -1,11 +1,4 @@
-"""The env's core pin: a command acts on an env only with the core the env deploys.
-
-An env pins core with core_git_ref in values/cluster-vars.yaml: a tag (refs/tags/<tag>), or a
-branch it follows. A checkout at another commit, or with uncommitted changes to tracked files,
-would act with code the cluster does not run, so the jarvis CLI runs the pinned ref instead
-(jarvis/cli/core.py) and says why when --core runs another checkout. A branch moves, so no
-checkout is its pin by a local branch of its name: the CLI fetches its tip.
-"""
+"""The env's core pin: a command acts on an env only with the core the env deploys."""
 
 from __future__ import annotations
 

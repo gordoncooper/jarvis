@@ -1,14 +1,4 @@
-"""Whether Flux has applied what its sources hold, read from Flux's own status.
-
-A Ready condition can be left over from an older spec or an older artifact. kustomize-controller
-reconciles at once on a new generation or a new source revision. But the root GitRepository's
-revision is the instance commit, and a new core tag reaches it as a new included artifact with the
-same revision: its Kustomizations apply that on their next interval, and read Ready until then.
-So a Kustomization is current only once it has also reconciled since its source's artifact was
-archived (status.history, kept by Flux 2.7 and later). And the root source is current only once it
-holds what each source it includes has now (status.includedArtifacts against each one's artifact):
-right after core moves, the root's artifact still holds the old core until its next interval.
-"""
+"""Whether Flux has applied what its sources hold, read from Flux's own status."""
 
 from __future__ import annotations
 
@@ -62,8 +52,7 @@ def _includes(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | No
 
 
 def _behind(item: dict, sources: dict[tuple[str, str, str], dict] | None) -> str | None:
-    """Why item is not Ready for its spec, or (with sources) why it or its source is not at its
-    source's current artifact's revision; None when it is."""
+    """Why item is not Ready for its spec or (with sources) not at its source's current revision; None when it is."""
     metadata = item.get("metadata") or {}
     status = item.get("status") or {}
     ready = next((c for c in status.get("conditions") or [] if c.get("type") == "Ready"), {})
@@ -88,9 +77,10 @@ def _behind(item: dict, sources: dict[tuple[str, str, str], dict] | None) -> str
     return None
 
 
+# A new core tag reaches the root GitRepository as a new included artifact at the same revision, which its
+# Kustomizations apply only at their next interval, reading Ready until then (status.history: Flux 2.7 and later).
 def _unapplied(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
-    """Why a Kustomization at its source's revision has not applied the source's current artifact
-    (it last reconciled before the source archived it), or None."""
+    """Why a Kustomization at its source's revision last reconciled before the source archived its artifact, or None."""
     named, source = _source(item, sources)
     artifact = ((source or {}).get("status") or {}).get("artifact") or {}
     reconciled = [_time(snapshot.get("lastReconciled")) for snapshot in (item.get("status") or {}).get("history") or []]
@@ -103,9 +93,7 @@ def _unapplied(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | N
 
 
 def lag(item: dict, sources: dict[tuple[str, str, str], dict] | None = None) -> str | None:
-    """Why item (any Flux object) is not current, or None when it is. sources, from source_index,
-    is needed for a Kustomization (it must be at its current source's artifact and have reconciled
-    since) and for a GitRepository that includes others (it must hold what each has now)."""
+    """Why item (any Flux object) is not current, or None; a Kustomization or an including GitRepository needs sources."""
     if why := _behind(item, sources):
         return why
     if item.get("kind") != "Kustomization" or sources is None:
@@ -114,10 +102,9 @@ def lag(item: dict, sources: dict[tuple[str, str, str], dict] | None = None) -> 
 
 
 def due(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
-    """For a Kustomization current but for an artifact its source archived since it last
-    reconciled, which Flux applies at its next interval or at once when asked: when that artifact
-    was archived (a new archive of the same content has the same digest). None otherwise."""
+    """When the artifact a Kustomization, current but for it, waits on was archived (Flux applies it when asked); else None."""
     if item.get("kind") != "Kustomization" or _behind(item, sources) or not _unapplied(item, sources):
         return None
     _named, source = _source(item, sources)
+    # Its time, not its digest: a new archive of the same content has the same digest.
     return str((((source or {}).get("status") or {}).get("artifact") or {}).get("lastUpdateTime"))

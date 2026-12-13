@@ -95,8 +95,7 @@ def _sops_child_env(env: str) -> dict[str, str]:
 
 
 def _generate_ca_material(dns_suffix: str) -> tuple[str, str]:
-    """Return (certificate PEM, key PEM). The key stays in memory. The CA signs only names under
-    dns_suffix: no IP address, mail address or URI outside it."""
+    """Return (certificate PEM, key PEM), the key kept in memory; the CA signs only names under dns_suffix."""
     # The suffix is the CA's one permitted DNS subtree, so it holds two or more labels (the schema's
     # rule): a CA for a whole top-level name would sign for anything under it.
     if not _values.cluster_var_ok("dns_suffix", dns_suffix):
@@ -295,8 +294,7 @@ def _secret_name(filename: str) -> str:
 
 
 def _git_env() -> dict[str, str]:
-    """Environment for a git read: git_env's, with messages in C so the stderr checks below do not
-    depend on the operator's locale."""
+    """git_env's environment with messages in C, so the stderr checks below do not depend on the operator's locale."""
     return {**git_env(), "LC_ALL": "C"}
 
 
@@ -333,11 +331,7 @@ def _git_run(repo: Path, args: list[str], rel: str) -> subprocess.CompletedProce
 
 
 def _git_records(rel: str) -> bool:
-    """True when git already has rel in the index, in HEAD, or in an earlier commit.
-
-    A directory with no .git is not a repository, so the path is not recorded.
-    When .git is present, a git error refuses. It does not count as "not recorded".
-    """
+    """True when git already has rel in the index, in HEAD or in an earlier commit; a git error refuses."""
     repo = _repo_root()
     # lexists: a .git symlink to nowhere is a broken repository (git refuses below), not "no repository".
     if not os.path.lexists(repo / ".git"):
@@ -440,12 +434,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
 
 
 def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> list[str]:
-    """Create-if-missing one hosted app's sealed credential; jarvis render then registers it
-    (core/feature/app-hosting/CONTRACT.md).
-
-    Every refusal runs before the first write. A credential git already records is never
-    minted again: its repositories only open with the password it holds.
-    """
+    """Create-if-missing one hosted app's sealed credential, every refusal before the first write."""
     repo = _repo_root()
     missing = []
     for spec in _app_specs(namespace):
