@@ -1,5 +1,4 @@
-"""jarvis secrets' mint (bootstrap): create-if-missing and never overwrite, the CA root and its name constraints,
-each Secret's shape, and the refusals that keep a recorded secret from being minted again."""
+"""jarvis secrets' mint (bootstrap): create-if-missing, the CA root and its name constraints, each Secret's shape, and its refusals."""
 
 from __future__ import annotations
 
@@ -40,8 +39,7 @@ KEY_PEM = "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----\n"
 
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The instance at tmp_path: env-test sealed to a throwaway key, its cluster-vars naming the DNS suffix and its
-    secrets folder empty, as jarvis init leaves it, and SOPS_AGE_KEY_FILE unset, so only an encrypt needs no key."""
+    """The instance at tmp_path as jarvis init leaves it: env-test sealed to a throwaway key, an empty secrets folder, SOPS_AGE_KEY_FILE unset."""
     require_cli("sops")
     support.sealing_root(tmp_path, monkeypatch, ENV)
     (support.write_env_marker(tmp_path, ENV, dns_suffix=SUFFIX) / "secrets").mkdir()
@@ -86,8 +84,7 @@ def _record_restic(root: Path) -> None:
 
 
 def _assert_restic_login(data: dict[str, str], repository: str, user: str) -> None:
-    """data is a restic credential on repository: its own password, and a REST login for user whose htpasswd line
-    is one bcrypt hash of that login's password."""
+    """Assert data is a restic credential on repository: its own password, and a REST login for user with a bcrypt htpasswd line."""
     hashed = data["htpasswd"].removeprefix(f"{user}:").removesuffix("\n")
     password, rest_password = data["RESTIC_PASSWORD"], data["RESTIC_REST_PASSWORD"]
     assert data == {"RESTIC_PASSWORD": password, "RESTIC_REPOSITORY": repository, "RESTIC_REST_USERNAME": user,
@@ -97,8 +94,7 @@ def _assert_restic_login(data: dict[str, str], repository: str, user: str) -> No
 
 
 def test_second_run_is_byte_identical_and_skips_existing(root: Path) -> None:
-    """Rule: bootstrap creates only what is missing and never overwrites: a second run changes no byte, and a file
-    changed since is left as it is."""
+    """A second bootstrap run changes a byte, or overwrites a file changed since."""
     assert mint.bootstrap(ENV) == CREATED
     first = _tree(root)
     assert sorted(first) == sorted([*CREATED, "envs/env-test/values/cluster-vars.yaml"])
@@ -112,8 +108,7 @@ def test_second_run_is_byte_identical_and_skips_existing(root: Path) -> None:
 
 
 def test_new_ca_writes_the_root_without_decrypting(root: Path, tmp_path: Path) -> None:
-    """Rule: a new CA's ca.crt is written from memory: sops only encrypts, and ca.crt is the sealed tls.crt, with
-    no key in it."""
+    """Writing a new CA's ca.crt decrypts something, or puts a key in it."""
     sops, log = _logging_sops(tmp_path)
     assert mint.bootstrap(ENV, sops_bin=sops) == CREATED
     assert log.read_text().splitlines() == [f"encrypt --filename-override={rel} /dev/stdin" for rel in (K3S, CA, RESTIC)]
@@ -123,8 +118,7 @@ def test_new_ca_writes_the_root_without_decrypting(root: Path, tmp_path: Path) -
 
 
 def test_missing_root_is_recovered_from_tls_crt_only(root: Path, tmp_path: Path, monkeypatch) -> None:
-    """Rule: a missing ca.crt is restored from the sealed CA's tls.crt alone; the key stays sealed and no other
-    file changes."""
+    """Restoring a missing ca.crt reads more than the sealed tls.crt, or changes another file."""
     mint.bootstrap(ENV)
     before = _tree(root)
     (root / CA_ROOT).unlink()
@@ -136,8 +130,7 @@ def test_missing_root_is_recovered_from_tls_crt_only(root: Path, tmp_path: Path,
 
 
 def test_a_root_that_cannot_be_restored_names_sops_reason(root: Path, tmp_path: Path, monkeypatch) -> None:
-    """Rule: when the sealed CA does not open, restoring ca.crt stops with one error naming the file and sops's whole
-    reason, in its wording, and writes nothing."""
+    """A sealed CA that does not open stops without naming the file and sops's reason, or writes something."""
     mint.bootstrap(ENV)
     (root / CA_ROOT).unlink()
     before = _tree(root)
@@ -169,8 +162,7 @@ def test_public_root_refuses_a_private_key(tmp_path: Path, pem: str) -> None:
 
 
 def test_secret_manifest_shape(root: Path) -> None:
-    """Rule: each minted Secret is named for what reads it, of the type it is read as, and guarded from Flux's
-    prune; backups-restic holds its own password and a REST login."""
+    """A minted Secret is misnamed, mistyped or prunable by Flux, or backups-restic lacks its password or REST login."""
     mint.bootstrap(ENV)
     docs = {rel: yaml.safe_load((root / rel).read_text()) for rel in (K3S, CA, RESTIC)}
     assert {rel: (doc["kind"], doc["type"], doc["metadata"]) for rel, doc in docs.items()} == {
@@ -199,8 +191,7 @@ def test_sops_failure_leaves_no_target_file(root: Path, tmp_path: Path) -> None:
     ],
 )
 def test_bootstrap_refuses_a_bad_env_before_sops(root: Path, tmp_path: Path, env: str, message: str) -> None:
-    """Rule: a bad env name, or an env with no folder, is refused before sops runs (test_sops_failure_leaves_no_target_file
-    shows the same sops running for a good env)."""
+    """A bad env name, or an env with no folder, reaches sops."""
     bin_dir, marker = support.marker_sops(tmp_path)
     assert _refused(mint.bootstrap, env, sops_bin=str(bin_dir / "sops")) == message
     assert not marker.exists()
@@ -219,8 +210,7 @@ def test_tracked_restic_is_not_recreated_without_rotate(root: Path) -> None:
 
 
 def test_app_credential_is_its_own_and_never_minted_twice(root: Path) -> None:
-    """Rule: an app's run seals its own password and an apps-server login named for its namespace, in its own
-    folder, once; a credential git records is refused before any write."""
+    """An app's credential is sealed outside its folder, more than once, or over one git records."""
     assert mint.bootstrap_app(ENV, "app-shop") == [APP]
     assert mint.bootstrap_app(ENV, "app-shop") == []
     doc = _opened(root, APP)
@@ -303,8 +293,7 @@ def test_k3s_tokens_are_minted_only_for_a_new_env(root: Path) -> None:
 
 
 def test_ca_regeneration_refuses_a_mismatched_root(root: Path) -> None:
-    """Rule: the sealed CA is not minted again while ca.crt is present, as the new CA would not match it; with
-    both gone, a new CA and its ca.crt are."""
+    """The sealed CA is minted again while ca.crt is present, so the two no longer match, or not when both are gone."""
     mint.bootstrap(ENV)
     old = (root / CA_ROOT).read_text()
     (root / CA).unlink()
@@ -345,8 +334,7 @@ def ca(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     ],
 )  # fmt: skip
 def test_new_ca_permits_only_the_dns_suffix(ca: tuple[Path, Path], tmp_path: Path, cn: str, san: str, error: str | None) -> None:
-    """Rule: a new CA's critical name constraints let it sign a name under the DNS suffix, the wildcard included, and
-    nothing else; a leaf it signs passes openssl's -x509_strict verify (a7c1dfa: the CA's keyUsage)."""
+    """A new CA can sign names outside the DNS suffix, or its leaves fail openssl's -x509_strict verify (a7c1dfa: the CA's keyUsage)."""
     cert, key = ca
     assert x509.load_pem_x509_certificate(cert.read_bytes()).extensions.get_extension_for_class(x509.NameConstraints).critical
     csr, leaf = tmp_path / "leaf.csr", tmp_path / "leaf.crt"
@@ -369,8 +357,7 @@ def test_single_label_dns_suffix_is_not_a_ca_constraint() -> None:
 
 
 def test_age_key_file_is_used_when_sops_age_key_file_is_unset(root: Path) -> None:
-    """Rule: with SOPS_AGE_KEY_FILE unset, a missing ca.crt is restored with the env's age_key_file. Each value is
-    read as YAML reads it: quoted, with a comment after it."""
+    """With SOPS_AGE_KEY_FILE unset, restoring ca.crt ignores the env's age_key_file, or misreads a quoted value with a comment."""
     (root / "envs/env-test/values/cluster-vars.yaml").write_text(
         f'dns_suffix: "{SUFFIX}"  # the suffix\nage_key_file: "{root / ".age" / "keys.txt"}"  # the working key\n'
     )
@@ -382,8 +369,7 @@ def test_age_key_file_is_used_when_sops_age_key_file_is_unset(root: Path) -> Non
 
 
 def test_generated_secret_values_stay_ciphertext(root: Path) -> None:
-    """Rule: every value bootstrap seals is ciphertext, and no plaintext value shows anywhere in its file, metadata
-    included, but as part of the Secret's own name or namespace."""
+    """A value bootstrap seals shows in plaintext anywhere in its file."""
     sealed = [rel for rel in mint.bootstrap(ENV) if rel != CA_ROOT]
     assert sealed == [K3S, CA, RESTIC]
     for rel in sealed:

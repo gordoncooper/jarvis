@@ -80,8 +80,7 @@ def test_walking_the_sample_writes_nothing_to_the_repository(tmp_path: Path) -> 
 
 
 def test_the_sample_tree_holds_every_layer_built() -> None:
-    """Rule: the root applies the stages, each built (the sample lists no feature, so its features stage
-    applies nothing)."""
+    """The root misses a stage, or a stage doesn't build."""
     tree = env_tree(sample_root(), "envs/env-00/flux")
     assert tree.error is None, tree.error
     built = {path.kustomization["metadata"]["name"]: path for path in tree.paths}
@@ -115,8 +114,7 @@ _DEFAULTED = {"env": "env-test", "colour": "grey"}
 def test_a_layer_is_built_with_its_post_build_values(
     tmp_path: Path, post_build: dict, sources: list[dict], data: dict | None, error: str | None
 ) -> None:
-    """Rule: substituteFrom reads what the root built (a Secret decoded) and the inline substitute wins; a
-    missing source fails unless optional, and a variable with no value fails the build, as the reconcile does."""
+    """A layer builds other than the reconcile substitutes it: substituteFrom's sources, the inline substitute winning, a missing source or value failing."""
     path = _layer(_repo(tmp_path, [_ks("layer", "./core/layer", post_build=post_build), *sources]))
     assert ([doc["data"] for doc in path.docs], path.error) == ([data] if data else [], error)
 
@@ -133,8 +131,7 @@ def test_kustomization_on_another_source_is_partial(tmp_path: Path) -> None:
                  " kustomization.yaml: lstat envs/env-test/flux/gone.yaml: no such file or directory <nil>", id="root-does-not-build"),
 ])  # fmt: skip
 def test_an_env_whose_root_does_not_build_is_an_error(tmp_path: Path, name: str, text: str, error: str) -> None:
-    """Rule: an env whose sync.yaml declares no root Kustomization, or whose root does not build, is an error with
-    nothing built; flux's message names the env's files, not the temporary artifact's."""
+    """An env whose root is missing or doesn't build passes, or flux's message names the temporary artifact instead of the env's files."""
     root = _repo(tmp_path, [])
     (root / "envs" / "env-test" / "flux" / name).write_text(text, encoding="utf-8")
     assert _tree(root) == EnvTree([], [], error)

@@ -68,8 +68,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_seal_writes_each_secret_where_the_env_reads_it(
     root: Path, capsys: pytest.CaptureFixture[str], argv: list[str], rel: str, given: tuple, sealed: tuple
 ) -> None:
-    """Rule: jarvis encrypt writes one file, the env's ciphertext of the whole Secret, named and placed where render
-    and the schema read it: an app credential in its app's folder."""
+    """jarvis encrypt writes other than one file of the whole Secret's ciphertext where render and the schema read it."""
     plain = root / "plain.yaml"
     plain.write_text(_secret(*given), encoding="utf-8")
 
@@ -109,8 +108,7 @@ def test_seal_writes_each_secret_where_the_env_reads_it(
 def test_seal_refuses_before_sops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seal, env: str, name: str, plaintext: str, message: str
 ) -> None:  # fmt: skip
-    """Rule: a bad env, folder or name, a path out of envs/<env>/secrets, or a manifest that is not that Secret is
-    refused with its message before sops runs or a file is made."""
+    """A bad env, folder, name, path or manifest reaches sops or makes a file."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     for folder in ("Not-valid", "env-test", "env-linked"):
         (tmp_path / "envs" / folder).mkdir(parents=True)
@@ -127,8 +125,7 @@ def test_seal_refuses_before_sops(
 
 
 def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a call past every refusal runs sops (the refusals' marker would show); a failed encrypt names the file and
-    sops's reason (the fake prints none, so its exit status) and writes no file."""
+    """sops runs before a refusal, or a failed encrypt writes a file or doesn't name the file and sops's reason."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, _marker = support.marker_sops(tmp_path)
@@ -155,8 +152,7 @@ def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, mon
 )  # fmt: skip
 def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd,
                                                        text: str | bytes | None, message: str) -> None:
-    """Rule: a manifest jarvis encrypt cannot read or parse is refused with one line, which quotes none of its text
-    (only where the parser stopped), before sops runs, and nothing else is printed."""
+    """A manifest jarvis encrypt cannot parse gets its text quoted, reaches sops, or prints more than one line."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, marker = support.marker_sops(tmp_path)
@@ -210,8 +206,7 @@ def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
     ],
 )  # fmt: skip
 def test_a_replaced_secret_keeps_its_namespace(root: Path, namespace: str | None, outcome: str) -> None:
-    """Rule: --force keeps the Secret in the namespace its sealed file names, as an app credential's recovery needs
-    (platform-backups); a manifest naming another is refused, and the file stays."""
+    """--force moves a replaced Secret out of its sealed file's namespace, or replaces the file with a manifest naming another."""
     rel = backups.sealed_rel("env-test", "app-demo")
     plain = root / "plain.yaml"
     argv = ["--env", "env-test", "--folder", "app-demo", "--name", CREDENTIAL, "--force", str(plain)]

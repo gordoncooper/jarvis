@@ -1,6 +1,4 @@
-"""docs/reference.md is the render of the env schemas: schema/cluster-vars.schema.json,
-schema/switches.schema.json, schema/hosts.schema.json and each feature's settings schema
-(core/feature/alerts/values.schema.json, core/feature/app-hosting/values.schema.json)."""
+"""docs/reference.md renders the env schemas: schema/cluster-vars.schema.json, schema/switches.schema.json, schema/hosts.schema.json, core/feature/alerts/values.schema.json and core/feature/app-hosting/values.schema.json."""
 
 from __future__ import annotations
 

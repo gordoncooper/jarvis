@@ -47,8 +47,7 @@ def _objects(copy: ExampleCopy, rel: str) -> set[tuple[str, str]]:
 
 
 def _edit(env_dir: Path, values: str, change: dict | str) -> None:
-    """values/<values>.yaml with change made, as an owner edits it: None removes a key, and a mapping changes the
-    mapping it meets. A str is the file's whole text."""
+    """values/<values>.yaml with change made as an owner edits it: None removes a key, a mapping changes the mapping it meets, a str is the whole text."""
     path = env_dir / "values" / f"{values}.yaml"
     if isinstance(change, str):
         path.write_text(change, encoding="utf-8")
@@ -60,8 +59,7 @@ def _edit(env_dir: Path, values: str, change: dict | str) -> None:
 
 
 def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
-    """Rule: an app's entry in values/apps.yaml, its name and pinned version, enables it: only that
-    file and its wiring change, and a second render changes nothing."""
+    """Listing an app in values/apps.yaml changes more than that file and its wiring, or a second render changes something."""
     copy = _copy(tmp_path, "app-hosting")
     _edit(copy.env_dir, "apps", {"apps": {"hello-web": None}})
     render_switches(copy.env_dir, copy.root)
@@ -99,9 +97,7 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
 )  # fmt: skip
 def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: tuple, values: str, change: dict | str,
                                                       problem: str) -> None:
-    """Rule: validate refuses a feature core does not hold, app names in the switches (the apps an env runs are
-    values/apps.yaml's entries only), a listed feature's settings its schema refuses and an unknown grant; the render
-    refuses each with that message before it writes."""
+    """validate or the render takes an unknown feature, an app name in the switches, settings a feature's schema refuses or an unknown grant, or the render writes before refusing."""
     copy = _copy(tmp_path, *features)
     _edit(copy.env_dir, values, change)
     message = f"envs/{copy.name}/values/{values}.yaml: {problem}"
@@ -123,9 +119,7 @@ def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: 
     ],
 )
 def test_a_feature_renders_on_the_features_stage_only_from_its_name(name: str, kind: str, object_name: str) -> None:
-    """Rule: always-on core carries no feature. A feature's folder sits under core/feature, the always-on list does not
-    build it, and the env's features stage lists it, its sealed files and, on platform-configs, its patches/ only
-    once the env names it."""
+    """A feature's folder under core/feature renders in always-on core, or on the features stage (its sealed files, its patches/) before the env names it."""
     folder = f"core/feature/{name}"
 
     def has_object(rel: str) -> bool:
@@ -143,8 +137,7 @@ def test_a_feature_renders_on_the_features_stage_only_from_its_name(name: str, k
 
 
 def test_the_features_stage_substitutes_only_the_listed_features_values(tmp_path: Path) -> None:
-    """Rule: the features stage substitutes each listed feature's published settings (values/alerts.yaml) and App DNS's
-    address, service_cidr's 53rd; with neither listed it substitutes nothing, and core's cluster-vars carries neither."""
+    """The features stage substitutes an unlisted feature's settings (values/alerts.yaml) or App DNS's address, or core's cluster-vars carries either."""
     copy = _copy(tmp_path, "alerts", "app-dns")
     (copy.env_dir / "values" / "alerts.yaml").write_text("alerts_provider: discord\n", encoding="utf-8")
     _edit(copy.env_dir, "cluster-vars", {"service_cidr": "10.96.0.0/12"})
@@ -163,8 +156,7 @@ def test_the_features_stage_substitutes_only_the_listed_features_values(tmp_path
 
 
 def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> None:
-    """Rule: with App DNS listed and service_cidr unset, the render has no address to give App DNS and writes the rest,
-    and validate says the key is required, rather than the render failing on a missing key."""
+    """With App DNS listed and service_cidr unset, the render fails on the missing key instead of leaving it to validate."""
     copy = _copy(tmp_path, "app-dns")
     _edit(copy.env_dir, "cluster-vars", {"service_cidr": None})
     render_switches(copy.env_dir, copy.root)
@@ -181,8 +173,7 @@ def test_every_feature_hook_resolves() -> None:
 
 
 def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:
-    """Rule: the features core knows are its feature folders: with one deleted, an env that lists it gets one line,
-    the name unknown, and the rest of core's checks name nothing of it."""
+    """A deleted feature folder that an env still lists gives more than one unknown-name line."""
     copy = _copy(tmp_path / "instance", "app-dns")
     core = tmp_path / "core"
     shutil.copytree(REPO_ROOT / "core", core / "core", ignore=lambda folder, _names: ["app-dns"] if folder.endswith("/feature") else [])
@@ -205,8 +196,7 @@ def test_an_unlisted_feature_is_not_rendered(tmp_path: Path) -> None:
 
 
 def test_a_sealed_app_credential_registers_on_the_apps_server(tmp_path: Path) -> None:
-    """Rule: app-hosting brings the apps server, and each app with backups on and a sealed credential registers on it
-    (notes, whose volume jarvis secrets minted one for); an app without one registers nothing."""
+    """An app with backups on and a sealed credential doesn't register on the apps server, or one without registers."""
     copy = _copy(tmp_path, "app-hosting")
     validate_one_env(copy.root, copy.name)
     objects = _objects(copy, "features")

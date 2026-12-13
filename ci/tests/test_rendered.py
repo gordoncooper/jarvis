@@ -27,8 +27,7 @@ KUSTOMIZATION, RBAC = "kustomize.toolkit.fluxcd.io/v1", "rbac.authorization.k8s.
 
 def _applied(kind: str, name: str, *, api: str = "v1", namespace: str | None = None, flux: bool = True, by: str = "platform-configs",
              by_namespace: str = "flux-system", annotations: dict | None = None, spec: dict | None = None) -> dict:
-    """An object as Flux's build gives it (the labels of the Kustomization by_namespace/by), or as a chart renders it
-    (flux=False)."""
+    """An object as Flux's build gives it (labelled for the Kustomization by_namespace/by), or as a chart renders it (flux=False)."""
     labels = {"kustomize.toolkit.fluxcd.io/name": by, "kustomize.toolkit.fluxcd.io/namespace": by_namespace}
     meta = {"name": name, **({"namespace": namespace} if namespace else {}),
             **({"labels": labels} if flux else {}), **({"annotations": annotations} if annotations else {})}
@@ -53,8 +52,7 @@ def _binding(name: str, subject: dict, role: str = "view", namespace: str | None
 
 
 def _deployment(name: str, namespace: str = "demo", init: dict | None = None, **container: object) -> dict:
-    """A sound Deployment of one container, web, with container's fields changed (None drops one), and init as
-    its init container."""
+    """A sound one-container Deployment, web, with container's fields changed (None drops one) and init as its init container."""
     spec = {"name": "web", "image": PINNED, "resources": SIZED, "livenessProbe": PROBE, "readinessProbe": PROBE, **container}
     pod = {"containers": [{key: value for key, value in spec.items() if value is not None}], **({"initContainers": [init]} if init else {})}
     return {
@@ -173,15 +171,12 @@ SOUND = [
 
 
 def test_each_rule_fails_its_seeded_object_and_passes_a_sound_one() -> None:
-    """Rule: each seeded object fails its one rule with that rule's message; a sound workload and each
-    rule's exceptions pass."""
+    """A rule misses its seeded object or gives another rule's message, or a sound workload or an exception fails."""
     assert policies([*(doc for doc, _ in SEEDED), *SOUND], RULES) == sorted(line for _, line in SEEDED)
 
 
 def test_each_feature_brings_its_own_exception(example_copy: ExampleCopy, tmp_path: Path) -> None:
-    """Rule: App DNS's LoadBalancer and app hosting's LAN ports pass core's rules as an env that lists both builds them,
-    each feature's exception beside the other's, and App DNS's fails once that env switches App DNS off; any other
-    LoadBalancer fails."""
+    """App DNS's LoadBalancer or app hosting's LAN ports fail beside each other, or App DNS's or any other LoadBalancer passes without its feature."""
     balancer = {"type": "LoadBalancer", "ports": [{"port": 53}]}
     services = [_applied("Service", name, namespace=namespace, flux=False, spec=balancer)
                 for namespace, name in (("platform-app-dns", "k8s-gateway"), ("app-web", "lan-http"), ("app-web", "web"), ("platform-web", "lan-http"))]
@@ -228,8 +223,7 @@ def test_kubeconform_reads_a_kind_from_the_crd_beside_it() -> None:
     ],
 )  # fmt: skip
 def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, schema: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a kind k3s ships with no CRD in the env is checked against core's own copy of its
-    schema, strictly, with no network: an unknown field fails, naming core's file."""
+    """A kind k3s ships with no CRD in the env goes unchecked, loosely or over the network, instead of against core's own schema."""
     for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")
     for name in ("NO_PROXY", "no_proxy"):
@@ -251,8 +245,7 @@ def test_kubeconform_reads_the_kinds_k3s_ships_from_core_offline(kind: dict, sch
     ],
 )  # fmt: skip
 def test_an_oci_chart_is_rendered_from_the_digest_flux_pulls(ref: dict, pulled: tuple) -> None:
-    """Rule: a HelmRelease's OCI chart is pulled by the digest its source pins, as Flux pulls it, so
-    a tag pushed again is not read; a source with no digest is refused."""
+    """A HelmRelease's OCI chart is pulled by tag instead of its source's digest, or a source with no digest passes."""
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository",
               "metadata": {"name": "demo", "namespace": "flux-system"},
               "spec": {"url": "oci://registry.example/charts/demo", "ref": ref}}  # fmt: skip
@@ -275,8 +268,7 @@ exec "$REAL_HELM" "$@"
 def test_validate_fails_each_chart_it_cannot_pull_and_renders_a_pulled_one_from_the_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:
-    """Rule: a chart the cache lacks and its host can't serve fails validate, naming its release, and leaves nothing
-    cached; once a run has pulled the env's charts, a later run renders each from the cache and pulls none again."""
+    """A chart that can't be pulled passes validate or leaves a cache entry, or a later run pulls again instead of rendering from the cache."""
     chart = tmp_path / "stand-in"
     (chart / "templates").mkdir(parents=True)
     (chart / "Chart.yaml").write_text("apiVersion: v2\nname: stand-in\nversion: 0.0.1\n", encoding="utf-8")

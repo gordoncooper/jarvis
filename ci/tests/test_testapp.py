@@ -1,7 +1,4 @@
-"""Fixture: known file at testapp.${dns_suffix}.
-
-The pod uses RuntimeDefault seccomp and a read-only root. /tmp is the only emptyDir.
-"""
+"""The testapp fixture serves its known file from a pod with RuntimeDefault seccomp, a read-only root and /tmp as its only emptyDir."""
 
 from __future__ import annotations
 
