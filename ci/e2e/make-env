@@ -2,10 +2,10 @@
 """Make the e2e job's throwaway env in this checkout, as jarvis init writes one.
 
 The env is written by jarvis init's own code (jarvis/env/scaffold.py) with its secrets sealed to
---key-file, a throwaway age key it makes as jarvis init does, which lives only on the runner, then
-edited as an owner would:
-the example apps (jarvis/kit/examples-apps.yaml), alerts to the sample's target,
-and App DNS when asked. Its root source is this repository at --ref, the branch the job pushes
+--key-file, a throwaway age key it makes as jarvis init does, which lives only on the runner. It is
+core only, or with --every-feature every feature core holds, edited as an owner would: the example
+apps (jarvis/kit/examples-apps.yaml), and alerts and the off-host copy sealed to the sample's
+in-cluster targets. Its root source is this repository at --ref, the branch the job pushes
 with the env on it, and its core source the same repository at --core-ref (default --ref; a
 release tag on a tag run). Nothing here talks to
 a cluster. The render reads the app files at their tags from APPS_REPO, or the apps repository.
@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-url", required=True)
     parser.add_argument("--ref", required=True)
     parser.add_argument("--core-ref", help="The core source's ref (default: --ref)")
-    parser.add_argument("--app-dns", action="store_true", help="Turn App DNS on; off by default")
+    parser.add_argument("--every-feature", action="store_true", help="Turn every feature on; core only by default")
     parser.add_argument("--key-file", required=True, type=Path)
     parser.add_argument("--node", required=True, help="The cluster's one node name, the env's one host")
     args = parser.parse_args(argv)
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         # The one k3d node, with the roles the job labels it with.
         nodes=[scaffold.Node.parse(f"{args.node}:control_plane,backup,edge", only=True)],
         ssh_user="e2e",
-        features=["alerts", "app-dns", "app-hosting"] if args.app_dns else ["alerts", "app-hosting"],
+        features=list(sample.ALL_FEATURES) if args.every_feature else [],
         age_key_file=str(args.key_file),
     )
     os.environ["SOPS_AGE_KEY_FILE"] = str(args.key_file)

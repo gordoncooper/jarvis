@@ -199,6 +199,41 @@ jobs:
           getent hosts github.com || { echo "::error::with App DNS on, the node does not resolve github.com"; exit 1; }
           jarvis verify --smoke
 
+      # App DNS's Turn it off, as its contract writes it: out of the switches and pushed; once its namespace is gone,
+      # ServiceLB no longer holds port 53, and jarvis up puts the node back on the resolved stub, where the node
+      # resolves outside names again.
+      - name: App DNS off, as its contract says, and the node goes back on the stub
+        working-directory: ${{ runner.temp }}/my-clusters
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          KUBECONFIG: /home/runner/.kube/jarvis-home.yaml
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          export PATH="${HOME}/.local/bin:${PATH}"
+          # The kubectl the cluster's core release pins, which jarvis installed for its checkout.
+          kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}" exec -- kubectl "$@"; }
+          dropin=/etc/systemd/resolved.conf.d/jarvis.conf
+          [[ -e "${dropin}" ]] || { echo "::error::with App DNS on, the node is still on the resolved stub"; exit 1; }
+          sed -i 's/^features: \[app-dns\]$/features: []/' envs/home/values/switches.yaml
+          grep -qx 'features: \[\]' envs/home/values/switches.yaml
+          jarvis render
+          git commit -qam "home: App DNS off"
+          git push -q
+          for attempt in $(seq 1 60); do
+            namespace="$(kubectl get namespace platform-app-dns --ignore-not-found -o name)"
+            [[ -z "${namespace}" ]] && break
+            [ "${attempt}" -lt 60 ] || { echo "::error::namespace platform-app-dns is still there 10 minutes after the push"; exit 1; }
+            sleep 10
+          done
+          echo "App DNS off: namespace platform-app-dns gone $(( (attempt - 1) * 10 )) s after the push" | tee -a "${GITHUB_STEP_SUMMARY}"
+          jarvis up
+          [[ "$(readlink /etc/resolv.conf)" == ../run/systemd/resolve/stub-resolv.conf && ! -e "${dropin}" ]] \
+            || { echo "::error::after jarvis up, the node is not back on the resolved stub"; exit 1; }
+          getent hosts github.com || { echo "::error::back on the stub, the node does not resolve github.com"; exit 1; }
+          jarvis verify --smoke
+
       - name: Show the cluster
         if: failure()
         env:
