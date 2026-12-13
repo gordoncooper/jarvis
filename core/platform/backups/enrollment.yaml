@@ -1,18 +1,6 @@
-# Backup enrollment: one restic Secret per PVC and, once it binds, one ReplicationSource, generated
-# by Kyverno with core's credential (platform-backups/backups-restic). The Secret comes first so a
-# restore can bind a lost volume's new claim with its own mover (jarvis restore). Git never carries a
-# ReplicationSource. A PVC opts out with annotation backup: none. Prune stays off. Deleting a
-# policy deletes the objects it generated (synchronize).
-#
-# Only core's own namespaces, those labelled with a core layer, are enrolled. A namespace without
-# the label (a feature's that keeps its own credentials, or one made by hand) never gets core's
-# credential; jarvis verify fails its volumes unless they are marked backup: none.
-#
-# Schedule and retention are the env's cluster-wide values. The rebuild hold
-# (kube-system/backup-rebuild-hold) and annotation backup: paused pause the source.
-#
-# Movers run as root, so a namespace that holds enrolled PVCs carries annotation
-# volsync.backube/privileged-movers: "true" in its own manifest.
+# The Secret comes before the ReplicationSource, so a restore can bind a lost volume's new claim
+# with its own mover (jarvis restore). Prune stays off: deleting a policy deletes the objects it
+# generated (synchronize).
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:

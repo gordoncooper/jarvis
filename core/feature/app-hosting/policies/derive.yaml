@@ -1,9 +1,5 @@
-# What core derives from an app's App alone, in that app's namespace only: its quota, its web
-# routes and Traefik's allow. What the env opens (the internet, the LAN, needs, named ports on the
-# LAN, backups) is the render's, applied with the app's wiring. The namespace's default-deny, DNS
-# and same-namespace allows come from the trusted wiring (core/feature/app-hosting/app), so if this
-# policy has not run, the app gets no traffic rather than open traffic. The env's apps domain is
-# read from an annotation the wiring sets on the namespace, which no tenant can edit.
+# What core derives from an app's App alone, in its namespace. The default-deny comes from the
+# trusted wiring, so if this policy has not run, the app gets no traffic rather than open traffic.
 # One policy makes every object for an App: an allow the file stops asking for is deleted on the
 # App's next update (synchronize), and so is everything once the App is gone.
 # Prune stays off: deleting a policy deletes every object it generated.
@@ -58,9 +54,7 @@ spec:
                   "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]}]}})]
         : []
-    # One HTTPRoute per entry the app does not route itself, on the apps door: app-web for the
-    # entry with no name, at <name>.<apps domain>, and app-web-<entry> at <name>-<entry>.<apps
-    # domain>.
+    # One HTTPRoute per entry the app does not route itself, on the apps door.
     - name: appsDomain
       expression: variables.notes[?"hosting.jarvis.io/apps-domain"].orValue("")
     - name: routed

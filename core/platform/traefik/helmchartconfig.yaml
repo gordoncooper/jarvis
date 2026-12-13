@@ -1,11 +1,6 @@
-# k3s ships the Traefik HelmChart. This and gateway-api-crd.yaml are the platform's only Git objects
-# in kube-system.
-# The chart reads the Service type from service.spec.type.
-# Routes are Gateway API only: k3s's gateway-api-crd chart installs the Gateway API CRDs, this
-# chart makes GatewayClass traefik, and core's Gateway (gateway/) holds the listeners. Without
-# the Ingress and CRD providers, an Ingress or a Traefik IngressRoute routes nothing.
-# The chart copies its LoadBalancer Service's address to each Gateway's status.addresses,
-# which App DNS answers with.
+# Routes are Gateway API only: without the Ingress and CRD providers, an Ingress or a Traefik
+# IngressRoute routes nothing. The chart reads the Service type from service.spec.type, and copies
+# its LoadBalancer Service's address to each Gateway's status.addresses, which App DNS answers with.
 # websecure's readTimeout: Traefik 3's 60 s default covers the whole request body, so it cut off
 # any upload that took longer. An hour is room for a multi-GB upload on a slow LAN link, and
 # still bounds a request's headers, which Traefik gives no timeout of their own.

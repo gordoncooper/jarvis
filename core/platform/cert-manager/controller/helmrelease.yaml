@@ -1,4 +1,4 @@
-# Chart v1.21.3. CRDs are templates, off unless crds.enabled is set.
+# CRDs are templates, off unless crds.enabled is set.
 # An empty clusterResourceNamespace makes the chart pass
 # --cluster-resource-namespace=$(POD_NAMESPACE), so ClusterIssuers read
 # Secrets from targetNamespace. Secret cert-manager-ca is already there.
@@ -29,7 +29,7 @@ spec:
   values:
     crds:
       enabled: true
-    # Chart appVersion v1.21.3. The repository is named so Renovate reads each image.
+    # The repository is named so Renovate reads each image.
     image:
       repository: quay.io/jetstack/cert-manager-controller
       tag: "v1.21.3@sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc"

@@ -1,6 +1,5 @@
-# Hosted apps' backups: the apps rest-server and the policies that enroll each app's volumes
-# with that app's own credential. The env's render registers each sealed credential; its half
-# on the features stage (flux/features/backups/app-<name>) mounts it here.
+# The env's render registers each app's sealed credential; its half on the features stage
+# (flux/features/backups/app-<name>) mounts it here.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

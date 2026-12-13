@@ -1,4 +1,3 @@
-# rest-server, pinned by version and digest; Renovate updates both (renovate.json).
 # No --append-only: the mover forgets and prunes with these credentials.
 # No --private-repos: one user, and repos are ns-<namespace>/pvc-<pvc>.
 apiVersion: apps/v1

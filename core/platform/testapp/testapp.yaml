@@ -8,8 +8,7 @@ data:
   index.html: |
     testapp
 ---
-# nginxinc/nginx-unprivileged 1.31.7 alpine-slim. uid 101, listen 8080.
-# Official library/nginx runs as root; this image is the non-root build.
+# uid 101, listen 8080: official library/nginx runs as root; this image is the non-root build.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
