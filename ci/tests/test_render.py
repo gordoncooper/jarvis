@@ -23,7 +23,7 @@ def _files(flux: Path) -> dict[Path, bytes]:
 
 
 def test_check_passes_a_rendered_env_and_names_each_stale_file(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: --check writes nothing, passes a rendered env, and names an edited, a missing and an extra file."""
+    """--check writes nothing, passes a rendered env, and names an edited, a missing and an extra file."""
     flux = _flux(tmp_path, monkeypatch)
     assert render.main(["--env", "env-00", "--check"]) == 0
     sync = flux / "sync.yaml"

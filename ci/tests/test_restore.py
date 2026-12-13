@@ -229,7 +229,7 @@ _RESTORE_DRILL = [_PAUSE_DRILL, _APPLY, _DELETE_DESTINATION]
     ],
 )
 def test_cli_takes_one_namespace_or_all(argv: list[str], error: str, capsys) -> None:
-    """Rule: jarvis restore restores one namespace or every PVC, so it refuses neither flag and both."""
+    """jarvis restore restores one namespace or every PVC, so it refuses neither flag and both."""
     with pytest.raises(SystemExit) as refused:
         restore_tool.main(["--env", "env-00", *argv])
     out, err = capsys.readouterr()
@@ -258,7 +258,7 @@ def test_kubectl_is_bound_to_the_environment_file(tmp_path: Path, monkeypatch, c
 
 
 def test_missing_environment_kubeconfig_refuses_before_kubectl(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: with no ~/.kube/jarvis-<env>.yaml, restore refuses before any kubectl call."""
+    """With no ~/.kube/jarvis-<env>.yaml, restore refuses before any kubectl call."""
     monkeypatch.setenv("HOME", str(tmp_path))
 
     def forbidden(*_args: object, **_kwargs: object) -> CompletedProcess[str]:
@@ -270,7 +270,7 @@ def test_missing_environment_kubeconfig_refuses_before_kubectl(tmp_path: Path, m
 
 
 def test_repository_environment_marker_must_match(tmp_path: Path, capsys) -> None:
-    """Rule: an instance whose env-00 marker names another env refuses before any kubectl call."""
+    """An instance whose env-00 marker names another env refuses before any kubectl call."""
     write_env_marker(tmp_path, "env-00", "wrong-env")
     cluster = _Cluster()
     assert _run(cluster) == 1
@@ -358,7 +358,7 @@ def test_restore_pauses_the_source_then_writes_a_direct_destination(
     ],
 )
 def test_restore_takes_every_enrolled_pvc_in_scope(scope: dict, restored: list[str], capsys) -> None:
-    """Rule: restore skips a PVC marked backup: none and VolSync's own; --namespace keeps to its namespace."""
+    """restore skips a PVC marked backup: none and VolSync's own; --namespace keeps to its namespace."""
     skipped = [_pvc("demo", "scratch", annotations={"backup": "none"}),
                _pvc("demo", "mover", labels={"app.kubernetes.io/created-by": "volsync"})]  # fmt: skip
     cluster = _Cluster([_pvc("demo", "drill"), _pvc("other", "keep"), *skipped])
@@ -414,7 +414,7 @@ def test_restore_writes_nothing_until_the_source_has_paused(knobs: dict, flags: 
 
 
 def test_pass_line_names_the_snapshot(capsys) -> None:
-    """Rule: the PASS line names the snapshot restic restored, read from the mover log VolSync keeps."""
+    """The PASS line names the snapshot restic restored, read from the mover log VolSync keeps."""
     logs = "restoring snapshot 3727b648 of [/data] at 2026-10-29 00:00:00.000000000 +0000 UTC by root@volsync to .\n"
     assert _run(_Cluster(logs=logs)) == 0
     assert capsys.readouterr().out.splitlines() == [
@@ -466,7 +466,7 @@ def test_restore_all_fails_closed_on_no_snapshot(
 
 
 def test_restore_all_on_an_empty_env_is_a_clean_no_op(capsys) -> None:
-    """Rule: restore-all on a fresh env (no hold, no PVC) says so, exits 0 and changes nothing."""
+    """restore-all on a fresh env (no hold, no PVC) says so, exits 0 and changes nothing."""
     cluster = _Cluster([])
     assert _run(cluster, **_ALL) == 0
     assert capsys.readouterr().out == "nothing to restore: no rebuild hold and no PVC\n"
@@ -519,7 +519,7 @@ def test_node_is_unused_when_every_selected_pvc_is_bound(capsys) -> None:
 
 
 def test_restore_all_node_pins_every_unbound_pvc(capsys) -> None:
-    """Rule: a restore-all run with one --node places every unbound PVC's mover on that node, and no bound one's."""
+    """A restore-all run with one --node places every unbound PVC's mover on that node, and no bound one's."""
     cluster = _Cluster([_pvc("demo", "one", volume=""), _pvc("other", "two", volume=""), _pvc("demo", "bound")])
     assert _run(cluster, **_ALL, node="node-a") == 0
     placed = [(doc["metadata"]["namespace"], doc["spec"]["restic"]["destinationPVC"], _placement(doc)) for doc in cluster.applied]
@@ -627,7 +627,7 @@ def test_lift_does_not_treat_a_missing_source_as_unpaused(capsys) -> None:
 
 
 def test_interrupt_during_hold_resume_restores_hold_and_reraises(capsys) -> None:
-    """Rule: an interrupt while restore-all resumes the sources puts the pause and the hold back, then re-raises."""
+    """An interrupt while restore-all resumes the sources puts the pause and the hold back, then re-raises."""
     cluster = _Cluster(hold=["ns-demo/pvc-drill"], interrupt_resume=True)
     with pytest.raises(KeyboardInterrupt):
         _run(cluster, **_ALL)
@@ -638,7 +638,7 @@ def test_interrupt_during_hold_resume_restores_hold_and_reraises(capsys) -> None
 
 
 def test_printed_hold_recovery_preserves_repo_lines(capsys) -> None:
-    """Rule: the recovery printed when restore cannot put the hold back re-creates it with every repo line."""
+    """The recovery printed when restore cannot put the hold back re-creates it with every repo line."""
     hold = ["ns-demo/pvc-drill", "ns-other/pvc-data"]
     restore_tool._print_hold_recovery(hold, [], kubeconfig=_KUBECONFIG)
     lines = capsys.readouterr().out.splitlines()

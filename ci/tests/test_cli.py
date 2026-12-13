@@ -87,7 +87,7 @@ def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ],
 )
 def test_env_and_core_may_come_before_or_after_the_command(argv, expected) -> None:
-    """Rule: --env and --core may come before or after the command, with = or a separate value."""
+    """--env and --core may come before or after the command, with = or a separate value."""
     assert cli.split_globals(argv) == expected
 
 
@@ -99,7 +99,7 @@ def test_env_and_core_may_come_before_or_after_the_command(argv, expected) -> No
     ],
 )
 def test_a_missing_or_repeated_global_is_a_usage_error(argv: list[str], message: str) -> None:
-    """Rule: --env without a value, or given twice, is a usage error."""
+    """--env without a value, or given twice, is a usage error."""
     with pytest.raises(cli.UsageError) as raised:
         cli.split_globals(argv)
     assert str(raised.value) == message
@@ -152,7 +152,7 @@ def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: P
 
 
 def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
-    """Rule: --env is needed only when the repo holds several envs, and must name one of them."""
+    """--env is needed only when the repo holds several envs, and must name one of them."""
     assert cli.choose_env(_instance(tmp_path / "one", "home"), None) == "home"
     two = _instance(tmp_path / "two", "home", "lab")
     assert cli.choose_env(two, "lab") == "lab"
@@ -184,14 +184,14 @@ def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypa
 
 
 def test_every_command_names_a_module_that_has_its_entry(tmp_path: Path) -> None:
-    """Rule: each command's module exists and has the entry the CLI calls."""
+    """Each command's module exists and has the entry the CLI calls."""
     for name, command in cli.COMMANDS.items():
         module = importlib.import_module(command.module)
         assert hasattr(module, "main" if command.takes_options else "run"), name
 
 
 def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: --core <this checkout> runs it for an env pinned elsewhere, with a warning."""
+    """--core <this checkout> runs it for an env pinned elsewhere, with a warning."""
     instance = _repo(copy_sample(tmp_path / "instance"))
     monkeypatch.chdir(instance / "envs")
     assert cli.main(["--core", str(REPO_ROOT), "render", "--check"]) == 0
@@ -215,7 +215,7 @@ def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_pat
 
 
 def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis validate limits the schema to its env, so each env is checked by the core it pins."""
+    """jarvis validate limits the schema to its env, so each env is checked by the core it pins."""
     seen: list[str | None] = []
     monkeypatch.setattr(validate, "run", lambda instance: seen.append(os.environ.get("ENVS")) or 0)
     assert cli.COMMANDS["validate"].run(tmp_path, "lab", []) == 0
@@ -226,7 +226,7 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
 
 
 def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
+    """jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
     from jarvis.apps import remove
 
     seen: list[list[str]] = []
@@ -240,7 +240,7 @@ def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(
 
 
 def test_doctor_fails_an_age_key_others_can_read(tmp_path: Path) -> None:
-    """Rule: the age key must be yours and mode 0600; a missing one says where it goes."""
+    """The age key must be yours and mode 0600; a missing one says where it goes."""
     env_dir = tmp_path / "envs" / "home"
     (env_dir / "values").mkdir(parents=True)
     key = tmp_path / "keys.txt"
@@ -254,7 +254,7 @@ def test_doctor_fails_an_age_key_others_can_read(tmp_path: Path) -> None:
 
 
 def test_doctor_names_a_host_that_does_not_resolve(tmp_path: Path) -> None:
-    """Rule: doctor checks that every inventory host resolves, and names each one that does not."""
+    """doctor checks that every inventory host resolves, and names each one that does not."""
     env_dir = tmp_path / "envs" / "home"
     (env_dir / "inventory").mkdir(parents=True)
     (env_dir / "inventory" / "hosts.yml").write_text(
@@ -370,7 +370,7 @@ def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path
 
 
 def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a command that needs a CLI the controller lacks names it, then stops."""
+    """A command that needs a CLI the controller lacks names it, then stops."""
     from jarvis.env import runtime
     from jarvis.verify import platform
 
@@ -430,7 +430,7 @@ done
 
 
 def test_doctor_replaces_an_older_releases_hook(tmp_path: Path) -> None:
-    """Rule: doctor replaces the pre-commit hook an older release installed with this release's, once."""
+    """doctor replaces the pre-commit hook an older release installed with this release's, once."""
     instance = _repo(tmp_path / "main")
     hook = instance / ".git" / "hooks" / "pre-commit"
     hook.parent.mkdir(parents=True, exist_ok=True)
@@ -774,7 +774,7 @@ def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, 
 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: an env tree Flux cannot build fails up before it waits, with the build's error."""
+    """An env tree Flux cannot build fails up before it waits, with the build's error."""
     monkeypatch.setattr(up, "expected_objects", lambda instance, env: ({}, "flux build features failed: boom"))
     monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     assert up.wait_for_flux(Path("."), "home") == 1
@@ -789,7 +789,7 @@ def test_the_entry_point_loads_nothing_that_reads_core_trees() -> None:
 
 
 def test_version_names_this_release_and_each_envs_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: --version names this CLI's release and, inside an instance repo, the release each env pins."""
+    """--version names this CLI's release and, inside an instance repo, the release each env pins."""
     monkeypatch.setattr(cli._core, "own_release", lambda: ("https://github.com/example/jarvis", "v9.9.9"))
     monkeypatch.chdir(_repo(tmp_path))
     assert cli.main(["--version"]) == 0
@@ -970,7 +970,7 @@ def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, mo
 
 
 def test_release_notes_are_the_tags_changelog_section() -> None:
-    """Rule: a release's notes are its CHANGELOG.md section; a tag with none fails the release."""
+    """A release's notes are its CHANGELOG.md section; a tag with none fails the release."""
     notes = subprocess.run([sys.executable, str(REPO_ROOT / "ci" / "release-notes"), "v0.2.0"],
                            capture_output=True, text=True, check=False)
     assert notes.returncode == 0 and "### Upgrading" in notes.stdout and "## " not in notes.stdout.replace("### ", "")

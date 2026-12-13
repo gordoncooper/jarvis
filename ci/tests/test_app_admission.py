@@ -346,7 +346,7 @@ def test_app_namespaces_and_apps_keep_their_names(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("app", ["web-demo", "notes", "photos"])
 def test_app_check_passes_the_sample_apps(app: str) -> None:
-    """Rule: jarvis/apps/check.py passes each sample app folder."""
+    """jarvis/apps/check.py passes each sample app folder."""
     assert check_folder(APPS / app) == []
 
 
@@ -588,7 +588,7 @@ def _derived_route(app: str, name: str, hosts: list[str], service: str, port: in
 
 
 def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
-    """Rule: app-derive makes only the quota, web routes and Traefik's allow; what the env opens is the render's."""
+    """app-derive makes only the quota, web routes and Traefik's allow; what the env opens is the render's."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
     wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80}, {"name": "admin", "service": "wiki-admin", "port": 8080}]})
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{

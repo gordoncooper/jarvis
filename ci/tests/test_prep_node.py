@@ -300,7 +300,7 @@ def _keyed_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, recipients: s
 def test_a_key_among_the_recipients_passes_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Rule: the working key is one of the env's recipients (with the recovery key beside it)."""
+    """The working key is one of the env's recipients (with the recovery key beside it)."""
     module = _load()
     repo, _key, public = _keyed_env(tmp_path, monkeypatch, recipients="{public},age1" + "q" * 58)
     before = {path: path.read_bytes() for path in repo.rglob("*") if path.is_file()}
@@ -312,7 +312,7 @@ def test_a_key_among_the_recipients_passes_and_changes_nothing(
 def test_a_key_that_is_not_a_recipient_is_refused_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule: a mismatched age key deletes nothing and edits nothing, and points at the recovery."""
+    """A mismatched age key deletes nothing and edits nothing, and points at the recovery."""
     module = _load()
     repo, _key, _public = _keyed_env(tmp_path, monkeypatch, recipients="age1" + "q" * 58)
     before = {path: path.read_bytes() for path in repo.rglob("*") if path.is_file()}

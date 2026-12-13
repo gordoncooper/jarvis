@@ -84,19 +84,19 @@ def test_env_grants_reject_what_they_do_not_hold(values: dict, expected: str) ->
 
 @pytest.mark.parametrize("grant", ["lan-all", "provide nas 10.200.0.10/32 445/TCP"])
 def test_lan_grant_needs_the_env_lan_ranges(grant: str) -> None:
-    """Rule: an env that grants a LAN item names its LAN ranges (lan_cidrs)."""
+    """An env that grants a LAN item names its LAN ranges (lan_cidrs)."""
     assert _apps.validate(_env(web=[grant])) == [
         f"web: grants: {grant}: a LAN grant needs the env's LAN ranges: set lan_cidrs in values/apps.yaml"]
 
 
 def test_a_lan_address_against_an_invalid_lan_range_is_reported_not_raised() -> None:
-    """Rule: a lan_cidrs entry that is no network (reported as lan_cidrs) holds no need's address."""
+    """A lan_cidrs entry that is no network (reported as lan_cidrs) holds no need's address."""
     assert _apps.validate(_env(web=["provide nas 10.200.0.10/32 445/TCP"]), ["10.200.0.1/24"]) == [
         "web: grants: provide nas 10.200.0.10/32 445/TCP: 10.200.0.10/32 is outside the env's lan_cidrs"]
 
 
 def test_env_grants_that_fit_pass() -> None:
-    """Rule: each known grant passes the schema and the env's rules."""
+    """Each known grant passes the schema and the env's rules."""
     lines = ["privileged", "root", "host-network", "host-path", "internet", "lan-port http 8443", "lan-all",
              "provide nas 10.200.0.10/32 445/TCP", "provide nas 10.200.0.10/32 137/UDP", "provide db postgres:sql"]
     data = _env(web=lines)
@@ -208,7 +208,7 @@ def _grants(**grants: list[str]) -> dict:
     ],
 )  # fmt: skip
 def test_lan_ports_and_needs_open_only_a_service_that_exists(data: dict, objects: dict, provides: dict | None, problem: str) -> None:
-    """Rule: a lan-port or provide line fails unless it opens a Service that exists, under a name and number free for it."""
+    """A lan-port or provide line fails unless it opens a Service that exists, under a name and number free for it."""
     assert _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver(objects, provides))[1] == [problem]
 
 
@@ -265,14 +265,14 @@ _BACKUPS = {"kind": "NetworkPolicy", "metadata": {"name": "env-backups"}}
     ],
 )  # fmt: skip
 def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, backups: dict | None, expected: list[dict]) -> None:
-    """Rule: render opens what each grant asks and nothing else; the whole LAN never opens with no ranges to name."""
+    """render opens what each grant asks and nothing else; the whole LAN never opens with no ranges to name."""
     data = _grants(web=grants)
     opened = _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver())[0]
     assert _apps.network_documents("web", grants, _RANGES, settings, backups, opened["web"]) == expected
 
 
 def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> None:
-    """Rule: a provided need lets the caller in at the provider, and a deploy/ app reads its address and each LAN port's number."""
+    """A provided need lets the caller in at the provider, and a deploy/ app reads its address and each LAN port's number."""
     grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.10/32 445/TCP", "lan-port https 8443"]
     resolver = _resolver(_OBJECTS, _FEATURE)
     assert _apps.caller_allow("web", "db", resolver.port("db", "sql")) == {
@@ -286,7 +286,7 @@ def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> No
 
 
 def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a listed feature's row provides a need through render as an app's named port does, its way in with the caller."""
+    """A listed feature's row provides a need through render as an app's named port does, its way in with the caller."""
     monkeypatch.setitem(_features.ROWS, "app-hosting", dataclasses.replace(_features.ROWS["app-hosting"], provides=_FEATURE["app-hosting"]))
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     _edit(env_dir / _apps.APPS_VALUES, "provide files notes:http", "provide files app-hosting:rest")
@@ -414,7 +414,7 @@ def test_app_hosting_on_renders_all_of_it(tmp_path: Path) -> None:
 
 
 def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
-    """Rule: an env that lists apps turns app hosting on; the list is not silently ignored."""
+    """An env that lists apps turns app hosting on; the list is not silently ignored."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
@@ -543,7 +543,7 @@ _NO_DEFAULT = ("hello-web/deploy/hello-web.yaml", "${need_files:=files.invalid}"
 )  # fmt: skip
 def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, app: str,
                                               grants: list[str], edit: tuple[str, str, str] | None, errors: list[str], warned: str) -> None:
-    """Rule: validate fails a pinned tag the env's grants don't fit, and only warns, once, for an ask left closed."""
+    """validate fails a pinned tag the env's grants don't fit, and only warns, once, for an ask left closed."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
     apps = sample.apps_repo(tmp_path / "apps")

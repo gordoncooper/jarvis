@@ -191,7 +191,7 @@ def test_each_feature_brings_its_own_exception(example_copy: ExampleCopy, tmp_pa
 
 
 def test_kubeconform_reads_a_kind_from_the_crd_beside_it() -> None:
-    """Rule: a custom object is checked against the CRD in the same objects, strictly: an unknown field fails."""
+    """A custom object is checked against the CRD in the same objects, strictly: an unknown field fails."""
     crd = {
         "apiVersion": CRD, "kind": "CustomResourceDefinition", "metadata": {"name": "widgets.example.io"},
         "spec": {"group": "example.io", "scope": "Namespaced",

@@ -164,7 +164,7 @@ def _copies(cluster: Cluster) -> None:
     ],
 )  # fmt: skip
 def test_each_copy_selects_what_its_service_does_and_each_loadbalancer_gets_an_address(seed, error: str | None, warning: str | None) -> None:
-    """Rule: a copy that no longer selects what its live Service does fails; a LoadBalancer with no address warns; only copies are read."""
+    """A copy that no longer selects what its live Service does fails; a LoadBalancer with no address warns; only copies are read."""
     cluster = Cluster()
     _copies(cluster)
     seed(cluster)

@@ -166,7 +166,7 @@ def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> 
 
 
 def test_every_feature_hook_resolves() -> None:
-    """Rule: every hook a feature's row names resolves to a function, so a renamed one fails here, not in an env."""
+    """Every hook a feature's row names resolves to a function, so a renamed one fails here, not in an env."""
     hooks = [(name, field.name) for name, row in _features.ROWS.items() for field in dataclasses.fields(row)
              if field.name not in ("sealed", "settings", "publish", "holds") and getattr(row, field.name)]  # fmt: skip
     assert hooks and all(callable(_features.hook(name, field)) for name, field in hooks)
@@ -184,7 +184,7 @@ def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:
 
 
 def test_an_unlisted_feature_is_not_rendered(tmp_path: Path) -> None:
-    """Rule: a feature is off until named; one name turns it on and brings its objects, on the features stage."""
+    """A feature is off until named; one name turns it on and brings its objects, on the features stage."""
     copy = _copy(tmp_path, "app-hosting", "offsite-backup-copy")
     assert {("CronJob", "restic-offsite"), ("Deployment", "restic-apps")} <= _objects(copy, "features")
     (copy.env_dir / "values" / "apps.yaml").unlink()

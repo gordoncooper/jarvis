@@ -16,7 +16,7 @@ MANIFEST = REPO_ROOT / "core/platform/backups/etcd-snapshots.yaml"
 
 
 def test_two_copies_at_once_both_succeed(tmp_path: Path) -> None:
-    """Rule: a second copy started while one runs waits for its lock (--retry-lock), and both succeed."""
+    """A second copy started while one runs waits for its lock (--retry-lock), and both succeed."""
     rest_server, restic = require_cli("rest-server"), require_cli("restic")
     container = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
     snapshots = tmp_path / "snapshots"

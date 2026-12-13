@@ -76,7 +76,7 @@ def test_host_overrides_win_on_that_host_only(tmp_path: Path) -> None:
 
 
 def test_agent_fails_when_control_plane_name_does_not_resolve(tmp_path: Path) -> None:
-    """Rule: an agent stops before it joins when the control plane's inventory name does not resolve on it."""
+    """An agent stops before it joins when the control plane's inventory name does not resolve on it."""
     require_cli("ansible-playbook")
     inventory = tmp_path / "hosts.yml"
     inventory.write_text(json.dumps({"all": {"children": {"control_plane": {"hosts": {"cp.invalid": None}},
@@ -137,14 +137,14 @@ def test_label_patch_reconciles_roles_and_enablelb(
 
 
 def test_the_dedicated_taint_task_leaves_other_taints_alone() -> None:
-    """Rule: the taint task names only the dedicated taint and never replaces, so a node keeps its other taints."""
+    """The taint task names only the dedicated taint and never replaces, so a node keeps its other taints."""
     tasks = yaml.safe_load((K3S_ROLE_DIR / "tasks" / "labels.yml").read_text(encoding="utf-8"))
     [taint] = [task["kubernetes.core.k8s_taint"] for task in tasks if "kubernetes.core.k8s_taint" in task]
     assert taint["taints"] == [_DEDICATED] and "replace" not in taint, taint
 
 
 def test_every_task_that_touches_a_token_is_no_log() -> None:
-    """Rule: a task that reads, compares or writes a k3s token hides its result."""
+    """A task that reads, compares or writes a k3s token hides its result."""
     touches = re.compile(r"k3s_(server|agent)_token|\bk3s_node_token\b|config\.yaml\.j2")
     seen = 0
     for name in ("main.yml", "token.yml"):
@@ -156,7 +156,7 @@ def test_every_task_that_touches_a_token_is_no_log() -> None:
 
 
 def test_files_that_can_hold_the_join_token_are_root_only() -> None:
-    """Rule: the server and agent config files, which hold the join token, are written 0600 as root."""
+    """The server and agent config files, which hold the join token, are written 0600 as root."""
     tasks = yaml.safe_load((K3S_ROLE_DIR / "tasks" / "main.yml").read_text(encoding="utf-8"))
     configs = {
         task["ansible.builtin.template"]["src"]: task
@@ -192,7 +192,7 @@ def test_k3s_guard_accepts_an_active_k3s_only_with_this_envs_marker(tmp_path: Pa
 
 
 def test_agent_joins_the_first_control_plane_over_6443(tmp_path: Path) -> None:
-    """Rule: an agent joins https://<the first control_plane host>:6443, rendered from token.yml's own expression."""
+    """An agent joins https://<the first control_plane host>:6443, rendered from token.yml's own expression."""
     tasks = yaml.safe_load((K3S_ROLE_DIR / "tasks" / "token.yml").read_text(encoding="utf-8"))
     expression = next(
         task["ansible.builtin.set_fact"]["k3s_server_url"]
@@ -211,7 +211,7 @@ def test_agent_joins_the_first_control_plane_over_6443(tmp_path: Path) -> None:
 
 
 def test_private_data_directories_are_mode_0700(tmp_path: Path) -> None:
-    """Rule: the role makes local_path_data, backup_path and its etcd-snapshots mode 0700; --check changes none of them."""
+    """The role makes local_path_data, backup_path and its etcd-snapshots mode 0700; --check changes none of them."""
     require_cli("ansible-playbook")
     dirs = [tmp_path / "local-path", tmp_path / "backup", tmp_path / "backup" / "etcd-snapshots"]
     for path in dirs:
@@ -333,7 +333,7 @@ def _read_tokens(tmp_path: Path, tokens: dict[str, str], mode: str = "server") -
     ],
 )
 def test_tokens_come_from_the_sealed_file(tmp_path: Path, mode: str, read: dict[str, str]) -> None:
-    """Rule: the controller decrypts the sealed file; an agent gets the agent token only; no token prints."""
+    """The controller decrypts the sealed file; an agent gets the agent token only; no token prints."""
     run = _read_tokens(tmp_path, _tokens(tmp_path), mode)
     assert run.returncode == 0 and ran(run, "Read the sealed k3s tokens") == {"localhost": "ok"}, run.output
     assert json.loads((tmp_path / "facts.json").read_text(encoding="utf-8")) == read
@@ -520,7 +520,7 @@ def test_node_memory_reserve_sets_the_kubelet_eviction_threshold(
 
 
 def test_node_memory_reserve_refuses_what_it_cannot_apply(tmp_path: Path) -> None:
-    """Rule: an eviction-hard memory.available it cannot compare stops the render and writes no config."""
+    """An eviction-hard memory.available it cannot compare stops the render and writes no config."""
     bad = "k3s_kubelet_eviction_hard: memory.available<lots\nnode_memory_reserve_percent: 10\n"
     run = _render_configs(tmp_path, {"node": {"k3s_node_memtotal_mb": 16384}}, **yaml.safe_load(_RESERVES + bad))
     assert run.returncode != 0 and failed_task(run) == (

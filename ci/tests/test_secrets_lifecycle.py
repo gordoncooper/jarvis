@@ -131,7 +131,7 @@ def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: 
 
 
 def test_a_key_that_is_not_a_recipient_cannot_rotate(instance: Path, tmp_path: Path) -> None:
-    """Rule: rotate refuses a key file that holds none of the env's recipients, before it writes anything."""
+    """rotate refuses a key file that holds none of the env's recipients, before it writes anything."""
     stranger = tmp_path / "stranger.txt"
     age.create_key(stranger)
     before = _snapshot([instance / ".sops.yaml", stranger])

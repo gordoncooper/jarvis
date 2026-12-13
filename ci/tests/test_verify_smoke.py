@@ -152,7 +152,7 @@ def test_the_scratch_namespace_is_made_and_removed(tmp_path: Path, existing: dic
 
 
 def test_a_namespace_that_is_not_verifys_is_left_alone(tmp_path: Path) -> None:
-    """Rule: smoke deletes platform-smoke only when it carries verify's owner label."""
+    """smoke deletes platform-smoke only when it carries verify's owner label."""
     cluster = Cluster()
     cluster.namespace = {"metadata": {"name": smoke.NAMESPACE, "labels": {}}}
     ctx = _ctx(tmp_path, cluster)
@@ -165,7 +165,7 @@ def test_a_namespace_that_is_not_verifys_is_left_alone(tmp_path: Path) -> None:
 
 
 def test_the_certificate_probe_waits_for_ready_and_gives_up(tmp_path: Path) -> None:
-    """Rule: the probe's Certificate, from ClusterIssuer internal-ca, must become Ready within the wait."""
+    """The probe's Certificate, from ClusterIssuer internal-ca, must become Ready within the wait."""
     cluster = Cluster()
     cluster.ready_after = 3
     smoke.probe_certificate(_ctx(tmp_path, cluster))
@@ -267,7 +267,7 @@ def test_admission_fails_when_the_policies_do_not_hold(tmp_path: Path, probe, ch
 
 
 def test_admission_picks_a_risk_the_env_does_not_grant(tmp_path: Path) -> None:
-    """Rule: the risky copy takes a risk the env does not grant the app; an app holding every grant warns."""
+    """The risky copy takes a risk the env does not grant the app; an app holding every grant warns."""
     cluster = Cluster()
     smoke.probe_admission(_ctx(tmp_path, cluster, APPS + "    grants:\n      - privileged\n"))
     plain, risky = cluster.dry_runs
@@ -304,7 +304,7 @@ def test_core_admission_wants_each_copy_refused_for_its_own_reason(tmp_path: Pat
     ],
 )
 def test_a_listed_feature_brings_its_probe(tmp_path: Path, listed: list[str], labels: list[str]) -> None:
-    """Rule: core's probes always run, then each listed feature's, through its row, in their order."""
+    """core's probes always run, then each listed feature's, through its row, in their order."""
     probes = run._checks([smoke.platform_probes], listed, "smoke", _ctx(tmp_path, Cluster()))
     assert [label for label, _ in probes] == [
         "smoke: Certificate from internal-ca Ready",
@@ -314,7 +314,7 @@ def test_a_listed_feature_brings_its_probe(tmp_path: Path, listed: list[str], la
 
 
 def test_verify_smoke_removes_the_namespace_even_when_a_probe_fails(tmp_path: Path, capsys) -> None:
-    """Rule: platform-smoke is deleted after the probes, whatever they found."""
+    """platform-smoke is deleted after the probes, whatever they found."""
     cluster = Cluster()
     cluster.ready_after, cluster.refusals = 10**6, ["", PINS, PSA]
     assert run._run_smoke(_ctx(tmp_path, cluster), []) == 1

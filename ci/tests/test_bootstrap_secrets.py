@@ -155,7 +155,7 @@ def test_a_root_that_cannot_be_restored_names_sops_reason(root: Path, tmp_path: 
     ],
 )  # fmt: skip
 def test_public_root_refuses_a_private_key(tmp_path: Path, pem: str) -> None:
-    """Rule: ca.crt is written only from a certificate, and never with a private key in it."""
+    """ca.crt is written only from a certificate, and never with a private key in it."""
     dest = tmp_path / "ca.crt"
     assert _refused(mint._write_public_root, dest, pem) == "refusing to write a CA root that is not a certificate"
     assert not dest.exists()
@@ -174,7 +174,7 @@ def test_secret_manifest_shape(root: Path) -> None:
 
 
 def test_sops_failure_leaves_no_target_file(root: Path, tmp_path: Path) -> None:
-    """Rule: when sops fails, bootstrap stops at the first file, names it and sops's reason, and writes no file."""
+    """When sops fails, bootstrap stops at the first file, names it and sops's reason, and writes no file."""
     bin_dir, marker = support.marker_sops(tmp_path)
     before = _tree(root)
     with pytest.raises(SopsError) as failed:
@@ -198,7 +198,7 @@ def test_bootstrap_refuses_a_bad_env_before_sops(root: Path, tmp_path: Path, env
 
 
 def test_tracked_restic_is_not_recreated_without_rotate(root: Path) -> None:
-    """Rule: a deleted backups-restic file git records is not minted again, unless --new-restic-password is set."""
+    """A deleted backups-restic file git records is not minted again, unless --new-restic-password is set."""
     _record_restic(root)
     recorded = (root / RESTIC).read_bytes()
     (root / RESTIC).unlink()
@@ -230,7 +230,7 @@ def test_app_credential_is_its_own_and_never_minted_twice(root: Path) -> None:
 
 @pytest.mark.parametrize("commit", [pytest.param(False, id="staged"), pytest.param(True, id="committed")])
 def test_staged_restic_deletion_is_still_recorded(root: Path, commit: bool) -> None:
-    """Rule: a deletion of backups-restic, staged or committed, leaves it recorded in git, so bootstrap refuses."""
+    """A deletion of backups-restic, staged or committed, leaves it recorded in git, so bootstrap refuses."""
     _record_restic(root)
     support.git(root, "rm", "-q", "--", RESTIC)
     if commit:
@@ -240,7 +240,7 @@ def test_staged_restic_deletion_is_still_recorded(root: Path, commit: bool) -> N
 
 
 def test_git_error_does_not_mint_a_new_restic_password(root: Path) -> None:
-    """Rule: a repository git cannot read refuses, and mints no new restic password."""
+    """A repository git cannot read refuses, and mints no new restic password."""
     _record_restic(root)
     (root / RESTIC).unlink()
     shutil.rmtree(root / ".git")
@@ -257,7 +257,7 @@ def test_git_error_does_not_mint_a_new_restic_password(root: Path) -> None:
 
 
 def test_repo_with_no_commits_mints_restic(root: Path) -> None:
-    """Rule: a fresh git init with nothing committed records nothing, so bootstrap mints instead of refusing."""
+    """A fresh git init with nothing committed records nothing, so bootstrap mints instead of refusing."""
     _record_restic(root)
     (root / RESTIC).unlink()
     shutil.rmtree(root / ".git")
@@ -266,7 +266,7 @@ def test_repo_with_no_commits_mints_restic(root: Path) -> None:
 
 
 def test_git_location_env_does_not_hide_a_recorded_restic(root: Path, monkeypatch) -> None:
-    """Rule: a git-location variable pointing at another repository does not let bootstrap mint."""
+    """A git-location variable pointing at another repository does not let bootstrap mint."""
     _record_restic(root)
     (root / RESTIC).unlink()
     other = root / "other-repo"
@@ -278,7 +278,7 @@ def test_git_location_env_does_not_hide_a_recorded_restic(root: Path, monkeypatc
 
 
 def test_k3s_tokens_are_minted_only_for_a_new_env(root: Path) -> None:
-    """Rule: a new env gets distinct server and agent tokens; an env that has other secrets never gets new ones."""
+    """A new env gets distinct server and agent tokens; an env that has other secrets never gets new ones."""
     mint.bootstrap(ENV)
     tokens = _opened(root, K3S)["stringData"]
     assert set(tokens) == {"server_token", "agent_token"}
@@ -352,7 +352,7 @@ def test_new_ca_permits_only_the_dns_suffix(ca: tuple[Path, Path], tmp_path: Pat
 
 
 def test_single_label_dns_suffix_is_not_a_ca_constraint() -> None:
-    """Rule: a single label would permit every name under it, so no CA is minted for it."""
+    """A single label would permit every name under it, so no CA is minted for it."""
     assert _refused(mint._generate_ca_material, "lan") == "refusing to mint a CA for dns_suffix 'lan', which the schema refuses"
 
 

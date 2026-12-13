@@ -55,12 +55,12 @@ def _admission_env(values: dict) -> dict[str, tuple[dict, list[str]]]:
 
 @pytest.mark.parametrize("app", APPS)
 def test_app_check_passes_each_example(app: str) -> None:
-    """Rule: each example app file and its objects pass app-check."""
+    """Each example app file and its objects pass app-check."""
     assert check_folder(EXAMPLES / app) == []
 
 
 def test_committed_env_00_render_wires_the_examples_and_passes_env_schema() -> None:
-    """Rule: env-00's committed render is the examples' wiring, and env-schema passes it."""
+    """env-00's committed render is the examples' wiring, and env-schema passes it."""
     env_dir = sample_root("app-hosting") / "envs" / "env-00"
     docs = yaml.safe_load_all((env_dir / "flux" / _apps.GENERATED_REL).read_text(encoding="utf-8"))
     subs = {d["spec"]["postBuild"]["substitute"]["app_name"]: d["spec"]["postBuild"]["substitute"] for d in docs if d and d["kind"] == "Kustomization"}

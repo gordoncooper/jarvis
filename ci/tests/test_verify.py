@@ -342,7 +342,7 @@ def test_smoke_runs_the_probes_of_each_feature_the_env_lists(tmp_path: Path, mon
 
 
 def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a sound env passes every check on reads alone, and the restic Secret is read for its key names only."""
+    """A sound env passes every check on reads alone, and the restic Secret is read for its key names only."""
     cluster = Cluster()
     assert _run(tmp_path, cluster, monkeypatch) == 0
     assert capsys.readouterr().out == _out()
@@ -704,7 +704,7 @@ def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: d
 
 
 def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, tmp_path: Path) -> None:
-    """Rule: kubectl runs on the env's kubeconfig, and verify's bound kubectl adds a request and a process timeout."""
+    """kubectl runs on the env's kubeconfig, and verify's bound kubectl adds a request and a process timeout."""
     seen: list[tuple[list[str], object]] = []
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: seen.append((list(args), kwargs["timeout"])) or completed(args))
@@ -719,7 +719,7 @@ def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, 
 
 
 def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a kubectl call past verify's timeout fails as one line, with no traceback."""
+    """A kubectl call past verify's timeout fails as one line, with no traceback."""
 
     def run(argv: list[str], *, timeout: float | None, **kwargs: object) -> CompletedProcess[str]:
         # A call without a timeout answers at once, so only a timeout verify passes can expire.
@@ -777,7 +777,7 @@ def test_verify_warns_a_month_before_the_kubeconfig_expires(tmp_path: Path, monk
 
 
 def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
-    """Rule: jarvis verify starts from the installed CLI, with no test's import path to lean on."""
+    """jarvis verify starts from the installed CLI, with no test's import path to lean on."""
     # Python 3.14's argparse colours its help under FORCE_COLOR or PYTHON_COLORS=1; PYTHON_COLORS=0 wins over both.
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"} | {"PYTHON_COLORS": "0"}
     done = subprocess.run(

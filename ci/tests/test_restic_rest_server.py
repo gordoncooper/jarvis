@@ -181,7 +181,7 @@ def test_offsite_copy_script_inits_and_copies_every_repository(tmp_path: Path, r
 
 
 def test_offsite_copy_fails_every_repository_at_once_when_the_target_is_down(tmp_path: Path) -> None:
-    """Rule: a target that does not answer the first probe fails each repository with one line, and nothing more runs."""
+    """A target that does not answer the first probe fails each repository with one line, and nothing more runs."""
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, calls = _run(tmp_path, container, '#!/bin/sh\necho "$*" >> "$LOG"\nexit 1\n', ["host-etcd-snapshots", "ns-a/pvc-x"],
                        RESTIC_REPOSITORY="rest:http://down/")  # fmt: skip

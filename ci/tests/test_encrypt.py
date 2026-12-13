@@ -152,7 +152,7 @@ def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, mon
 )  # fmt: skip
 def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd,
                                                        text: str | bytes | None, message: str) -> None:
-    """A manifest jarvis encrypt cannot parse gets its text quoted, reaches sops, or prints more than one line."""
+    """A manifest jarvis encrypt cannot read or parse gets its text quoted, reaches sops, or prints more than one line."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, marker = support.marker_sops(tmp_path)
@@ -180,7 +180,7 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
 def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
     root: Path, flags: list[str], rel: str, name: str, namespace: str
 ) -> None:
-    """Rule: jarvis encrypt replaces a sealed file, an app's credential too, only with --force."""
+    """jarvis encrypt replaces a sealed file, an app's credential too, only with --force."""
     plain = root / "plain.yaml"
     argv = ["--env", "env-test", *flags, str(plain)]
     plain.write_text(_secret(name, namespace), encoding="utf-8")

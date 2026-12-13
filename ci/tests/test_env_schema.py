@@ -163,7 +163,7 @@ def test_a_feature_settings_file_is_held_to_its_schema_while_listed(tmp_path: Pa
     ],
 )  # fmt: skip
 def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: str) -> None:
-    """Rule: across hosts, exactly one control_plane and one backup host, and at least one edge host."""
+    """Across hosts, exactly one control_plane and one backup host, and at least one edge host."""
     _write_env(tmp_path, hosts_yml=f"all: {{hosts: {hosts}}}\n")
     assert _problems(tmp_path) == [f"envs/env-test/inventory/hosts.yml: {problem}"]
 
@@ -341,7 +341,7 @@ def _invalid(root: Path, name: str) -> dict:
 
 
 def test_site_refuses_an_invalid_env_before_ansible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: the env schema runs first; an invalid env runs no playbook and exits 3."""
+    """The env schema runs first; an invalid env runs no playbook and exits 3."""
     monkeypatch.setattr(site, "validate_one_env", _invalid)
     assert _run_site(tmp_path, monkeypatch) == (3, [])
     assert capsys.readouterr().out == "REFUSE site: env-00 fails validation\nenvs/env-00: broken\n"

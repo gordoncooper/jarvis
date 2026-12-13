@@ -53,7 +53,7 @@ def _env_schema(instance: Path, apps_repo: Path | None) -> subprocess.CompletedP
 
 @pytest.mark.parametrize("empty", [False, True], ids=["absent", "empty"])
 def test_core_only_instance_needs_no_apps_checkout(tmp_path: Path, empty: bool) -> None:
-    """Rule: an instance that lists no app passes env checks with an empty or absent checkout, and fetches none."""
+    """An instance that lists no app passes env checks with an empty or absent checkout, and fetches none."""
     instance = _instance(tmp_path, core_only=True)
     checkout = tmp_path / "apps"
     checkout.mkdir()
@@ -63,7 +63,7 @@ def test_core_only_instance_needs_no_apps_checkout(tmp_path: Path, empty: bool) 
 
 
 def test_instance_listing_apps_refuses_an_empty_checkout(tmp_path: Path) -> None:
-    """Rule: an instance that lists an app fails closed on a checkout holding no apps."""
+    """An instance that lists an app fails closed on a checkout holding no apps."""
     instance = _instance(tmp_path, core_only=False)
     checkout = tmp_path / "apps"
     checkout.mkdir()
@@ -130,7 +130,7 @@ def test_each_env_reads_its_own_apps_repository(tmp_path: Path, cache: Path, mon
 
 def test_a_tag_moved_upstream_is_read_where_it_now_points(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch,
                                                          capsys: pytest.CaptureFixture[str]) -> None:
-    """Rule: a later run reads a pinned tag where the apps repository now points it, not the cached copy."""
+    """A later run reads a pinned tag where the apps repository now points it, not the cached copy."""
     from jarvis.apps import checkout as _checkout
 
     env_dir = _write_env(tmp_path / "instance", "env-b", _apps_remote(tmp_path / "remote", monkeypatch), ["notes"])
@@ -197,7 +197,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
 
 
 def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: the checks never fall back to the tip for an app whose pinned tag is missing."""
+    """The checks never fall back to the tip for an app whose pinned tag is missing."""
     from jarvis.apps import checkout as _checkout
 
     url = _apps_remote(tmp_path / "remote", monkeypatch)
@@ -231,7 +231,7 @@ def test_a_pin_newer_than_the_clone_fetches_its_tags_once(tmp_path: Path, monkey
 
 
 def test_an_app_missing_from_the_checkout_names_the_pinned_tag(tmp_path: Path) -> None:
-    """Rule: when the checkout cannot answer for a listed app, the failure says it reads the pinned tag."""
+    """When the checkout cannot answer for a listed app, the failure says it reads the pinned tag."""
     instance = _instance(tmp_path, core_only=False)
     stale = sample.tag_apps(shutil.copytree(sample.FIXTURE_APPS_REPO, tmp_path / "apps", ignore=shutil.ignore_patterns("notes")))
     proc = _env_schema(instance, stale)

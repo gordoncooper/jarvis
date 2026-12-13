@@ -116,7 +116,7 @@ def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytes
 
 
 def test_an_error_in_the_check_prints_only_fail(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
-    """Rule: an error inside the check prints FAIL and no traceback, which could quote decrypted bytes."""
+    """An error inside the check prints FAIL and no traceback, which could quote decrypted bytes."""
 
     def check(env: str, key_file: Path) -> str | None:
         raise RuntimeError(_SENTINEL)

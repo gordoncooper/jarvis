@@ -70,7 +70,7 @@ def _digest(base: Path) -> str:
 
 
 def test_walking_the_sample_writes_nothing_to_the_repository(tmp_path: Path) -> None:
-    """Rule: Flux builds in memory: the env and core's trees are byte-for-byte unchanged afterwards."""
+    """Flux builds in memory: the env and core's trees are byte-for-byte unchanged afterwards."""
     root = copy_sample(tmp_path / "instance")
     trees = [root, REPO_ROOT / "core"]
     before = [_digest(tree) for tree in trees]
@@ -120,7 +120,7 @@ def test_a_layer_is_built_with_its_post_build_values(
 
 
 def test_kustomization_on_another_source_is_partial(tmp_path: Path) -> None:
-    """Rule: a path read from another source (an app's repository) is listed, not built."""
+    """A path read from another source (an app's repository) is listed, not built."""
     (path,) = _tree(_repo(tmp_path, [_ks("app-x", "./deploy", source="app-x")])).paths
     assert path.partial and path.docs == [] and path.error is None
 
@@ -138,7 +138,7 @@ def test_an_env_whose_root_does_not_build_is_an_error(tmp_path: Path, name: str,
 
 
 def test_a_changed_file_rebuilds_the_tree(tmp_path: Path) -> None:
-    """Rule: the walk is cached per content: editing a file between checks is seen."""
+    """The walk is cached per content: editing a file between checks is seen."""
     root = _repo(tmp_path, [_ks("layer", "./core/layer", post_build={"substitute": {"jarvis_env": "one"}})])
     assert _layer(root).docs[0]["data"]["env"] == "one"
     layers = root / "envs" / "env-test" / "flux" / "layers.yaml"

@@ -143,7 +143,7 @@ def _tree(root: Path) -> dict[Path, bytes | None]:
 
 
 def test_bootstrap_app_mints_an_app_credential_once(instance: Path) -> None:
-    """Rule: bootstrap_app mints a missing app credential in its app's folder; a second run changes nothing."""
+    """bootstrap_app mints a missing app credential in its app's folder; a second run changes nothing."""
     sealed = instance / "envs" / "env-00" / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     sealed.unlink()
     assert mint.bootstrap_app("env-00", APP, sops_bin=shutil.which("sops")) == [str(sealed.relative_to(instance))]

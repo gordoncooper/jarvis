@@ -21,7 +21,7 @@ from support import REPO_ROOT, copy_sample, git, set_switches
     ],
 )
 def test_every_check_runs_and_any_failure_fails_the_run(tmp_path: Path, checks: dict[str, int], failed: list[str]) -> None:
-    """Rule: run-checks runs every listed check, also after one fails, names each that failed, and then fails (#156)."""
+    """run-checks runs every listed check, also after one fails, names each that failed, and then fails (#156)."""
     root = tmp_path / "repo"
     (root / "ci" / "checks").mkdir(parents=True)
     shutil.copy(REPO_ROOT / "ci" / "run-checks", root / "ci" / "run-checks")
@@ -79,7 +79,7 @@ def test_a_missing_sealed_file_fails_validate_once_and_names_its_command(tmp_pat
 
 
 def test_validate_runs_every_env_check_and_names_each_failure(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: jarvis validate runs every env-level check on the instance, in order, names each failure, and fails."""
+    """jarvis validate runs every env-level check on the instance, in order, names each failure, and fails."""
     from jarvis.env import validate
 
     ran: list[tuple[str, Path]] = []

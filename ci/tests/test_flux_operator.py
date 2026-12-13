@@ -314,7 +314,7 @@ def _sops_age(kubeconfig: Path, tmp_path: Path, keyfile: Path, *recipients: str,
 def test_a_run_without_the_age_key_refuses_while_its_secret_is_absent(
     api: apiserver.Api, tmp_path: Path, tasks_from: tuple[str, ...], refusal: tuple[str, str]
 ) -> None:
-    """Rule: while sops-age or the deploy key is absent, a run without the age key file refuses before any change."""
+    """While sops-age or the deploy key is absent, a run without the age key file refuses before any change."""
     run = _role(tmp_path, api.config, "-e", json.dumps({"jarvis_env": _SOPS_ENV, "flux_deploy_key_file": str(tmp_path / "sealed")}),
                 *_key_vars(tmp_path / "missing-age-key"), tasks_from=tasks_from)
     assert run.returncode != 0 and failed_task(run) == refusal, run.output
@@ -535,7 +535,7 @@ def test_fresh_cluster_over_a_backup_host_without_restic_data_sets_no_hold(api: 
 
 
 def test_root_source_lookup_error_does_not_set_the_hold(tmp_path: Path) -> None:
-    """Rule: an API that does not answer is not a new cluster: the root source lookup fails before the hold role runs."""
+    """An API that does not answer is not a new cluster: the root source lookup fails before the hold role runs."""
     unreachable = _unreachable(tmp_path)
     run = _role(tmp_path, unreachable, *_instance_extra(unreachable, tmp_path, *_RESTIC), tasks_from=("instance.yml",))
     assert run.returncode != 0 and ran(run, "Check whether the root GitRepository exists") == {"localhost": "failed"}, run.output

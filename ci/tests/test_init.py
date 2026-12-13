@@ -104,7 +104,7 @@ def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, 
 
 
 def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: init makes a new instance repo only in an empty folder, and touches nothing else."""
+    """init makes a new instance repo only in an empty folder, and touches nothing else."""
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab" / "notes.txt").write_text("mine\n", encoding="utf-8")
     code, dest = _init(tmp_path)
@@ -113,7 +113,7 @@ def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Pat
 
 
 def test_init_writes_nothing_when_a_tool_is_missing(tmp_path: Path, controller: Path, monkeypatch, capsys) -> None:
-    """Rule: the tools are checked before the first write, so a missing one leaves nothing half made."""
+    """The tools are checked before the first write, so a missing one leaves nothing half made."""
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
     code, dest = _init(tmp_path)
     assert (code, capsys.readouterr().out) == (4, "FAIL init: not on PATH: git, age-keygen, sops, ssh-keygen (run jarvis doctor)\n")
@@ -136,7 +136,7 @@ def test_a_failed_sops_run_stops_init_with_one_fail_line(tmp_path: Path, control
 
 
 def test_a_given_recovery_recipient_is_used_and_nothing_is_printed(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: --recovery-recipient seals to that key and prints no private half; --no-ci writes no CI files."""
+    """--recovery-recipient seals to that key and prints no private half; --no-ci writes no CI files."""
     _secret, public = age.new_key_in_memory()
     code, dest = _init(tmp_path, "--recovery-recipient", public, "--no-ci")
     assert code == 0
@@ -243,7 +243,7 @@ _ROLES = "(roles: control_plane, workers, backup, edge, gpu)"
     ],
 )  # fmt: skip
 def test_the_nodes_must_make_a_whole_cluster(nodes: list[str], message: str) -> None:
-    """Rule: init refuses nodes that do not make the schema's whole cluster, naming what is missing."""
+    """init refuses nodes that do not make the schema's whole cluster, naming what is missing."""
     with pytest.raises(scaffold.ScaffoldError) as raised:
         spec = scaffold.EnvSpec(
             name="home", domain="home.lan", repo_url="https://github.com/me/lab", core_url=CORE[0], core_tag=CORE[1],
@@ -254,7 +254,7 @@ def test_the_nodes_must_make_a_whole_cluster(nodes: list[str], message: str) -> 
 
 
 def test_a_lone_node_gets_every_role_but_gpu() -> None:
-    """Rule: a lone node given no roles holds the whole cluster; gpu is never assumed."""
+    """A lone node given no roles holds the whole cluster; gpu is never assumed."""
     assert scaffold.Node.parse("n1", only=True).roles == ("control_plane", "workers", "backup", "edge")
 
 

@@ -17,7 +17,7 @@ from support import ExampleCopy, git, sample_root
 
 
 def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
-    """Rule: the live ConfigMap is the allow-list, a list value JSON-encoded. Host-only keys stay in the values file."""
+    """The live ConfigMap is the allow-list, a list value JSON-encoded. Host-only keys stay in the values file."""
     raw = load_cluster_vars(sample_root())
     data = cluster_vars_configmap(raw)["data"]
     listed = cluster_vars_configmap({**raw, "dns_suffix": ["a.example", "b.example"]})["data"]["dns_suffix"]
@@ -26,7 +26,7 @@ def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
 
 
 def test_sops_secret_leaves_stay_encrypted(example_copy: ExampleCopy) -> None:
-    """Rule: every sealed file's data and stringData leaves are SOPS ciphertext, an app credential's folder included."""
+    """Every sealed file's data and stringData leaves are SOPS ciphertext, an app credential's folder included."""
     secrets = example_copy.env_dir / "secrets"
     paths = sorted(secrets.rglob("*.sops.yaml"))
     assert any(path.parent != secrets for path in paths), paths

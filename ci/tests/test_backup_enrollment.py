@@ -105,7 +105,7 @@ def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_
 
 
 def test_rebuild_hold_pauses_every_source(tmp_path: Path) -> None:
-    """Rule: while kube-system/backup-rebuild-hold exists, every generated source is paused, core's and an app's."""
+    """While kube-system/backup-rebuild-hold exists, every generated source is paused, core's and an app's."""
     hold = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "backup-rebuild-hold", "namespace": "kube-system"}}
     made = _generated(tmp_path, [_claim("data", "monitoring"), _claim("db", "app-notes")], _cluster(hold))
     assert {key: doc["spec"]["paused"] for key, doc in made.items() if key[0] == "ReplicationSource"} == {
