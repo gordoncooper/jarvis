@@ -198,7 +198,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
     missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
-    assert str(raised.value) == (f"{checkout}: no tag notes/v9.9.9 with an notes/ folder ({missing}); it is not cached, and {url}"
+    assert str(raised.value) == (f"{checkout}: no tag notes/v9.9.9 with a notes/ folder ({missing}); it is not cached, and {url}"
                                  f" could not be reached ({reason}): pin a version cached there, or retry once it is reachable")
 
 
@@ -213,7 +213,7 @@ def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch
         _checkout.apps_repo_root(env_dir)
     [checkout] = cache.iterdir()
     missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
-    assert str(raised.value) == f"{checkout}: no tag notes/v9.9.9 with an notes/ folder ({missing}); pin a version that {url} tags"
+    assert str(raised.value) == f"{checkout}: no tag notes/v9.9.9 with a notes/ folder ({missing}); pin a version that {url} tags"
 
 
 def test_a_pin_newer_than_the_clone_fetches_its_tags_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,4 +243,4 @@ def test_an_app_missing_from_the_checkout_names_the_pinned_tag(tmp_path: Path) -
     stale = sample.tag_apps(shutil.copytree(sample.FIXTURE_APPS_REPO, tmp_path / "apps", ignore=shutil.ignore_patterns("notes")))
     proc = _env_schema(instance, stale)
     assert proc.returncode != 0
-    assert "no tag notes/v0.4.0 with an notes/ folder" in proc.stdout + proc.stderr
+    assert "no tag notes/v0.4.0 with a notes/ folder" in proc.stdout + proc.stderr

@@ -68,7 +68,7 @@ def _pinned_view(checkout: Path, env_dir: Path, then: str) -> Path:
     for app, version in pins:
         archive = _archive(checkout, f"refs/tags/{app}/{version}", app)
         if archive.returncode:
-            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with an {app}/ folder"
+            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with a {app}/ folder"
                                 f" ({archive.stderr.decode(errors='replace').strip()}){then}")
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(view, filter="data")
