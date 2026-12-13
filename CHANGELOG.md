@@ -113,6 +113,14 @@ the upgrade.
   it is pruned, pass even with the App gone. ResourceQuota `app` drops `services.loadbalancers`.
 - Core's `load-balancers` rule holds an empty `matchConditions` list, which each feature's
   Component appends to: App DNS's and app hosting's exceptions stand side by side.
+- App DNS's Deployment keeps its serving pod until the new one is Ready (`rollingUpdate`
+  `maxUnavailable: 0`, `maxSurge: 1`): an image the node can't pull no longer takes App DNS off the
+  LAN until Helm rolls the upgrade back.
+- `platform-configs` sets `wait: true`: it reads Ready, and `features` and each app's wiring start,
+  only once everything it applies is Ready.
+- A chart app's ConfigMap `app-<app>-values` carries the label `reconcile.fluxcd.io/watch: Enabled`,
+  so helm-controller upgrades the release as soon as a new tag changes the app file's values, not at
+  the release's 10-minute interval.
 
 ### Removed
 
@@ -163,9 +171,8 @@ On the core PR's branch, for each env:
 7. Kyverno deletes the allows it made before as the new core reaches its policies and the new tags
    reach each App. Once `jarvis verify` passes, delete any left behind:
    `for name in app-internet app-lan-all app-lan app-backups app-ports app-apps app-callers; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
-   A LAN port can go unanswered until the app's next apply makes its own Service ClusterIP (a chart
-   app's, within its release's 10 minutes) and `lan-<named port>` takes the number; `verify` warns
-   meanwhile.
+   A LAN port can go unanswered until the app's next apply makes its own Service ClusterIP and
+   `lan-<named port>` takes the number; `verify` warns meanwhile.
 8. `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
    `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force
    git+https://github.com/<owner>/jarvis@<tag>`) before you first remove an app.
