@@ -34,9 +34,7 @@ def _ansible_env(env: Mapping[str, str | None] | None = None) -> dict[str, str]:
 def playbook(
     *args: object, env: Mapping[str, str | None] | None = None, json: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    """ansible-playbook from the Ansible directory, with become off. .output is stdout and stderr together; env
-    goes over this process's environment (None unsets a key). json=True parses the ansible.posix.json callback's
-    document into .json (see changed, plays, failed_task, ran), and .output is then JSON: escaped values, no banners."""
+    """ansible-playbook from the Ansible directory with become off; env goes over os.environ (None unsets), and json=True parses the json callback's document into .json."""
     env = {**({"ANSIBLE_STDOUT_CALLBACK": "ansible.posix.json"} if json else {}), **(env or {})}
     command = ["ansible-playbook", *map(str, args)]
     proc = subprocess.run(command, cwd=ANSIBLE_DIR, capture_output=True, text=True, check=False, env=_ansible_env(env))
@@ -68,15 +66,13 @@ def failed_task(run: subprocess.CompletedProcess[str]) -> tuple[str, str] | None
 
 
 def ran(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
-    """How task, named as in its task file, ended on each host that reached it in a json=True run:
-    failed, unreachable, skipped, changed or ok. {} when no host reached it."""
+    """How task ended on each host that reached it in a json=True run (failed, unreachable, skipped, changed or ok); {} when none did."""
     return {host: next((end for end in ("failed", "unreachable", "skipped", "changed") if result.get(end)), "ok")
             for name, host, result in _results(run) if name == task}
 
 
 def load_ansible(path: str) -> list[dict]:
-    """A file under infra/ansible, by its path there: a whole repo path would narrow select-tests to the test file that
-    names it."""
+    """A file under infra/ansible by its path there (a whole repo path would narrow select-tests to the test that names it)."""
     return yaml.safe_load((ANSIBLE_DIR / path).read_text(encoding="utf-8"))
 
 
@@ -98,8 +94,7 @@ def _results(run: subprocess.CompletedProcess[str]) -> Iterator[tuple[str, str, 
 def local_play(
     tmp_path: Path, tasks: str, *, bin_dir: Path | None = None, hosts: str = "localhost", vars: dict | None = None
 ) -> Path:
-    """A play file with no facts or become: tasks is the YAML list under tasks:, indented four spaces.
-    bin_dir puts fake host tools first on PATH; vars are the play's vars."""
+    """A play file with no facts or become: tasks is the YAML list under tasks:, bin_dir's fake tools first on PATH, vars the play's vars."""
     environment = f'  environment:\n    PATH: "{bin_dir}:/usr/bin:/bin"\n' if bin_dir else ""
     play_vars = f"  vars: {json.dumps(vars)}\n" if vars else ""
     play = tmp_path / "play.yml"
@@ -153,9 +148,7 @@ elif command != "daemon-reload":
 
 
 def fake_systemctl(bin_dir: Path, *, running: bool = True, fail: str = "", is_active_rc: int | None = None) -> Path:
-    """A systemctl in bin_dir for one unit, active and enabled when running: show, is-active and is-enabled
-    read its state, and start, stop, enable and disable change it. fail names a command that exits 1;
-    is_active_rc replaces is-active's exit (4: no such unit). Returns its log, one line per call."""
+    """A systemctl in bin_dir for one unit (fail: a command that exits 1; is_active_rc: is-active's exit); returns its log, one line per call."""
     fake_tool(bin_dir, "systemctl", f"#!{sys.executable}\nFAIL, IS_ACTIVE_RC = {fail!r}, {is_active_rc!r}{_SYSTEMCTL}")
     (bin_dir / "state").write_text("active enabled" if running else "inactive disabled", encoding="utf-8")
     log = bin_dir / "systemctl.log"
@@ -169,8 +162,7 @@ def env_name() -> str:
 
 
 def site_vars_file(dest: Path, repo_root: Path | None = None, *, env: str | None = None, **override: object) -> Path:
-    """dest, holding what jarvis site passes every play (jarvis.node.site.site_vars) for the
-    sample env, or env at repo_root, with override's keys set; None drops a key."""
+    """dest, holding what jarvis site passes every play for the sample env (or env at repo_root), override's keys set; None drops a key."""
     from jarvis.node.site import site_vars
 
     root, name = repo_root or sample_root(), env or env_name()
@@ -229,8 +221,7 @@ def ansible_render_template(
     templates_dir: Path,
     inventory: Path | None = None,
 ) -> str:
-    """Render a role template via ansible.builtin.template (same engine as the role), with what
-    jarvis site passes for the sample env beneath variables."""
+    """Render a role template with ansible.builtin.template, what jarvis site passes for the sample env beneath variables."""
     src = templates_dir / template_name
     with tempfile.NamedTemporaryFile(delete=False) as handle:
         dest = Path(handle.name)

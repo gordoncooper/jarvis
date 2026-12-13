@@ -26,10 +26,7 @@ if not os.environ.get("INSTANCE") and "APPS_REPO" not in os.environ:
     os.environ["APPS_REPO"] = str(sample.fixture_apps_checkout())
 
 
-# The test files that prove the Ansible roles by running ansible-playbook, each in one of two halves
-# of about equal time. They are over half the suite's time, so CI runs each half (-m roles_k3s,
-# -m "roles and not roles_k3s") beside the rest (-m "not roles"), each on its own runner; -m roles
-# runs both.
+# The Ansible role proofs, over half the suite's time, in two halves of about equal time that CI runs side by side.
 ROLE_PROOFS = {
     "test_k3s.py": "roles_k3s",
     "test_preflight.py": "roles_k3s",
@@ -54,16 +51,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 @pytest.fixture(autouse=True)
 def _own_environment():
-    """Each test's os.environ is its own: what the code under test sets there (the CLI, run in place, sets INSTANCE,
-    PATH and more) is undone after it, so it never reaches a later test on the same worker."""
+    """Undo what a test sets in os.environ (the CLI sets INSTANCE, PATH and more), so it never reaches a later test on the same worker."""
     with mock.patch.dict(os.environ):
         yield
 
 
 @pytest.fixture(scope="session")
 def example_copy(tmp_path_factory: pytest.TempPathFactory):
-    """One bootstrapped copy of the sample env with every feature, for the structural env rules and for
-    test_flux_entry.py, the flux build select-tests runs for every core change."""
+    """One bootstrapped copy of the sample env with every feature, for the structural env rules and test_flux_entry.py."""
     from support import bootstrap_example_copy
 
     return bootstrap_example_copy(tmp_path_factory.mktemp("example-copy"), features=sample.ALL_FEATURES)

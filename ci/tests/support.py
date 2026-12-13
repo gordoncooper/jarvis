@@ -1,8 +1,4 @@
-"""Shared test helpers.
-
-One repo root, one script loader, and the fixtures several modules used to
-copy from each other. Ansible role renders stay in ansible_role_proof.
-"""
+"""Shared test helpers; Ansible role renders stay in ansible_role_proof."""
 
 from __future__ import annotations
 
@@ -140,9 +136,7 @@ class ExampleCopy:
 def bootstrap_example_copy(
     tmp_path: Path, *, features: Iterable[str] = (), hosts_text: str | None = None
 ) -> ExampleCopy:
-    """A sample instance in tmp_path/repo holding one env, env-copy (ci/tests/sample.py): written by
-    jarvis init's code with features on (none: core only), edited as an owner would, sealed to a
-    throwaway key, and rendered. hosts_text replaces its inventory."""
+    """A sample instance in tmp_path/repo holding env-copy (ci/tests/sample.py) with features on, sealed and rendered; hosts_text replaces its inventory."""
     import sample
 
     root = (tmp_path / "repo").resolve()
@@ -154,8 +148,7 @@ def bootstrap_example_copy(
 
 
 def sample_root(*features: str) -> Path:
-    """A pristine sample instance holding env-00 with features on (none: core only), built once
-    per feature set per test process. Read it; to change it, copy it (copy_sample) first."""
+    """A pristine sample instance holding env-00 with features on, built once per feature set per process; copy it (copy_sample) to change it."""
     return _sample_root(tuple(sorted(set(features))))
 
 
@@ -178,8 +171,7 @@ def copy_sample(dest: Path, *features: str) -> Path:
 
 @contextlib.contextmanager
 def core_at(core: Path) -> Iterator[Path]:
-    """Read env trees against core (a folder holding core/) instead of this
-    checkout, for a test that ships its own core trees."""
+    """Read env trees against core (a folder holding core/) instead of this checkout."""
     from jarvis import paths
 
     previous = paths.core_root
@@ -195,9 +187,7 @@ RUN_MODULE = (sys.executable, "-m")
 
 
 def checks_without_charts() -> list[str]:
-    """Every env check but the two that render charts (kubeconform, policies). Those run on the
-    sample instance (ci/checks/sample-instance) and on jarvis init's own env (test_init.py); a
-    test of another env shape runs the rest."""
+    """Every env check but kubeconform and policies, which render charts and run on the sample instance (ci/checks/sample-instance) and on jarvis init's env."""
     from jarvis.env.validate import CHECKS
 
     return [name for name in CHECKS if name not in ("kubeconform", "policies")]
@@ -216,8 +206,7 @@ def flux_built(root: Path, env: str, name: str = "platform-configs") -> list[dic
 
 
 def flux_envsubst(docs: list[dict], values: dict[str, str]) -> list[dict]:
-    """docs after Flux's own postBuild substitution of values (flux envsubst --strict): every
-    variable they use must be among values, as on the cluster."""
+    """docs after Flux's postBuild substitution (flux envsubst --strict): every variable they use must be among values."""
     import os
 
     import yaml
@@ -233,8 +222,7 @@ def flux_envsubst(docs: list[dict], values: dict[str, str]) -> list[dict]:
 
 
 def write_flux_root(env_dir: Path) -> Path:
-    """The env's flux/sync.yaml as jarvis render writes it (the root and core sources, and the root
-    Kustomization applying the env's flux/), for a test env written by hand."""
+    """The env's flux/sync.yaml as jarvis render writes it, for a test env written by hand."""
     from jarvis.env import switches
 
     cluster_vars = {
@@ -267,10 +255,7 @@ def render_switches(env_dir: Path, root: Path) -> None:
 
 
 def _git_ignored(repo: Path, path: Path) -> bool:
-    """True when git ignores path, so a copy there cannot touch tracked files.
-
-    An agent bound to its worktree runs the suite with --basetemp=.scratch/tmp.
-    """
+    """True when git ignores path, so a copy there cannot touch tracked files (an agent's suite runs with --basetemp=.scratch/tmp)."""
     proc = subprocess.run(
         ["git", "check-ignore", "-q", str(path)], cwd=repo, check=False, capture_output=True
     )
@@ -278,10 +263,7 @@ def _git_ignored(repo: Path, path: Path) -> bool:
 
 
 def kyverno_generated(work: Path, policies: list[dict], triggers: list[dict], cluster: list[dict] | None = None) -> list[dict]:
-    """Every object the GeneratingPolicies make for the triggers, with the kyverno CLI (kyverno
-    apply -o). cluster holds what resource.get and resource.list read, and each trigger's
-    Namespace, whose labels a namespaceSelector reads. kyverno test cannot be used: it passes a
-    generatedResource that was never made."""
+    """Every object the GeneratingPolicies make for the triggers, by kyverno apply -o (kyverno test passes a generatedResource never made); cluster holds what resource.get and resource.list read."""
     kyverno = shutil.which("kyverno")
     if kyverno is None:
         pytest.fail("kyverno CLI not found on PATH (run make deps)")
@@ -335,8 +317,7 @@ def yaml_docs(source: Path | str) -> list[dict]:
 
 
 def git(repo: Path, *args: str) -> str:
-    """git -C repo args, which must succeed (conftest gives commits a fixture identity); its
-    stdout, less the last newline."""
+    """git -C repo args, which must succeed; its stdout less the last newline."""
     proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     return proc.stdout.rstrip("\n")
@@ -353,9 +334,7 @@ def serve_as(monkeypatch: pytest.MonkeyPatch, remote: Path, url: str) -> str:
 
 @contextlib.contextmanager
 def hook_in_linked_worktree(instance: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """Commits what instance holds, adds a linked worktree of it beside it and yields the worktree, with the GIT_DIR and
-    GIT_INDEX_FILE git exports to a hook there set for the block. After the block, instance must still be a work tree,
-    with that index and no remote."""
+    """Yield a linked worktree of instance with the GIT_DIR and GIT_INDEX_FILE git exports to a hook set; after it, assert instance is still a work tree with that index and no remote."""
     worktree = instance.with_name(f"{instance.name}-worktree")
     for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "instance"), ("worktree", "add", "-q", str(worktree))):
         git(instance, *args)
@@ -379,8 +358,7 @@ def completed(
 
 
 def write_env_marker(root: Path, env: str = "env-test", marker: str | None = None, **values: object) -> Path:
-    """envs/<env>/values/cluster-vars.yaml under root, holding the repository marker a command
-    checks, jarvis_env (marker, default env), and values (a None one is left out). Returns the env's folder."""
+    """envs/<env>/values/cluster-vars.yaml under root, holding the repository marker (jarvis_env) and values (a None one left out); returns the env's folder."""
     import yaml
 
     env_dir = root / "envs" / env
@@ -412,8 +390,7 @@ def wait_listening(port: int, proc: subprocess.Popen, seconds: float = 10) -> No
 
 
 def sealing_root(root: Path, monkeypatch: pytest.MonkeyPatch, env: str = "env-test") -> Path:
-    """root as the instance (INSTANCE), its .sops.yaml holding jarvis's creation rule for env,
-    which encrypts to a throwaway age key. Returns the key file (root/.age/keys.txt)."""
+    """root as the instance (INSTANCE), its .sops.yaml rule for env encrypting to a throwaway age key; returns the key file."""
     from jarvis.secrets import age
 
     key, rules = root / ".age" / "keys.txt", root / ".sops.yaml"
@@ -423,8 +400,7 @@ def sealing_root(root: Path, monkeypatch: pytest.MonkeyPatch, env: str = "env-te
 
 
 def marker_sops(tmp_path: Path) -> tuple[Path, Path]:
-    """(bin_dir, marker): bin_dir/sops is a fake sops that creates marker and exits 99, to prove a
-    refusal comes before sops runs. Pass bin_dir / "sops" as the sops to run, or put bin_dir first on PATH."""
+    """(bin_dir, marker): bin_dir/sops creates marker and exits 99, proving a refusal comes before sops runs."""
     bin_dir, marker = tmp_path / "marker-sops", tmp_path / "sops-ran"
     bin_dir.mkdir()
     sops = bin_dir / "sops"
@@ -433,11 +409,9 @@ def marker_sops(tmp_path: Path) -> tuple[Path, Path]:
     return bin_dir, marker
 
 
-# The hosted-app admission kit: core/feature/app-hosting/policies on seeded objects, offline, with
-# the pinned kyverno CLI. apps is a folder of app folders (ci/tests/fixtures/app-hosting/apps); an
-# env is {app: (its App, the env's grants for it)}. The CLI resolves neither the app-file binding's
-# selector paramRef nor a namespaceObject's annotations, so run_admission stands in for both;
-# test_app_admission_apiserver.py proves the real ones.
+# The hosted-app admission kit: core/feature/app-hosting/policies with the pinned kyverno CLI, apps a folder of app
+# folders (ci/tests/fixtures/app-hosting/apps), an env {app: (its App, the env's grants)}. The CLI resolves neither the
+# app-file binding's selector paramRef nor a namespaceObject's annotations, so run_admission stands in for both.
 POLICIES = REPO_ROOT / "core" / "feature" / "app-hosting" / "policies"
 SUFFIX = "env-00.example"
 PASS = {"app-file": "pass", "app-grants": "pass"}
@@ -480,8 +454,7 @@ def app_deploy(apps: Path, app: str) -> list[dict]:
 
 
 def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: str | None = None) -> list[dict]:
-    """docs as app-priority leaves them at admission in env, written by user (default: the
-    tenant of the first doc's namespace). resource.get reads each app's Namespace, as its wiring renders it."""
+    """docs as app-priority leaves them at admission in env, written by user (default: the tenant of the first doc's namespace)."""
     from jarvis.apps.app_file import mutated
 
     user = user or _TENANT.format(app=docs[0]["metadata"]["namespace"].removeprefix("app-"))
@@ -492,8 +465,7 @@ def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: 
 
 
 def app_pod(name: str, app: str, *, owner_job: bool = False, **pod: object) -> dict:
-    """A Pod Security restricted pod in app's namespace at the hosted-app class, as app-priority
-    leaves it; pod's keys replace the spec's, and a None one drops it."""
+    """A Pod Security restricted pod in app's namespace at the hosted-app class; pod's keys replace the spec's, a None one drops it."""
     spec = {
         "priorityClassName": "hosted-app",
         "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
@@ -531,8 +503,7 @@ def run_admission(
     tmp_path: Path, env: dict[str, tuple[dict, list[str]]], label: str, user: str | None,
     cases: list[tuple[dict, dict[str, str]]],
 ) -> None:
-    """kyverno test on cases, (object, {policy: pass|fail|skip}), in env, as user (None: the CLI's
-    own). Fails with the CLI's table."""
+    """kyverno test on cases, (object, {policy: pass|fail|skip}), in env, as user (None: the CLI's own); fails with the CLI's table."""
     import yaml
 
     from jarvis.apps.app_file import app_file_binding, userinfo
