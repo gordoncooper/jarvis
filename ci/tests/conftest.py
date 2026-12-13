@@ -26,7 +26,7 @@ if not os.environ.get("INSTANCE") and "APPS_REPO" not in os.environ:
     os.environ["APPS_REPO"] = str(sample.fixture_apps_checkout())
 
 
-# The Ansible role proofs, over half the suite's time, in two halves of about equal time that CI runs side by side.
+# The test files that run ansible-playbook, over half the suite's time, in two halves of about equal time that CI runs side by side.
 ROLE_PROOFS = {
     "test_k3s.py": "roles_k3s",
     "test_preflight.py": "roles_k3s",
