@@ -134,7 +134,7 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
-    """A resolv.conf link task sets follow, owner, group or mode, so every run reports changed once resolved replaces the file."""
+    """A resolv.conf link task points elsewhere, follows its link, or sets owner, group or mode, so every run reports changed once resolved replaces the file."""
     links = [task["ansible.builtin.file"] for step in yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))
              for task in step["block"] if task.get("ansible.builtin.file", {}).get("state") == "link"]
     assert [(link["src"], link.get("follow")) for link in links] == [
