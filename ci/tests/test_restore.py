@@ -432,7 +432,7 @@ def test_pass_line_names_the_snapshot(capsys) -> None:
     ],
 )
 def test_restore_that_fails_after_writing_keeps_the_pause_for_a_rerun(knobs: dict, message: str, capsys) -> None:
-    """A restore that fails after writing prints PASS or resumes the source, so neither the undo plan nor a rerun can finish it."""
+    """A restore that fails after writing prints PASS, resumes the source or leaves out the undo plan, or a rerun then doesn't restore."""
     cluster = _Cluster(**knobs)
     assert _run(cluster, restore_budget_s=0) == 1
     assert capsys.readouterr().out.splitlines() == [
