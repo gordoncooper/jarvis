@@ -2,7 +2,7 @@
 
 Core ships no env of its own. Tests and the env-level rule checks run on an instance written by
 the same code jarvis init runs (jarvis/env/scaffold.py), then edited as an owner would: more
-nodes, the sample hosted apps from the apps fixture, and placeholder sealed files for what an
+nodes, the sample hosted apps from the apps fixture, and stand-in sealed files for what an
 owner seals by hand. Its secrets are sealed to a throwaway age key that stays in the instance's
 own .age/ folder. Like an env jarvis init writes with no --feature, it is core only unless its
 caller lists features; this script lists every one.
@@ -39,6 +39,8 @@ FIXTURE_APPS_REPO = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "j
 NAME = "env-00"
 # The alerts feature's sealed target: testapp in the cluster, at a path only alerts POST to.
 ALERTS_TARGET = "http://testapp.platform-testapp.svc.cluster.local:8080/alerts-e2e"
+# The off-host copy's sealed target: a rest-server in the cluster, which e2e runs at this address.
+OFFSITE_TARGET = "rest:http://offsite.e2e-offsite.svc.cluster.local:8000/"
 # Every role, a host with a data disk and one without, in as few hosts as cover them: each
 # Ansible proof runs on every host, so each host here costs every proof time.
 HOSTS = """# Host names only; each must resolve from the controller and every node.
@@ -189,9 +191,9 @@ def _render_sealed(root: Path, sample: scaffold.EnvSpec, env_dir: Path) -> None:
     name = sample.name
     _mint(root, name)
     if "offsite-backup-copy" in sample.features:
-        # The owner seals the target's login by hand; a placeholder stands in.
+        # The owner seals the target's login by hand; e2e's rest-server stands in, with no login.
         _seal(root, name, "backups-offsite", "platform-backups",
-              {"RESTIC_REPOSITORY": "rest:https://offsite.example.invalid/", "RESTIC_PASSWORD": "placeholder"})  # fmt: skip
+              {"RESTIC_REPOSITORY": OFFSITE_TARGET, "RESTIC_PASSWORD": "placeholder"})  # fmt: skip
     if "alerts" in sample.features:
         # The owner seals the target's webhook; testapp stands in for it.
         _seal(root, name, "alerts-notify", "flux-system", {"address": ALERTS_TARGET})
