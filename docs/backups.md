@@ -44,7 +44,7 @@ Owner-run, as root on the server node, never as a drill on the live env. It uses
 
 k3s keeps the datastore it replaced in `/var/lib/rancher/k3s/server/db/etcd-old-<time>`: delete it once `jarvis verify` passes. k3s secrets-encryption is on, so a rebuilt node also needs the original server token (next section).
 
-Done: `jarvis up` exits 0, then `jarvis verify --env <env>` passes.
+Done: `jarvis up` exits 0; its last step is `jarvis verify`.
 
 ## Roll back k3s
 
@@ -68,8 +68,8 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 
 **Data disk lost: restore the repositories from the off-host copy first**, before `jarvis site`: it makes the rebuild hold only over `ns-*/pvc-*` repositories already in `<backup_path>/restic`, and `jarvis restore --all` restores from them.
 
-1. On the controller, with the env's working key, read each password: `sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
-2. As root on the backup node, with the target's login exported, for `host-etcd-snapshots` and each `ns-<namespace>/pvc-<pvc>` the copy holds:
+1. On the controller, read each password with the env's working key: `SOPS_AGE_KEY_FILE=<age_key_file> sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
+2. As root on the backup node, with the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has (the copy never prunes, so skip `ns-platform-drill/pvc-drill` and retired apps' repositories, or `restore --all` keeps the hold):
 
    ```bash
    restic --repo <backup_path>/restic/<repo> init --from-repo <target><repo> --copy-chunker-params --password-file <local> --from-password-file <off-host>
@@ -77,7 +77,7 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
    ```
 
    `<local>` is core's password and `<off-host>` the copy's; for an `ns-app-*` repository both are that app's own, which the copy keeps.
-3. To keep an etcd snapshot too, pick one from `restic --repo <backup_path>/restic/host-etcd-snapshots --password-file <local> ls latest` and write it with `restic --repo <backup_path>/restic/host-etcd-snapshots --password-file <local> dump latest /snapshots/<file> > <backup_path>/etcd-snapshots/<file>`. Delete the password files.
+3. To keep an etcd snapshot too, pick one from `restic --repo <backup_path>/restic/host-etcd-snapshots --password-file <local> ls latest` and write it to the server node with `umask 077; install -d -m 0700 <backup_path>/etcd-snapshots` and `restic --repo <backup_path>/restic/host-etcd-snapshots --password-file <local> dump latest /snapshots/<file> > <backup_path>/etcd-snapshots/<file>` (copy it across if the backup node is another host). Delete the password files.
 
 **Rebuild in place (OS kept).** As root on a single node whose backups share the OS disk:
 
