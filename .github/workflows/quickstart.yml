@@ -235,6 +235,35 @@ jobs:
           getent hosts github.com || { echo "::error::back on the stub, the node does not resolve github.com"; exit 1; }
           jarvis verify --smoke
 
+      # docs/backups.md's etcd cluster reset, once, on the node as root, to a snapshot taken for it: a ConfigMap made
+      # before the snapshot stays and one made after it goes. jarvis up then waits for the cluster, and verify --smoke passes.
+      - name: An etcd cluster reset, as docs/backups.md says
+        working-directory: ${{ runner.temp }}/my-clusters
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          KUBECONFIG: /home/runner/.kube/jarvis-home.yaml
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          export PATH="${HOME}/.local/bin:${PATH}"
+          kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}" exec -- kubectl "$@"; }
+          dir="$(sed -n 's/^backup_path:[[:space:]]*//p' envs/home/values/cluster-vars.yaml)/etcd-snapshots"
+          kubectl -n default create configmap quickstart-before-snapshot
+          sudo /usr/local/bin/k3s etcd-snapshot save --name quickstart --etcd-snapshot-dir "${dir}"
+          kubectl -n default create configmap quickstart-after-snapshot
+          sudo ls -l "${dir}"
+          file="$(sudo ls -t "${dir}" | grep -m1 '^quickstart-')"
+          start="$(date +%s)"
+          sudo systemctl stop k3s
+          sudo /usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path="${dir}/${file}"
+          sudo systemctl start k3s
+          jarvis up
+          echo "etcd cluster reset to ${file}: jarvis up passed $(( $(date +%s) - start )) s after k3s stopped" | tee -a "${GITHUB_STEP_SUMMARY}"
+          before="$(kubectl -n default get configmap quickstart-before-snapshot --ignore-not-found -o name)"
+          after="$(kubectl -n default get configmap quickstart-after-snapshot --ignore-not-found -o name)"
+          [[ -n "${before}" && -z "${after}" ]] || { echo "::error::the cluster is not back at the snapshot: before '${before}', after '${after}'"; exit 1; }
+          jarvis verify --smoke
+
       - name: Show the cluster
         if: failure()
         env:
