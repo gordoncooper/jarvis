@@ -803,11 +803,7 @@ jobs:
           grep -qx 'ns-app-notes/pvc-data' <<<"${held}" || { echo "::error::the rebuild hold does not hold notes' repository"; exit 1; }
           ci/e2e/cluster wait
           # notes' wiring makes its Kustomization, which makes its claim: restore --all needs the claim for each held repository.
-          for attempt in $(seq 1 60); do
-            kubectl -n flux-system get kustomization app-notes >/dev/null 2>&1 && break
-            [ "${attempt}" -lt 60 ] || { echo "::error::no Kustomization app-notes after the rebuild"; exit 1; }
-            sleep 10
-          done
+          kubectl -n flux-system wait --for=create kustomization/app-notes --timeout=10m
           kubectl -n flux-system wait --for=condition=Ready kustomization/app-notes --timeout=10m
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=10m
           # The hold paused notes' source from its creation, so nothing has backed up the empty volume.

@@ -251,10 +251,8 @@ jobs:
           kubectl -n default create configmap quickstart-before-snapshot
           sudo /usr/local/bin/k3s etcd-snapshot save --name quickstart --etcd-snapshot-dir "${dir}"
           kubectl -n default create configmap quickstart-after-snapshot
-          # Step 1: the file the save just wrote.
           sudo ls -l "${dir}"
           file="$(sudo ls -t "${dir}" | grep -m1 '^quickstart-')"
-          # Step 2, then step 3 from the controller.
           start="$(date +%s)"
           sudo systemctl stop k3s
           sudo /usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path="${dir}/${file}"
