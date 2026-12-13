@@ -305,7 +305,7 @@ def _apply(resource: dict, policy: str, inputs: dict[str, list[dict]]) -> list[s
 
 
 def test_an_app_cannot_write_its_own_grants_or_leave_its_namespace(tmp_path: Path) -> None:
-    """An app writes a kind it doesn't ship, a Namespace, its own grants, or outside app-<name>."""
+    """An app writes a kind it doesn't ship, a Namespace, or outside app-<name> (a grants ConfigMap in flux-system among them), or a grants ConfigMap in its own namespace grants it something."""
     tenant = TENANT.format(app="web-demo")
     local = {"apiVersion": "v1", "kind": "ConfigMap",
              "metadata": {"name": "app-web-demo-grants", "namespace": "app-web-demo"}, "data": {"privileged": "true"}}
