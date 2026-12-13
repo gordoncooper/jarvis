@@ -18,12 +18,16 @@ Core ships as tags (`v<major>.<minor>.<patch>`). An env runs exactly one: `core_
    ```
 
 3. `.github/workflows/release.yml` publishes the GitHub release with that section as its notes.
-   A tag with no section fails the workflow; add the section and re-run it.
+   A tag with no section fails the workflow, and a re-run checks out the same tag: add the section
+   on `main` and cut the next patch release.
 4. The tag also runs `e2e` with the cluster's core source at the tag itself, and `quickstart`:
    the Quickstart's commands as written, installing the tag. A red run means the release is
    broken: fix it on `main` and cut a patch release.
 
 ## Move an env to a release
+
+Moving one release at a time is what core tests. Skipping releases is at the operator's own risk:
+apply each skipped release's **Upgrading** in `CHANGELOG.md`, oldest first, k3s one minor at a time.
 
 1. Follow the release's **Upgrading** notes in the instance repository, up to the move.
 2. Set `core_git_ref` to `refs/tags/<tag>`, run `jarvis render`, which writes the core source's
@@ -31,9 +35,13 @@ Core ships as tags (`v<major>.<minor>.<patch>`). An env runs exactly one: `core_
 3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It
    applies the release's host side (k3s, its config, base-os), asks Flux to apply the new core
    at once rather than at its next interval, waits until every layer has, and ends with
-   `jarvis verify`. An **Upgrading** step on the cluster comes after it.
+   `jarvis verify`. An **Upgrading** step on the cluster comes after it. A release that moves k3s
+   takes an etcd snapshot first, so `jarvis drill` fails its etcd check until the next hourly copy
+   ([Drill](backups.md#drill)).
 
 Every jarvis command runs the release the env pins, from a cached checkout of the tag when the
-installed CLI is not it. An env that follows a branch runs the branch's tip the same way, with a
+installed CLI is not it. A release that adds a command needs that release's CLI installed (the
+Quickstart's `uv tool install`, at the tag), since the installed CLI refuses a command it doesn't
+know before it hands off. An env that follows a branch runs the branch's tip the same way, with a
 warning. `jarvis --core <path>` runs a local checkout anyway, with a warning, for a deliberate run
 of unreleased core.

@@ -2,6 +2,8 @@
 
 What backs up and how: [core/platform/backups/CONTRACT.md](../core/platform/backups/CONTRACT.md). Every command runs from the instance repository with `~/.kube/jarvis-<env>.yaml`, and checks the repository's and the cluster's env markers before it changes anything. Never print a Secret value.
 
+The runbooks that run `sops` or `restic` by hand take them from the pinned core's toolchain on the controller: `mise -C ~/.cache/jarvis/core/<tag> exec -- sops …`, where `<tag>` is the env's `core_git_ref` tag. No role installs restic on a node, so on a backup node that isn't the controller, put restic there first at the version that core's `mise.toml` pins: the controller's binary (`mise -C ~/.cache/jarvis/core/<tag> which restic`) when the two share an OS and architecture, otherwise `restic_<version>_linux_amd64.bz2` from restic's GitHub release, checked against its `SHA256SUMS`.
+
 Do not merge a change to the `pvc-backup` policies during a restore: Flux recreates them (`force: Enabled`), and Kyverno regenerates every Secret and ReplicationSource they own.
 
 ## Restore one namespace
@@ -32,13 +34,13 @@ jarvis drill --env <env>
 
 Writes a scratch payload in `platform-drill`, waits for a fresh sync, deletes and restores the volume with `jarvis restore`, and compares checksums. It also restores the newest file from `host-etcd-snapshots` and compares it with the k3s file. It refuses a rebuild hold or drill leftovers, and always cleans up; if cleanup cannot finish, run `jarvis drill --cleanup-only --env <env>`.
 
-Done: `PASS drill cleanup complete`, exit 0. `newest etcd snapshot <file> is not yet in the restic copy` means run it again after the next `etcd-snapshots` run.
+Done: `PASS drill cleanup complete`, exit 0. `newest etcd snapshot <file> is not yet in the restic copy` means run it again after the next `etcd-snapshots` run, at a quarter past each hour. That is the case on a new cluster, whose first hourly run is still due, and right after a k3s move, whose snapshot is newer than the last copy. After a move, start one copy instead of waiting: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots etcd-snapshots-now`, and run the drill once it completes. On a new cluster, wait for the hourly run ([backups](../core/platform/backups/CONTRACT.md#limits)).
 
 ## etcd cluster reset
 
 Owner-run, as root on the server node, never as a drill on the live env. It uses a k3s snapshot file, not restic.
 
-1. `ls -l <backup_path>/etcd-snapshots` and choose a file.
+1. `ls -l <backup_path>/etcd-snapshots` and choose a file. k3s writes one every 12 hours (00:00 and 12:00) and keeps 5; `jarvis site` adds a `pre-<release>` one before it moves k3s.
 2. `systemctl stop k3s`, then once `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<file>`, then `systemctl start k3s`.
 3. From the controller, `jarvis up --env <env>`: it waits for the cluster and Flux, which applies what Git holds now over what the snapshot held.
 
@@ -68,8 +70,8 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 
 **Data disk lost: restore the repositories from the off-host copy first**, before `jarvis site`: it makes the rebuild hold only over `ns-*/pvc-*` repositories already in `<backup_path>/restic`, and `jarvis restore --all` restores from them.
 
-1. On the controller, read each password with the env's working key: `SOPS_AGE_KEY_FILE=<age_key_file> sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
-2. As root on the backup node, with the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has (the copy never prunes, so skip `ns-platform-drill/pvc-drill` and retired apps' repositories, or `restore --all` keeps the hold):
+1. On the controller, read each password with the env's working key: `SOPS_AGE_KEY_FILE=<age_key_file> mise -C ~/.cache/jarvis/core/<tag> exec -- sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
+2. As root on the backup node, with restic there (above) and the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has (the copy never prunes, so skip `ns-platform-drill/pvc-drill` and retired apps' repositories, or `restore --all` keeps the hold):
 
    ```bash
    restic --repo <backup_path>/restic/<repo> init --from-repo <target><repo> --copy-chunker-params --password-file <local> --from-password-file <off-host>
@@ -89,7 +91,7 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 
 If the rebuild ships with a change to Flux sources or paths, suspend every Kustomization before it merges. If the CA was rotated, trust the new `ca.crt` on clients.
 
-**Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl delete node <host>` first, then `jarvis site --env <env> --limit <host>`.
+**Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>` first, then `jarvis site --env <env> --limit <host>`.
 
 Done: `jarvis site` and `jarvis restore --all` exit 0, then `jarvis verify --env <env>` passes.
 
@@ -97,14 +99,14 @@ Done: `jarvis site` and `jarvis restore --all` exit 0, then `jarvis verify --env
 
 Core repositories only: skip every `ns-app-*` directory and every PVC in an `app-` namespace, and skip the drill repository `ns-platform-drill/pvc-drill`. `jarvis secrets` never replaces an existing `backups-restic` file; `--new-restic-password` only mints a new one for a lost file and adds it to no repository. Keep the old key until the last step. Run `restic` and `find` as root on the backup node; password files are mode `0600`.
 
-1. Save both passwords, list the repositories (each directory holding `config`), and add the new key to each, recording its current key id:
+1. Save both passwords, list core's repositories (each directory holding `config`), and add the new key to each, recording its current key id:
 
    ```bash
    umask 077
-   KUBECONFIG=~/.kube/jarvis-<env>.yaml kubectl get secret -n platform-backups backups-restic -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d > old-password
+   kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get secret -n platform-backups backups-restic -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d > old-password
    test -s old-password
    openssl rand -base64 32 | tr -d '\n' > new-password
-   find <backup_path>/restic -type f -name config -printf '%h\n'
+   find <backup_path>/restic -type f -name config ! -path '*/ns-app-*' ! -path '*/ns-platform-drill/pvc-drill/*' -printf '%h\n'
    RESTIC_PASSWORD_FILE=old-password restic -r <repo> key list
    RESTIC_PASSWORD_FILE=old-password restic -r <repo> key add --new-password-file new-password
    ```
@@ -113,10 +115,10 @@ Core repositories only: skip every `ns-app-*` directory and every PVC in an `app
 
    ```bash
    python3 -c 'import json, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(json.dumps(pathlib.Path(sys.argv[1]).read_text()))' new-password new-password.json
-   SOPS_AGE_KEY_FILE=<age_key_file> sops set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
+   SOPS_AGE_KEY_FILE=<age_key_file> mise -C ~/.cache/jarvis/core/<tag> exec -- sops set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
    ```
 
-3. Check that `backups-restic` and every `restic-<pvc>` Secret now hold it, comparing hashes only:
+3. Check that `backups-restic` and every core `restic-<pvc>` Secret now hold it, comparing hashes only:
 
    ```bash
    sha256sum new-password
@@ -129,23 +131,22 @@ Core repositories only: skip every `ns-app-*` directory and every PVC in an `app
    emit("platform-backups", "backups-restic")
    for pvc in get("get", "pvc", "-A", "-o", "json")["items"]:
        meta = pvc["metadata"]
-       if (meta.get("annotations") or {}).get("backup") == "none":
+       if meta["namespace"].startswith("app-") or (meta.get("annotations") or {}).get("backup") == "none":
            continue
        if (meta.get("labels") or {}).get("app.kubernetes.io/created-by") == "volsync":
            continue
        emit(meta["namespace"], "restic-" + meta["name"])'
    ```
 
-   A hash still old: `kubectl annotate pvc -n <namespace> <name> restic-password-generation=<token> --overwrite` on each enrolled PVC and check again. Never edit a generated Secret.
+   A hash still old: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n <namespace> <name> restic-password-generation=<token> --overwrite` on each enrolled PVC and check again. Never edit a generated Secret.
 
-4. Prove the new password on existing repositories: run `kubectl -n platform-backups create job --from=cronjob/etcd-snapshots restic-password-rotation` and wait for it to complete, and wait for one ReplicationSource's `status.lastSyncTime` to move past the hash check (one more if a sync was already running). Then `RESTIC_PASSWORD_FILE=new-password restic -r <backup_path>/restic/ns-<namespace>/pvc-<pvc> cat config`. `jarvis verify` is not this proof.
+4. Prove the new password on existing repositories: run `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots restic-password-rotation` and wait for it to complete, and wait for one ReplicationSource's `status.lastSyncTime` to move past the hash check (one more if a sync was already running). Then `RESTIC_PASSWORD_FILE=new-password restic -r <backup_path>/restic/ns-<namespace>/pvc-<pvc> cat config`. `jarvis verify` is not this proof.
 
 5. List the repositories again and open each with the new password; stop on any failure, add the key there, and repeat:
 
    ```bash
-   find <backup_path>/restic -type f -name config -printf '%h\n' > repos.txt
+   find <backup_path>/restic -type f -name config ! -path '*/ns-app-*' ! -path '*/ns-platform-drill/pvc-drill/*' -printf '%h\n' > repos.txt
    while IFS= read -r repo; do
-     case "$repo" in */ns-platform-drill/pvc-drill) continue ;; esac
      RESTIC_PASSWORD_FILE=new-password restic -r "$repo" cat config >/dev/null || exit 1
    done < repos.txt
    ```
@@ -154,87 +155,8 @@ Core repositories only: skip every `ns-app-*` directory and every PVC in an `app
 
 ## App credentials
 
-An app's backups are on unless its entry in `values/apps.yaml` sets `backups: false`. With them on, an app whose file keeps a `backup: true` volume has its own credential: `jarvis validate` requires it, the render registers it, and app-hosting's apps server (`restic-apps`) serves it ([app-hosting](../core/feature/app-hosting/CONTRACT.md)). Schedule and retention are the env's. With them off, nothing is sealed and `jarvis verify` does not check the app's volumes.
-
-**Add an app.**
-
-1. `jarvis secrets --env <env>` seals each credential an app needs and lacks, while app hosting is listed. A second run changes nothing; a recorded file that has gone missing is refused, since its repositories open only with the first password.
-2. `jarvis render --env <env>` registers it. Commit and push.
-3. `restic-apps` restarts with the new user. A PVC that existed before: `kubectl annotate pvc -n app-<name> <pvc> backup-credential=registered --overwrite`.
-4. `jarvis verify --env <env>` passes; the next `restic-check` prints `PASS ns-app-<name>/pvc-<pvc>`.
-
-**Retire an app.**
-
-1. To keep data written since the last scheduled backup, back it up first: `kubectl -n app-<name> delete replicationsource <pvc>`, and the source Kyverno makes again backs up at once.
-2. Take it out of `apps` in `values/apps.yaml` and delete `secrets/app-<name>/` (`jarvis validate` fails a sealed file nothing reads), re-render, commit and push. Once Flux has pruned its App, `jarvis app remove <name>` deletes its credential's Secret with the rest of the app ([Turn it off](add-a-hosted-app.md#turn-it-off)). To keep the app with its backups off, set its `backups: false` instead, and delete the Secret yourself: `kubectl -n platform-backups delete secret backups-restic-app-<name>` (Flux does not prune it). Git history keeps the credential: restore the file before listing the name again, and its repositories open again.
-3. Once the data is not needed, remove `<backup_path>/restic/ns-app-<name>` as root on the backup node. Until then `restic-check` prints `FAIL … no backup credential registered for it`, or, once app hosting is off, `FAIL … core's password does not open it`, and `restic-offsite` prints `FAIL … no backup credential registered for its app`.
+A hosted app's volumes are backed up with its own credential, on app hosting's own rest-server. Adding one, and retiring an app's repositories: [add-a-hosted-app.md](add-a-hosted-app.md#backups-and-app-credentials). Until a retired app's repositories are removed, `restic-check` fails each one.
 
 ## Off-host copy
 
-**Turn it on** (needs the age public key only):
-
-1. Set up the target: an empty bucket, or a rest-server only this env writes, run without `--private-repos` from a binary its own service owns (not the jarvis CLI's tool copy, whose path moves with each release).
-2. Write a mode `0600` manifest outside the repo: Secret `platform-backups/backups-offsite`, `stringData` `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` (new: `openssl rand -base64 32`), and the backend's login.
-3. `jarvis encrypt --env <env> --name backups-offsite <manifest>`, then delete the manifest.
-4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push.
-5. `kubectl -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository. A target that does not answer fails every repository at once with `off-host target not reachable`.
-
-Put the off-host restic password on the offline keep-safe list ([secrets.md](secrets.md)).
-
-**Restore from it into the drill namespace**, only while no drill runs:
-
-1. Create namespace `platform-drill` and PVC `drill`, annotated `backup: paused`, sized like the source.
-2. Apply this Job, with `<image>` from CronJob `restic-offsite` and `<source>` such as `ns-<namespace>/pvc-<pvc>`:
-
-   ```yaml
-   apiVersion: batch/v1
-   kind: Job
-   metadata:
-     name: restic-offsite-restore
-     namespace: platform-backups
-   spec:
-     backoffLimit: 0
-     template:
-       spec:
-         restartPolicy: Never
-         automountServiceAccountToken: false
-         affinity:
-           nodeAffinity:
-             requiredDuringSchedulingIgnoredDuringExecution:
-               nodeSelectorTerms:
-                 - matchExpressions:
-                     - {key: node-role.jarvis.io/backup, operator: In, values: ["true"]}
-         tolerations:
-           - {key: node-role.jarvis.io/dedicated, operator: Equal, value: "true", effect: NoSchedule}
-         containers:
-           - name: restic
-             image: <image>
-             securityContext: {runAsUser: 0}
-             envFrom:
-               - secretRef: {name: backups-offsite}
-             env:
-               - name: RESTIC_FROM_PASSWORD
-                 valueFrom: {secretKeyRef: {name: backups-offsite, key: RESTIC_PASSWORD}}
-               - name: RESTIC_PASSWORD
-                 valueFrom: {secretKeyRef: {name: backups-restic, key: RESTIC_PASSWORD}}
-               - {name: SOURCE, value: <source>}
-             command:
-               - /bin/sh
-               - -c
-               - |
-                 dest=/repositories/ns-platform-drill/pvc-drill
-                 if restic --repo "$dest" init --from-repo "$RESTIC_REPOSITORY$SOURCE" --copy-chunker-params >/dev/null 2>&1 &&
-                   restic --repo "$dest" copy --from-repo "$RESTIC_REPOSITORY$SOURCE" >/dev/null 2>&1; then
-                   echo "PASS $SOURCE"
-                 else
-                   echo "FAIL $SOURCE"; exit 1
-                 fi
-             volumeMounts:
-               - {name: repositories, mountPath: /repositories}
-         volumes:
-           - name: repositories
-             hostPath: {path: <backup_path>/restic, type: Directory}
-   ```
-
-3. On `PASS`, delete the Job and run `jarvis restore --env <env> --namespace platform-drill --node <node>`.
-4. Compare PVC `drill`'s files with the source, then `jarvis drill --cleanup-only --env <env>`.
+The `offsite-backup-copy` feature copies every repository to a target off the backup host. Turning it on, and restoring a repository from it into the drill namespace: [its contract](../core/feature/offsite-backup-copy/CONTRACT.md#turn-it-on). Restoring every repository onto a new disk: [Data disk lost](#rebuild-a-dead-node), above.

@@ -1,14 +1,14 @@
 # CONTRACT: kyverno
 
-Kyverno generates the backup objects and, with app hosting on, hosted apps' derived objects and priority class, and admits core's workloads by core's rules. CEL policies only (`policies.kyverno.io/v1`); no ClusterPolicy or PolicyException. Hosted apps' admission is native ValidatingAdmissionPolicies.
+Kyverno generates core's backup objects and admits core's workloads by core's rules; a feature brings its own policies (its contract). CEL policies only (`policies.kyverno.io/v1`); no ClusterPolicy or PolicyException.
 
 ## Offers
 
 | What | Detail |
 | --- | --- |
-| HelmRelease `kyverno` in namespace `kyverno` | OCI chart `ghcr.io/kyverno/charts/kyverno`, pinned by tag and digest in `oci-repository.yaml`; admission and background controllers only; reports and cleanup off; images digest-pinned |
-| Core's rules, `rules/` on `platform-configs` | ValidatingPolicies `images-pinned`, `resources`, `probes`, `load-balancers` (`rules/rules.yaml`), Deny, failure policy Fail, in namespaces labelled `jarvis.io/layer` `platform` or `feature`. At admission only (`rules/kustomization.yaml`), an object with an owner is skipped, and `probes` skips a pod that does not restart. A feature adds its own exception from its Component. `jarvis validate` applies the rules as the env's build makes them, without the namespace scope, to every object an env deploys but a hosted app's (the app rules hold those), with the Git-only rules (`jarvis/checks/git-rules.yaml`: `backups`; `flux-prune`, which keeps Flux from pruning what its Kustomizations apply of the protected kinds; and `flux-identity`, which holds each Kustomization and HelmRelease to the account it may run as, and each tenant's bindings to a narrow role outside `flux-system`) |
-| Aggregated ClusterRoles | `kyverno:backup-generate` manages Secrets and ReplicationSources and lists ConfigMaps cluster-wide (the hold and overrides); `kyverno:app-derive` (app hosting on) reads Apps and manages NetworkPolicies and ResourceQuotas. The chart's own roles are not edited, and no role updates Namespaces. |
+| HelmRelease `flux-system/kyverno` (`targetNamespace: kyverno`) | OCI chart `ghcr.io/kyverno/charts/kyverno`, pinned by tag and digest in `oci-repository.yaml`; admission and background controllers only; reports and cleanup off; images digest-pinned |
+| Core's rules, `rules/` on `platform-configs` | ValidatingPolicies `images-pinned`, `resources`, `probes`, `load-balancers` (`rules/rules.yaml`), Deny, failure policy Fail. At admission they hold in namespaces labelled `jarvis.io/layer` `platform` or `feature`. `images-pinned`, `resources` and `probes` skip an object with an owner, and `probes` a pod that does not restart (`rules/kustomization.yaml`); `load-balancers` skips neither. A feature adds its own exception from its Component. `jarvis validate` applies the rules as the env's build makes them, owner and restart conditions included, without the namespace scope, to every object Flux builds from the env's root source and every chart a `flux-platform` HelmRelease installs, with the Git-only rules (`jarvis/checks/git-rules.yaml`: `backups`; `flux-prune`, which keeps Flux from pruning what its Kustomizations apply of the protected kinds; and `flux-identity`, which holds each Kustomization and HelmRelease to the account it may run as, and each tenant's bindings to a narrow role outside `flux-system`) |
+| Aggregated ClusterRoles | `kyverno:backup-generate` manages Secrets and ReplicationSources and lists ConfigMaps cluster-wide (the rebuild hold). A feature's policies get their rights from its own aggregated role. The chart's own roles are not edited, and no role updates Namespaces. |
 
 ## Expects
 

@@ -12,9 +12,10 @@
 | Path | Topic |
 | --- | --- |
 | [deploy.md](deploy.md) | Every step of a deploy in detail: init, node prep, site, verify |
-| [backups.md](backups.md) | Restore, drill, rebuild a node, rotate the restic password, app credentials, the off-host copy |
+| [backups.md](backups.md) | Restore, drill, an etcd reset, roll back k3s, rebuild a node, rotate the restic password |
+| [operations.md](operations.md) | Keep an env current: updates, the monthly and yearly routine, what ages |
 | [releasing.md](releasing.md) | Cut a core release, and move an env to it |
-| [add-a-hosted-app.md](add-a-hosted-app.md) | Write a hosted app's folder, and turn it on or off in an env |
+| [add-a-hosted-app.md](add-a-hosted-app.md) | What fits as a hosted app, write its folder, turn it on or off in an env, its backups |
 | [../ci/README.md](../ci/README.md) | What `ci/run-checks` and the test suite do before a push |
 | [../README.md](../README.md) | What this repo is, and the hardware limits |
 | [../infra/ansible/README.md](../infra/ansible/README.md) | Node bootstrap (`site.yml`) |
@@ -29,10 +30,11 @@
 
 | Path | Topic |
 | --- | --- |
-| [reference.md](reference.md) | Every key of an env's values files: type, default, when it is required, what it means (generated from `schema/`) |
+| [reference.md](reference.md) | Every key of an env's values files: type, default, when it is required, what it means (generated from `schema/` and each feature's `values.schema.json`) |
 | [CONTRACT.template.md](CONTRACT.template.md) | Shared contract section layout |
 | [code-delivery/CONTRACT.md](code-delivery/CONTRACT.md) | Code delivery provider (`github`) |
 | [../schema/CONTRACT.md](../schema/CONTRACT.md) | Env schema |
+| [../core/feature/alerts/CONTRACT.md](../core/feature/alerts/CONTRACT.md) | Alerts: failed reconciles posted to one target |
 | [../core/feature/app-dns/CONTRACT.md](../core/feature/app-dns/CONTRACT.md) | App DNS |
 | [../core/feature/app-hosting/CONTRACT.md](../core/feature/app-hosting/CONTRACT.md) | Hosted apps: the app file, admission and network baseline |
 | [../core/platform/backups/CONTRACT.md](../core/platform/backups/CONTRACT.md) | PVC backups and etcd snapshot copy |
@@ -41,6 +43,7 @@
 | [../core/platform/flux-operator/CONTRACT.md](../core/platform/flux-operator/CONTRACT.md) | Flux Operator |
 | [../core/platform/kyverno/CONTRACT.md](../core/platform/kyverno/CONTRACT.md) | Kyverno admission |
 | [../core/feature/CONTRACT.md](../core/feature/CONTRACT.md) | Optional core pieces and how an env enables them |
+| [../core/feature/offsite-backup-copy/CONTRACT.md](../core/feature/offsite-backup-copy/CONTRACT.md) | The off-host backup copy, and restoring from it |
 | [../core/platform/testapp/CONTRACT.md](../core/platform/testapp/CONTRACT.md) | Platform canary |
 | [../core/platform/traefik/CONTRACT.md](../core/platform/traefik/CONTRACT.md) | Exposure: the Gateway and its doors |
 

@@ -22,6 +22,10 @@ An instance repository can hold many clusters. Each cluster pins its own core re
 
 Dependencies point down only: a feature relies on the platform, an app on both. Flux applies them in that order: `platform-controllers`, `platform-configs`, then `features`, then each app. Turning a feature off removes it from the cluster and leaves everything below it working.
 
+## Nodes and roles
+
+Each host in `inventory/hosts.yml` takes roles: `control_plane` (exactly one; the API and etcd), `workers`, `backup` (exactly one; the rest-server and its repositories), `edge` (at least one) and `gpu`. Every LoadBalancer, Traefik's 80 and 443 among them, answers on each `edge` node's own address, so the LAN's DNS points the env's names at an edge node. A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only core's pods that tolerate it run there.
+
 ## An env is decisions only
 
 `envs/<env>/values/` holds what the owner decides: the cluster's DNS suffix, its features and their settings, its apps, and app grants. `inventory/hosts.yml` holds the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is `jarvis render` output: nobody edits it, and a render replaces it whole. `jarvis validate` checks the values against JSON Schema (`schema/`) and the rules that span files.
@@ -49,6 +53,6 @@ Every PVC is backed up by default. VolSync snapshots each one with restic to a r
 ## Proving it works
 
 - `jarvis verify` reads the cluster's standing state: Flux, nodes and roles, pods, backups, and HTTPS through Traefik to the canary.
-- `jarvis verify --smoke` also uses each capability once (a certificate, App DNS, app admission) and removes what it made.
+- `jarvis verify --smoke` also uses each capability once (a certificate and core admission, plus each listed feature's own probe) and removes what it made.
 - `jarvis drill` proves backup and restore.
 - Core's CI brings up a real cluster from every change (e2e), and runs the [Quickstart](quickstart.md) as written.
