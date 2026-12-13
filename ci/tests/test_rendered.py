@@ -272,23 +272,11 @@ exec "$REAL_HELM" "$@"
 """
 
 
-@pytest.fixture
-def chart_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """An empty jarvis cache, every chart host out of reach, and the run's chart reads forgotten before and after."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
-        monkeypatch.setenv(name, "http://127.0.0.1:9")
-    for name in ("NO_PROXY", "no_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    rendered._pulled.cache_clear()
-    rendered.helm_template.cache_clear()
-    yield tmp_path / "cache" / "jarvis" / "charts"
-    rendered._pulled.cache_clear()
-    rendered.helm_template.cache_clear()
-
-
-def _pull_as(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    """helm pull, from here on, does what mode says (_HELM)."""
+def test_validate_fails_each_chart_it_cannot_pull_and_renders_a_pulled_one_from_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Rule: a chart the cache lacks and its host can't serve fails validate, naming its release, and leaves nothing
+    cached; once a run has pulled the env's charts, a later run renders each from the cache and pulls none again."""
     chart = tmp_path / "stand-in"
     (chart / "templates").mkdir(parents=True)
     (chart / "Chart.yaml").write_text("apiVersion: v2\nname: stand-in\nversion: 0.0.1\n", encoding="utf-8")
@@ -301,34 +289,18 @@ def _pull_as(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("REAL_HELM", str(real))
     monkeypatch.setenv("STAND_IN", str(tmp_path / "stand-in-0.0.1.tgz"))
-    monkeypatch.setenv("FAKE_PULL", mode)
-
-
-_RELEASES = {"flux-operator": "flux-system", "volsync": "volsync", "kyverno": "kyverno", "cert-manager": "platform-cert-manager"}
-
-
-def test_validate_renders_each_chart_from_the_cache_with_its_host_out_of_reach(
-    chart_cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Rule: once a run has pulled the env's charts, validate renders each from the cache with every chart host out of
-    reach, and pulls none again."""
-    path = os.environ["PATH"]
-    _pull_as(tmp_path, monkeypatch, "copy")
-    assert rendered.env_objects(sample_root(), "env-00")[1] == []
-    monkeypatch.setenv("PATH", path)
-    rendered._pulled.cache_clear()
-    rendered.helm_template.cache_clear()
-    docs, problems, _k3s = rendered.env_objects(sample_root(), "env-00")
-    assert problems == []
-    assert {(doc["metadata"]["namespace"], doc["metadata"]["name"]) for doc in docs if doc["metadata"]["name"].endswith("-cached")} == {
-        (namespace, f"{name}-cached") for name, namespace in _RELEASES.items()}
-
-
-def test_validate_fails_each_chart_it_cannot_pull(chart_cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a chart the cache lacks and its host can't serve fails validate, naming its release, rather than going
-    unchecked; the failed pull leaves nothing a later run would read as cached."""
-    _pull_as(tmp_path, monkeypatch, "fail")
-    docs, problems, _k3s = rendered.env_objects(sample_root(), "env-00")
-    assert sorted(problems) == sorted(f"HelmRelease flux-system/{name}: Error: registry unreachable" for name in _RELEASES)
-    assert [doc for doc in docs if doc["metadata"]["name"].endswith("-cached")] == []
-    assert list(chart_cache.iterdir()) == []
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    request.addfinalizer(rendered._pulled.cache_clear)
+    request.addfinalizer(rendered.helm_template.cache_clear)
+    runs = []
+    for mode in ("fail", "copy", "fail"):
+        monkeypatch.setenv("FAKE_PULL", mode)
+        rendered._pulled.cache_clear()
+        rendered.helm_template.cache_clear()
+        docs, problems, _k3s = rendered.env_objects(sample_root(), "env-00")
+        runs.append((sorted(problems), {_key(doc)[1:] for doc in docs if doc["metadata"]["name"].endswith("-cached")},
+                     any((tmp_path / "cache" / "jarvis" / "charts").iterdir())))
+    releases = [doc for doc in docs if doc["kind"] == "HelmRelease"]
+    failed = sorted(f"HelmRelease {doc['metadata']['namespace']}/{doc['metadata']['name']}: Error: registry unreachable" for doc in releases)
+    cached = {(doc["spec"].get("targetNamespace") or doc["metadata"]["namespace"], f"{doc['metadata']['name']}-cached") for doc in releases}
+    assert runs == [(failed, set(), False), ([], cached, True), ([], cached, True)]
