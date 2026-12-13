@@ -7,9 +7,9 @@ spec:
     web:
       - service: notes
         port: 80
+    needs: [pictures]
     egress:
       internet: true
-      apps: [photos]
   volumes:
     - name: data
       backup: true

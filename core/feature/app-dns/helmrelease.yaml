@@ -2,8 +2,8 @@
 # both have a release; upstream tags images ahead of charts, so it may run ahead of the chart's appVersion.
 # k8s_gateway answers each HTTPRoute hostname with its Gateway's status.addresses, which
 # Traefik copies from its LoadBalancer Service, where k3s ServiceLB writes the edge node
-# addresses, and each LoadBalancer Service's coredns.io/hostname (a hosted app's granted port:
-# app-hosting's app-lan-name) with that Service's own. Preference ip selects an address over a
+# addresses, and each LoadBalancer Service's coredns.io/hostname (a hosted app's named port on
+# the LAN, which app hosting's render names) with that Service's own. Preference ip selects an address over a
 # hostname. The chart grants the Service and EndpointSlice reads when Service is listed.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease

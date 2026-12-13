@@ -10,8 +10,8 @@ data:
       <body>
         <h1>Hello from a hosted app</h1>
         <ul>
-          <li><a href="/notes/__dufs__/health">/notes/</a>: calls the notes app (granted: egress.apps and callers)</li>
-          <li><a href="/blocked/">/blocked/</a>: calls lan-demo, which is not granted, so it is blocked (502)</li>
+          <li><a href="/notes/__dufs__/health">/notes/</a>: calls its files need, which the env provides (notes, in the examples)</li>
+          <li><a href="/blocked/">/blocked/</a>: calls lan-demo, which the env provides to no need, so it is blocked (502)</li>
           <li><a href="/internet/">/internet/</a>: fetches a public page (granted: egress.internet)</li>
         </ul>
       </body>
@@ -34,16 +34,17 @@ data:
         try_files $uri /index.html;
       }
 
-      # Granted both ways: hello-web lists notes under egress.apps, notes lists hello-web
-      # under callers.
+      # Its files need, at the address the env provides: provide files notes:http in the examples.
+      # An env that provides none still runs hello-web: the default resolves nowhere, and nginx
+      # answers 502.
       location /notes/ {
-        set $upstream http://notes.app-notes.svc.cluster.local;
+        set $upstream http://${need_files:=files.invalid};
         rewrite ^/notes/(.*)$ /$1 break;
         proxy_pass $upstream;
         proxy_connect_timeout 3s;
       }
 
-      # Not granted: lan-demo is not under egress.apps, so the default-deny egress blocks
+      # Not provided: no env line gives hello-web lan-demo, so the default-deny egress blocks
       # the connection and nginx answers 502.
       location /blocked/ {
         set $upstream http://lan-demo.app-lan-demo.svc.cluster.local:8080;

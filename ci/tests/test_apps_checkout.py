@@ -222,4 +222,4 @@ def test_an_app_missing_from_the_checkout_names_the_pinned_tag(tmp_path: Path) -
     stale = sample.tag_apps(shutil.copytree(sample.FIXTURE_APPS_REPO, tmp_path / "apps", ignore=shutil.ignore_patterns("notes")))
     proc = _env_schema(instance, stale)
     assert proc.returncode != 0
-    assert "no tag notes/v0.3.0 with an notes/ folder" in proc.stdout + proc.stderr
+    assert "no tag notes/v0.4.0 with an notes/ folder" in proc.stdout + proc.stderr

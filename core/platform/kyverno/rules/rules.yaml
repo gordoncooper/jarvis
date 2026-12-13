@@ -87,13 +87,14 @@ spec:
       messageExpression: "'needs a liveness and a readiness probe: ' + variables.unprobed.join(', ')"
 ---
 # Traefik's LoadBalancer comes from k3s's own chart, in a namespace with no layer, and is not rendered.
-# A feature that publishes its own lets it through from its own Component.
+# A feature that publishes its own lets it through from its own Component, appending a match condition.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
   name: load-balancers
 spec:
   validationActions: [Deny]
+  matchConditions: []
   matchConstraints:
     resourceRules:
       - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [services]}

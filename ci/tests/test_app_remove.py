@@ -135,6 +135,10 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
     [
         pytest.param(Cluster(), {"notes": {"version": "v0.3.0"}}, "values/apps.yaml lists notes: take its entry out, run jarvis"
                      " render, commit and push, then run this again", id="still-listed"),
+        pytest.param(Cluster(), {"hello-web": {"version": "v0.4.0", "grants": ["internet", "provide files notes:http"]},
+                                 "photos": {"version": "v0.1.0", "grants": ["provide nas 10.200.0.10/32 445/TCP", "provide db notes-db:sql"]}},
+                     "values/apps.yaml still provides another app's need from notes: hello-web (provide files notes:http). Take each line"
+                     " out, run jarvis render, commit and push, then run this again", id="still-providing"),
         pytest.param(Cluster(app=True), None, "App app-notes/notes still exists: once Flux applies the push that took notes out,"
                      " it goes; run this again then", id="app-not-pruned"),
         pytest.param(Cluster(namespace="unlabelled"), None, "namespace app-notes is not an app's: it has no label"
@@ -148,7 +152,8 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
     ],
 )  # fmt: skip
 def test_remove_refuses_before_any_change(tmp_path: Path, cluster: Cluster, apps: dict | None, message: str) -> None:
-    """Rule: remove refuses before any change, and --force skips only the backup check."""
+    """Rule: remove refuses before any change, and --force skips only the backup check; an app the env still provides
+    another app's need from is still in use, whatever names merely start with its own."""
     for force in (False, True) if apps or cluster.app or cluster.namespace == "unlabelled" else (False,):
         with pytest.raises(remove.Refused) as refused:
             _run(tmp_path, cluster, force=force, apps=apps)

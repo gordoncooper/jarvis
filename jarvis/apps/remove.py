@@ -6,9 +6,9 @@ namespace app-<name> with its volumes, tenant account flux-system/app-<name>, th
 sources, and its backup credential platform-backups/backups-restic-app-<name>. Its backups, local and
 off-host, stay: they are the way back.
 
-It refuses while values/apps.yaml lists the app or its App exists, while namespace app-<name> lacks
-the label hosting.jarvis.io/app=<name>, and while a volume backups cover has no backup that jarvis
-verify judges fresh. --force only removes the app without that backup; once the namespace is being
+It refuses while values/apps.yaml lists the app or provides another app's need from it, while its App
+exists, while namespace app-<name> lacks the label hosting.jarvis.io/app=<name>, and while a volume
+backups cover has no backup that jarvis verify judges fresh. --force only removes the app without that backup; once the namespace is being
 deleted (a run cut short), its volumes are going already and neither is checked.
 """
 
@@ -90,6 +90,10 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         raise Failed(f"{_apps.APPS_VALUES}: {'; '.join(errors)}")
     if name in data:
         raise Refused(f"{_apps.APPS_VALUES} lists {name}: take its entry out, run jarvis render, commit and push, then run this again")
+    if needed := [f"{app} ({grant})" for app in _apps.app_names(data) for grant in _apps.grants_for(data, app)
+                  if grant.startswith("provide ") and grant.split(" ")[2].partition(":")[0] == name]:
+        raise Refused(f"{_apps.APPS_VALUES} still provides another app's need from {name}: {', '.join(needed)}. Take each line out,"
+                      " run jarvis render, commit and push, then run this again")
     if _found(kubectl_(["get", "apps.hosting.jarvis.io", name, "-n", namespace, "-o", "name"]), f"read App {namespace}/{name}"):
         raise Refused(f"App {namespace}/{name} still exists: once Flux applies the push that took {name} out, it goes; run this again then")
     found = kubectl_(["get", "namespace", namespace, "-o", "json"])

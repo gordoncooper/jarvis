@@ -1,6 +1,6 @@
 # CONTRACT: features
 
-Core pieces an env runs only once it lists them under `features` in `values/switches.yaml`. Each folder is named for its switch, and core's generic code reaches it through its row in `jarvis/features.py` (its sealed files, its settings file, the hooks core calls while it is listed), and nowhere else: core's commands call no feature's code by name. Core knows a feature while its folder holds a `kustomization.yaml`: deleting the folder retires it, and an env that lists it then gets one line, `unknown name`.
+Core pieces an env runs only once it lists them under `features` in `values/switches.yaml`. Each folder is named for its switch, and core's generic code reaches it through its row in `jarvis/features.py` (its sealed files, its settings file, the named ports a hosted app's need may be provided from, the hooks core calls while it is listed), and nowhere else: core's commands call no feature's code by name. Core knows a feature while its folder holds a `kustomization.yaml`: deleting the folder retires it, and an env that lists it then gets one line, `unknown name`.
 
 ## Offers
 

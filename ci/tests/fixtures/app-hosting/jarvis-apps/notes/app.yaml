@@ -8,8 +8,13 @@ spec:
     web:
       - service: notes
         port: 80
-    # hello-web may call notes (hello-web lists notes under egress.apps).
-    callers: [hello-web]
+    # A named port: what notes serves, under a name another app's need can be provided from
+    # (provide files notes:http). Never on the LAN unless an env grants lan-port http <number>.
+    ports:
+      - name: http
+        service: notes
+        port: 80
+        protocol: TCP
   # One volume, backed up with the app's own credential while the env keeps its backups on
   # (the default; the env's backups: false turns them off).
   volumes:

@@ -174,16 +174,21 @@ def test_each_rule_fails_its_seeded_object_and_passes_a_sound_one() -> None:
     assert policies([*(doc for doc, _ in SEEDED), *SOUND], RULES) == sorted(line for _, line in SEEDED)
 
 
-def test_a_feature_brings_its_own_exception(example_copy: ExampleCopy, tmp_path: Path) -> None:
-    """Rule: App DNS's LoadBalancer passes core's rules as an env that lists App DNS builds them, and
-    fails them once that env switches App DNS off."""
-    service = _applied("Service", "k8s-gateway", namespace="platform-app-dns", flux=False, spec={"type": "LoadBalancer", "ports": [{"port": 53}]})
+def test_each_feature_brings_its_own_exception(example_copy: ExampleCopy, tmp_path: Path) -> None:
+    """Rule: App DNS's LoadBalancer and app hosting's LAN ports pass core's rules as an env that lists both builds them,
+    each feature's exception beside the other's, and App DNS's fails once that env switches App DNS off; any other
+    LoadBalancer fails."""
+    balancer = {"type": "LoadBalancer", "ports": [{"port": 53}]}
+    services = [_applied("Service", name, namespace=namespace, flux=False, spec=balancer)
+                for namespace, name in (("platform-app-dns", "k8s-gateway"), ("app-web", "lan-http"), ("app-web", "web"), ("platform-web", "lan-http"))]
     off = ExampleCopy(shutil.copytree(example_copy.root, tmp_path / "repo", symlinks=True), example_copy.name)
     set_switches(off.env_dir, features=[feature for feature in sample.ALL_FEATURES if feature != "app-dns"])
     render_switches(off.env_dir, off.root)
-    found = [policies([service], [*core_rules(flux_built(copy.root, copy.name)), *git_rules()]) for copy in (example_copy, off)]
-    assert found == [[], ["load-balancers: platform-app-dns/Service/k8s-gateway: not a LoadBalancer Service: core publishes"
-                          " through Traefik's"]]
+    found = [policies(services, [*core_rules(flux_built(copy.root, copy.name)), *git_rules()]) for copy in (example_copy, off)]
+    refused = "not a LoadBalancer Service: core publishes through Traefik's"
+    assert found == [[f"load-balancers: app-web/Service/web: {refused}", f"load-balancers: platform-web/Service/lan-http: {refused}"],
+                     [f"load-balancers: app-web/Service/web: {refused}", f"load-balancers: platform-app-dns/Service/k8s-gateway: {refused}",
+                      f"load-balancers: platform-web/Service/lan-http: {refused}"]]  # fmt: skip
 
 
 def test_kubeconform_reads_a_kind_from_the_crd_beside_it() -> None:

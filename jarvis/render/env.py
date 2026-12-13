@@ -15,7 +15,7 @@ under flux/ that is missing, extra or different from a fresh render (exit 1). IN
 
 Why a render and not a Flux ResourceSet: the app wiring's values are computed, not copied. Each
 grant becomes an annotation or an allow where the app's file asks for it, a LAN grant is checked
-against lan_cidrs and the ports core holds, a pin becomes a tag ref, and each app is checked at
+against lan_cidrs, a LAN port against the ports core holds, a pin becomes a tag ref, and each app is checked at
 that tag against core's app rules. That logic is Python
 (jarvis.apps.values) and runs before anything reaches the cluster, where a bad value fails a PR instead
 of a reconcile. A ResourceSet would still need those values handed to it from a generated file, so it

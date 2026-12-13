@@ -1,7 +1,7 @@
 # The network and size baseline every app namespace starts from, before its App is read:
-# deny all traffic, then allow the namespace to itself and to cluster DNS. The allows the
-# App alone decides (web from Traefik, other apps, LAN ports) and the quota come from
-# GeneratingPolicy app-derive; what the env opens (internet, LAN, backups), from the render.
+# deny all traffic, then allow the namespace to itself and to cluster DNS. The allow the
+# App alone decides (web from Traefik) and the quota come from GeneratingPolicy app-derive;
+# what the env opens (internet, LAN, needs, LAN ports, backups), from the render.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

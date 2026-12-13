@@ -51,9 +51,11 @@ spec:
   validationActions: [Deny]
 ---
 # app-tenant: what an app's own Flux identity (flux-system/app-<name>, which
-# kustomize-controller impersonates) may write: only in namespace app-<name>, and only the
-# kinds an app ships. No Traefik CRD, NetworkPolicy, quota, RBAC, Flux, VolSync or
-# cluster-scoped object, whatever its Role says.
+# kustomize-controller impersonates, and helm-controller for a chart) may write: only in
+# namespace app-<name>, and only the kinds an app ships. No Traefik CRD, NetworkPolicy, quota,
+# RBAC, Flux, VolSync or cluster-scoped object, whatever its Role says. Its Services are ClusterIP:
+# core makes each LAN port's LoadBalancer from the env's grant, and other writers (the platform
+# account, the cloud controller's cleanup of one) are not the tenant.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -93,6 +95,21 @@ spec:
         (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
         (oldObject != null && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])
       message: "an app adds no finalizer to its Jobs, Services and HTTPRoutes"
+    - expression: >-
+        request.resource.resource != 'services' || request.operation == 'DELETE' ||
+        (object.spec.?type.orValue('ClusterIP') == 'ClusterIP' && !has(object.spec.externalIPs))
+      message: >-
+        an app's Services are ClusterIP (headless included), with no externalIPs: no LoadBalancer,
+        NodePort or ExternalName; the env places a named port on the LAN, and core makes its LoadBalancer
+    - expression: >-
+        request.resource.resource != 'services' || request.operation == 'DELETE' ||
+        object.metadata.?annotations.orValue({}).all(k, !(k in ['coredns.io/hostname',
+          'external-dns.kubernetes.io/hostname', 'external-dns.alpha.kubernetes.io/hostname']))
+      message: "an app's Service names no hostname (coredns.io/hostname, external-dns); App DNS names an app by its web and LAN ports"
+    - expression: >-
+        request.resource.resource != 'services' || request.operation == 'DELETE' ||
+        object.metadata.?annotations.orValue({}).all(k, !(k.startsWith('traefik.') || k.contains('traefik.io/')))
+      message: "an app's Service carries no Traefik annotation"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -131,7 +148,7 @@ spec:
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [pods, persistentvolumeclaims, services]
+        resources: [pods, persistentvolumeclaims]
       - apiGroups: [apps]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
@@ -239,10 +256,6 @@ spec:
           (has(variables.podSecurity.runAsNonRoot) && variables.podSecurity.runAsNonRoot))
     - name: hosts
       expression: "object.kind == 'HTTPRoute' && has(object.spec.hostnames) ? object.spec.hostnames : []"
-    - name: lanPorts
-      expression: >-
-        object.kind == 'Service' && has(object.spec.type) && object.spec.type == 'LoadBalancer' ?
-        object.spec.ports.map(p, string(p.port) + '/' + (has(p.protocol) ? p.protocol : 'TCP')) : []
     - name: grants
       expression: "has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
     - name: volsyncOwned
@@ -313,25 +326,6 @@ spec:
         variables.hosts.all(h, params.spec.?network.?web.orValue([]).exists(e, e.?ownRoute.orValue(false) &&
           h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.')))
       message: "an app ships an HTTPRoute only for a web entry marked ownRoute; core makes every other entry's route"
-    # A LoadBalancer port is a network.ports entry: listen as its port, the same protocol, and
-    # target as its targetPort (a number; the API server defaults an unset one to the port).
-    - expression: >-
-        object.kind != 'Service' || !has(object.spec.type) || object.spec.type != 'LoadBalancer' ||
-        object.spec.ports.all(p, has(params.spec.network) && has(params.spec.network.ports) &&
-          params.spec.network.ports.exists(q, q.listen == p.port &&
-            q.protocol == (has(p.protocol) ? p.protocol : 'TCP') &&
-            (has(p.targetPort) ? p.targetPort : p.port) == q.target))
-      message: "grant: a LoadBalancer port is one of the app file's network.ports: listen as port, its protocol, and target as a numeric targetPort"
-    - expression: >-
-        object.kind != 'Service' || !has(object.spec.type) || object.spec.type in ['ClusterIP', 'LoadBalancer']
-      message: "an app's Services are ClusterIP, or LoadBalancer for its network.ports; no NodePort or ExternalName"
-    - expression: "object.kind != 'Service' || !has(object.spec.externalIPs)"
-      message: "an app's Service sets no externalIPs"
-    # ServiceLB publishes on the edge nodes with no node port; one would open the port on every node.
-    - expression: >-
-        object.kind != 'Service' || !has(object.spec.type) || object.spec.type != 'LoadBalancer' ||
-        (has(object.spec.allocateLoadBalancerNodePorts) && !object.spec.allocateLoadBalancerNodePorts)
-      message: "an app's LoadBalancer sets allocateLoadBalancerNodePorts: false"
     # Every app pod runs at the lowest priority: core preempts it, it never preempts core, and
     # among pods the kubelet would evict alike it goes first. MutatingPolicy app-priority sets
     # the class; this refuses any other.
@@ -348,10 +342,6 @@ spec:
           (has(c.resources.limits) && 'memory' in c.resources.limits &&
            quantity(string(c.resources.requests.memory)).compareTo(quantity(string(c.resources.limits.memory))) == 0))
       message: "a hosted app's container sets a memory limit equal to its memory request (or a limit alone)"
-    - expression: >-
-        object.kind != 'Service' || !has(object.metadata.annotations) ||
-        object.metadata.annotations.all(k, !(k.startsWith('traefik.') || k.contains('traefik.io/')))
-      message: "an app's Service carries no Traefik annotation"
     # A claim binds only to the volume the cluster provisions for it: no pre-chosen volume and
     # no copy of another claim or snapshot. The volume binder sets volumeName when the claim
     # binds; it stays as it is after that.
@@ -395,7 +385,7 @@ spec:
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [pods, persistentvolumeclaims, services]
+        resources: [pods, persistentvolumeclaims]
       - apiGroups: [apps]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
@@ -503,17 +493,8 @@ spec:
           (has(variables.podSecurity.runAsNonRoot) && variables.podSecurity.runAsNonRoot))
     - name: hosts
       expression: "object.kind == 'HTTPRoute' && has(object.spec.hostnames) ? object.spec.hostnames : []"
-    - name: lanPorts
-      expression: >-
-        object.kind == 'Service' && has(object.spec.type) && object.spec.type == 'LoadBalancer' ?
-        object.spec.ports.map(p, string(p.port) + '/' + (has(p.protocol) ? p.protocol : 'TCP')) : []
     - name: grants
       expression: "has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
-    - name: serviceNotes
-      expression: "object.kind == 'Service' && has(object.metadata.annotations) ? object.metadata.annotations : {}"
-    - name: lanName
-      expression: >-
-        namespaceObject.metadata.labels['hosting.jarvis.io/app'] + '.' + variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')
     - name: volsyncOwned
       expression: >-
         object.kind == 'PersistentVolumeClaim' && has(object.metadata.ownerReferences) &&
@@ -553,16 +534,6 @@ spec:
            h.endsWith('.' + variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')) &&
            !h.substring(0, size(h) - size(variables.grants[?'hosting.jarvis.io/apps-domain'].orValue('-')) - 1).contains('.')))
       message: "an app's HTTPRoute names its hostnames, each one label under apps.<dns suffix>"
-    - expression: "variables.lanPorts.all(p, p in variables.grants[?'hosting.jarvis.io/lan-ports'].orValue('').split(','))"
-      message: "grant: a LoadBalancer exposes only ports the env grants as lan-port <port>/<protocol>"
-    # App DNS names a LoadBalancer by its coredns.io/hostname, else external-dns's hostname
-    # annotations. Each app LoadBalancer is named <app>.apps.<dns suffix> (MutatingPolicy
-    # app-lan-name sets it), and no app Service names itself anything else.
-    - expression: >-
-        variables.serviceNotes[?'coredns.io/hostname'].orValue(size(variables.lanPorts) > 0 ? '' : variables.lanName) == variables.lanName &&
-        !('external-dns.kubernetes.io/hostname' in variables.serviceNotes) &&
-        !('external-dns.alpha.kubernetes.io/hostname' in variables.serviceNotes)
-      message: "an app's LoadBalancer is named <app>.apps.<dns suffix>, which core sets; an app Service names no other hostname"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

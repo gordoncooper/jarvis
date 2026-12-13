@@ -1,10 +1,9 @@
 # What core derives from an app's App alone, in that app's namespace only: its quota, its web
-# routes, Traefik's allow, and (until the env places LAN ports) the allows its ports and app peers
-# ask for. What the env opens (the internet, the LAN, backups) is the render's, applied with the
-# app's wiring. The namespace's default-deny, DNS and same-namespace allows come from the trusted
-# wiring (core/feature/app-hosting/app), so if this policy has not run, the app gets no traffic
-# rather than open traffic. The env's apps domain and LAN port grants are read from annotations
-# the wiring sets on the namespace, which no tenant can edit.
+# routes and Traefik's allow. What the env opens (the internet, the LAN, needs, named ports on the
+# LAN, backups) is the render's, applied with the app's wiring. The namespace's default-deny, DNS
+# and same-namespace allows come from the trusted wiring (core/feature/app-hosting/app), so if this
+# policy has not run, the app gets no traffic rather than open traffic. The env's apps domain is
+# read from an annotation the wiring sets on the namespace, which no tenant can edit.
 # One policy makes every object for an App: an allow the file stops asking for is deleted on the
 # App's next update (synchronize), and so is everything once the App is gone.
 # Prune stays off: deleting a policy deletes every object it generated.
@@ -40,28 +39,12 @@ spec:
       expression: string(object.spec.?resources.?cpu.orValue("500m"))
     - name: memory
       expression: string(object.spec.?resources.?memory.orValue("512Mi"))
-    # The env's lan-port lines ('<listen>/<protocol>', comma-separated), and the target port of
-    # each network.ports entry they grant.
-    - name: lanPortGrants
-      expression: >-
-        variables.notes[?"hosting.jarvis.io/lan-ports"].orValue("").split(",").filter(p, p != "")
-    - name: ports
-      expression: variables.network.?ports.orValue([])
-    - name: lanPorts
-      expression: >-
-        variables.ports.filter(p, string(p.listen) + "/" + p.protocol in variables.lanPortGrants)
-        .map(p, {"port": p.target, "protocol": p.protocol})
-    - name: egressApps
-      expression: variables.network.?egress.?apps.orValue([])
-    - name: callers
-      expression: variables.network.?callers.orValue([])
     - name: quota
       expression: >-
         [dyn({"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "app", "namespace": variables.ns},
               "spec": {"hard": {
                 "limits.cpu": variables.cpu, "limits.memory": variables.memory,
-                "requests.cpu": variables.cpu, "requests.memory": variables.memory,
-                "services.loadbalancers": string(size(variables.ports)), "services.nodeports": "0"}}})]
+                "requests.cpu": variables.cpu, "requests.memory": variables.memory, "services.nodeports": "0"}}})]
     # The web entries. Traefik reaches the app's pods on any port: a route names a Service port,
     # not a pod's, and only core's routes and the ones admission holds pick what Traefik sends.
     - name: webEntries
@@ -92,44 +75,6 @@ spec:
           "spec": {"parentRefs": [{"name": "jarvis", "namespace": "platform-gateway", "sectionName": "apps"}],
                    "hostnames": [object.metadata.name + r.suffix + "." + variables.appsDomain],
                    "rules": [{"backendRefs": [{"name": r.service, "port": r.port}]}]}}))
-    # App to app: this side's half. Traffic flows only when the caller lists the callee under
-    # egress.apps and the callee lists the caller under callers.
-    - name: apps
-      expression: >-
-        size(variables.egressApps) > 0
-        ? [dyn({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-                "metadata": {"name": "app-apps", "namespace": variables.ns},
-                "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{"to": [{"namespaceSelector": {
-                  "matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In",
-                                        "values": variables.egressApps.map(a, "app-" + a)}]}}]}]}})]
-        : []
-    - name: callersAllow
-      expression: >-
-        size(variables.callers) > 0
-        ? [dyn({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-                "metadata": {"name": "app-callers", "namespace": variables.ns},
-                "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{"from": [{"namespaceSelector": {
-                  "matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In",
-                                        "values": variables.callers.map(a, "app-" + a)}]}}]}]}})]
-        : []
-    # LAN ports: each network.ports entry the env grants as lan-port <listen>/<protocol>,
-    # from any address to its target port; an entry the env does not grant opens nothing. The
-    # source stays any address because ServiceLB's path rewrites it: the hostPort path arrives
-    # from its own pod in kube-system, and kube-proxy's path is masqueraded, on a multi-node
-    # cluster to the forwarding node's address inside the pod range. Other apps' pods stay out
-    # on their own side: every app namespace denies egress by default, and no allow the env opens
-    # reaches the pod range; only the apps both files list reach each other. An app granted the
-    # whole LAN, or a LAN target holding a node, comes in through a node's LAN address like any
-    # LAN device.
-    - name: portsAllow
-      expression: >-
-        size(variables.lanPorts) > 0
-        ? [dyn({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-                "metadata": {"name": "app-ports", "namespace": variables.ns},
-                "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{
-                  "from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": variables.lanPorts}]}})]
-        : []
   generate:
     - expression: >-
-        generator.apply(variables.ns, variables.quota + variables.web + variables.routes
-          + variables.apps + variables.callersAllow + variables.portsAllow)
+        generator.apply(variables.ns, variables.quota + variables.web + variables.routes)
