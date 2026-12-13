@@ -17,7 +17,7 @@ The rules are the contract's; this is the short form, by what an app needs.
 | If your app needs | Here's how |
 | --- | --- |
 | Its own manifests | `deploy/`, with the kinds below: Deployments, StatefulSets, Jobs, CronJobs, ClusterIP Services, ConfigMaps, Secrets, volume claims, PodDisruptionBudgets, HorizontalPodAutoscalers |
-| A vendor's Helm chart | Name it in `app.yaml`, with its ServiceAccount, Ingress, route and CRDs off in its values |
+| A vendor's Helm chart, published at an `oci://` address | Name it in `app.yaml`, with its ServiceAccount, Ingress, route and CRDs off in its values |
 | Only an image, or a compose-style app | A generic chart (bjw-s app-template), as lan-demo does |
 | Web pages over HTTPS | A web entry: `<app>.apps.<dns suffix>`, or `<app>-<entry>.apps.<dns suffix>`; routing one Service and port can't express uses `ownRoute` |
 | Data that's kept | Volumes, backed up with the app's own credential, or declared `backup: false` |
@@ -25,13 +25,13 @@ The rules are the contract's; this is the short form, by what an app needs.
 | Another app | A need, and the env's `provide <need> <app>:<port>` |
 | A LAN device (a NAS's API, a bridge, a printer) | A need, and the env's `provide <need> <range> <port>/<protocol>` |
 | The internet, or the whole LAN | `egress.internet` or `egress.lan`, and the env's `internet` or `lan-all` |
-| Root, privileged, the host's network or a host path | Its `risky` item, and the env's grant of the same name |
+| Root, privileged, the host's network or a host path | Its `risky` item, and the env's `root`, `privileged`, `host-network` or `host-path` |
 
 Not as an app, by design:
 
 - Cluster-wide objects or Kubernetes API rights (CRDs, operators, webhooks, a ServiceAccount with rights), and per-node agents (DaemonSets): those belong in a core feature.
 - Its own Ingress, LoadBalancer, NodePort or external IP: core makes those, from a web entry or a `lan-port` grant.
-- A name outside `<app>.apps.<dns suffix>`, public or internal.
+- A name that isn't one of its web entries' (under `apps.<dns suffix>`), public or internal.
 - NFS, iSCSI or Ceph volumes in the app's own pods: the node would mount them outside every NetworkPolicy.
 
 Not yet, each with the way round it today:
@@ -44,7 +44,7 @@ Not yet, each with the way round it today:
 - An HTTPS-only backend as a web entry: web entries are plain HTTP. Use a `lan-port`.
 - One app listed twice.
 
-Limits worth knowing: a volume lives on the node that made it, so on more than one node a stateful app stays there; each app has a quota, 500m CPU and 512Mi memory unless `resources` raises it; a new backed-up volume takes one operator step, `jarvis secrets`; web names answer on the LAN only; images and probes are the app's own.
+Limits worth knowing: a volume lives on the node that made it, so on more than one node a stateful app stays there; each app has a quota, 500m CPU and 512Mi memory unless `resources` raises it; an app's first backed-up volume takes one operator step, `jarvis secrets`; web names answer on the LAN only; images and probes are the app's own.
 
 ## Write it
 

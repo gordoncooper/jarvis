@@ -24,4 +24,4 @@ One or two sentences: what the component is, and where its runbooks live if it h
 
 Optional: what it deliberately does not do.
 
-A contract changes with its component. Rationale goes in a code comment or the PR, runbooks in `docs/`, and rules in the tests that check them.
+A contract changes with its component. Rationale goes in a code comment or the PR, runbooks in `docs/` (a feature's own, to turn it on, off or restore from it, in its contract), and rules in the tests that check them.

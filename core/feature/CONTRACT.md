@@ -19,7 +19,7 @@ Core pieces an env runs only once it lists them under `features` in `values/swit
 | `patches/kustomization.yaml` | `kind: Component`, only where the feature changes a platform object: on `platform-configs` while the feature is listed, reading core's keys only |
 | `values.schema.json` | Its settings file `values/<file>` (named in its row), if it has settings: validate holds a listed feature's file to it, with its defaults; an unlisted feature's file is not read, but the key its row `holds` (app hosting's `apps`) must be empty |
 | `host.yml` | Ansible tasks, only where the feature changes hosts: `jarvis site` includes it on every host, listed or not, with `feature_listed`, so it undoes its change on a host that ran it once the feature is off |
-| `CONTRACT.md` | What it offers, expects and checks, and **Turn it off**: what stays on the cluster once it is off, and why |
+| `CONTRACT.md` | What it offers, expects and checks; **Turn it on** where that takes more than the switch; and **Turn it off**: what stays on the cluster once it is off, and why |
 
 ## Expects
 

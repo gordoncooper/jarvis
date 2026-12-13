@@ -91,6 +91,6 @@ jarvis verify --smoke
 ## Next
 
 - **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`. It prints lab's own recovery key once (store it offline as in step 3) and, for an `ssh://` repository, lab's own deploy key: add it on GitHub as in step 3. Then `jarvis node prep <host> --env lab --login-user "$LOGIN"`, commit and push, and `jarvis up --env lab` and `jarvis verify --env lab --smoke`.
-- **Day 2:** install Renovate's GitHub App on the repository. It opens a pull request for each new core or app release, and for k3s once you tick it in the repository's Dependency Dashboard issue; CI renders and checks each one, so you review and merge, then `git pull` and `jarvis up`. Monthly, `jarvis node update` patches and reboots the node. The whole routine: [operations.md](operations.md).
+- **Day 2:** install Renovate's GitHub App on the repository. It opens a pull request for each new core or app release; CI renders and checks each one, so you review and merge, then `git pull` and `jarvis up`. Monthly, `jarvis node update` patches and reboots the node. The whole routine: [operations.md](operations.md).
 - **A hosted app, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [backups.md](backups.md), [secrets.md](secrets.md).
 - **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`). It installs the same tools in a container and mounts your age keys, kubeconfigs and SSH keys. It needs the repository, so it cannot run `jarvis init` itself.

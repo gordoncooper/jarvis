@@ -5,7 +5,7 @@ What keeps an env current once it runs. Bringing one up is [deploy.md](deploy.md
 | When | Run | What it keeps current |
 | --- | --- | --- |
 | A Renovate PR on the instance repository | Read its notes, merge it once green. Then, on the controller, `git pull` and `jarvis up --env <env>` for each env it moved ([releasing.md](releasing.md#move-an-env-to-a-release)) | Core, Flux, charts, images, k3s, the hosts' config, hosted apps |
-| k3s waits in the Dependency Dashboard | Tick it there; Renovate then opens its PR, as above | k3s, one minor at a time |
+| An env that sets its own `k3s_version`: k3s waits in the Dependency Dashboard | Tick it there; Renovate then opens its PR, as above | That env's k3s |
 | Monthly | `jarvis node update --env <env>`, then `jarvis drill --env <env>` | OS updates and reboots, k3s's certificates and the controller's kubeconfig; the drill proves a restore |
 | Yearly | `jarvis age-key-check --env <env> --key-file <the offline recovery key>` | Proof that the recovery key still opens the env |
 | Before the nodes' Ubuntu release leaves standard support (26.04: 2031) | Rebuild each node onto a newer release core supports (below) | The OS release |
@@ -13,7 +13,7 @@ What keeps an env current once it runs. Bringing one up is [deploy.md](deploy.md
 
 ## Updates
 
-Renovate opens one PR per pin and env: the core release, each hosted app's version, and k3s, which waits for approval in the repository's Dependency Dashboard issue. None merges on its own. Each env moves on its own PR, so one env can move before another. Moving one release at a time is what core tests; skipping releases means applying every skipped release's **Upgrading** in order ([releasing.md](releasing.md#move-an-env-to-a-release)).
+Renovate opens one PR per pin and env: the core release, which brings its k3s, each hosted app's version, and the k3s of an env that sets its own `k3s_version`, which waits for approval in the repository's Dependency Dashboard issue. Kubernetes moves one minor at a time: `jarvis site` warns of a pin that skips one. None merges on its own. Each env moves on its own PR, so one env can move before another. Moving one release at a time is what core tests; skipping releases means applying every skipped release's **Upgrading** in order ([releasing.md](releasing.md#move-an-env-to-a-release)).
 
 ## Nodes
 
@@ -28,8 +28,8 @@ Renovate opens one PR per pin and env: the core release, each hosted app's versi
 
 ## A new Ubuntu release
 
-Core supports the releases in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`, 26.04 today); `jarvis site` warns of any other. Moving a node to a new release is a rebuild, as [Rebuild a dead node](backups.md#rebuild-a-dead-node) does it: reinstall the node, keep its data disk, `jarvis node prep`, `jarvis site`. An in-place `do-release-upgrade` under a running k3s isn't something core has proven. A single node whose backups share its OS disk needs the off-host copy, or a data disk, first: the reinstall takes the local backups with it.
+Core supports the releases in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`, 26.04 today); `jarvis site` warns of any other. Moving a node to a new release is a rebuild onto it, as [Rebuild a dead node](backups.md#rebuild-a-dead-node) says. An in-place `do-release-upgrade` under a running k3s isn't something core has proven. A single node whose backups share its OS disk needs the off-host copy, or a data disk, first: the reinstall takes the local backups with it.
 
 ## The controller
 
-Each command runs the core release its env pins, from `~/.cache/jarvis/core/<tag>`: one checkout per tag, each with its own tools and Python packages, a few hundred MB each. Nothing prunes it: delete the folder of a tag no env on this controller pins. When a release adds a command the installed CLI doesn't know, install that release's CLI ([releasing.md](releasing.md#move-an-env-to-a-release)).
+Each command runs the core release its env pins, from `~/.cache/jarvis/core/<tag>`: one checkout per tag, each with its own Python packages (a few hundred MB), and the pinned tools in mise's own store. Nothing prunes it: delete the folder of a tag no env on this controller pins. When a release adds a command the installed CLI doesn't know, install that release's CLI ([releasing.md](releasing.md#move-an-env-to-a-release)).

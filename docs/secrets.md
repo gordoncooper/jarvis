@@ -60,7 +60,7 @@ After `--rotate age`:
 
 After `--rotate deploy-key`: add the printed key to the forge (read-only), commit and push, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret flux-deploy-key && jarvis site --env <env> --tags flux-operator`. Once Flux reads the repository, remove the old key from the forge.
 
-The restic passwords, the CA and the k3s tokens live in running systems too, so no jarvis command rotates them: [backups.md](backups.md#rotate-the-restic-password) and [Rotate the CA](#rotate-the-ca). k3s's own `k3s token rotate`, run on the server, replaces the server token, which encrypts the datastore and its snapshots. Then seal the new `server_token` into `k3s-token` (`jarvis encrypt --env <env> --name k3s-token --force <manifest>`, as [Rebuild a dead node](backups.md#rebuild-a-dead-node) writes it) before the next `jarvis site`, which refuses a sealed token that differs from the node's. Keep the old token offline while any snapshot taken before the rotation is kept: restoring one needs it.
+The restic passwords, the CA and the k3s tokens live in running systems too, so no jarvis command rotates them: [backups.md](backups.md#rotate-the-restic-password) and [Rotate the CA](#rotate-the-ca). k3s's own `k3s token rotate`, run on the server, replaces the server token, which encrypts the datastore and its snapshots. Then seal the new `server_token` into `k3s-token` (`jarvis encrypt --env <env> --name k3s-token --force <manifest>`, as [Rebuild a dead node](backups.md#rebuild-a-dead-node) writes it), commit, and run `jarvis site --env <env>` at once, which writes it into k3s's config for its next start; `jarvis site` refuses a sealed token that differs from the node's. Restoring a snapshot taken before the rotation needs the old token, which the sealed file's git history keeps.
 
 ## Rotate the CA
 
@@ -76,7 +76,7 @@ The restic passwords, the CA and the k3s tokens live in running systems too, so 
 
 1. **The working key is lost, the recovery key is not:** put the recovery key at `age_key_file` (mode `0600`), run `jarvis secrets --rotate age`, then the steps after it above; the last one takes the recovery key off the controller again.
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Do not delete sealed files or run `jarvis secrets`.
-3. **The cluster is up and every key is gone:** make a new age key (`mise -C ~/.cache/jarvis/core/<tag> exec -- age-keygen -pq=false -o <file>`, core's X25519 kind, from the pinned core's toolchain), put its public key on the env's rule in place of the lost keys, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
+3. **The cluster is up and every key is gone:** make a new age key (`"$(mise -C ~/.cache/jarvis/core/<tag> which age-keygen)" -pq=false -o <file>`, core's X25519 kind, from the pinned core's toolchain), put its public key on the env's rule in place of the lost keys, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
    - `secrets/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --force <file>`.
    - `secrets/<folder>/<name>.sops.yaml` (a feature's, such as an app's credential under `app-<name>/`): `jarvis encrypt --env <env> --folder <folder> --name <name> --force <file>`.
 
