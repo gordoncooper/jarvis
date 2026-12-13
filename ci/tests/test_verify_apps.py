@@ -50,8 +50,7 @@ class Cluster:
 
 
 def test_listed_app_with_its_baseline_and_grants_passes() -> None:
-    """Rule: a listed app's namespace with its baseline and the env's grants, under the
-    cluster-wide bindings, passes, read-only."""
+    """A sound listed app's namespace fails, or checking it writes something."""
     cluster = Cluster()
     check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
     assert {call[0] for call in cluster.calls} == {"get"}
@@ -81,8 +80,7 @@ def test_listed_app_with_its_baseline_and_grants_passes() -> None:
          "no-core-route"],
 )
 def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
-    """Rule: each missing baseline object, a grant the env did not give, a host that is no web
-    entry's and a web entry without core's route fail."""
+    """A missing baseline object, a grant the env didn't give, a host no web entry has, or a web entry without core's route passes."""
     cluster = Cluster()
     seed(cluster)
     with pytest.raises(CheckError) as raised:
@@ -91,8 +89,7 @@ def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
 
 
 def test_app_namespace_the_env_dropped_is_reported() -> None:
-    """Rule: a namespace app hosting's label names an app the env no longer lists is reported, not failed; one with no
-    such label is core's backup check's, whatever its name."""
+    """An app namespace the env dropped fails instead of being reported, or app hosting judges one without its label."""
     cluster = Cluster()
     cluster.namespaces += [{"metadata": {"name": "app-old", "labels": {"hosting.jarvis.io/app": "old"}}},
                            {"metadata": {"name": "app-hand-made"}}]
@@ -103,8 +100,7 @@ def test_app_namespace_the_env_dropped_is_reported() -> None:
 
 
 def test_declared_unbacked_volume_is_reported_and_an_undeclared_one_fails() -> None:
-    """Rule: a PVC the app file declares backup: false passes with a note that names it; backup: none on
-    any other PVC of a listed app fails. An unlisted app's namespace is core's backup check's."""
+    """A declared backup: false PVC fails or goes unnamed, or backup: none on another PVC of a listed app passes."""
     cluster = Cluster()
     cluster.pvcs.append(_item("PersistentVolumeClaim", "app-old", "data", metadata={"namespace": "app-old", "name": "data", "annotations": {"backup": "none"}}))
     assert check_declared_unbacked(cluster.kubectl, {"app-notes"}) == "declared not backed up by the app file: app-notes/cache"
@@ -115,8 +111,7 @@ def test_declared_unbacked_volume_is_reported_and_an_undeclared_one_fails() -> N
 
 
 def test_an_app_volume_with_backups_on_needs_its_source() -> None:
-    """Rule: a bound app volume with no ReplicationSource fails while its app's backups are on,
-    passes with one, and is not checked while they are off."""
+    """A bound app volume with no ReplicationSource passes while its app's backups are on, or is checked while they're off."""
     cluster = Cluster()
     cluster.pvcs.append(_item("PersistentVolumeClaim", "app-notes", "data", spec={"volumeName": "pv-1"}))
     check_app_backups(cluster.kubectl, on=[])

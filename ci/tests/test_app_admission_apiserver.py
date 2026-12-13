@@ -1,10 +1,4 @@
-"""Hosted-app admission as a real API server runs it: the cluster-wide app-file and app-grants
-bindings on a throwaway kube-apiserver and etcd on loopback. The kyverno CLI does not resolve a
-selector paramRef, so this is the proof of the binding itself.
-
-apiserver.py starts the pinned binaries. The client here is a token the test
-makes and a loopback URL, with no kubeconfig, so it cannot reach any other cluster.
-"""
+"""Hosted-app admission on a throwaway kube-apiserver: the cluster-wide app-file and app-grants bindings, whose selector paramRef the kyverno CLI cannot resolve."""
 
 from __future__ import annotations
 
@@ -101,8 +95,7 @@ class Api(_Api):
         assert status == 200, answer
 
     def refusal(self, doc: dict, *, as_user: str | None = None, method: str = "POST") -> str:
-        """Why the server refuses doc's CREATE (or PUT) in a dry run, which keeps nothing: the causes
-        it gives, each with its field if it names one; '' when it admits doc."""
+        """Why the server refuses doc's dry-run CREATE (or PUT): each cause, with its field if it names one; '' when it admits doc."""
         path = _collection(doc) if method == "POST" else _path(doc)
         status, answer = self.request(method, f"{path}?dryRun=All", doc, as_user=as_user)
         if status in (200, 201):
@@ -209,15 +202,13 @@ def api():
 
 
 def test_a_labelled_namespace_with_no_app_refuses_what_a_wired_one_admits(api: Api) -> None:
-    """Rule: with no per-app binding at all, an App in the object's own namespace admits a
-    workload, and the same workload in a labelled namespace with no App is refused."""
+    """With no per-app binding, a workload beside its App is refused, or one in a labelled namespace with no App is admitted."""
     assert api.refusal(_deployment("no-app")) == NO_APP
     assert api.refusal(_deployment("wired")) == ""
 
 
 def test_a_risky_item_needs_the_namespace_annotation(api: Api) -> None:
-    """Rule: with the App asking for privileged, the namespace's annotation decides: refused
-    when it is missing, admitted when the wiring wrote the env's grant."""
+    """A risky item the App asks for is admitted without the namespace's grant annotation, or refused with it."""
     assert api.refusal(_deployment("annotation-gone", **PRIVILEGED)) == _denied("app-grants", GRANT)
     assert api.refusal(_deployment("granted", **PRIVILEGED)) == ""
 
@@ -239,15 +230,12 @@ def test_a_risky_item_needs_the_namespace_annotation(api: Api) -> None:
 ])
 def test_an_apps_routes_name_only_its_web_entries_hostnames(api: Api, name: str, app: str, hostnames: list[str],
                                                             user: str | None, refusals: set[str]) -> None:
-    """Rule: a route in an app's namespace names its hostnames, each a web entry's <name>[-<entry>].apps.<suffix>, and no
-    custom one; core's route (app-web, as app-derive names it) passes, an app's own only for ownRoute."""
+    """An app's route claims a hostname outside its web entries, or core's app-web route is refused."""
     assert api.refusal(app_route(name, app, *hostnames), as_user=user) in refusals
 
 
 def test_only_core_makes_an_apps_loadbalancer_and_its_cleanup_passes_once_the_app_is_gone(api: Api) -> None:
-    """Rule: an app's tenant writes ClusterIP Services only, naming no host; core's LoadBalancer, which the app's wiring
-    applies, passes, and the cloud controller's last write on it once it is pruned (its cleanup finalizer dropped)
-    passes with the App gone, which app-file once refused as it refuses every write in a namespace with no App."""
+    """An app's tenant writes a LoadBalancer, or core's LoadBalancer, or its cleanup once the App is gone, is refused."""
     _running(api, "lan", [], [_deployment("lan")])
     service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "web", "namespace": "app-lan"},
                "spec": {"selector": {"app": "web"}, "ports": [{"port": 8443, "targetPort": 8443}]}}
@@ -271,8 +259,7 @@ def test_only_core_makes_an_apps_loadbalancer_and_its_cleanup_passes_once_the_ap
 
 
 def test_old_per_app_bindings_a_live_env_keeps_change_nothing(api: Api) -> None:
-    """Rule: the old bindings Flux leaves behind neither widen nor break admission: a good
-    workload passes and a risky one fails, with their grants ConfigMap gone."""
+    """The old per-app bindings Flux leaves behind widen or break admission."""
     risky = {_denied(policy, message, binding) for policy, message in (("app-file", ASK), ("app-grants", GRANT))
              for binding in (policy, f"{policy}-upgraded")}
     assert api.refusal(_deployment("upgraded", **PRIVILEGED)) in risky
@@ -280,8 +267,7 @@ def test_old_per_app_bindings_a_live_env_keeps_change_nothing(api: Api) -> None:
 
 
 def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True) -> dict:
-    """An undeclared claim in app-notes as the VolSync controller made it, live. Deleted, it stays
-    Terminating on the PVC protection finalizer the API server added: no controller runs here."""
+    """An undeclared claim in app-notes as VolSync made it; deleted, it stays Terminating, as no controller runs here."""
     claim = api.create(_pvc(owner=owner, finalizers=list(finalizers)), as_user=VOLSYNC)
     if deleted:
         api.delete(claim)
@@ -301,8 +287,7 @@ def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True)
 ])
 def test_scheduler_prebind_update_on_volsync_cache_pvc(api: Api, user: str, owner: dict | None, metadata: dict, spec: dict,
                                                        refusal: str) -> None:
-    """Rule: on UPDATE only, the scheduler may add volume.kubernetes.io/selected-node and the binder set volumeName on an
-    undeclared VolSync claim (kubernetes v1.36.5 binder.go:450→565); on another claim, as the tenant or as a CREATE, not."""
+    """The scheduler's or binder's prebind UPDATE on an undeclared VolSync claim is refused, or passes on another claim, as the tenant or as a CREATE."""
     live, made = _claim(api, owner, deleted=False), _pvc(owner=owner)
     for claim in (live, made):
         claim["metadata"].update(metadata)
@@ -312,8 +297,7 @@ def test_scheduler_prebind_update_on_volsync_cache_pvc(api: Api, user: str, owne
 
 
 def test_a_terminating_volsync_cache_pvc_can_finish_deleting(api: Api) -> None:
-    """Rule: a write that removes only kubernetes.io/pvc-protection from a terminating VolSync claim passes, whoever
-    makes it, so its delete finishes, or waits on its other finalizers with nothing left to release."""
+    """A terminating VolSync claim cannot drop kubernetes.io/pvc-protection, so its delete never finishes."""
     claim = _claim(api, VOLSYNC_OWNER)
     claim["metadata"]["finalizers"] = []
     assert api.refusal(claim, as_user=TENANT_NOTES, method="PUT") == ""
@@ -345,8 +329,7 @@ def test_a_terminating_volsync_cache_pvc_can_finish_deleting(api: Api) -> None:
 def test_only_the_finalizer_on_a_terminating_volsync_claim_is_released(api: Api, owner: dict | None, deleted: bool,
                                                                        finalizers: tuple[str, ...], metadata: dict,
                                                                        spec: dict) -> None:
-    """Rule: the carve-out needs a claim already terminating, VolSync-owned before the write, and a
-    write that removes that one finalizer and changes nothing else. Each seeded write fails."""
+    """The pvc-protection carve-out lets a write do more than release that one finalizer from a terminating VolSync claim."""
     claim = _claim(api, owner, *finalizers, deleted=deleted)
     claim["metadata"].update(metadata)
     claim["spec"].update(spec)
@@ -354,9 +337,7 @@ def test_only_the_finalizer_on_a_terminating_volsync_claim_is_released(api: Api,
 
 
 def test_a_removed_apps_namespace_finishes_deleting_once_its_label_goes(api: Api) -> None:
-    """Rule: with its App gone, app-file refuses every write in a labelled namespace, the PVC protection controller's
-    last one too; a namespace being deleted may lose its label (a live one may not, nor may it take another), and
-    unlabelled it leaves the app bindings, so its claim finishes deleting."""
+    """A removed app's namespace never finishes deleting, or a live one can drop or change its label."""
     _running(api, "removed", [], [_pvc("app-removed", name="data", annotations={"backup": "none"})],
              volumes=[{"name": "data", "backup": False}])
     claim = api.get(_pvc("app-removed", name="data"))
@@ -432,9 +413,7 @@ def _lan_policy(namespace: str, name: str, **spec: object) -> dict:
 
 
 def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> None:
-    """Rule: once the env drops the exception lines, a run stops what runs on them, keeping the workload, a clean pod,
-    VolSync's mover, the volume, and core's LoadBalancer and allows; the replacement waits for the grant; a second run
-    changes nothing."""
+    """Revoking a grant leaves what runs on it running, or loses the workload, the volume or core's objects; a second run changes something."""
     app, ns = "revoked", "app-revoked"
     replicas = [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-1", "uid": "1", "controller": True}]
     risky, replacement = (app_pod(name, app, **PRIVILEGED) for name in ("web-1-a", "web-1-b"))
@@ -481,8 +460,7 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
 
 
 def test_an_app_cannot_keep_a_grant_by_dropping_its_ask(api: Api) -> None:
-    """Rule: a risky item needs both the ask and the grant, and a denial from either stops the
-    running pod. Dropping the ask first, so only app-file refuses, keeps nothing."""
+    """An app keeps a revoked grant by dropping its ask first."""
     pod = app_pod("web", "retracted", **PRIVILEGED)
     _running(api, "retracted", ["privileged"], [pod], risky={"privileged": True})
     _wire_revoker(api, "retracted")
@@ -500,8 +478,7 @@ def test_an_app_cannot_keep_a_grant_by_dropping_its_ask(api: Api) -> None:
     pytest.param("held", "finalizers", [HOLD], "an app adds no finalizer to its Jobs, Services and HTTPRoutes", id="a-finalizer"),
 ])
 def test_a_tenants_job_names_no_owner_and_adds_no_finalizer(api: Api, name: str, field: str, value: list, message: str) -> None:
-    """Rule: the reconciler leaves a Job that a VolSync object owns, and a finalizer would keep one it
-    deletes in place, so app-tenant refuses a tenant's Job with either."""
+    """A tenant's Job names an owner or adds a finalizer, so the reconciler leaves it or cannot delete it."""
     job = app_job(name, "notes", restartPolicy="Never")
     assert api.refusal(job, as_user=TENANT_NOTES) == ""
     job["metadata"][field] = value
@@ -509,8 +486,7 @@ def test_a_tenants_job_names_no_owner_and_adds_no_finalizer(api: Api, name: str,
 
 
 def test_a_pods_own_grace_period_does_not_outlast_the_revoke(api: Api) -> None:
-    """Rule: a stopped pod gets the reconciler's grace period, not the one its manifest asks for,
-    also when its deletion has already begun on the long one, as garbage collection's does."""
+    """A stopped pod outlasts the revoke on its manifest's own grace period."""
     decade = 315360000
     pods = [app_pod(name, "slow", nodeName="node-1", terminationGracePeriodSeconds=decade, **PRIVILEGED) for name in ("fresh", "begun")]
     _running(api, "slow", ["privileged"], pods, risky={"privileged": True})
@@ -524,8 +500,7 @@ def test_a_pods_own_grace_period_does_not_outlast_the_revoke(api: Api) -> None:
 
 
 def test_a_deleted_app_keeps_nothing_running(api: Api) -> None:
-    """Rule: with the App gone app-file refuses for no params. The server reports one denial in no set order, so that one stops
-    the pod too, or deleting the App could hide a revoke; the grant stays here, so app-file is the only refusal."""
+    """Deleting an App leaves its pods running, which could hide a revoke."""
     pod = app_pod("web", "app-gone", **PRIVILEGED)
     _running(api, "app-gone", ["privileged"], [pod], risky={"privileged": True})
     _wire_revoker(api, "app-gone")
@@ -537,8 +512,7 @@ def test_a_deleted_app_keeps_nothing_running(api: Api) -> None:
 
 
 def test_a_probe_with_no_policy_answer_fails_the_run(api: Api) -> None:
-    """Rule: a run that cannot ask the API server about an object reports failure; it neither
-    stops the object nor passes as healthy."""
+    """A run that cannot ask the API server about an object stops it or passes as healthy."""
     api.create({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "revoke-test-read-only"},
                 "rules": [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["get", "list"]}]})
     _running(api, "unasked", [], [app_pod("web", "unasked")])

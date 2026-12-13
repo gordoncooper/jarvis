@@ -1,10 +1,4 @@
-"""A hosted app's own backup credential: registration, render and sealing.
-
-Rules (core/feature/app-hosting/CONTRACT.md): an app credential reaches only the apps server,
-restic-check and restic-offsite, and is sealed only in its own namespace's folder. What a login
-can open is test_rest_server_isolation.py's; which credential a volume gets is
-test_backup_enrollment.py's.
-"""
+"""A hosted app's own backup credential (core/feature/app-hosting/CONTRACT.md): registration, render and sealing."""
 
 from __future__ import annotations
 
@@ -44,8 +38,7 @@ def _naming(docs: list[dict], text: str) -> set[tuple[str, str]]:
 
 
 def test_registered_app_renders_its_credential_only_where_needed() -> None:
-    """Rule: a registered credential renders sealed, the one secret volume of the apps server (its htpasswd key),
-    restic-check and restic-offsite (its password), named nowhere else; core's server keeps its own; the env validates."""
+    """An app's credential renders somewhere other than the apps server's htpasswd, restic-check and restic-offsite, or replaces core's."""
     root = sample_root(*FEATURES)
     docs = _built(root)
     assert _naming(docs, CREDENTIAL) == {("Secret", CREDENTIAL), ("Deployment", "restic-apps"),
@@ -70,8 +63,7 @@ def test_registered_app_renders_its_credential_only_where_needed() -> None:
     [pytest.param(False, True, id="backups-off"), pytest.param(True, False, id="credential-not-sealed")],
 )
 def test_registration_needs_backups_on_and_a_sealed_credential(tmp_path: Path, backups: bool, sealed: bool) -> None:
-    """Rule: an app's credential registers only while its backups are on and it is sealed in the app's folder; without
-    either, no object names it, and the apps server, restic-check and restic-offsite still render."""
+    """An app's credential registers without backups on or without being sealed in its folder, or the backup servers stop rendering."""
     env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
     values = env_dir / "values" / "apps.yaml"
     if not backups:
@@ -86,8 +78,7 @@ def test_registration_needs_backups_on_and_a_sealed_credential(tmp_path: Path, b
 
 
 def test_registration_builds_with_the_off_host_copy_off(tmp_path: Path) -> None:
-    """Rule: with the off-host copy off, a registration's half on the features stage still builds: its restic-offsite
-    patch matches nothing and is skipped, and the credential reaches the apps server and restic-check alone."""
+    """A registration fails to build with the off-host copy off."""
     env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
     set_switches(env_dir, features=["app-hosting"])
     render_switches(env_dir, tmp_path)
@@ -95,8 +86,7 @@ def test_registration_builds_with_the_off_host_copy_off(tmp_path: Path) -> None:
 
 
 def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> None:
-    """Rule: an app credential sealed outside its own folder fails env-schema, which names the file and its folder; the
-    app then has no credential where it must be. A hand-edited registration is the render check's (test_render.py)."""
+    """An app credential sealed outside its own folder passes env-schema."""
     secrets = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00" / "secrets"
     shutil.move(secrets / APP / f"{CREDENTIAL}.sops.yaml", secrets / f"{CREDENTIAL}.sops.yaml")
     with pytest.raises(ValidationError) as caught:
@@ -124,9 +114,7 @@ _UNREAD = (f"env-00: envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml is sealed 
 )
 def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, namespace: str | None, hosting: bool,
                                                                   message: str) -> None:
-    """Rule: while app hosting is listed, an app credential's Secret is in platform-backups, where the apps server,
-    restic-check and restic-offsite read it; one sealed with another namespace or none fails env-schema, which names the
-    file. Off, its secrets hook does not run, and the file is one nothing reads."""
+    """An app credential sealed outside platform-backups passes env-schema while app hosting is listed."""
     env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
     sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     sealed.write_text(sealed.read_text(encoding="utf-8").replace(
@@ -166,8 +154,6 @@ def test_bootstrap_app_mints_an_app_credential_once(instance: Path) -> None:
 
 @pytest.mark.parametrize("listed", [True, False], ids=["app-hosting-on", "app-hosting-off"])
 def test_secrets_mints_app_credentials_only_while_app_hosting_is_listed(instance: Path, listed: bool) -> None:
-    """Rule: jarvis secrets runs app hosting's secrets hook only while the env lists it: on, it mints an app's missing
-    credential; off, it mints none."""
     env_dir = instance / "envs" / "env-00"
     sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     sealed.unlink()

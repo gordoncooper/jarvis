@@ -1,6 +1,4 @@
-"""Backup enrollment rules: core's PVC GeneratingPolicy (core/platform/backups/enrollment.yaml) and app-hosting's for
-hosted apps (core/feature/app-hosting/backups/policies.yaml), each as the env's Flux build makes it: app hosting's
-takes what it shares from core's."""
+"""Backup enrollment as the env's Flux build makes it (core/platform/backups/enrollment.yaml, core/feature/app-hosting/backups/policies.yaml)."""
 
 from __future__ import annotations
 
@@ -60,8 +58,7 @@ def _generated(tmp_path: Path, claims: list[dict], cluster: list[dict]) -> dict[
 
 
 def _decided(doc: dict) -> dict:
-    """A generated Secret's data, decoded, or a source's spec less the policy's own cache, prune and within
-    settings, which are its to tune."""
+    """A generated Secret's data, decoded, or a source's spec less the cache, prune and within settings it may tune."""
     if doc["kind"] == "Secret":
         return {key: base64.b64decode(value).decode() for key, value in doc["data"].items()}
     restic = {key: value for key, value in doc["spec"]["restic"].items() if key not in ("cacheCapacity", "pruneIntervalDays")}
@@ -76,9 +73,7 @@ def _source(name: str, *, paused: bool = False) -> dict:
 
 
 def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_path: Path) -> None:
-    """Rule: in a core layer and in an app with its credential, a claim gets Secret restic-<pvc> (core's or that app's
-    credential), so a restore's mover can bind it, and once bound a source on the env's schedule and retention, paused
-    if backup: paused; any other claim gets nothing, in a namespace named app-<x> without app hosting's label too."""
+    """A claim misses its restic-<pvc> Secret or, once bound, its source on the env's schedule, or a claim outside a core layer or a credentialed app gets either."""
     claims = [
         _claim("data", "monitoring"),
         _claim("held", "monitoring", backup="paused"),

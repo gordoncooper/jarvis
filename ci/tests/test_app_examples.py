@@ -1,12 +1,4 @@
-"""The jarvis-apps examples env-00 lists (a snapshot under fixtures/app-hosting/jarvis-apps; the
-apps repository owns them and checks its own with the app-check Action) against jarvis's own tools.
-
-env-00 lists hello-web, notes and lan-demo (a chart app) with the kit's grants, so:
-- jarvis/apps/check.py passes each folder;
-- the env's wiring renders, matches what is committed, and env-schema passes it;
-- each app's objects (deploy/, or the chart's) pass the admission policies with the env's grants;
-- env values for lan-demo's chart that ask for the host's network are refused.
-"""
+"""The jarvis-apps examples env-00 lists (a snapshot in fixtures/app-hosting/jarvis-apps) against jarvis/apps/check.py, the env's wiring, env-schema and admission."""
 
 from __future__ import annotations
 
@@ -78,8 +70,7 @@ def test_committed_env_00_render_wires_the_examples_and_passes_env_schema() -> N
 
 
 def test_examples_pass_admission_with_the_env_line(tmp_path: Path) -> None:
-    """Rule: every example object is admitted with env-00's grant, once app-priority has set its
-    class (the examples set none)."""
+    """An example app is refused with env-00's grant once app-priority sets its class."""
     _instance, _env_dir, values = _env(tmp_path)
     env = _admission_env(values)
     docs = [doc for app in APPS for doc in _objects(app)]
@@ -87,8 +78,7 @@ def test_examples_pass_admission_with_the_env_line(tmp_path: Path) -> None:
 
 
 def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> None:
-    """Rule: the env's values for lan-demo's chart render on top of the app's, and env-schema refuses
-    the chart's output when they ask for the host's network, which the app file does not."""
+    """Env values for a chart that ask for the host's network pass env-schema."""
     _instance, env_dir, values = _env(tmp_path)
     values["lan-demo"]["values"] = {"defaultPodOptions": {"hostNetwork": True}}
     _write(env_dir, values)
