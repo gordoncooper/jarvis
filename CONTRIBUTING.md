@@ -24,6 +24,12 @@ bash ci/run-checks
 
 CI runs every check and the full suite at the head commit. Fill in the pull request template, starting with its net lines.
 
+## Review and CI
+
+Every pull request runs three workflows: `ci` (the rule checks and the unit suite), `e2e` (a k3d cluster brought up from the change, with every feature on and with core only, when the change reaches the cluster) and `quickstart` (the Quickstart's commands as written, on fresh runners). `ci` and `e2e` are required, on a branch up to date with `main`. The owner reviews each pull request and merges it once they pass.
+
+`e2e` and `quickstart` push throwaway branches and tags to this repository, which a fork can't. On a pull request from a fork their cluster jobs are skipped, so before merging the owner runs them on a copy of its branch pushed here.
+
 ## Coding agents
 
 Agents start at [AGENTS.md](AGENTS.md) and follow [agents/coding-agents.md](agents/coding-agents.md). A second session reviews each of their pull requests with [agents/review.md](agents/review.md).

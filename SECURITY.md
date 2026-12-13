@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report it privately through GitHub: the repository's **Security** tab, **Report a vulnerability**. Do not open a public issue or pull request for it.
+Report it privately through GitHub's private vulnerability reporting: the repository's **Security** tab, **Report a vulnerability**. Do not open a public issue or pull request for it.
 
 Include what is affected (a path, a component, a commit), how to reproduce it, and what an attacker gains. You get an answer on the report itself.
 
