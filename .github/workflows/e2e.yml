@@ -668,7 +668,7 @@ jobs:
                 got="$(kubectl get "${kind}" "${name}" -n "${namespace}" --ignore-not-found -o json)"
               fi
               [[ -z "${got}" ]] || jq -r --arg what "${kind} ${namespace}/${name}" \
-                '"\($what): finalizers \(.metadata.finalizers // [] | join(",")), deleting since \(.metadata.deletionTimestamp // "never")"' <<<"${got}"
+                '"\($what): finalizers \((.metadata.finalizers // []) + (.spec.finalizers // []) | join(",")), deleting since \(.metadata.deletionTimestamp // "never")"' <<<"${got}"
             done <<<"$1"
           }
           # App DNS on or off as its contract says: the switch, render, commit and push; then Flux reads the commit, and
@@ -722,6 +722,7 @@ jobs:
             [[ -n "${found}" ]] || fail "found nothing Helm made for ${release} while it ran"
             helm_made+="${found}"$'\n'
           done
+          printf '%s' "${helm_made}" | sed 's/^/made by Helm: /' | tee -a "${GITHUB_STEP_SUMMARY}"
           for attempt in $(seq 1 30); do
             now="$(made | cut -d' ' -f2-)"
             still="$(left "${gone}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(LC_ALL=C sort <<<"${now}"))"
