@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Replace an existing file, to rotate it (jarvis secrets never overwrites)",
+        help="Replace an existing file, to rotate it",
     )
     parser.add_argument("file", nargs="?", help="Plaintext Secret YAML (default: stdin)")
     args = parser.parse_args(argv)
