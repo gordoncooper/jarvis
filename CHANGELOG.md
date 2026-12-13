@@ -125,6 +125,9 @@ the upgrade.
 - A chart app's ConfigMap `app-<app>-values` carries the label `reconcile.fluxcd.io/watch: Enabled`,
   so helm-controller upgrades the release as soon as a new tag changes the app file's values, not at
   the release's 10-minute interval.
+- The coding-agent kit's hard stops and both deny lists name `jarvis app remove`, and its address
+  rule names the `provide` line where it named `lan-target`. An instance that copied the kit keeps
+  its old lists.
 
 ### Removed
 
@@ -143,7 +146,8 @@ the upgrade.
 ### Upgrading
 
 An env on v0.8.7 moves straight to this release; an env on an earlier one first applies each
-release's steps in this file, in order.
+release's steps in this file, in order. An env that lists no app needs only the pin and a render:
+step 1's apps, Renovate and grant bullets don't apply to it.
 
 In this order, in the instance repository. The move is the env's core PR (`docs/releasing.md`, "Move
 an env to a release"). Make step 1's changes on that PR's branch, not before it: the new shape fails
@@ -173,19 +177,24 @@ this release's, and the app pins move in the same PR.
 2. **The move:** merge the core PR, then on the controller `git pull` and `jarvis up --env <env>`.
    App DNS's release upgrades once, and `up` waits on `platform-configs` before `features` and the
    apps' wirings start.
-   - For each app that had a LAN port (the examples: lan-demo), `up` then waits on `app-<app>-file`
-     until step 3's first command has run.
-3. **While `up` waits on `app-<app>-file`,** in another shell, for each app that had a LAN port:
-   - Flux's apply of an App that still holds `ports` in the old shape fails (`associative list with
-     keys has an element that omits all key fields ["name"]`): delete it, `kubectl -n app-<app>
+   - For each app step 3 names (the examples: lan-demo), `up` then waits on `app-<app>-file` until
+     step 3's first bullet has run and, for a chart app that had a LAN port, on its HelmRelease
+     `app-<app>` until the second bullet has. If the release upgrades before `features` applies the
+     new `app-tenant`, it isn't held, and the annotation waits for the app's next apply.
+3. **While `up` waits,** in another shell:
+   - For each app whose file at its old tag declares `network.ports` or lists targets under
+     `egress.lan` (the examples: lan-demo), Flux's apply of the stored App fails: `associative list
+     with keys has an element that omits all key fields ["name"]` for `ports`,
+     `.spec.network.egress.lan: expected boolean` for `egress.lan`. Delete it, `kubectl -n app-<app>
      delete app <app>`, and its file Kustomization applies the new one within a minute. Meanwhile
      `app-file` refuses every write in that namespace and the grant reconciler may stop the app's
-     pods; its volumes stay.
-   - Remove the hostname the old `app-lan-name` gave the app's own LoadBalancer, `kubectl -n
-     app-<app> annotate service <its Service> coredns.io/hostname-` (lan-demo's: `kubectl -n
-     app-lan-demo annotate service lan-demo coredns.io/hostname-`). No field manager owns it, so the
-     app's next apply keeps it and `app-tenant` refuses that apply (`an app's Service names no
-     hostname`), leaving the old LoadBalancer on its number.
+     pods; its volumes stay. Without the delete, `up` holds on `app-<app>-file` for 20 minutes, then
+     fails.
+   - For each app that had a LAN port, remove the hostname the old `app-lan-name` gave the app's own
+     LoadBalancer, `kubectl -n app-<app> annotate service <its Service> coredns.io/hostname-`
+     (lan-demo's: `kubectl -n app-lan-demo annotate service lan-demo coredns.io/hostname-`). No
+     field manager owns it, so the app's next apply keeps it and `app-tenant` refuses that apply
+     (`an app's Service names no hostname`), leaving the old LoadBalancer on its number.
 4. **Once `jarvis verify` passes,** delete what Kyverno made before and the new core did not remove.
    Kyverno deletes those allows as it reaches the new policies and the new tags reach each App, so
    this is a check:
