@@ -618,7 +618,7 @@ jobs:
                 got="$(kubectl get "${kind}" "${name}" -n "${namespace}" --ignore-not-found -o json)"
               fi
               [[ -z "${got}" ]] || jq -r --arg what "${kind} ${namespace}/${name}" \
-                '"\($what): finalizers \(.metadata.finalizers // [] | join(",")), deleting since \(.metadata.deletionTimestamp // "never")"' <<<"${got}"
+                '"\($what): finalizers \((.metadata.finalizers // []) + (.spec.finalizers // []) | join(",")), deleting since \(.metadata.deletionTimestamp // "never")"' <<<"${got}"
             done <<<"$1"
           }
           # App DNS on or off as its contract says: the switch, render, commit and push; then Flux reads the commit, and
@@ -672,6 +672,7 @@ jobs:
             [[ -n "${found}" ]] || fail "found nothing Helm made for ${release} while it ran"
             helm_made+="${found}"$'\n'
           done
+          printf '%s' "${helm_made}" | sed 's/^/made by Helm: /' | tee -a "${GITHUB_STEP_SUMMARY}"
           for attempt in $(seq 1 30); do
             now="$(made | cut -d' ' -f2-)"
             still="$(left "${gone}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(LC_ALL=C sort <<<"${now}"))"
@@ -684,6 +685,12 @@ jobs:
           switch on
           back="$(applied)"
           [[ "${back}" == "${before}" ]] || fail "switching App DNS back on changed Flux's inventories: $(diff <(printf '%s\n' "${before}") <(printf '%s\n' "${back}") | tr '\n' ' ' || true)"
+          # Each pruned object is back, so left() finds every one: its lookups read live objects, and the wait above
+          # can't pass by looking up the wrong name or namespace.
+          found="$(left "${gone}")"
+          [[ "$(grep -c . <<<"${found}" || true)" == "$(wc -l <<<"${gone}")" ]] \
+            || fail "with App DNS back on, left() finds only: ${found//$'\n'/; }"
+          echo "App DNS on: left() finds each of the $(wc -l <<<"${gone}") pruned objects again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # The env seals testapp as its alerts target (ci/tests/sample.py, ALERTS_TARGET): a Kustomization
       # that cannot build raises an error event, and notification-controller POSTs it there.

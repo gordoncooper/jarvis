@@ -216,6 +216,7 @@ jobs:
           kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}" exec -- kubectl "$@"; }
           dropin=/etc/systemd/resolved.conf.d/jarvis.conf
           [[ -e "${dropin}" ]] || { echo "::error::with App DNS on, the node is still on the resolved stub"; exit 1; }
+          kubectl get namespace platform-app-dns -o name >/dev/null
           sed -i 's/^features: \[app-dns\]$/features: []/' envs/home/values/switches.yaml
           grep -qx 'features: \[\]' envs/home/values/switches.yaml
           jarvis render
