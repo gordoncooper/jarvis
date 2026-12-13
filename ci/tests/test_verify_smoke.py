@@ -22,8 +22,7 @@ TENANT_REFUSAL = "ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenan
 
 
 class Cluster:
-    """Just enough API server for the probes: kubectl argv in, CompletedProcess out. It records each call, and each
-    change: the object applied, or a delete's argv."""
+    """Just enough API server for the probes: kubectl argv in, CompletedProcess out; records each call and each change."""
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
@@ -143,8 +142,7 @@ _SCRATCH = {"apiVersion": "v1", "kind": "Namespace",
     ],
 )
 def test_the_scratch_namespace_is_made_and_removed(tmp_path: Path, existing: dict | None, changes: list) -> None:
-    """Rule: platform-smoke is made labelled verify's and core's layer, and deleted at the end; a leftover of verify's
-    is deleted first."""
+    """platform-smoke isn't labelled verify's and core's layer, outlives the run, or a leftover of verify's survives."""
     cluster = Cluster()
     cluster.namespace = existing
     ctx = _ctx(tmp_path, cluster)
@@ -186,8 +184,7 @@ HOST = f"smoke-{TOKEN}.test.example"
 
 
 def test_the_app_dns_probe_wants_traefiks_address_for_the_new_name(tmp_path: Path, monkeypatch) -> None:
-    """Rule: the new route's name on the core door must answer at App DNS with Traefik's address; it is asked again
-    until it does."""
+    """The App DNS probe passes before the new route's name answers with Traefik's address, or stops asking."""
     asked: list[tuple[str, str]] = []
     answers = [[], [TRAEFIK]]
     monkeypatch.setattr(smoke, "_resolve", lambda server, name: asked.append((server, name)) or answers.pop(0))
@@ -206,8 +203,7 @@ def test_the_app_dns_probe_wants_traefiks_address_for_the_new_name(tmp_path: Pat
 
 
 def test_the_app_dns_probe_refuses_a_route_the_core_door_does_not_accept(tmp_path: Path, monkeypatch) -> None:
-    """Rule: App DNS answers a route's name whether or not Traefik serves it, so the name is not
-    asked until the core door reads the route Accepted."""
+    """The App DNS probe asks for a route's name before the core door reads the route Accepted (App DNS answers either way)."""
     asked: list[str] = []
     monkeypatch.setattr(smoke, "_resolve", lambda server, name: asked.append(name) or [TRAEFIK])
     cluster = Cluster()
@@ -229,8 +225,7 @@ def test_the_app_dns_probe_refuses_a_route_the_core_door_does_not_accept(tmp_pat
     ],
 )
 def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, container: dict, risky: dict) -> None:
-    """Rule: the copy keeps the pod's spec (not its node or owner), and the risky copy differs by one ungranted item,
-    kept a valid pod beside the pod's own settings; the app's tenant writes a ClusterIP Service and a LoadBalancer."""
+    """A probe's copy differs from the pod's spec by more than its node, owner and one ungranted item, or the tenant's Service writes go untried."""
     cluster = Cluster()
     cluster.container = container
     smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
@@ -263,8 +258,7 @@ def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, con
     ],
 )
 def test_admission_fails_when_the_policies_do_not_hold(tmp_path: Path, probe, change: dict, message: str) -> None:
-    """Rule: an admission probe fails when a copy it wants refused is admitted, or refused for another rule, or when
-    the plain copy is refused."""
+    """An admission probe passes when a copy it wants refused is admitted or refused for another rule, or the plain copy is refused."""
     cluster = Cluster()
     vars(cluster).update(copy.deepcopy(change))
     with pytest.raises(CheckError) as raised:
@@ -290,8 +284,7 @@ PSA = 'pods "x" is forbidden: violates PodSecurity "restricted:latest": privileg
 
 
 def test_core_admission_wants_each_copy_refused_for_its_own_reason(tmp_path: Path) -> None:
-    """Rule: in platform-testapp the plain copy is admitted, the unpinned one refused by policy
-    images-pinned and the privileged one by Pod Security; a refusal still loading is waited for."""
+    """In platform-testapp a copy is refused for the wrong reason (images-pinned, Pod Security), or a refusal still loading isn't waited for."""
     cluster = Cluster()
     cluster.refusals = ["", "", PINS, PSA]
     smoke.probe_core_admission(_ctx(tmp_path, cluster))

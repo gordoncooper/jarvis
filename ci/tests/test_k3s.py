@@ -1,5 +1,4 @@
-"""k3s Ansible role: the kubelet configs, node labels and taint, the sealed tokens and their refusals, the guard, the
-mount drop-in, the data dirs, and the restart rule."""
+"""k3s Ansible role: kubelet configs, node labels and taint, the sealed tokens, the guard, the mount drop-in, data dirs and restarts."""
 
 from __future__ import annotations
 
@@ -37,8 +36,7 @@ _CONFIGS = ("config.yaml.j2", "agent-config.yaml.j2")
 
 
 def _render_configs(tmp_path: Path, hosts: dict[str, dict], **env: object) -> subprocess.CompletedProcess[str]:
-    """Each host's server and agent configs and ssh user, from its hosts.yml entry in hosts through core's roles
-    inventory and what jarvis site passes for the sample env, env's keys set over it: tmp_path/<host>-<file>."""
+    """Each host's server and agent configs and ssh user as jarvis site renders them for the sample env, env's keys over it: tmp_path/<host>-<file>."""
     require_cli("ansible-playbook")
     inventory = tmp_path / "hosts.yml"
     inventory.write_text(json.dumps({"all": {"hosts": hosts}}), encoding="utf-8")
@@ -61,8 +59,7 @@ def _kubelet_args(tmp_path: Path, host: str) -> list[list[str]]:
 
 
 def test_host_overrides_win_on_that_host_only(tmp_path: Path) -> None:
-    """Rule: a host's own ssh_user and kubelet reserves apply on that host only; the env's memory reserve applies to
-    both, and a host's larger memory.available stays."""
+    """A host's own ssh_user or kubelet reserves reach other hosts, the env's memory reserve misses one, or a host's larger memory.available is lost."""
     # over: 250Mi is more than 10% of 2 GiB, so it stays; plain: 10% of 16 GiB beats the env's 100Mi.
     over = {"node_roles": ["control_plane", "backup", "edge"], "ssh_user": "alice", "k3s_node_memtotal_mb": 2048,
             "k3s_kubelet_kube_reserved": "cpu=50m", "k3s_kubelet_system_reserved": "cpu=25m",
@@ -130,8 +127,7 @@ def _node(name: str, labels: dict[str, str], taints: list[dict] | None = None) -
 def test_label_patch_reconciles_roles_and_enablelb(
     tmp_path: Path, edge: list[str], roles: dict[str, list[str]], nodes: list[dict], patches: list[dict]
 ) -> None:
-    """Rule: a node gets its role labels, and enablelb only in the edge group, losing jarvis's stale ones and no other; the
-    dedicated taint goes on a node with neither workers nor edge and off the rest, other taints kept; converged, no patch."""
+    """A node keeps jarvis's stale labels or loses labels not jarvis's, enablelb lands outside edge, or the dedicated taint is misplaced; converged, a patch still runs."""
     inventory = tmp_path / "hosts.yml"
     local = {"localhost": {"ansible_connection": "local"}}
     inventory.write_text(json.dumps({"all": {"children": {"edge": {"hosts": dict.fromkeys(edge)}, "local": {"hosts": local}}}}), encoding="utf-8")
@@ -177,8 +173,7 @@ def test_files_that_can_hold_the_join_token_are_root_only() -> None:
 
 @pytest.mark.parametrize("marker", [None, "another-env\n", "fixture\n"], ids=["no-marker", "another-env", "this-env"])
 def test_k3s_guard_accepts_an_active_k3s_only_with_this_envs_marker(tmp_path: Path, marker: str | None) -> None:
-    """Rule: on a host where k3s is active, the opening play's guard passes only with a marker naming this env, not just
-    any marker, and writes none itself."""
+    """The opening play's guard passes an active k3s with no marker or another env's, or writes one itself."""
     require_cli("ansible-playbook")
     path = tmp_path / "marker"
     if marker is not None:
@@ -234,8 +229,7 @@ _SERVICE = {"server": "k3s", "agent": "k3s-agent"}
 
 
 def _service_unit(tmp_path: Path, mode: str, *flags: str) -> subprocess.CompletedProcess[str]:
-    """service-unit.yml as the role runs it in mode, on unit files in tmp_path/systemd and the fake systemctl in
-    tmp_path/bin."""
+    """Run service-unit.yml in mode on tmp_path/systemd's unit files and the fake systemctl in tmp_path/bin."""
     extra = {"k3s_mode": mode, "k3s_service_name": _SERVICE[mode], "k3s_unit_dir": str(tmp_path / "systemd"),
              "local_path_data": "/srv/local-path", "backup_path": "/srv/backup"}
     play = local_play(tmp_path, role_tasks("k3s", "service-unit.yml"), bin_dir=tmp_path / "bin")
@@ -249,8 +243,7 @@ def _calls(log: Path) -> list[str]:
 
 @pytest.mark.parametrize(("mode", "other"), [("server", "agent"), ("agent", "server")], ids=["server", "agent"])
 def test_k3s_writes_mount_dropin_and_disables_opposite_unit(tmp_path: Path, mode: str, other: str) -> None:
-    """Rule: --check on a fresh host passes and writes nothing; a run writes the drop-in (0644) that holds k3s for the
-    data mounts, reloads systemd, and disables and stops the opposite unit, restarting nothing; a rerun changes nothing."""
+    """--check writes something, a run misses the data-mount drop-in or leaves the opposite unit running, or a rerun changes something."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin")
     (tmp_path / "systemd").mkdir()
@@ -282,8 +275,7 @@ def test_k3s_writes_mount_dropin_and_disables_opposite_unit(tmp_path: Path, mode
 def test_k3s_opposite_unit_missing_is_fine_and_its_error_fails(
     tmp_path: Path, unit: bool, fail: str, calls: list[str], refusal: tuple[str, str] | None
 ) -> None:
-    """Rule: with no opposite unit file the role asks systemctl nothing about it (a show fails here); a systemctl error on
-    the opposite unit fails the run at that task."""
+    """A missing opposite unit fails the run, or a systemctl error on it doesn't."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin", fail=fail)
     (tmp_path / "systemd").mkdir()
@@ -300,8 +292,7 @@ _NODE_PASSPHRASE = "fixture-node-passphrase"
 
 
 def _tokens(tmp_path: Path, sealed: str = _SERVER_TOKEN, node: str | None = None) -> dict[str, str]:
-    """The role's token vars: a k3s-token file holding sealed and the agent token, sealed to a new age key in tmp_path;
-    that key; and node, if given, as this node's own server token."""
+    """The role's token vars: a k3s-token file sealed to a new age key in tmp_path, that key, and node as this node's own server token."""
     public = sample.throwaway_key(tmp_path)
     (tmp_path / ".sops.yaml").write_text(f"creation_rules:\n  - encrypted_regex: ^(data|stringData)$\n    age: {public}\n", encoding="utf-8")
     secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "k3s-token"},
@@ -317,8 +308,7 @@ def _tokens(tmp_path: Path, sealed: str = _SERVER_TOKEN, node: str | None = None
 
 
 def _read_tokens(tmp_path: Path, tokens: dict[str, str], mode: str = "server") -> subprocess.CompletedProcess[str]:
-    """token.yml as the role runs it on a control-plane host, then the server config it feeds, with what jarvis site
-    passes for the sample env; the tokens it read go to tmp_path/facts.json."""
+    """Run token.yml on a control-plane host, then the server config it feeds; the tokens it read go to tmp_path/facts.json."""
     require_cli("ansible-playbook")
     inventory = tmp_path / "hosts.yml"
     inventory.write_text(json.dumps({"all": {"children": {"control_plane": {"hosts": {"localhost": {"ansible_connection": "local"}}}}}}),
@@ -351,8 +341,7 @@ def test_tokens_come_from_the_sealed_file(tmp_path: Path, mode: str, read: dict[
 
 
 def test_token_and_config_tasks_converge(tmp_path: Path) -> None:
-    """Rule: a second run with the same sealed file and node token changes nothing; the first writes the tokens and the
-    config."""
+    """A second run with the same sealed file and node token changes something."""
     tokens = _tokens(tmp_path, node=f"K10ab::server:{_SERVER_TOKEN}")
     first, again = (_read_tokens(tmp_path, tokens) for _ in range(2))
     assert first.returncode == 0 and changed(first) == {"localhost": 2}, first.output
@@ -377,8 +366,7 @@ _KEY_NAMES = ("Require the sealed token file and its key names",
     ],
 )
 def test_token_read_stops_visibly_before_any_decrypt(tmp_path: Path, broken, refusal: tuple[str, str]) -> None:
-    """Rule: a missing key file, or a sealed file that is missing or lacks either key name, stops the run at its own check,
-    before the decrypt."""
+    """A missing key file or a bad sealed file reaches the decrypt instead of stopping at its own check."""
     tokens = _tokens(tmp_path)
     broken(Path(tokens["k3s_token_file"]), Path(tokens["sops_age_key_file"]))
     run = _read_tokens(tmp_path, tokens)
@@ -387,8 +375,7 @@ def test_token_read_stops_visibly_before_any_decrypt(tmp_path: Path, broken, ref
 
 
 def test_a_loose_key_file_is_still_read(tmp_path: Path) -> None:
-    """Rule: a key file that is not mode 0600 stops no k3s play, which reads the sealed tokens from it and says nothing of
-    it: the opening play warns once a run."""
+    """A key file that is not mode 0600 stops a k3s play."""
     tokens = _tokens(tmp_path)
     Path(tokens["sops_age_key_file"]).chmod(0o644)
     run = _read_tokens(tmp_path, tokens)
@@ -407,8 +394,7 @@ _FRESH = ("Refuse a sealed secure-form server token on a server with no token fi
 
 
 def _refused(run: subprocess.CompletedProcess[str], task: str, message: str) -> bool:
-    """Whether run stopped at task with a message that starts with message. _DIFFERS leaves out the runbook's path:
-    select-tests would read it in this file as naming core's backups folder."""
+    """Whether run stopped at task with a message starting with message (_DIFFERS omits the runbook's path, which select-tests would read as naming core's backups folder)."""
     found = failed_task(run)
     return found is not None and found[0] == task and found[1].startswith(message)
 
@@ -426,8 +412,7 @@ def _refused(run: subprocess.CompletedProcess[str], task: str, message: str) -> 
 def test_server_refuses_a_sealed_token_that_differs_from_the_node(
     tmp_path: Path, sealed: str, node: str | None, refusal: tuple[str, str] | None
 ) -> None:
-    """Rule: a server whose token differs from the sealed one stops before the config, as does a fresh server given a
-    sealed K10 token (it would mint a new CA); a sealed K10 token must match whole, and no token prints."""
+    """A server token that differs from the sealed one, or a sealed K10 token on a fresh server (a new CA), reaches the config, or a token prints."""
     run = _read_tokens(tmp_path, _tokens(tmp_path, sealed, node))
     assert (run.returncode != 0) is (refusal is not None), run.output
     assert _refused(run, *refusal) if refusal else failed_task(run) is None, run.output
@@ -437,9 +422,7 @@ def test_server_refuses_a_sealed_token_that_differs_from_the_node(
 
 def _server_role(tmp_path: Path, *, running: bool, node: str | None = None, installed: str = "v0.0.0+k3s1",
                  pinned: str = "v0.0.0+k3s1") -> tuple[subprocess.CompletedProcess[str], Path]:
-    """The opening play's guard (refuse.yml), then the whole role, as a server in check mode, on tmp paths and the fake
-    systemctl: k3s installed at installed, the env pinning pinned, and k3s active with an older config when running.
-    Returns the run and systemctl's log."""
+    """Run the opening play's guard (refuse.yml) and the whole role as a check-mode server on tmp paths; return the run and systemctl's log."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin", running=running)
     binary = tmp_path / "k3s-binary"
@@ -463,8 +446,7 @@ def _server_role(tmp_path: Path, *, running: bool, node: str | None = None, inst
 
 
 def test_a_token_mismatch_stops_the_role_before_its_config(tmp_path: Path) -> None:
-    """Rule: on a running server whose token differs from the sealed one, the role stops before its config task and its
-    env marker, as its message says, and prints no token."""
+    """A token mismatch on a running server reaches the config task or the env marker, or prints a token."""
     run, _log = _server_role(tmp_path, running=True, node=f"K10ab::server:{_NODE_PASSPHRASE}")
     assert run.returncode != 0 and _refused(run, *_DIFFERS), run.output
     assert ran(run, "Install k3s server config") == ran(run, "Write jarvis env marker") == {}
@@ -472,8 +454,7 @@ def test_a_token_mismatch_stops_the_role_before_its_config(tmp_path: Path) -> No
 
 
 def _would_run(run: subprocess.CompletedProcess[str], task: str) -> list[str] | None:
-    """The argv a command task, named as in its task file, would have run in a check-mode json=True run; None when its
-    condition was false."""
+    """The argv a named command task would have run in a check-mode json=True run; None when its condition was false."""
     [result] = [result for play in run.json["plays"] for each in play["tasks"] for result in each["hosts"].values()
                 if each["task"]["name"].split(" : ", 1)[-1] == task]  # fmt: skip
     return None if "skip_reason" in result else result["cmd"]
@@ -496,9 +477,7 @@ _FIRST = "Take the first etcd snapshot of a cluster this run started"
 )
 def test_restarts_and_snapshots_follow_what_this_run_changes(tmp_path: Path, running: bool, pinned: str, restart: str,
                                                             snapshots: dict[str, list[str]]) -> None:
-    """Rule: a changed config restarts k3s only if it was running before this run; a server snapshots etcd before k3s
-    moves to another release, on the release it leaves, and once a cluster this run started is up; check mode changes no
-    unit."""
+    """k3s restarts though it wasn't running, a server skips its etcd snapshot before a release move, or check mode changes a unit."""
     run, log = _server_role(tmp_path, running=running, pinned=pinned)
     assert run.returncode == 0, run.output
     assert (ran(run, "Install k3s server config"), ran(run, "Restart k3s")) == ({"localhost": "changed"}, {"localhost": restart})
@@ -533,8 +512,7 @@ _RESERVES = "k3s_kubelet_kube_reserved: cpu=100m,memory=128Mi\nk3s_kubelet_syste
 def test_node_memory_reserve_sets_the_kubelet_eviction_threshold(
     tmp_path: Path, lines: str, memtotal_mb: int, eviction: str
 ) -> None:
-    """Rule: every node's kubelet keeps node_memory_reserve_percent of its memory out of allocatable as
-    memory.available<N%, unless the env's eviction-hard is larger, and 0 leaves it as written; other reserves stay."""
+    """A kubelet's eviction threshold drops node_memory_reserve_percent, overrides a larger eviction-hard, or changes other reserves."""
     run = _render_configs(tmp_path, {"node": {"k3s_node_memtotal_mb": memtotal_mb}}, **yaml.safe_load(_RESERVES + lines))
     assert run.returncode == 0, run.output
     reserves = ["kube-reserved=cpu=100m,memory=128Mi", "system-reserved=cpu=100m,memory=128Mi"]

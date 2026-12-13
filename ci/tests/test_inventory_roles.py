@@ -21,8 +21,7 @@ from conftest import require_cli
 
 
 def test_env_hosts_file_alone_fails_before_any_change(tmp_path: Path) -> None:
-    """Rule: site.yml given only the env hosts file stops at the control-plane assert, before any other task, and
-    says to pass both inventories."""
+    """site.yml given only the env hosts file runs a task before the control-plane assert, or doesn't say to pass both inventories."""
     require_cli("ansible-playbook")
     hosts = inventory_path()
     run = playbook(

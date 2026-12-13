@@ -36,8 +36,7 @@ current-context: default
 
 
 def _kubeconfig(tmp_path: Path, *flags: str, source: str | None = _SOURCE) -> subprocess.CompletedProcess[str]:
-    """The kubeconfig role for env fixture on control-1, run on this machine with source as the node's kubeconfig (None:
-    the node has none), and tmp_path/home/.kube/jarvis-fixture.yaml as the controller's, as jarvis site passes it."""
+    """Run the kubeconfig role for env fixture on control-1, source as the node's kubeconfig (None: none) and the controller's under tmp_path/home, as jarvis site passes it."""
     node_kubeconfig = tmp_path / "k3s.yaml"
     if source is not None:
         node_kubeconfig.write_text(source, encoding="utf-8")
@@ -53,8 +52,7 @@ def _modes(kube: Path) -> dict[str, int]:
 
 
 def test_kubeconfig_rewrites_server_and_hides_secrets(tmp_path: Path) -> None:
-    """Rule: --check writes nothing. A run writes ~/.kube/jarvis-<env>.yaml (0600, in a 0700 ~/.kube that holds
-    nothing else) with only the server line changed, and a second run changes nothing. No run prints a secret."""
+    """--check writes, a run changes more than the server line or loosens ~/.kube, a second run changes something, or a secret prints."""
     require_cli("ansible-playbook")
     kube = tmp_path / "home" / ".kube"
     kube.parent.mkdir()
@@ -87,8 +85,7 @@ def test_kubeconfig_rewrites_server_and_hides_secrets(tmp_path: Path) -> None:
     ],
 )
 def test_kubeconfig_refuses_before_any_write(tmp_path: Path, source: str | None, refusal: tuple[str, str]) -> None:
-    """Rule: a node with no kubeconfig, or one without the loopback server, fails the run with a message that says
-    which, prints no secret, and leaves the runner's kubeconfig and ~/.kube as they were."""
+    """A node with no kubeconfig, or one without the loopback server, passes, prints a secret, or touches the runner's kubeconfig."""
     require_cli("ansible-playbook")
     kube = tmp_path / "home" / ".kube"
     kube.mkdir(parents=True)

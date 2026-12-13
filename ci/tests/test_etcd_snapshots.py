@@ -1,9 +1,4 @@
-"""Two etcd-snapshots copies at once (the schedule beside a manual run) both succeed: each waits for
-the other's lock. The repository already exists; two inits at once are a documented limit
-(core/platform/backups/CONTRACT.md).
-
-Runs the CronJob's own script with the pinned restic against the pinned rest-server.
-"""
+"""Two etcd-snapshots copies at once (the schedule beside a manual run) both succeed, each waiting on the other's lock; two inits at once are a documented limit (core/platform/backups/CONTRACT.md)."""
 
 from __future__ import annotations
 
