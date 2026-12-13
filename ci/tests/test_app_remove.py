@@ -187,6 +187,7 @@ def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, mon
     config.write_text("", encoding="utf-8")
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     monkeypatch.setattr(remove, "kubeconfig_for", lambda env: config)
+    monkeypatch.setattr(remove, "_now", lambda: NOW)
     reply = completed([], {"data": {"jarvis_env": marker}})
     monkeypatch.setattr(remove, "kubectl", lambda args, input=None, **kw: reply if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
     assert remove.main(["--env", "lab", "notes"]) == code
