@@ -810,6 +810,11 @@ jobs:
           done
           kubectl -n flux-system wait --for=condition=Ready kustomization/app-notes --timeout=10m
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=10m
+          # The hold paused notes' source from its creation, so nothing has backed up the empty volume.
+          kubectl -n app-notes wait --for=create replicationsource/data --timeout=5m
+          state="$(kubectl -n app-notes get replicationsource data -o jsonpath='{.spec.paused}/{.status.lastSyncTime}')"
+          [[ "${state}" == "true/" ]] \
+            || { echo "::error::under the rebuild hold, notes' source reads paused/lastSyncTime '${state}', not 'true/'"; exit 1; }
           .venv/bin/jarvis --env "${E2E_ENV}" restore --all
           url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
           for attempt in $(seq 1 30); do
