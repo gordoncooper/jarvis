@@ -526,7 +526,6 @@ def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] 
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {**meta, "annotations": _KEEP},
               "spec": {"interval": "30m", "url": chart["url"], "ref": {"tag": chart["version"]},
                        "layerSelector": {"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"}}}
-    # helm-controller upgrades a release as soon as a ConfigMap it reads with this label changes, not at its interval.
     values = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": f"{name}-values", "namespace": "flux-system", "annotations": _VERBATIM,
                                                                     "labels": {"reconcile.fluxcd.io/watch": "Enabled"}},
               "data": {"values.yaml": yaml.safe_dump(chart.get("values") or {}, sort_keys=False)}}

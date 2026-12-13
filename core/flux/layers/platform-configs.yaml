@@ -9,9 +9,7 @@ spec:
   # The root Kustomization in the env's sync.yaml sets ${jarvis_env}.
   path: ./envs/${jarvis_env}/flux/platform-configs
   prune: true
-  # Ready only once everything it applies is, so features and each app's wiring, which wait on it,
-  # start on a running platform. An app's backups allow is in its own folder, applied with its
-  # namespace, so the wait leaves it nothing to race.
+  # features and each app's wiring depend on it, so they start on a running platform.
   wait: true
   serviceAccountName: flux-platform
   sourceRef:

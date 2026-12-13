@@ -117,7 +117,8 @@ the upgrade.
   `maxUnavailable: 0`, `maxSurge: 1`): an image the node can't pull no longer takes App DNS off the
   LAN until Helm rolls the upgrade back.
 - `platform-configs` sets `wait: true`: it reads Ready, and `features` and each app's wiring start,
-  only once everything it applies is Ready.
+  only once everything it applies is Ready, and they hold while it isn't: new apps and grant changes
+  wait out a backup host that is down or an image the node can't pull.
 - A chart app's ConfigMap `app-<app>-values` carries the label `reconcile.fluxcd.io/watch: Enabled`,
   so helm-controller upgrades the release as soon as a new tag changes the app file's values, not at
   the release's 10-minute interval.
