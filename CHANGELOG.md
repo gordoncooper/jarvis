@@ -7,19 +7,21 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.8
+
 ### Added
 
-- Port 80 redirects to https: core's Gateway gains listener `http` on Traefik's `web` entrypoint,
-  taking routes from `platform-gateway` only, and HTTPRoute `https-redirect` answers every
-  `*.<dns_suffix>` name with a 302 to the same URL on https, through Gateway API's own
-  `RequestRedirect`. An app's LAN port, a LoadBalancer of its own, is untouched.
+- Port 80 redirects to https: core's Gateway gains listener `http`, which takes routes from
+  `platform-gateway` only, and HTTPRoute `https-redirect` answers every `*.<dns_suffix>` name with a
+  302 to the same URL on https. An app's LAN port is untouched.
 - `jarvis app remove <name> [--force]`: once `values/apps.yaml` no longer lists an app and Flux has
-  pruned its App, it deletes what the app left: its namespace with its volumes, its tenant
-  account, its Git and chart sources and its backup credential, never its backups. It refuses
-  while the env lists the app, its App exists or its namespace lacks the label
-  `hosting.jarvis.io/app=<name>`, and, without `--force`, while a volume backups cover has no
-  backup `jarvis verify` judges fresh. It replaces **Turn it off**'s `kubectl` steps. It also refuses,
-  `--force` or not, while another listed app's `provide` line names the app.
+  pruned its App, it deletes what the app left: its namespace with its volumes, its tenant account,
+  its Git and chart sources and its backup credential, never its backups. It replaces **Turn it
+  off**'s `kubectl` steps. It refuses, `--force` or not, while the env lists the app, its App
+  exists, its namespace lacks the label `hosting.jarvis.io/app=<name>` or another listed app's
+  `provide` line names the app. Without `--force` it also refuses while a volume backups cover has
+  no backup `jarvis verify` judges fresh, so run it soon after the App goes: about two backup
+  intervals later that backup reads stale.
 - Named ports and needs. An app's file names what it serves, `network.ports` (`name`, `service`,
   `port`, `protocol`: a Service of its own and that Service's port), and what it must reach,
   `network.needs`, each under a name it picks; neither opens anything. The env places a named port
@@ -65,14 +67,13 @@ the upgrade.
   rendered fails env-schema, whose line says to run `jarvis render`. An app credential sealed with
   a namespace other than `platform-backups` fails env-schema.
 - App hosting finds its namespaces by its label `hosting.jarvis.io/app`, not by the `app-` prefix:
-  `app-priority`, `app-derive` and `pvc-backup-app` select labelled namespaces,
-  `app-derive-backups` writes only into one, and `app-grants` and the revoker read the app's name
-  from the label. A namespace
-  named `app-<x>` without the label gets no priority class, derived objects or backup enrollment,
-  and `verify` no longer reports it as a dropped app. `verify`'s `hosted app volumes` judges only
-  listed apps' namespaces, so a `backup: none` volume in a dropped app's namespace or an unlabelled
-  `app-<x>` no longer fails it; the dropped namespace is still reported, and core's backup check
-  still fails any volume there not marked `backup: none`.
+  `app-priority`, `app-derive` and `pvc-backup-app` select labelled namespaces, and `app-grants` and
+  the revoker read the app's name from the label. A namespace named `app-<x>` without the label gets
+  no priority class, derived objects or backup enrollment, and `verify` no longer reports it as a
+  dropped app. `verify`'s `hosted app volumes` judges only listed apps' namespaces, so a `backup:
+  none` volume in a dropped app's namespace or an unlabelled `app-<x>` no longer fails it; the
+  dropped namespace is still reported, and core's backup check still fails any volume there not
+  marked `backup: none`.
 - `jarvis encrypt` always takes `--name`. With `--force` it keeps the replaced Secret in the
   namespace its sealed file names, and refuses a manifest that names another with `<file> holds a
   Secret in namespace <namespace>; to seal it in <other>, delete the file and seal it again`, where
@@ -84,8 +85,8 @@ the upgrade.
   `env-from-*` replace `app-ports`, `app-apps` and `app-callers`, named apart so no object has two
   owners. Adding or removing a grant opens or closes it on Flux's next
   reconcile, with no new app tag, and an app's backups allow comes with its credential's
-  registration, in the same apply as its namespace.
-- `egress.internet` in an app's file only asks: the new grant `internet` opens it.
+  registration, in the same apply as its namespace. `egress.internet` in an app's file only asks:
+  the new grant `internet` opens it.
 - Taking an app out of `values/apps.yaml` keeps its volumes until `jarvis app remove`: core gives
   each claim a `deploy/` app ships `kustomize.toolkit.fluxcd.io/prune: disabled`, and each a chart
   ships `helm.sh/resource-policy: keep`. Before, Flux's prune deleted a `deploy/` app's claims, which
@@ -102,9 +103,9 @@ the upgrade.
   `lan-target takes ...`. A LAN port's number is checked against the named port's protocol: `<n>/<protocol>
   is <holder>'s; give the port another number`, and 53's holder is the edge nodes' stub resolver.
 - An app namespace's annotations hold only what admission reads: `apps-domain` and the four risky
-  grants. The grant reconciler re-admits Pods, Jobs and HTTPRoutes, and no longer Services or
-  NetworkPolicies. A route hostname that is no web entry's is refused without the `grant: ` mark, so
-  the reconciler leaves such a route to its owner's prune.
+  grants, so the annotation `lan-ports` is gone. The grant reconciler re-admits Pods, Jobs and
+  HTTPRoutes, and no longer Services or NetworkPolicies. A route hostname that is no web entry's is
+  refused without the `grant: ` mark, so the reconciler leaves such a route to its owner's prune.
 - An app's file changes shape, in place on `v1alpha1`: `network.ports` is named ports (keyed by
   `name`, was `listen` and `protocol`), `egress.lan` is a boolean (was `[all]` or target names), and
   `network.needs` replaces `egress.apps`, `callers` and LAN targets. The example apps move to
@@ -117,68 +118,101 @@ the upgrade.
   Component appends to: App DNS's and app hosting's exceptions stand side by side.
 - App DNS's Deployment keeps its serving pod until the new one is Ready (`rollingUpdate`
   `maxUnavailable: 0`, `maxSurge: 1`): an image the node can't pull no longer takes App DNS off the
-  LAN until Helm rolls the upgrade back.
+  LAN until Helm rolls the upgrade back. Its release upgrades once at the move, for these values.
 - `platform-configs` sets `wait: true`: it reads Ready, and `features` and each app's wiring start,
   only once everything it applies is Ready, and they hold while it isn't: new apps and grant changes
   wait out a backup host that is down or an image the node can't pull.
 - A chart app's ConfigMap `app-<app>-values` carries the label `reconcile.fluxcd.io/watch: Enabled`,
   so helm-controller upgrades the release as soon as a new tag changes the app file's values, not at
   the release's 10-minute interval.
+- The coding-agent kit's hard stops and both deny lists name `jarvis app remove`, and its address
+  rule names the `provide` line where it named `lan-target`. An instance that copied the kit keeps
+  its old lists.
 
 ### Removed
 
 - The `hostname <name>` grant, the web entry field `hostnames`, listener `apps-granted` and route
-  `app-hostnames`: no name a client trusts came with them. They come back with an ACME DNS-01
-  issuer for a domain the env owner holds.
+  `app-hostnames`: no name a client trusts came with them. An app's web names are
+  `<app>.apps.<dns_suffix>` and `<app>-<entry>.apps.<dns_suffix>`, under the env's own CA, and no
+  other.
 - GeneratingPolicy `app-derive-backups`.
 - MutatingPolicy `app-lan-name`: the render names each LoadBalancer. App DNS still answers
   `<app>.apps.<dns_suffix>` with a LAN port's address.
 - The grant `lan-target`: `provide <need> <cidr> <port>/<protocol>` replaces it.
-- The namespace annotation `lan-ports`, and `app-derive`'s `app-ports`, `app-apps` and `app-callers`.
 - `jarvis init --apps-repo-url`: write `repository` in `values/apps.yaml` with the first app.
 - `jarvis encrypt --app app-<name>`: `--folder app-<name> --name backups-restic-app-<name>` seals
   an app credential.
 
 ### Upgrading
 
-On the core PR's branch, for each env:
+An env on v0.8.7 moves straight to this release; an env on an earlier one first applies each
+release's steps in this file, in order. An env that lists no app needs only the pin and a render:
+step 1's apps, Renovate and grant bullets don't apply to it.
 
-1. In `values/apps.yaml`, indent each app under `apps:`, and move `apps_git_repo_url` from
-   `values/cluster-vars.yaml` there as `repository`, and `lan_cidrs` as it is.
-2. Delete the `jarvis-app` packageRule from the instance's `renovate.json`. In a recovery script,
-   `jarvis encrypt --app app-<name>` becomes `--folder app-<name> --name backups-restic-app-<name>`.
-3. In `values/apps.yaml`, add `internet` to the grants of each app whose file asks for it
-   (`egress.internet: true`) and should keep it, as the examples' hello-web does. Drop any
-   `hostname` grant, and any grant the app's file does not ask for: `validate` names each.
-4. Move the app pins with core, in the same PR: an app file in the old shape fails this core's
-   checks, and one in the new shape fails an older core's. For the example apps: hello-web v0.4.0,
-   notes v0.4.0, lan-demo v0.3.0. Rewrite each `lan-port <port>/<protocol>` line as
-   `lan-port <named port> <number>`, each `lan-target <name> <cidr> <port>/<protocol>` as
-   `provide <need> <cidr> <port>/<protocol>`, and each pair of `egress.apps` and `callers` as a
-   `provide <need> <app>:<named port>` line on the caller: hello-web's is `provide files notes:http`,
-   and lan-demo's `lan-port http 8080` keeps its number.
-5. Run `jarvis render --env <env>`, commit and push. The render adds `flux/apps/<app>/` for each
-   app and moves each wiring's `path` there.
-6. Once the `features` stage has applied the new App CRD and policies, two things for each app that
-   had a LAN port (the examples: lan-demo):
-   - Flux's apply of an App that still holds `ports` in the old shape fails (`associative list with
-     keys has an element that omits all key fields ["name"]`): delete it, `kubectl -n app-<app>
+In this order, in the instance repository. The move is the env's core PR (`docs/releasing.md`, "Move
+an env to a release"). Make step 1's changes on that PR's branch, not before it: the new shape fails
+v0.8.7's `validate` (`expected one entry per app, <app>: {version: v<x.y.z>}`), the old shape fails
+this release's, and the app pins move in the same PR.
+
+1. **On the core PR's branch,** for each env:
+   - In `values/apps.yaml`, indent each app under `apps:`, and move `apps_git_repo_url` from
+     `values/cluster-vars.yaml` there as `repository`, and `lan_cidrs` as it is. Both leave
+     `cluster-vars.yaml`, which now refuses either (`Additional properties are not allowed`).
+   - Delete the `jarvis-app` packageRule from the instance's `renovate.json`: the preset reads each
+     app's package from `repository`. The preset moves in Renovate's PR for the instance workflow
+     and the preset; the earlier one finds no app in the new file and this one none in the old, so
+     the env's app PRs wait until both have moved.
+   - Add `internet` to the grants of each app whose file asks for it (`egress.internet: true`) and
+     should keep it, as the examples' hello-web does. Without the grant its internet stays closed,
+     with one `WARN` from `validate`. Drop any `hostname` grant, and any grant the app's file does
+     not ask for: `validate` names each.
+   - Move each app to a tag in the new shape (the examples: hello-web v0.4.0, notes v0.4.0, lan-demo
+     v0.3.0), and rewrite its grants. `lan-port <port>/<protocol>` becomes `lan-port <named port>
+     <number>`, `lan-target <name> <cidr> <port>/<protocol>` becomes `provide <need> <cidr>
+     <port>/<protocol>`, and each pair of `egress.apps` and `callers` becomes a `provide <need>
+     <app>:<named port>` line on the caller. hello-web's is `provide files notes:http`, and
+     lan-demo's `lan-port http 8080` keeps its number.
+   - Run `jarvis render --env <env>`, commit and push. The render adds `flux/apps/<app>/` for each
+     app and moves each wiring's `path` there.
+2. **The move:** merge the core PR, then on the controller `git pull` and `jarvis up --env <env>`.
+   App DNS's release upgrades once, and `up` waits on `platform-configs` before `features` and the
+   apps' wirings start.
+   - For each app step 3 names (the examples: lan-demo), `up` then waits on `app-<app>-file` until
+     step 3's first bullet has run and, for a chart app that had a LAN port, on its HelmRelease
+     `app-<app>` until the second bullet has. If the release upgrades before `features` applies the
+     new `app-tenant`, it isn't held, and the annotation waits for the app's next apply.
+3. **While `up` waits,** in another shell:
+   - For each app whose file at its old tag declares `network.ports` or lists targets under
+     `egress.lan` (the examples: lan-demo), Flux's apply of the stored App fails: `associative list
+     with keys has an element that omits all key fields ["name"]` for `ports`,
+     `.spec.network.egress.lan: expected boolean` for `egress.lan`. Delete it, `kubectl -n app-<app>
      delete app <app>`, and its file Kustomization applies the new one within a minute. Meanwhile
      `app-file` refuses every write in that namespace and the grant reconciler may stop the app's
-     pods; its volumes stay.
-   - Remove the hostname the old `app-lan-name` gave the app's own LoadBalancer, `kubectl -n
-     app-<app> annotate service <its Service> coredns.io/hostname-` (lan-demo's: `kubectl -n
-     app-lan-demo annotate service lan-demo coredns.io/hostname-`). No field manager owns it, so
-     the app's next apply keeps it and `app-tenant` refuses that apply (`an app's Service names no
-     hostname`), leaving the old LoadBalancer on its number.
-7. Kyverno deletes the allows it made before as the new core reaches its policies and the new tags
-   reach each App. Once `jarvis verify` passes, delete any left behind:
-   `for name in app-internet app-lan-all app-lan app-backups app-ports app-apps app-callers; do kubectl delete networkpolicy -A --field-selector metadata.name=$name; done`.
-   A LAN port can go unanswered until the app's next apply makes its own Service ClusterIP and
-   `lan-<named port>` takes the number; `verify` warns meanwhile.
-8. `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
-   `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force
-   git+https://github.com/<owner>/jarvis@<tag>`) before you first remove an app.
+     pods; its volumes stay. Without the delete, `up` holds on `app-<app>-file` for 20 minutes, then
+     fails.
+   - For each app that had a LAN port, remove the hostname the old `app-lan-name` gave the app's own
+     LoadBalancer, `kubectl -n app-<app> annotate service <its Service> coredns.io/hostname-`
+     (lan-demo's: `kubectl -n app-lan-demo annotate service lan-demo coredns.io/hostname-`). No
+     field manager owns it, so the app's next apply keeps it and `app-tenant` refuses that apply
+     (`an app's Service names no hostname`), leaving the old LoadBalancer on its number.
+4. **Once `jarvis verify` passes,** delete what Kyverno made before and the new core did not remove.
+   Kyverno deletes those allows as it reaches the new policies and the new tags reach each App, so
+   this is a check:
+
+   ```sh
+   for name in app-internet app-lan-all app-lan app-backups app-ports app-apps app-callers; do
+     kubectl delete networkpolicy -A --field-selector metadata.name=$name
+   done
+   ```
+
+   - A LAN port can go unanswered until the app's next apply makes its own Service ClusterIP and
+     `lan-<named port>` takes the number; `verify` warns meanwhile.
+5. **Your own scripts and runbooks,** at any time:
+   - `jarvis app remove` is a new command, so an installed `jarvis` from an earlier release says
+     `unknown command 'app'`: install this release's (`mise exec uv -- uv tool install --force
+     git+https://github.com/<owner>/jarvis@<tag>`) before you first remove an app.
+   - `jarvis encrypt --app app-<name>` becomes `--folder app-<name> --name
+     backups-restic-app-<name>`, and `jarvis init --apps-repo-url` is gone.
 
 ## v0.8.7
 
