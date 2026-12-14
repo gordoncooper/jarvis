@@ -73,7 +73,7 @@ def checkout(env_dir: Path, ref: str, url: str | None) -> Path:
         print(f"WARN jarvis: {env_dir.name} follows {ref}, not a tag: running its tip, {commit[:12]}", file=sys.stderr)
     elif rendered is not None and rendered != commit:
         print(f"WARN jarvis: core {tag} at {url} is {commit[:12]} now, but {env_dir.name}'s render pins {rendered[:12]}:"
-              f" running {commit[:12]}, which a render pins", file=sys.stderr)  # fmt: skip
+              f" running {commit[:12]}, which a render would pin", file=sys.stderr)  # fmt: skip
     return _cached(url, ref, commit, tag)
 
 

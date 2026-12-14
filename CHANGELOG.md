@@ -20,6 +20,8 @@ the upgrade.
   where it used `~/.cache/jarvis/core/<tag>`: the commit the env's render pins, with no fetch once
   cached, or else the tag's commit now, with a `WARN` naming both when they differ; where that can't
   be read, the tag's newest cached checkout, with a `WARN`. The runbooks name the new folder.
+- After a core tag moves upstream, an instance PR's env job fails its render check, since it renders
+  the tag's new commit, while the controller goes on running the commit the env's render pins.
 - `jarvis init` pins the instance's CI caller by the commit its tag names in the core it runs from,
   with its tag in a comment (`instance.yml@<commit> # <tag>`), which Renovate moves together. The
   preset stays pinned by tag, since Renovate can't move a preset pinned by commit.

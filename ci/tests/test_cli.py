@@ -991,17 +991,22 @@ def test_a_moved_tag_runs_only_where_no_cached_checkout_holds_the_commit_the_ren
         cli.main(["render", "--check"])
     second = tmp_path / "cache" / "jarvis" / "core" / f"v1.0.0-{moved}"
     assert capsys.readouterr() == ("", f"WARN jarvis: core v1.0.0 at {url} is {moved[:12]} now, but env-x's render pins {pinned[:12]}:"
-                                       f" running {moved[:12]}, which a render pins\n")  # fmt: skip
+                                       f" running {moved[:12]}, which a render would pin\n")  # fmt: skip
     assert handed == [(first, ["render", "--check"]), (second, ["render", "--check"])]
     assert (first.name, (second / "file").read_text(encoding="utf-8")) == (f"v1.0.0-{pinned}", "two\n")
 
 
 def test_a_tag_whose_commit_cant_be_read_runs_its_newest_cached_checkout(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
                                                                          capsys, handed) -> None:  # fmt: skip
-    """A tag the controller has cached fails offline, or runs without a WARN naming why and which commit."""
+    """A tag the controller has cached fails offline, runs an older cached commit than the newest, or runs without a WARN naming why and which commit."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
-    cached = cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    older = cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    git(core, "commit", "-q", "--allow-empty", "-m", "two")
+    git(core, "tag", "-f", "-a", "v1.0.0", "-m", "v1.0.0 again")
+    newest = cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    for cached, when in ((older, 1_000_000_000), (newest, 1_000_000_100)):
+        os.utime(cached / ".jarvis-ready", (when, when))
     url = str(tmp_path / "no-such-repository")
     _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/tags/v1.0.0", url)
     monkeypatch.chdir(instance)
@@ -1010,7 +1015,28 @@ def test_a_tag_whose_commit_cant_be_read_runs_its_newest_cached_checkout(tmp_pat
     reason = _git_reason("ls-remote", url, "refs/tags/v1.0.0", "refs/tags/v1.0.0^{}")
     assert capsys.readouterr() == ("", f"WARN jarvis: core v1.0.0: cannot read refs/tags/v1.0.0 from {url}: {reason}; check"
                                        f" core_git_repo_url; core v1.0.0 runs from its cached checkout at {git(core, 'rev-parse', 'HEAD')[:12]}\n")  # fmt: skip
-    assert handed == [(cached, ["render", "--check"])]
+    assert handed == [(newest, ["render", "--check"])]
+
+
+@pytest.mark.parametrize("cached", [pytest.param(False, id="first-fetch"), pytest.param(True, id="its-commit-already-cached")])
+def test_a_tag_moved_mid_fetch_is_cached_under_the_commit_fetched(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  cached: bool) -> None:  # fmt: skip
+    """A tag that moves between its read and its fetch is cached under the commit it named before, or fails to take the folder its commit already has."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    set_up: list[Path] = []
+    monkeypatch.setattr(cli_core, "setup", lambda checkout: (set_up.append(checkout), (checkout / ".jarvis-ready").touch()))
+    read = git(core, "rev-parse", "v1.0.0^{commit}")
+    (core / "file").write_text("two\n", encoding="utf-8")
+    git(core, "commit", "-qam", "two")
+    git(core, "tag", "-f", "-a", "v1.0.0", "-m", "v1.0.0 again")
+    fetched = tmp_path / "cache" / "jarvis" / "core" / f"v1.0.0-{git(core, 'rev-parse', 'v1.0.0^{commit}')}"
+    if cached:
+        cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    monkeypatch.setattr(cli_core, "remote_commit", lambda _url, _ref: read)
+    assert cli_core.checkout_tag(f"file://{core}", "v1.0.0") == fetched
+    assert (fetched / "file").read_text(encoding="utf-8") == "two\n"
+    assert [path.name for path in fetched.parent.iterdir()] == [fetched.name]
+    assert set_up == [fetched]
 
 
 def test_a_render_of_another_tag_pins_nothing_for_the_new_one(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
