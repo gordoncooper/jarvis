@@ -271,8 +271,12 @@ def test_age_key_create_does_not_overwrite(tmp_path: Path, monkeypatch: pytest.M
 def test_show_git_diff_does_not_page(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     module = _load()
     seen: dict[str, list[str]] = {}
+    real_run = subprocess.run
 
-    def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        # module.subprocess is the shared module: git_env's cached probe of git's variables runs through it too.
+        if argv[:2] == ["git", "rev-parse"]:
+            return real_run(argv, **kwargs)
         seen["argv"] = list(argv)
         return subprocess.CompletedProcess(argv, 0)
 
