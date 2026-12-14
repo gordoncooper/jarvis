@@ -9,6 +9,8 @@ the upgrade.
 
 ### Changed
 
+- [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node), when the data disk is lost, copies
+  back the repository of each claim that backs up: one annotated `backup: none` has none to copy.
 - `jarvis render` writes, beside a tag pin, the commit that tag names in the core it runs from, as the
   core source's `ref.commit` in `flux/sync.yaml`, and Flux checks that commit out: a tag moved after a
   render reaches no cluster until a render pins its new commit. That source reads hourly, where it

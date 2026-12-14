@@ -30,7 +30,7 @@ push() {
 }
 
 serve() {
-  local from="${1:-${here}}" env_dir address host_key deploy own
+  local from="${1:-${here}}" env_dir address host_key deploy own key
   env_dir="${from}/envs/${E2E_ENV:?}"
   git init -q --bare "${repo}"
   sudo apt-get install -y -qq openssh-server >/dev/null
@@ -54,8 +54,9 @@ serve() {
   [[ -f ~/.ssh/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
   own="$(cat ~/.ssh/id_ed25519.pub)"
   echo "${host_key}" >> ~/.ssh/known_hosts
+  key="$(ssh-keygen -y -f "${deploy}")"
   # Whatever a key asks for, sshd runs a fetch of this repository: a push is refused.
-  for key in "$(ssh-keygen -y -f "${deploy}")" "${own}"; do
+  for key in "${key}" "${own}"; do
     printf "restrict,command=\"git-upload-pack '%s'\" %s\n" "${repo}" "${key}" >> ~/.ssh/authorized_keys
   done
   chmod 600 ~/.ssh/authorized_keys

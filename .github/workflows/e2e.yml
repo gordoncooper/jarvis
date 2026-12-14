@@ -762,12 +762,14 @@ jobs:
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
-          # host-etcd-snapshots and each PVC's repository the env still has, as restore --all selects the PVCs.
-          repos="host-etcd-snapshots $(kubectl get pvc -A -o json | jq -r '.items[].metadata
-            | select((.annotations.backup // "") != "none" and (.labels["app.kubernetes.io/created-by"] // "") != "volsync")
-            | "ns-\(.namespace)/pvc-\(.name)"' | sort | paste -sd' ')"
+          # host-etcd-snapshots and the repository of each PVC the env still has that backs up, as restore --all selects them.
+          repos="host-etcd-snapshots $(kubectl get pvc -A -o json | .venv/bin/python -c 'import json, sys
+          from jarvis.backups.restore import eligible
+          for claim in json.load(sys.stdin)["items"]:
+              if eligible(claim):
+                  print("ns-" + claim["metadata"]["namespace"] + "/pvc-" + claim["metadata"]["name"])' | sort | paste -sd' ')"
           k3d cluster delete "${E2E_ENV}"
-          sudo find "${backup_path}" -mindepth 1 -delete
+          sudo find "${backup_path:?}" -mindepth 1 -delete
           [[ -z "$(sudo ls -A "${backup_path}")" ]]
           ci/e2e/cluster create
           kubectl create namespace "${OFFSITE_NAMESPACE}"
@@ -894,7 +896,7 @@ jobs:
           kubectl -n flux-system logs deploy/kustomize-controller --tail=100 || true
           kubectl -n flux-system logs deploy/helm-controller --tail=100 || true
 
-  # P4-01's upgrade leg: the newest release below this commit brought up with that release's own code (its make-env, CLI,
+  # The upgrade leg: the newest release below this commit brought up with that release's own code (its make-env, CLI,
   # cluster script and tools), every feature on and the example apps running, then moved to this commit as this commit's
   # CHANGELOG Upgrading says (today: the pin and a render), waited for as jarvis up waits, and verified. Not on pull
   # requests, so it is not a required check; a release PR dispatches it (docs/releasing.md).
@@ -957,7 +959,7 @@ jobs:
         working-directory: ${{ runner.temp }}/release
         run: |
           set -euo pipefail
-          .venv/bin/python ci/e2e/make-env --env "${E2E_ENV}" \
+          mise exec -- .venv/bin/python ci/e2e/make-env --env "${E2E_ENV}" \
             --repo-url "https://github.com/${GITHUB_REPOSITORY}" \
             --ref "refs/heads/${E2E_BRANCH}" --core-ref "refs/tags/${E2E_RELEASE}" \
             --key-file "${RUNNER_TEMP}/age/keys.txt" \

@@ -85,8 +85,8 @@ class EnvSpec:
     age_key_file: str = DEFAULT_KEY_FILE
     # The example hosted apps (jarvis/kit/examples-apps.yaml) on, for a first-run tour.
     examples: bool = False
-    # The full core_git_ref when it is not refs/tags/<core_tag> (e2e pins the commit under test by
-    # branch); every jarvis command runs a branch's tip, with a warning.
+    # The full core_git_ref when it is not refs/tags/<core_tag> (e2e pins the commit under test by a
+    # branch or pull request ref); every jarvis command runs a branch's tip, with a warning.
     core_ref: str = ""
 
     def check(self) -> None:

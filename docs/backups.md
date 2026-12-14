@@ -71,7 +71,7 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 **Data disk lost: restore the repositories from the off-host copy first**, before `jarvis site`: it makes the rebuild hold only over `ns-*/pvc-*` repositories already in `<backup_path>/restic`, and `jarvis restore --all` restores from them.
 
 1. On the controller, read each password with the env's working key: `SOPS_AGE_KEY_FILE=<age_key_file> "$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)" -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
-2. As root on the backup node, with restic there (above) and the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has (the copy never prunes, so skip `ns-platform-drill/pvc-drill` and retired apps' repositories, or `restore --all` keeps the hold):
+2. As root on the backup node, with restic there (above) and the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has that isn't annotated `backup: none` (the copy never prunes, so skip `ns-platform-drill/pvc-drill` and retired apps' repositories, or `restore --all` keeps the hold):
 
    ```bash
    restic --repo <backup_path>/restic/<repo> init --from-repo <target><repo> --copy-chunker-params --password-file <local> --from-password-file <off-host>
