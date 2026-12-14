@@ -5,7 +5,7 @@
 # backup_path is the runner's own, mounted at the same path, where the flux-operator role's rebuild hold looks for
 # repositories (ci/e2e/hosts.yml); so is $E2E_OFFSITE, when set, the off-host target's data, on every node.
 #
-#   ci/e2e/cluster create      k3d at the env's k3s release, its nodes labelled, an edge node named in /etc/hosts
+#   ci/e2e/cluster create      k3d at the env's k3s release, its nodes labelled, the edge nodes named in /etc/hosts
 #   ci/e2e/cluster bootstrap   Flux, by the flux-operator role, as jarvis site runs it (ci/e2e/flux.yml)
 #   ci/e2e/cluster wait        every Kustomization and HelmRelease Ready
 set -euo pipefail
@@ -25,19 +25,21 @@ for name, host in (yaml.safe_load(open(sys.argv[1]))["all"]["hosts"] or {}).item
 }
 
 create() {
-  local image backup_path suffix address name where roles agents=0 edge=""
+  local image backup_path suffix listing name where roles agents=0 edges=()
   # The env's k3s release: core's unless its cluster-vars overrides it.
   image="rancher/k3s:$(.venv/bin/python -m jarvis.env.k3s "${vars}" | tr '+' '-')"
   backup_path="$(read_var backup_path)"
   sudo mkdir -p "${backup_path}"
   mkdir -p "$(dirname "${KUBECONFIG:?}")"
   local volumes=()
+  listing="$(hosts)"
   while read -r name where roles; do
     [[ "${where}" == server:0 || "${where}" == agent:* ]] || { echo "${name}: not a k3d node name" >&2; exit 1; }
     [[ "${where}" == agent:* ]] && agents=$((agents + 1))
     [[ ",${roles}," == *,backup,* ]] && volumes+=(--volume "${backup_path}:${backup_path}@${where}")
-    [[ -n "${edge}" || ",${roles}," != *,edge,* ]] || edge="${name}"
-  done < <(hosts)
+    [[ ",${roles}," != *,edge,* ]] || edges+=("${name}")
+  done <<<"${listing}"
+  (( ${#edges[@]} > 0 )) || { echo "no edge host in ${env_dir}/inventory/hosts.yml" >&2; exit 1; }
   [[ -z "${E2E_OFFSITE:-}" ]] || volumes+=(--volume "${E2E_OFFSITE}:${E2E_OFFSITE}@all")
   k3d cluster create "${E2E_ENV}" --image "${image}" --agents "${agents}" --wait --timeout 300s "${volumes[@]}" \
     --k3s-arg "--cluster-cidr=$(read_var pod_cidr)@server:0" \
@@ -51,12 +53,14 @@ create() {
   # dedicated taint on a host that is neither workers nor edge.
   (cd infra/ansible && ../../.venv/bin/ansible-playbook ../../ci/e2e/labels.yml \
     -i "../../${env_dir}/inventory" -i ../inventory/roles -e k3s_kubeconfig_path="${KUBECONFIG}")
-  # The LAN's DNS stand-in: the canary host and the apps at the first edge node, where ServiceLB serves Traefik. A
-  # rebuilt node's address takes the place of the last one's.
+  # The LAN's DNS stand-in: the canary host and the apps at every edge node, where ServiceLB serves Traefik, as App DNS
+  # answers them (glibc returns each line's address). A rebuilt cluster's addresses take the place of the last one's.
   suffix="$(read_var dns_suffix)"
-  address="$(kubectl get node "${edge:?no edge host}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
   sudo sed -i '/ # e2e node$/d' /etc/hosts
-  echo "${address} testapp.${suffix} hello-web.apps.${suffix} notes.apps.${suffix} # e2e node" | sudo tee -a /etc/hosts
+  for name in "${edges[@]}"; do
+    echo "$(kubectl get node "${name}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')" \
+      "testapp.${suffix} hello-web.apps.${suffix} notes.apps.${suffix} # e2e node" | sudo tee -a /etc/hosts
+  done
 }
 
 bootstrap() {

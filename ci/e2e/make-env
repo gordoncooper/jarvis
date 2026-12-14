@@ -51,7 +51,9 @@ def main(argv: list[str] | None = None) -> int:
         core_url=args.repo_url,
         core_tag="",
         core_ref=args.core_ref or args.ref,
-        nodes=[scaffold.Node.parse(node, only=False) for node in args.node],
+        # A lone node with no roles gets every role but gpu, as jarvis init gives it: the upgrade job runs a
+        # release's make-env with one bare node.
+        nodes=[scaffold.Node.parse(node, only=len(args.node) == 1) for node in args.node],
         ssh_user="e2e",
         features=list(sample.ALL_FEATURES) if args.every_feature else [],
         age_key_file=str(args.key_file),
