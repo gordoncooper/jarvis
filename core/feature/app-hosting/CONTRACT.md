@@ -25,13 +25,14 @@ Hosted apps are untrusted: one folder each in the apps repository, deployed into
 
 | What | From |
 | --- | --- |
-| The apps repository at `repository`, https, no credential; each app at its tag `<name>/v<x.y.z>` (its `version`), never a branch | the env |
+| The apps repository at `repository`, https, no credential; each app at its tag `<name>/v<x.y.z>` (its `version`), never a branch, with `<name>/app.yaml` that passes core's app rules | the env; `jarvis validate` reads each from `APPS_REPO` (a git checkout) or the tags of `repository` (env-schema, render) |
 | The app's objects meet admission; a variable they read has a default (`${name:=default}`) where the env may not set it; no Service of theirs is named `lan-<named port>`; image and probes are the app's; no two listed apps make one web name | the app, checked at its pinned tag by `jarvis validate` |
 | A chart's host, reachable with no credential; its output, with the app's and the env's values, meets admission as `deploy/` does (no ServiceAccount, CRD or Ingress, its Services ClusterIP); the env's `values` give it a need's address or a LAN number where it needs one | the app, checked by `helm template` in `jarvis validate` and the app-check Action |
 | The app's entry in `values/apps.yaml` and the render (`flux/generated/apps.yaml`, `flux/apps/<name>/`) committed | [schema](../../../schema/CONTRACT.md), `jarvis render` |
-| Every grant matches an ask in the app's file at its tag, and every risky ask has its grant; an internet, LAN or need ask with no grant stays closed, with a `WARN` | the env, checked by `jarvis validate` |
-| `lan_cidrs` once a line grants `lan-all` or provides a need from a LAN address | `values/apps.yaml` |
-| A `backup: true` volume's credential, sealed by the env | [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md#backups-and-app-credentials) |
+| Every grant matches an ask in the app's file at its tag, and every risky ask has its grant; an internet, LAN or need ask with no grant stays closed, with a `WARN` | the env, checked by `jarvis validate` (env-schema, render) |
+| Each grant is one known item, in its kind's form (`values.schema.json`); a need comes from one place; a `lan-port`'s named port is a Service with a selector in the app's objects, at a number no port core or the node holds and one app's only; a `provide` from `<provider>:<named port>` names a listed app or feature, not both, with that port's Service | the env, checked by `jarvis validate` (env-schema, render) |
+| `lan_cidrs`, IPv4 CIDRs inside RFC 1918 and clear of the cluster's ranges, once a line grants `lan-all` or provides a need from a LAN address; a `provide`'s range sits inside them | `values/apps.yaml`, checked by `jarvis validate` (env-schema) |
+| A `backup: true` volume's credential, sealed by the env, for each app with `backups` on | [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md#backups-and-app-credentials), checked by `jarvis validate` (env-schema) |
 | Kyverno, cert-manager (`platform-controllers`); Traefik in `kube-system` | core |
 
 ## Health
