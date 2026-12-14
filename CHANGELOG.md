@@ -7,14 +7,26 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.9
+
 ### Changed
 
 - `jarvis secrets` starts its lines with `secrets:` where it said `bootstrap-secrets:`, the pre-CLI
-  name, and `jarvis encrypt --help`'s `--force` no longer names `bootstrap-secrets` and `seal`.
-- `jarvis secrets --help` says it never overwrites a sealed file, except under `--rotate`, where it
+  name, and its `--help` says it never overwrites a sealed file, except under `--rotate`, where it
   said it never overwrites.
+- `jarvis encrypt --help`'s `--force` reads "Replace an existing file, to rotate it", where it named
+  `bootstrap-secrets` and `seal`.
+- `jarvis render --help` no longer carries its paragraph on why the app wiring is a render and not a
+  Flux ResourceSet.
 - `jarvis site --check` tells an operator to run `jarvis site --check --tags flux-operator` to
   include the Flux Operator play, where it said "run with TAGS=flux-operator".
+- `jarvis app remove`, when it refuses for a volume with no fresh backup, points at
+  `docs/add-a-hosted-app.md`'s Retire an app, where it pointed at `docs/backups.md`.
+
+### Upgrading
+
+An env on v0.8.8 needs only the pin and a render (`docs/releasing.md`, "Move an env to a release");
+an env on an earlier release first applies each release's steps in this file, in order.
 
 ## v0.8.8
 
