@@ -7,6 +7,11 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node), when the data disk is lost, copies
+  back the repository of each claim that backs up: one annotated `backup: none` has none to copy.
+
 ## v0.8.9
 
 ### Changed
