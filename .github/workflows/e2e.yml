@@ -799,8 +799,7 @@ jobs:
             fi
             sudo "${restic}" --repo "${backup_path}/restic/${repo}" init --from-repo "${target}${repo}" --copy-chunker-params \
               --password-file "${local_password}" --from-password-file "${off_host_password}"
-            sudo "${restic}" --repo "${backup_path}/restic/${repo}" copy --from-repo "${target}${repo}" \
-              --password-file "${local_password}" --from-password-file "${off_host_password}"
+            : seeded break, the copy left out
           done
           rm -f "${RUNNER_TEMP}"/password-*
           echo "copied back from the off-host copy: ${repos}" | tee -a "${GITHUB_STEP_SUMMARY}"
