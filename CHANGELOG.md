@@ -22,6 +22,14 @@ the upgrade.
   include the Flux Operator play, where it said "run with TAGS=flux-operator".
 - `jarvis app remove`, when it refuses for a volume with no fresh backup, points at
   `docs/add-a-hosted-app.md`'s Retire an app, where it pointed at `docs/backups.md`.
+- Runbooks an operator follows changed. [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node)
+  restores the repositories from the off-host copy when the data disk is lost, where it said to
+  restore one etcd snapshot file. [etcd cluster reset](docs/backups.md#etcd-cluster-reset) ends with
+  `jarvis up --env <env>`. The off-host
+  [restore into the drill namespace](core/feature/offsite-backup-copy/CONTRACT.md#restore-from-it-into-the-drill-namespace)
+  opens a hosted app's repository with that app's password, where it used the off-host copy's for
+  every repository. [docs/operations.md](docs/operations.md) is new: what to run each month and each
+  year.
 
 ### Upgrading
 
