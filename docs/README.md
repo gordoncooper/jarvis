@@ -11,7 +11,7 @@
 
 | Path | Topic |
 | --- | --- |
-| [nodes.md](nodes.md) | A node before `jarvis node prep`: firmware, install, disks, network, and a three-node example |
+| [nodes.md](nodes.md) | What a node needs, a data disk, and a three-node example |
 | [deploy.md](deploy.md) | Every step of a deploy in detail: init, node prep, site, verify |
 | [backups.md](backups.md) | Restore, drill, an etcd reset, roll back k3s, rebuild a node, rotate the restic password |
 | [operations.md](operations.md) | Keep an env current: updates, the monthly and yearly routine, what ages |

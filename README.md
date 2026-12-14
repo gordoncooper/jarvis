@@ -19,7 +19,7 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 - A controller: macOS or Linux, with `curl` and `git`.
 - GitHub for the repository Flux reads.
 
-`site.yml` checks the node requirements in its opening play, before it changes a node ([infra/ansible/README.md](infra/ansible/README.md)). The recommended node setup: [docs/nodes.md](docs/nodes.md).
+What a node needs, in full: [docs/nodes.md](docs/nodes.md).
 
 ## License
 

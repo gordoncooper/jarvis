@@ -46,18 +46,15 @@ the upgrade.
 
 ### Removed
 
-- The host flag `data_disk` and the `node-disk` role and tag. `jarvis site` no longer checks a data
-  disk at `/var/lib/jarvis`; k3s's unit still needs the mounts that hold `local_path_data` and
-  `backup_path`, so k3s doesn't start on a host whose data disk didn't mount. How to mount one, with
-  the rest of a node's setup, is [docs/nodes.md](docs/nodes.md), where `docs/deploy.md`'s "Prepare a
-  data disk" was.
+- The host flag `data_disk` and the `node-disk` role and tag: `jarvis site` checks no data disk, and
+  k3s still stays down on a host whose data disk didn't mount ([docs/nodes.md](docs/nodes.md)).
 
 ### Upgrading
 
 An env on v0.8.9 needs the pin and a render (`docs/releasing.md`, "Move an env to a release");
-the render adds `commit:` under the core source in `flux/sync.yaml`. Remove `data_disk: true` from
-each host in `inventory/hosts.yml` that sets it, before the pin moves or in the same PR: this release's
-`jarvis validate` refuses the key, and v0.8.9's accepts it missing. An instance made by an older
+the render adds `commit:` under the core source in `flux/sync.yaml`. Remove `data_disk` from
+each host in `inventory/hosts.yml`, with the pin or before it: this release's
+`jarvis validate` refuses it. An instance made by an older
 `jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
 replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
 commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,
