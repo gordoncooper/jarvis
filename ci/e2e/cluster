@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The e2e job's k3d cluster for the env $E2E_ENV, in the three steps the job runs to bring it up, and again to
-# rebuild it. The node's backup_path is the runner's own, mounted at the same path, where the flux-operator role's
-# rebuild hold looks for repositories (ci/e2e/hosts.yml); so is $E2E_OFFSITE, when set, the off-host target's data.
+# rebuild it. Its nodes are the env's inventory hosts, each named as k3d names it (k3d-<env>-server-0, then
+# k3d-<env>-agent-<n>), labelled and tainted by the k3s role's label play from their node_roles. A backup host's
+# backup_path is the runner's own, mounted at the same path, where the flux-operator role's rebuild hold looks for
+# repositories (ci/e2e/hosts.yml); so is $E2E_OFFSITE, when set, the off-host target's data, on every node.
 #
-#   ci/e2e/cluster create      k3d at the env's k3s release, its node labelled and named in /etc/hosts
+#   ci/e2e/cluster create      k3d at the env's k3s release, its nodes labelled, an edge node named in /etc/hosts
 #   ci/e2e/cluster bootstrap   Flux, by the flux-operator role, as jarvis site runs it (ci/e2e/flux.yml)
 #   ci/e2e/cluster wait        every Kustomization and HelmRelease Ready
 set -euo pipefail
@@ -13,18 +15,31 @@ cd "${ROOT}"
 env_dir="envs/${E2E_ENV:?}"
 vars="${env_dir}/values/cluster-vars.yaml"
 read_var() { sed -n "s/^$1:[[:space:]]*//p" "${vars}" | tr -d "\"'"; }
-node="k3d-${E2E_ENV}-server-0"
+
+# Each inventory host as "<name> <k3d node filter> <role>,<role>": server-0 is the control plane, agent-<n> each other host.
+hosts() {
+  .venv/bin/python -c 'import sys, yaml
+for name, host in (yaml.safe_load(open(sys.argv[1]))["all"]["hosts"] or {}).items():
+    where = name.removeprefix(f"k3d-{sys.argv[2]}-").replace("-", ":")
+    print(name, where, ",".join(host["node_roles"]))' "${env_dir}/inventory/hosts.yml" "${E2E_ENV}"
+}
 
 create() {
-  local image backup_path suffix address
+  local image backup_path suffix address name where roles agents=0 edge=""
   # The env's k3s release: core's unless its cluster-vars overrides it.
   image="rancher/k3s:$(.venv/bin/python -m jarvis.env.k3s "${vars}" | tr '+' '-')"
   backup_path="$(read_var backup_path)"
   sudo mkdir -p "${backup_path}"
   mkdir -p "$(dirname "${KUBECONFIG:?}")"
-  local volumes=(--volume "${backup_path}:${backup_path}@server:0")
-  [[ -z "${E2E_OFFSITE:-}" ]] || volumes+=(--volume "${E2E_OFFSITE}:${E2E_OFFSITE}@server:0")
-  k3d cluster create "${E2E_ENV}" --image "${image}" --wait --timeout 300s "${volumes[@]}" \
+  local volumes=()
+  while read -r name where roles; do
+    [[ "${where}" == server:0 || "${where}" == agent:* ]] || { echo "${name}: not a k3d node name" >&2; exit 1; }
+    [[ "${where}" == agent:* ]] && agents=$((agents + 1))
+    [[ ",${roles}," == *,backup,* ]] && volumes+=(--volume "${backup_path}:${backup_path}@${where}")
+    [[ -n "${edge}" || ",${roles}," != *,edge,* ]] || edge="${name}"
+  done < <(hosts)
+  [[ -z "${E2E_OFFSITE:-}" ]] || volumes+=(--volume "${E2E_OFFSITE}:${E2E_OFFSITE}@all")
+  k3d cluster create "${E2E_ENV}" --image "${image}" --agents "${agents}" --wait --timeout 300s "${volumes[@]}" \
     --k3s-arg "--cluster-cidr=$(read_var pod_cidr)@server:0" \
     --k3s-arg "--service-cidr=$(read_var service_cidr)@server:0" \
     --k3s-arg "--cluster-init@server:0" \
@@ -32,13 +47,14 @@ create() {
     --kubeconfig-update-default=false --kubeconfig-switch-context=false
   k3d kubeconfig get "${E2E_ENV}" > "${KUBECONFIG}"
   chmod 600 "${KUBECONFIG}"
-  # What site.yml's label play sets from the inventory's node_roles, and ServiceLB on the edge host.
-  kubectl label node "${node}" node-role.jarvis.io/control_plane=true node-role.jarvis.io/backup=true \
-    node-role.jarvis.io/edge=true svccontroller.k3s.cattle.io/enablelb=true --overwrite
-  # The LAN's DNS stand-in: the canary host and the apps at the node, where ServiceLB serves Traefik. A rebuilt
-  # node's address takes the place of the last one's.
+  # What site.yml's label play sets from the inventory's node_roles: role labels, ServiceLB on edge hosts, and the
+  # dedicated taint on a host that is neither workers nor edge.
+  (cd infra/ansible && ../../.venv/bin/ansible-playbook ../../ci/e2e/labels.yml \
+    -i "../../${env_dir}/inventory" -i ../inventory/roles -e k3s_kubeconfig_path="${KUBECONFIG}")
+  # The LAN's DNS stand-in: the canary host and the apps at the first edge node, where ServiceLB serves Traefik. A
+  # rebuilt node's address takes the place of the last one's.
   suffix="$(read_var dns_suffix)"
-  address="$(kubectl get node "${node}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
+  address="$(kubectl get node "${edge:?no edge host}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
   sudo sed -i '/ # e2e node$/d' /etc/hosts
   echo "${address} testapp.${suffix} hello-web.apps.${suffix} notes.apps.${suffix} # e2e node" | sudo tee -a /etc/hosts
 }

@@ -209,7 +209,7 @@ def default(cluster: apiserver.Api):
         assert cluster.request("DELETE", path)[0] == 200
 
 
-@pytest.mark.parametrize(("grace", "running", "budgets", "stopped"), [
+@pytest.mark.parametrize(("grace", "running", "budgets", "warned"), [
     pytest.param(0, False, {}, "", id="drains"),
     pytest.param(30, False, {}, "timeout reached while pods were still running. PodDisruptionBudgets that allow no disruption:"
                  " none.", id="a-pod-still-terminating"),
@@ -217,10 +217,10 @@ def default(cluster: apiserver.Api):
                  " would violate the pod's disruption budget. PodDisruptionBudgets that allow no disruption: default/held"
                  " default/idle.", id="a-budget-allowing-none"),
 ])
-def test_a_drain_that_does_not_finish_stops_the_run_naming_each_budget_that_allows_none(
-    default: apiserver.Api, tmp_path: Path, grace: int, running: bool, budgets: dict[str, int], stopped: str
+def test_a_drain_that_does_not_finish_warns_naming_each_budget_that_allows_none_and_goes_on(
+    default: apiserver.Api, tmp_path: Path, grace: int, running: bool, budgets: dict[str, int], warned: str
 ) -> None:
-    """A drain that doesn't finish lets the run go on (k8s_drain only warns), or doesn't name each PodDisruptionBudget that allows no disruption."""
+    """A drain that doesn't finish stops the node's update, or goes on without naming each PodDisruptionBudget that allows no disruption."""
     pod = _write(default, "POST", "/api/v1/namespaces/default/pods", {
         "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web", "labels": {"app": "web"}, "ownerReferences": [_REPLICA_SET]},
         "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": grace, "containers": [{"name": "c", "image": "x"}]}})
@@ -237,8 +237,8 @@ def test_a_drain_that_does_not_finish_stops_the_run_naming_each_budget_that_allo
                             "currentHealthy": 1, "desiredHealthy": 1 - allowed, "expectedPods": 1}
         _write(default, "PUT", f"/apis/policy/v1/namespaces/default/poddisruptionbudgets/{name}/status", budget)
     # No retries left: ansible-core runs the task once, and does not read its until.
-    run = _on_cp_1(tmp_path, default, _DRAIN, {"update_drain_timeout": 0})
-    assert (run.returncode == 0, said(run, "Stop when this node does not drain")) == (not stopped, {"cp-1": (
-        f"cp-1 did not drain in 0 s, and no later host was changed: {stopped} Once the budget allows one, run jarvis node"
-        " update again; until then the node may stay cordoned (kubectl uncordon cp-1)."
-    )} if stopped else {}), run.output
+    tasks = [*_DRAIN, {"name": "The rest of this node's update", "ansible.builtin.debug": {"msg": "went on"}}]
+    run = _on_cp_1(tmp_path, default, tasks, {"update_drain_timeout": 0})
+    assert (run.returncode, said(run, "The rest of this node's update")) == (0, {"cp-1": "went on"}), run.output
+    assert said(run, "Warn of a node that did not drain") == ({"cp-1": (
+        f"WARN cp-1 did not drain in 0 s: {warned} Going on with its update.")} if warned else {}), run.output

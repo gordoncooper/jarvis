@@ -40,7 +40,7 @@ jobs:
           run=true
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
             changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-            pattern='^(core/|infra/ansible/roles/(flux-operator|backups)/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$)'
+            pattern='^(core/|infra/ansible/roles/(flux-operator|backups|k3s)/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$)'
             grep -Eq "${pattern}" <<<"${changed}" || run=false
           fi
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
@@ -53,15 +53,19 @@ jobs:
     name: cluster (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Every feature on, and core only: each feature's switch proven both ways.
+    # Every feature on, and core only: each feature's switch proven both ways. Each leg's nodes are k3d's names less
+    # k3d-<env>-, with their roles: every feature on runs on three, a dedicated control plane that backs up and two
+    # agents that run the workloads and serve the LAN; core only on one.
     strategy:
       fail-fast: false
       matrix:
         include:
           - leg: every feature on
             features: all
+            nodes: server-0:control_plane,backup agent-0:workers,edge agent-1:workers,edge
           - leg: core only
             features: none
+            nodes: server-0:control_plane,backup,edge
     env:
       E2E_ENV: e2e
       # The root source's branch, in the env's own repository on the runner (ci/e2e/env-repo).
@@ -107,14 +111,17 @@ jobs:
           FEATURES_FLAG: ${{ matrix.features == 'all' && '--every-feature' || '' }}
           # The commit under test, read from this repository: a pull request's own ref, which a fork's has here too.
           CORE_REF: ${{ github.event.pull_request.number && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          NODES: ${{ matrix.nodes }}
         run: |
           set -euo pipefail
           echo "core source: ${CORE_REF}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          nodes=()
+          for node in ${NODES}; do nodes+=(--node "k3d-${E2E_ENV}-${node}"); done
           .venv/bin/python ci/e2e/make-env --env "${E2E_ENV}" \
             --repo-url "https://github.com/${GITHUB_REPOSITORY}" \
             --ref "refs/heads/${E2E_BRANCH}" --core-ref "${CORE_REF}" \
             --key-file "${RUNNER_TEMP}/age/keys.txt" \
-            --node "k3d-${E2E_ENV}-server-0" ${FEATURES_FLAG}
+            "${nodes[@]}" ${FEATURES_FLAG}
           ci/e2e/env-repo serve
 
       # ci/e2e/cluster's three steps, which the rebuild below runs again.
@@ -226,6 +233,61 @@ jobs:
           root="$(code /)"; notes="$(code /notes/)"; blocked="$(code /blocked/)"
           echo "${host}: / ${root}, /notes/ ${notes}, /blocked/ ${blocked}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${root}" == 200 && "${notes}" == 200 && "${blocked}" =~ ^50[24]$ ]]
+
+      # Where the apps run, and where the LAN reaches them: each app's pods and volumes on a workers host (none on the
+      # dedicated control plane, which the label play taints), Traefik's and App DNS's LoadBalancers at every edge
+      # host's address and no other, and at each of those addresses App DNS answering an app's name with all of them and
+      # Traefik serving it. Later steps read EDGE_ADDRESSES and WORKERS.
+      - name: Apps run on the workers, and every edge node serves Traefik and App DNS
+        if: matrix.features == 'all'
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit
+          fail() { echo "::error::$*"; exit 1; }
+          env_dir="envs/${E2E_ENV}"
+          suffix="$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+          role() {
+            .venv/bin/python -c 'import sys, yaml
+          hosts = yaml.safe_load(open(sys.argv[1]))["all"]["hosts"]
+          print(*sorted(name for name, host in hosts.items() if sys.argv[2] in host["node_roles"]))' "${env_dir}/inventory/hosts.yml" "$1"
+          }
+          workers="$(role workers)" edges="$(role edge)"
+          edge_addresses="$(for node in ${edges}; do
+            kubectl get node "${node}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}'
+          done | sort | paste -sd' ')"
+          printf 'WORKERS=%s\nEDGE_ADDRESSES=%s\n' "${workers}" "${edge_addresses}" >> "${GITHUB_ENV}"
+          # "<what> <namespace>/<name> <node>" for each app pod and each volume an app's claim holds (local-path's node).
+          pods="$(kubectl get pods -A -o json | jq -r '.items[] | select(.metadata.namespace | startswith("app-"))
+            | "pod \(.metadata.namespace)/\(.metadata.name) \(.spec.nodeName // "unscheduled")"')"
+          volumes="$(kubectl get pv -o json | jq -r '.items[] | select((.spec.claimRef.namespace // "") | startswith("app-"))
+            | "volume \(.spec.claimRef.namespace)/\(.spec.claimRef.name) \([.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]?
+              | select(.key == "kubernetes.io/hostname") | .values[]] | first // "unplaced")"')"
+          placed="$(printf '%s\n%s' "${pods}" "${volumes}")"
+          printf '%s\n' "${placed}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          grep -q '^pod ' <<<"${placed}" && grep -q '^volume ' <<<"${placed}" || fail "no app pod or no app volume to place"
+          off="$(awk -v workers=" ${workers} " 'index(workers, " " $3 " ") == 0' <<<"${placed}")"
+          [[ -z "${off}" ]] || fail "not on a workers host (${workers}): ${off//$'\n'/; }"
+          # ServiceLB gives a LoadBalancer the address of each edge host once its svclb pod runs there.
+          balanced() {
+            kubectl -n "$1" get services -o json \
+              | jq -r '[.items[] | select(.spec.type == "LoadBalancer") | .status.loadBalancer.ingress[]?.ip] | unique | .[]' | sort | paste -sd' '
+          }
+          for namespace in kube-system platform-app-dns; do
+            for attempt in $(seq 1 30); do
+              [[ "$(balanced "${namespace}")" == "${edge_addresses}" ]] && break
+              [ "${attempt}" -lt 30 ] || fail "${namespace}'s LoadBalancers answer at '$(balanced "${namespace}")', not ${edge_addresses}"
+              sleep 5
+            done
+          done
+          host="hello-web.apps.${suffix}"
+          for at in ${edge_addresses}; do
+            answer="$(dig +short "@${at}" "${host}" A | sort | paste -sd' ')"
+            [[ "${answer}" == "${edge_addresses}" ]] || fail "App DNS at ${at} answered ${host} with '${answer}', not ${edge_addresses}"
+            code="$(curl -sS --cacert "${env_dir}/ca.crt" -o /dev/null -w '%{http_code}' --max-time 20 --resolve "${host}:443:${at}" \
+              "https://${host}/" || true)"
+            [[ "${code}" == 200 ]] || fail "https://${host}/ at ${at} answered ${code}"
+            echo "edge ${at}: App DNS answers ${host} with ${answer}, and Traefik serves it" | tee -a "${GITHUB_STEP_SUMMARY}"
+          done
 
       # What the env opens is the render's: hello-web asks for the internet and needs files, and the env's
       # internet and provide files notes:http open them (env-internet; env-need-files, with notes' env-from-hello-web-files).
@@ -458,24 +520,28 @@ jobs:
             if g.startswith("lan-port http ")))' "${env_dir}/values/apps.yaml")"
           [[ "$(kubectl -n app-lan-demo get service lan-demo -o jsonpath='{.spec.type}/{.spec.ports[0].port}')" == ClusterIP/8080 && "${port}" != 8080 ]] \
             || { echo "::error::lan-demo's own Service is not ClusterIP on 8080, or the env's number is not another"; exit 1; }
+          # Every edge host's address, as for Traefik's: ServiceLB adds each once its svclb pod runs there.
           for attempt in $(seq 1 30); do
-            lb="$(kubectl -n app-lan-demo get service lan-http -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
-            [[ -n "${lb}" ]] && break
+            lb="$(kubectl -n app-lan-demo get service lan-http -o json 2>/dev/null \
+              | jq -r '[.status.loadBalancer.ingress[]?.ip] | unique | .[]' | sort | paste -sd' ' || true)"
+            [[ "${lb}" == "${EDGE_ADDRESSES}" ]] && break
+            [ "${attempt}" -lt 30 ] || { echo "::error::lan-http answers at '${lb}', not ${EDGE_ADDRESSES}"; exit 1; }
             sleep 5
           done
-          server="$(kubectl -n platform-app-dns get services -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].status.loadBalancer.ingress[0].ip}')"
           for attempt in $(seq 1 30); do
-            address="$(dig +short "@${server}" "${host}" A | head -1)"
+            address="$(dig +short "@${EDGE_ADDRESSES%% *}" "${host}" A | sort | paste -sd' ')"
             [[ -n "${address}" ]] && break
             sleep 5
           done
           [[ "${address}" == "${lb}" ]] || { echo "::error::App DNS answered ${host} with '${address}', not ${lb}"; exit 1; }
           # The LoadBalancer can refuse for a moment after k3s gives it its address: retry, within the
           # same bound as the dig loop.
-          for attempt in $(seq 1 30); do
-            curl -sS -f -o /dev/null --max-time 20 --resolve "${host}:${port}:${address}" "http://${host}:${port}/health" && break
-            [ "${attempt}" -lt 30 ] || exit 1
-            sleep 5
+          for at in ${address}; do
+            for attempt in $(seq 1 30); do
+              curl -sS -f -o /dev/null --max-time 20 --resolve "${host}:${port}:${at}" "http://${host}:${port}/health" && break
+              [ "${attempt}" -lt 30 ] || exit 1
+              sleep 5
+            done
           done
           echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
@@ -495,7 +561,7 @@ jobs:
             [ "${attempt}" -lt 30 ] || exit 1
             sleep 10
           done
-          # A new source syncs at once, as jarvis drill's does: delete it, and Kyverno makes it again.
+          # A new source syncs at once: delete it, and Kyverno makes it again.
           for attempt in $(seq 1 60); do
             kubectl -n app-notes get replicationsource data >/dev/null 2>&1 && break
             [ "${attempt}" -lt 60 ] || { echo "::error::no ReplicationSource app-notes/data"; exit 1; }
@@ -544,7 +610,13 @@ jobs:
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":false}}'
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
           back "volume lost"
-          echo "notes: ${url} backed up, then restored deleted and with its volume lost" | tee -a "${GITHUB_STEP_SUMMARY}"
+          # The mover bound the new claim on a workers host, as notes' pods are placed, across nodes from the apps rest-server.
+          volume="$(kubectl get pv "$(kubectl -n app-notes get pvc data -o jsonpath='{.spec.volumeName}')" -o json \
+            | jq -r '[.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]? | select(.key == "kubernetes.io/hostname") | .values[]] | first // "unplaced"')"
+          server="$(kubectl -n platform-backups get pods -l app.kubernetes.io/name=restic-apps -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)"
+          [[ " ${WORKERS} " == *" ${volume} "* ]] || { echo "::error::notes' restored volume is on ${volume}, not a workers host (${WORKERS})"; exit 1; }
+          echo "notes: ${url} backed up, then restored deleted and with its volume lost; its volume on ${volume}, the apps rest-server on ${server:-?}" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # The standing checks, then each enabled capability's short-lived probe (jarvis/verify/smoke.py).
       - name: jarvis verify --smoke
@@ -692,7 +764,7 @@ jobs:
           backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
           # The save subcommand does not read the server's flags; give it the same snapshot dir.
           node="k3d-${E2E_ENV}-server-0"
-          # site.yml's node-disk role makes this folder on a real node.
+          # The k3s role makes this folder on a real node.
           docker exec "${node}" mkdir -p "${backup_path}/etcd-snapshots"
           docker exec "${node}" k3s etcd-snapshot save --name e2e --etcd-snapshot-dir "${backup_path}/etcd-snapshots" \
             || { docker logs --tail 40 "${node}" 2>&1 | grep -i snapshot; exit 1; }
@@ -893,6 +965,8 @@ jobs:
           kubectl -n flux-system logs deploy/source-controller --tail=100 || true
           kubectl -n flux-system logs deploy/kustomize-controller --tail=100 || true
           kubectl -n flux-system logs deploy/helm-controller --tail=100 || true
+          kubectl -n kyverno logs deploy/kyverno-background-controller --tail=100 || true
+          kubectl get replicationsources.volsync.backube,persistentvolumeclaims -A -o yaml || true
 
   # The upgrade leg: the newest release below this commit brought up with that release's own code (its make-env, CLI,
   # cluster script and tools), every feature on and the example apps running, then moved to this commit as this commit's

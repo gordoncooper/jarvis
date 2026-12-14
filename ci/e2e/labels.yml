@@ -1,0 +1,15 @@
+---
+# The e2e job's node labels and dedicated taint: the k3s role's label play, as jarvis site --tags labels runs it, on the
+# runner against the k3d cluster at k3s_kubeconfig_path, from the env's own inventory (each host a k3d node's name).
+- name: Reconcile node labels on the e2e cluster
+  hosts: control_plane
+  gather_facts: false
+  become: false
+  connection: local
+  vars:
+    # The venv's Python, which holds kubernetes.core's client (uv.lock).
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - ansible.builtin.import_role:
+        name: k3s
+        tasks_from: labels.yml
