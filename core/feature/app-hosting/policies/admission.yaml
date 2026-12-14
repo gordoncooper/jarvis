@@ -113,9 +113,9 @@ spec:
   validationActions: [Deny]
 ---
 # app-file and app-grants: one binding each, here, covers every labelled namespace, so a namespace
-# holds these whatever becomes of its wiring. Carve-outs, keyed on identities a tenant cannot take: VolSync's own Jobs and claims, and the job
-# controller's pods for a Job, whose template these policies already admitted unless VolSync made
-# it; finishesVolsyncClaimDelete keys on the change.
+# holds these whatever becomes of its wiring. Carve-outs, keyed on identities a tenant cannot take:
+# VolSync's own Jobs and claims, and the job controller's pods for a Job, whose template these
+# policies already admitted unless VolSync made it; finishesVolsyncClaimDelete keys on the change.
 # The two policies share their match, carve-outs and variables word for word.
 # A message that starts "grant: " marks a rule a grant or the file's ask for one decides. The
 # grant reconciler (../grant-revoke.yaml) stops a running object refused by such a rule, and only those.
