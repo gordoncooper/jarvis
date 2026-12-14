@@ -1,14 +1,4 @@
-"""Hosted-app admission, offline: every rule in core/feature/app-hosting/policies against seeded
-good and bad objects, with the pinned kyverno CLI, and the app check (jarvis/apps/app_file.py),
-which runs app-tenant and app-file the same way.
-
-The namespaces are rendered from the real per-app wiring (core/feature/app-hosting/app) with the
-env's values, so app-grants sees the annotations the cluster gets. The CLI cannot run two parts
-as they are: it does not resolve the selector paramRef of the cluster-wide app-file binding, so
-a binding naming each App stands in for it, and its namespaceObject holds only a name and
-labels, so app-grants' grants variable reads the rendered annotations from a literal instead.
-test_app_admission_apiserver.py proves both real ones.
-"""
+"""Hosted-app admission offline: core/feature/app-hosting/policies, with namespaces rendered from core/feature/app-hosting/app, and the app check (jarvis/apps/app_file.py)."""
 
 from __future__ import annotations
 
@@ -86,7 +76,6 @@ def _workload(kind: str, name: str, app: str, **pod: object) -> dict:
     return {"apiVersion": api, "kind": kind, "metadata": {"name": name, "namespace": f"app-{app}"}, "spec": spec}
 
 
-# The env: the sample apps with env-00's exception line, two apps asking for privileged mode (one granted), a LAN app.
 ENV = {
     "web-demo": (app_doc(APPS, "web-demo"), []),
     "notes": (app_doc(APPS, "notes"), []),
@@ -99,16 +88,14 @@ ENV = {
 
 
 def test_sample_apps_pass_admission(tmp_path: Path) -> None:
-    """Rule: the sample apps' objects pass the baseline (photos' hostPath with its env line) once app-priority sets
-    their class; without it (Kyverno down) their workloads are refused. Routes: test_app_admission_apiserver.py."""
+    """The sample apps are refused once app-priority sets their class, or their workloads are admitted without it."""
     docs = [doc for app in ("web-demo", "notes", "photos") for doc in app_deploy(APPS, app) if doc["kind"] != "HTTPRoute"]
     run_admission(tmp_path, ENV, "samples", None, [(doc, PASS) for doc in app_mutated(ENV, docs)])
     run_admission(tmp_path, ENV, "unmutated", None, [(doc, FILE_FAILS) for doc in docs if doc["kind"] == "Deployment"])
 
 
 def test_pod_baseline_refuses_risky_items_without_a_grant(tmp_path: Path) -> None:
-    """Rule: privileged, root, hostPath, host network, host ports, host PID and IPC need the file
-    and the env; a restricted-style pod passes; an asked item passes only with the env's line."""
+    """An app runs a risky pod item (privileged, root, hostPath, host network, ports, PID or IPC) without the file and the env's line."""
     privileged = [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]
     cases = [
         (app_pod("restricted", "web-demo"), PASS),
@@ -131,8 +118,6 @@ def test_pod_baseline_refuses_risky_items_without_a_grant(tmp_path: Path) -> Non
         (app_pod("sysctls", "web-demo", securityContext={**_POD_SECURITY, "sysctls": [{"name": "net.core.somaxconn", "value": "1024"}]}), BOTH_FAIL),
         (app_pod("nfs", "web-demo", volumes=[{"name": "n", "nfs": {"server": "nfs.example", "path": "/"}}]), FILE_FAILS),
         (app_pod("volumes-ok", "web-demo", volumes=[{"name": "e", "emptyDir": {}}, {"name": "c", "configMap": {"name": "x"}}]), PASS),
-        # Asked for and granted; granted but also root, which neither asks for; asked for and not
-        # granted, by a pod and by each workload; granted for another item only.
         (app_pod("granted-privileged", "granted", containers=privileged), PASS),
         (app_pod("granted-privileged-as-root", "granted", containers=_PRIVILEGED["containers"]), BOTH_FAIL),
         (app_pod("ungranted-privileged", "ungranted", containers=privileged), GRANT_FAILS),
@@ -145,8 +130,7 @@ def test_pod_baseline_refuses_risky_items_without_a_grant(tmp_path: Path) -> Non
 
 
 def test_pod_security_restricted_beyond_the_baseline_needs_privileged(tmp_path: Path) -> None:
-    """Rule: Pod Security restricted (drop ALL, add only NET_BIND_SERVICE, RuntimeDefault or Localhost seccomp,
-    no unmasked /proc, unconfined AppArmor or SELinux beyond a type) holds unless both privileged lines allow more."""
+    """An app goes beyond Pod Security restricted without both privileged lines."""
     cases = [
         (app_pod("bind-service", "web-demo", containers=[_container(capabilities={"drop": ["ALL"], "add": ["NET_BIND_SERVICE"]})]), PASS),
         (app_pod("container-seccomp", "web-demo", securityContext={"runAsNonRoot": True},
@@ -176,8 +160,7 @@ def test_pod_security_restricted_beyond_the_baseline_needs_privileged(tmp_path: 
 
 
 def test_app_containers_reserve_their_memory_limit(tmp_path: Path) -> None:
-    """Rule: a hosted app's container memory request equals its limit (the same quantity in any
-    unit, or a limit alone), so it never uses more of a node than the scheduler set aside."""
+    """An app container can use more memory than the scheduler set aside for it."""
     def sized(name: str, resources: dict) -> dict:
         return app_pod(name, "web-demo", containers=[{**_container(), "resources": resources}])
 
@@ -197,9 +180,7 @@ def _classed(doc: dict) -> dict:
 
 
 def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
-    """Rule: app-priority sets hosted-app on every workload the tenant ships, over any class it picks, and leaves
-    VolSync's movers as they are, and a namespace without app hosting's label, whatever its name; admission refuses a
-    pod or workload at another class or none."""
+    """A tenant workload runs at a class other than hosted-app, or app-priority rewrites VolSync's movers or a namespace outside app hosting."""
     deployment = next(doc for doc in app_deploy(APPS, "web-demo") if doc["kind"] == "Deployment")
     deployment["spec"]["template"]["spec"]["priorityClassName"] = "system-cluster-critical"
     workloads = [deployment, *(_workload(kind, name, "web-demo", priorityClassName=None)
@@ -221,8 +202,7 @@ def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
 
 
 def test_claims_bind_only_to_what_the_cluster_provisions(tmp_path: Path) -> None:
-    """Rule: the tenant sets no volumeName, dataSource or dataSourceRef on a PVC or claim template; the volume
-    binder's volumeName update passes, and the VolSync controller's own claims are carved out."""
+    """A tenant claim binds a volume of its choosing, or the volume binder's or VolSync's own claims are refused."""
     def claim(name: str, **spec: object) -> dict:
         doc = _pvc(name, "notes")
         doc["spec"].update(spec)
@@ -246,8 +226,7 @@ def test_claims_bind_only_to_what_the_cluster_provisions(tmp_path: Path) -> None
         (statefulset("sts-volume-name", {"volumeName": "pv-other"}), FILE_FAILS),
         (statefulset("sts-data-source", {"dataSource": {"kind": "PersistentVolumeClaim", "name": "data"}}), FILE_FAILS),
     ])
-    # The binder's write. kyverno's CLI sends no oldObject, so a tenant's later apply of the
-    # bound claim (volumeName unchanged) is proven only live.
+    # kyverno's CLI sends no oldObject, so a tenant re-applying the bound claim is proven only live.
     run_admission(tmp_path, env, "binder", "system:serviceaccount:kube-system:persistent-volume-binder",
                   [(claim("volume-name", volumeName="pv-1"), PASS)])
     restored = claim("volsync-data-dst", dataSourceRef={"kind": "ReplicationDestination", "apiGroup": "volsync.backube", "name": "d"})
@@ -281,14 +260,12 @@ _CACHE = _pvc("volsync-data-cache", "notes")
     ],
 )
 def test_each_controller_carve_out_admits_its_controller_only(tmp_path: Path, user: str, cases: list) -> None:
-    """Rule: the carve-outs (VolSync's mover Job and claims, the job controller's pod for a Job, the StatefulSet
-    controller's claim <volume>-<set>-<n> of a declared volume) are those identities' only, whatever is forged."""
+    """A forged identity gets through a controller's carve-out."""
     run_admission(tmp_path, ENV, "carve-outs", user, cases)
 
 
 def test_volumes_match_the_file_and_services_are_cluster_ip(tmp_path: Path) -> None:
-    """Rule: a PVC is a declared volume with its backup; the app's own Service is ClusterIP (headless included), names no
-    host and carries no Traefik annotation; core's LoadBalancer, which the platform account writes, meets none of it."""
+    """An undeclared or unbacked PVC, or an app Service that isn't ClusterIP or claims a host, is admitted, or core's LoadBalancer is refused."""
     claims = _workload("StatefulSet", "db", "notes")
     claims["spec"]["volumeClaimTemplates"] = [{"metadata": {"name": "pgdata"}, "spec": {}}]
     run_admission(tmp_path, ENV, "volumes", None, [
@@ -328,8 +305,7 @@ def _apply(resource: dict, policy: str, inputs: dict[str, list[dict]]) -> list[s
 
 
 def test_an_app_cannot_write_its_own_grants_or_leave_its_namespace(tmp_path: Path) -> None:
-    """Rule: the app's identity writes only its shipped kinds, a Namespace not among them, in app-<name>; a grants
-    ConfigMap it ships is refused in flux-system and read by nothing in its own namespace, so it grants nothing."""
+    """An app writes a kind it doesn't ship, a Namespace, or outside app-<name> (a grants ConfigMap in flux-system among them), or a grants ConfigMap in its own namespace grants it something."""
     tenant = TENANT.format(app="web-demo")
     local = {"apiVersion": "v1", "kind": "ConfigMap",
              "metadata": {"name": "app-web-demo-grants", "namespace": "app-web-demo"}, "data": {"privileged": "true"}}
@@ -349,8 +325,7 @@ def test_an_app_cannot_write_its_own_grants_or_leave_its_namespace(tmp_path: Pat
 
 
 def test_app_namespaces_and_apps_keep_their_names(tmp_path: Path) -> None:
-    """Rule: app-<name> is labelled hosting.jarvis.io/app: <name> and no other namespace is; an
-    App lives in its own namespace."""
+    """A namespace other than app-<name> carries hosting.jarvis.io/app, or an App lives outside its own namespace."""
     def namespace(name: str, label: str | None) -> dict:
         labels = {"hosting.jarvis.io/app": label} if label else {}
         return {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name, "labels": labels}}
@@ -371,7 +346,7 @@ def test_app_namespaces_and_apps_keep_their_names(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("app", ["web-demo", "notes", "photos"])
 def test_app_check_passes_the_sample_apps(app: str) -> None:
-    """Rule: jarvis/apps/check.py passes each sample app folder."""
+    """jarvis/apps/check.py passes each sample app folder."""
     assert check_folder(APPS / app) == []
 
 
@@ -415,8 +390,7 @@ _CLUSTER_IP = ("an app's Services are ClusterIP (headless included), with no ext
     ],
 )
 def test_app_check_refuses_what_admission_refuses(tmp_path: Path, app: str, doc: dict, problem: str) -> None:
-    """Rule: the app check holds the folder's objects to app-tenant and app-file as its tenant applies them (its route
-    at ${app_host}, a YAML date as its string), and a kind the CLI cannot map stops it."""
+    """The app check passes a folder that app-tenant or app-file would refuse, or one holding a kind the CLI cannot map."""
     assert check_folder(_folder(tmp_path, app, doc)) == [f"{app}/deploy: {problem}"]
 
 
@@ -455,8 +429,7 @@ _NAMED = "metadata:\n  name: web\n"
     ],
 )  # fmt: skip
 def test_app_check_holds_named_ports_and_variables_to_the_file(tmp_path: Path, network: dict, edits: dict, problem: str | None) -> None:
-    """Rule: each named port is a Service in the app's objects, with a selector and that port; deploy/ reads only the
-    variables its needs and named ports declare, or gives one a default."""
+    """A named port without its Service, or a deploy/ variable the app file doesn't declare, passes the app check."""
     assert check_folder(_web_demo(tmp_path, network, **edits)) == ([problem] if problem else [])
 
 
@@ -490,8 +463,7 @@ def _local_base(tmp_path: Path) -> str:
     ],
 )  # fmt: skip
 def test_app_check_builds_deploy_with_remote_resources_off(tmp_path: Path, resource, refusals) -> None:
-    """Rule: an app's deploy/ builds as the cluster builds it, with remote resources off: a resource it names by URL
-    is fetched neither over HTTP nor by git, from another host or a repository on this machine."""
+    """Building an app's deploy/ fetches a remote resource over HTTP or git."""
     folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
     url = resource(tmp_path)
     (folder / "deploy" / "kustomization.yaml").write_text(f"resources:\n  - web.yaml\n  - {url}\n")
@@ -514,9 +486,7 @@ _APP_KUSTOMIZATION = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "K
 )  # fmt: skip
 def test_a_build_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                                  build, failed: str) -> None:
-    """Rule: kustomize's own git, and flux build's, run in a repository of their own, also from a git hook in a linked
-    worktree of the instance (the pre-commit hook's validate builds each listed app and the env's tree), whose GIT_DIR
-    and GIT_INDEX_FILE git exports: a remote base leaves the instance a work tree, with its index and no remote."""
+    """A build from a git hook in a linked worktree writes into the instance's repository through the exported GIT_DIR and GIT_INDEX_FILE."""
     instance = tmp_path / "instance"
     instance.mkdir()
     (instance / "README.md").write_text("instance\n", encoding="utf-8")
@@ -570,8 +540,7 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
     ],
 )
 def test_app_check_refuses_a_missing_invalid_or_misnamed_file(tmp_path: Path, change, problem: str) -> None:
-    """Rule: nothing of an app deploys without a valid app file named as its folder, a DNS label of at most 59
-    characters; kubeconform holds it to the App CRD (its CEL rule: test_app_admission_apiserver.py)."""
+    """An app deploys without a valid app file named as its folder."""
     shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
     change(tmp_path / "web-demo")
     (folder,) = tmp_path.iterdir()
@@ -594,8 +563,7 @@ _DERIVED = {"quota": ("ResourceQuota", "app"), "web": ("NetworkPolicy", "app-web
 
 def _derive_test(tmp_path: Path, triggers: list[dict], apps: dict[str, list[str]],
                  results: list[tuple[str, tuple[dict, dict | None]]]) -> None:
-    """What app-derive makes for the triggers, whole: results are (object, (trigger, the object made, or None for
-    none)), the object named as _DERIVED names it, and it makes nothing else."""
+    """Assert app-derive makes, for the triggers, exactly the objects results name, and nothing else."""
     made = {(doc["metadata"]["namespace"], doc["kind"], doc["metadata"]["name"]): doc
             for doc in kyverno_generated(tmp_path / "derive", yaml_docs(POLICIES / "derive.yaml"), triggers, _namespaces(apps))}
     expected = {}
@@ -620,7 +588,7 @@ def _derived_route(app: str, name: str, hosts: list[str], service: str, port: in
 
 
 def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
-    """Rule: app-derive makes only the quota, web routes and Traefik's allow; what the env opens is the render's."""
+    """app-derive makes only the quota, web routes and Traefik's allow; what the env opens is the render's."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
     wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80}, {"name": "admin", "service": "wiki-admin", "port": 8080}]})
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{
@@ -649,7 +617,6 @@ def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
 
 
 def test_app_namespace_lets_backup_movers_run_privileged() -> None:
-    """Rule: the app's namespace lets VolSync's movers run privileged (local-path ignores fsGroup); who may make a
-    ReplicationSource there: test_backup_enrollment.py."""
+    """VolSync's movers cannot run privileged in an app's namespace (local-path ignores fsGroup)."""
     namespace = next(doc for doc in app_wiring("notes", []) if doc["kind"] == "Namespace")
     assert namespace["metadata"]["annotations"]["volsync.backube/privileged-movers"] == "true"

@@ -1,5 +1,4 @@
-"""node-disk only checks a declared data disk: it refuses a data path it cannot use, warns of data placed off it or of what
-isn't Jarvis data on it, accepts one holding only Jarvis data, and changes nothing."""
+"""node-disk checks only a declared data disk: it refuses a data path it cannot use, warns of misplaced data, and changes nothing."""
 
 from __future__ import annotations
 
@@ -63,9 +62,7 @@ def _tree(root: Path) -> dict[str, str | None]:
 
 def _node_disk(tmp_path: Path, root: Path, mounts: dict[str, tuple[str, str]], *flags: str,
                **values: object) -> subprocess.CompletedProcess[str]:
-    """node-disk on localhost for a data disk at root/data, local_path_data and backup_path in it and k3s_data_dir at
-    root/k3s-data, values set over them (a str is a path under root; None unsets). findmnt answers from mounts
-    ({path: (target, MAJ:MIN)}, under root), and every disk tool fails, saying so."""
+    """Run node-disk on localhost for a data disk at root/data, values over its paths (a str is a path under root; None unsets), findmnt answering from mounts and every disk tool failing."""
     require_cli("ansible-playbook")
     table = {str(root / path): {"TARGET": str(root / target), "MAJ:MIN": number} for path, (target, number) in mounts.items()}
     fake_tool(tmp_path / "bin", "findmnt", f"#!{sys.executable}\nMOUNTS = {table!r}{_FINDMNT}")
@@ -96,8 +93,7 @@ def test_node_disk_refuses_a_data_path_it_cannot_use(
     tmp_path: Path, entries: dict[str, str | None], mounts: dict[str, tuple[str, str]], values: dict[str, object],
     flags: tuple[str, ...], refusal: tuple[str, str],
 ) -> None:
-    """Rule: a data path that is missing or a file, not a mount, on the root filesystem, or empty once k3s stored state is
-    refused: nothing changes, no disk tool runs."""
+    """A data path that is missing, a file, not a mount, on the root filesystem, or empty once k3s stored state passes, or its refusal changes something."""
     root = _host(tmp_path, entries)
     before = _tree(root)
     task, message = refusal
@@ -146,9 +142,7 @@ def test_node_disk_warns_of_data_off_the_disk_or_not_jarvis_data_and_goes_on(
     tmp_path: Path, entries: dict[str, str | None], mounts: dict[str, tuple[str, str]], values: dict[str, object], task: str,
     message: str,
 ) -> None:
-    """Rule: backup_path or local_path_data that isn't a folder of its own under the data mount, or on another mount, and
-    entries on the mount that aren't Jarvis data, each get one WARN, and the role goes on: nothing changes, no disk tool
-    runs, and the other WARNs say nothing."""
+    """Data off the disk, or entries on it that aren't Jarvis data, go unwarned or stop the role, or another WARN prints."""
     root = _host(tmp_path, entries)
     before = _tree(root)
     run = _node_disk(tmp_path, root, mounts, **values)
@@ -177,8 +171,7 @@ def test_node_disk_accepts_only_jarvis_data_and_changes_nothing(
     tmp_path: Path, entries: dict[str, str | None], mounts: dict[str, tuple[str, str]], values: dict[str, object],
     flags: tuple[str, ...],
 ) -> None:
-    """Rule: without data_disk nothing is checked; a mount holding nothing or only Jarvis data passes with no WARN, also
-    once k3s stored state (the env marker is none), and nothing changes, in check mode too, with no disk tool run."""
+    """A data disk holding only Jarvis data, or nothing, fails or warns, or the check changes something or runs a disk tool."""
     root = _host(tmp_path, entries)
     before = _tree(root)
     run = _node_disk(tmp_path, root, mounts, *flags, **values)

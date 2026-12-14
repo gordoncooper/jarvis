@@ -1,6 +1,4 @@
-"""flux-operator Ansible role, against a real API server: a throwaway kube-apiserver on loopback
-(apiserver.py), with stand-ins for the Flux Operator's and Flux's CRDs. Each test starts from an
-empty flux-system and reads what the role left in the API."""
+"""flux-operator Ansible role against a throwaway kube-apiserver (apiserver.py), with stand-ins for the Flux Operator's and Flux's CRDs."""
 
 from __future__ import annotations
 
@@ -54,8 +52,7 @@ def _task_documents() -> list[dict]:
 
 
 def test_sops_age_tasks_use_no_log() -> None:
-    """Rule: every task that touches the age key, a Secret's data or a Secret template hides its output, but an assert or a
-    WARN, whose message names no key, and the key file is stat'ed once, on the controller, as the runner."""
+    """A task touching the age key or a Secret's data prints it, or the key file is stat'ed other than once, on the controller."""
     secret_templates = [path.name for path in (FLUX_OPERATOR_ROLE_DIR / "templates").glob("*.j2")
                         if "kind: Secret" in path.read_text(encoding="utf-8")]
     needles = [needle.lower() for needle in (
@@ -92,8 +89,7 @@ def test_sops_age_tasks_use_no_log() -> None:
     ],
 )
 def test_untagged_check_run_skips_the_flux_operator_play(check_mode: bool, tags: list[str], runs: bool) -> None:
-    """Rule: an untagged --check run (run tags ['all']) skips the flux-operator role, and its pre-task says so;
-    TAGS=flux-operator, or a run that is not a check, runs the role."""
+    """An untagged --check run reaches the flux-operator role or its pre-task doesn't say so, or jarvis site --tags flux-operator, or a run that is not a check, skips it."""
     plays = yaml.safe_load((ANSIBLE_DIR / "site.yml").read_text(encoding="utf-8"))
     play, role = next((play, role) for play in plays for role in play.get("roles", [])
                       if isinstance(role, dict) and role["role"] == "flux-operator")
@@ -225,9 +221,7 @@ def _controller_config(tmp_path: Path) -> Path:
 
 def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tuple[str, ...] = (),
           env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> subprocess.CompletedProcess[str]:
-    """The flux-operator role, or only its tasks_from files in order, on localhost with the venv's Python, which holds
-    kubernetes.core's client. kubeconfig's server is the only one it can reach (none when no task needs one). shown
-    runs it again as jarvis site prints it, and adds that output."""
+    """Run the flux-operator role (or its tasks_from files in order) on localhost against kubeconfig's server alone; shown runs it again as jarvis site prints it."""
     require_cli("ansible-playbook")
     tasks = "".join(role_tasks("flux-operator", name) for name in tasks_from) or role_tasks("flux-operator")
     config = str(kubeconfig or "/nonexistent/kubeconfig")
@@ -281,8 +275,7 @@ def _key_vars(keyfile: Path, *recipients: str) -> list[str]:
 
 
 def test_a_converged_cluster_changes_nothing(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: with the operator Available, sops-age present and Flux syncing, a check run and a real run of the whole
-    role need no age key and change nothing (fix a3b13f4)."""
+    """A check run or a real run on a converged cluster needs the age key or changes something (fix a3b13f4)."""
     _operator_running(api)
     _seal_sops_age(api, "an existing key")
     _root_source(api)
@@ -321,7 +314,7 @@ def _sops_age(kubeconfig: Path, tmp_path: Path, keyfile: Path, *recipients: str,
 def test_a_run_without_the_age_key_refuses_while_its_secret_is_absent(
     api: apiserver.Api, tmp_path: Path, tasks_from: tuple[str, ...], refusal: tuple[str, str]
 ) -> None:
-    """Rule: while sops-age or the deploy key is absent, a run without the age key file refuses before any change."""
+    """While sops-age or the deploy key is absent, a run without the age key file refuses before any change."""
     run = _role(tmp_path, api.config, "-e", json.dumps({"jarvis_env": _SOPS_ENV, "flux_deploy_key_file": str(tmp_path / "sealed")}),
                 *_key_vars(tmp_path / "missing-age-key"), tasks_from=tasks_from)
     assert run.returncode != 0 and failed_task(run) == refusal, run.output
@@ -358,9 +351,7 @@ def _key_file(tmp_path: Path, *identities: _Identity) -> Path:
     ],
 )
 def test_new_sops_age_holds_the_working_identity_alone(api: apiserver.Api, tmp_path: Path, keys: tuple[str, ...]) -> None:
-    """Rule: a new flux-system/sops-age holds the key file's identity for the env's working key (the rule's first
-    recipient) and no other, wherever it stands in the file, so the recovery key never reaches the cluster; Flux's
-    reconcile is off, and no identity is printed."""
+    """A new sops-age holds more than the working key's identity, so the recovery key reaches the cluster, or an identity prints."""
     ids = {name: _identity() for name in ("other", "working", "recovery")}
     run = _sops_age(api.config, tmp_path, _key_file(tmp_path, *[ids[name] for name in keys]),
                     ids["working"].public, ids["recovery"].public)
@@ -397,9 +388,7 @@ _MORE_SAID = ("WARN flux-system/sops-age holds an age identity besides the env's
 def test_existing_sops_age_is_left_untouched_and_warned_of_unless_it_holds_the_working_identity_alone(
     api: apiserver.Api, tmp_path: Path, existing: str, warned: dict[str, str]
 ) -> None:
-    """Rule: an existing flux-system/sops-age is never changed. One whose one identity is the env's working key passes,
-    comment lines and all; one without it, which may be the only copy of another key, or one that holds another key too,
-    gets a WARN naming its Recovery step, and the run goes on. No identity is printed, as jarvis site prints it either."""
+    """An existing sops-age is changed, or one not holding the working identity alone passes without a WARN, or an identity prints."""
     ids = {name: _identity() for name in ("other", "working", "recovery")}
     keyfile = _key_file(tmp_path, ids["working"])
     version = _seal_sops_age(api, existing.format(keyfile=keyfile.read_text(encoding="utf-8"), **ids))
@@ -416,8 +405,7 @@ def test_existing_sops_age_is_left_untouched_and_warned_of_unless_it_holds_the_w
 def test_key_file_without_the_working_identity_refuses_before_the_operator_install(
     api: apiserver.Api, tmp_path: Path, held: str
 ) -> None:
-    """Rule: a key file without the env's working key, the recovery key alone included, stops the whole role at the age
-    key check, naming the key it needs, before the operator lookup, Helm or any cluster write."""
+    """A key file without the working key reaches the operator lookup, Helm or a cluster write."""
     ids = {name: _identity() for name in ("other", "working", "recovery")}
     keyfile = _key_file(tmp_path, ids[held])
     helm_log = tmp_path / "helm.log"
@@ -436,8 +424,7 @@ def test_key_file_without_the_working_identity_refuses_before_the_operator_insta
 
 
 def test_missing_age_keygen_is_named_before_no_log(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: a missing age-keygen fails in a visible task that names it, before the no_log block reads the key
-    (fix bd1d2be)."""
+    """A missing age-keygen fails inside the no_log block, hiding its name (fix bd1d2be)."""
     ansible_playbook = Path(require_cli("ansible-playbook"))
     keyfile = tmp_path / "age.key"
     keyfile.write_text("not-read\n", encoding="utf-8")
@@ -469,8 +456,7 @@ def test_missing_age_keygen_is_named_before_no_log(api: apiserver.Api, tmp_path:
 
 
 def test_sops_age_is_made_from_a_key_file_not_0600(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: an age key file that is not mode 0600 stops nothing in the role, which makes sops-age from it, says nothing
-    of it (the opening play warns once a run) and prints no identity."""
+    """An age key file not mode 0600 stops the role, an identity prints, or the role warns of it again (the opening play warns once a run)."""
     identity = _identity()
     keyfile = _key_file(tmp_path, identity)
     keyfile.chmod(0o644)
@@ -482,8 +468,7 @@ def test_sops_age_is_made_from_a_key_file_not_0600(api: apiserver.Api, tmp_path:
 
 
 def test_sops_age_lookup_error_does_not_bootstrap(tmp_path: Path) -> None:
-    """Rule: an API that does not answer is not an absent secret: the role stops at its first call, which reads no
-    secret, so its error shows and the key is never read (fix d191dcd)."""
+    """An API that does not answer reads as an absent secret, so the role reads the key (fix d191dcd)."""
     sentinel = "SENTINEL-AGE-KEY-NOT-READ"
     keyfile = tmp_path / "age.key"
     keyfile.write_text(sentinel + "\n", encoding="utf-8")
@@ -506,8 +491,7 @@ _RESTIC = ("ns-demo/pvc-drill", "ns-decoy/notpvc")
 
 
 def _instance_extra(kubeconfig: Path, tmp_path: Path, *repos: str) -> list[str]:
-    """instance.yml's inputs: core's FluxInstance, the sample env's sync.yaml, and a backup host whose restic tree
-    holds repos."""
+    """instance.yml's inputs: core's FluxInstance, the sample env's sync.yaml, and a backup host holding restic repos."""
     for repo in repos:
         (tmp_path / "backup" / "restic" / repo).mkdir(parents=True)
         (tmp_path / "backup" / "restic" / repo / "config").write_text("repo\n", encoding="utf-8")
@@ -526,8 +510,7 @@ def _as_applied(api: apiserver.Api, doc: dict) -> dict | None:
 
 
 def test_rerun_with_root_source_present_does_not_set_rebuild_hold(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: once Flux syncs (the root source exists), restic data on the backup host holds nothing back: no hold, and
-    nothing applied or changed."""
+    """Restic data on the backup host sets the rebuild hold, or applies something, once Flux syncs."""
     _root_source(api)
     run = _role(tmp_path, api.config, *_instance_extra(api.config, tmp_path, *_RESTIC), tasks_from=("instance.yml",))
     assert run.returncode == 0 and changed(run) == {"localhost": 0}, run.output
@@ -535,8 +518,7 @@ def test_rerun_with_root_source_present_does_not_set_rebuild_hold(api: apiserver
 
 
 def test_fresh_cluster_sets_the_hold_then_applies_the_flux_instance_and_root_source(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: on a new cluster the role sets the rebuild hold for the backup host's PVC repositories, then applies core's
-    FluxInstance, then the env's sync.yaml, each as written."""
+    """A new cluster misses the rebuild hold for the backup host's repositories, or applies the FluxInstance or sync.yaml out of order or altered."""
     run = _role(tmp_path, api.config, *_instance_extra(api.config, tmp_path, *_RESTIC), tasks_from=("instance.yml",))
     assert run.returncode == 0, run.output
     assert _get(api, HOLD)["data"] == {"repos": "ns-demo/pvc-drill\n"}
@@ -546,15 +528,14 @@ def test_fresh_cluster_sets_the_hold_then_applies_the_flux_instance_and_root_sou
 
 
 def test_fresh_cluster_over_a_backup_host_without_restic_data_sets_no_hold(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: a new cluster whose backup host holds no restic data gets no rebuild hold, which would pause every
-    backup; the FluxInstance and sync.yaml still apply."""
+    """A new cluster over a backup host with no restic data gets a rebuild hold, which would pause every backup."""
     run = _role(tmp_path, api.config, *_instance_extra(api.config, tmp_path), tasks_from=("instance.yml",))
     assert run.returncode == 0, run.output
     assert (_get(api, HOLD), _get(api, ROOT) is not None) == (None, True)
 
 
 def test_root_source_lookup_error_does_not_set_the_hold(tmp_path: Path) -> None:
-    """Rule: an API that does not answer is not a new cluster: the root source lookup fails before the hold role runs."""
+    """An API that does not answer is not a new cluster: the root source lookup fails before the hold role runs."""
     unreachable = _unreachable(tmp_path)
     run = _role(tmp_path, unreachable, *_instance_extra(unreachable, tmp_path, *_RESTIC), tasks_from=("instance.yml",))
     assert run.returncode != 0 and ran(run, "Check whether the root GitRepository exists") == {"localhost": "failed"}, run.output
@@ -566,9 +547,7 @@ _GITHUB_KEY = defaults("cluster-vars")["flux_known_hosts"]
 
 
 def test_deploy_key_secret_is_made_once_and_its_known_hosts_kept_current(api: apiserver.Api, tmp_path: Path) -> None:
-    """Rule: an ssh:// root's sealed deploy key becomes flux-system/flux-deploy-key once, with the env's host key and
-    Flux's reconcile off. A later run needs no age key: it leaves the Secret as it is, or sets a new host key on it
-    (GitHub rotated its key), keeping the identity. The key is never printed."""
+    """The deploy key Secret is made again, loses its identity on a host-key update, needs the age key after the first run, or prints the key."""
     require_cli("sops")
     from jarvis.secrets.sops import encrypt_secret_to_file
 
@@ -636,8 +615,7 @@ def _chart() -> str:
 
 @pytest.mark.parametrize(("reachable", "lookup"), [pytest.param(True, "ok", id="absent"), pytest.param(False, "failed", id="unreachable")])
 def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path: Path, reachable: bool, lookup: str) -> None:
-    """Rule: an operator Deployment the API reports absent is installed once, by the controller's own helm on its
-    kubeconfig, from core's chart pin by digest; an API that does not answer installs nothing (fix d191dcd)."""
+    """An absent operator isn't installed by the controller's helm from core's chart pin by digest, or an API that does not answer installs it (fix d191dcd)."""
     helm_log = tmp_path / "helm.log"
     fake_tool(tmp_path / "bin", "helm", _installing_helm(api, helm_log))
     config = api.config if reachable else _unreachable(tmp_path)

@@ -17,7 +17,7 @@ from support import ExampleCopy, git, sample_root
 
 
 def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
-    """Rule: the live ConfigMap is the allow-list, a list value JSON-encoded. Host-only keys stay in the values file."""
+    """The live ConfigMap is the allow-list, a list value JSON-encoded. Host-only keys stay in the values file."""
     raw = load_cluster_vars(sample_root())
     data = cluster_vars_configmap(raw)["data"]
     listed = cluster_vars_configmap({**raw, "dns_suffix": ["a.example", "b.example"]})["data"]["dns_suffix"]
@@ -26,7 +26,7 @@ def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
 
 
 def test_sops_secret_leaves_stay_encrypted(example_copy: ExampleCopy) -> None:
-    """Rule: every sealed file's data and stringData leaves are SOPS ciphertext, an app credential's folder included."""
+    """Every sealed file's data and stringData leaves are SOPS ciphertext, an app credential's folder included."""
     secrets = example_copy.env_dir / "secrets"
     paths = sorted(secrets.rglob("*.sops.yaml"))
     assert any(path.parent != secrets for path in paths), paths
@@ -39,8 +39,7 @@ def test_sops_secret_leaves_stay_encrypted(example_copy: ExampleCopy) -> None:
 
 
 def test_secret_scan_rejects_planted_age_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis's secret scan reads the instance's git history: it passes a clean one, and an age key
-    committed there fails it, even once deleted."""
+    """An age key committed to the instance's history, even once deleted, passes the secret scan, or a clean history fails it."""
     monkeypatch.setenv("NO_COLOR", "1")
     git(tmp_path, "init", "-q")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
@@ -56,8 +55,7 @@ def test_secret_scan_rejects_planted_age_key(tmp_path: Path, monkeypatch: pytest
 
 
 def test_secret_scan_reads_what_is_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: the secret scan also reads what is staged, so the pre-commit hook's validate stops an age key before
-    the commit that would hold it."""
+    """An age key that is only staged passes the pre-commit hook's secret scan."""
     monkeypatch.setenv("NO_COLOR", "1")
     git(tmp_path, "init", "-q")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
@@ -69,8 +67,7 @@ def test_secret_scan_reads_what_is_staged(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 def test_secret_scan_reads_the_index_the_hook_gives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: the scan of what is staged reads the index git gives the hook (GIT_INDEX_FILE), the one a partial commit
-    or a commit in a linked worktree stages into, not the repository's own: an age key staged only there is found."""
+    """The staged scan reads the repository's own index instead of the hook's GIT_INDEX_FILE, missing a key staged by a partial commit or in a linked worktree."""
     monkeypatch.setenv("NO_COLOR", "1")
     git(tmp_path, "init", "-q")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "clean")
@@ -92,8 +89,7 @@ def _plain(tmp_path: Path, key: bool) -> Path:
 
 
 def _shallow(tmp_path: Path, key: str | None) -> Path:
-    """A clone that holds only the last of three commits. key.txt, an age key, is committed in the last ("last"), or
-    committed in the first and removed in the second ("before")."""
+    """A clone holding only the last of three commits, an age key key.txt committed in the last ("last") or added and removed before it ("before")."""
     source = tmp_path / "source"
     git(tmp_path, "init", "-q", str(source))
     for step in ("one", "two", "three"):
@@ -127,8 +123,7 @@ _SHALLOW = ("WARN secret-scan: {path} is a shallow clone, so its history before 
 )
 def test_secret_scan_warns_what_it_cannot_read_and_scans_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                                    folder, warned: str, leak: str | None) -> None:
-    """Rule: the secret scan reads a folder git cannot read as its files, and a shallow clone as the history it holds,
-    each with a WARN naming what it did not scan; a key in what it scanned still fails it."""
+    """The secret scan fails on a folder git cannot read or a shallow clone instead of scanning what it can with a WARN, or misses a key in what it scanned."""
     monkeypatch.setenv("NO_COLOR", "1")
     # git looks no higher than tmp_path, so a run whose temporary folder sits in a checkout finds no repository above.
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
@@ -144,8 +139,7 @@ def test_secret_scan_warns_what_it_cannot_read_and_scans_the_rest(tmp_path: Path
 
 
 def test_no_object_is_applied_by_two_flux_paths(example_copy: ExampleCopy) -> None:
-    """Rule: the full env's Flux paths build, and no object is applied by two of them, the root included (they
-    would fight). The walk reaches the paths a built path applies (each app's own, read from the apps repository)."""
+    """Two Flux paths, the root or an app's own included, apply one object and fight over it."""
     tree = env_tree(example_copy.root, f"envs/{example_copy.name}/flux")
     named = [(path.kustomization["metadata"]["name"], path) for path in tree.paths]
     assert (tree.error, {name: path.error for name, path in named if path.error}) == (None, {})

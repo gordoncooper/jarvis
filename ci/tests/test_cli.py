@@ -1,5 +1,4 @@
-"""The jarvis CLI: one entry point, run from an instance repo, for the env it names or the only one,
-at the core release that env pins."""
+"""The jarvis CLI: run from an instance repo, for the env it names or the only one, at the core release that env pins."""
 
 from __future__ import annotations
 
@@ -67,8 +66,7 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, list[str]]]:
 
 @pytest.fixture
 def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A core checkout whose HEAD is annotated tag v1.0.0. The CLI's own checkout is a folder git knows nothing of, so an
-    env pinned to it hands off whatever checkout the suite runs in."""
+    """A core checkout at annotated tag v1.0.0; the CLI's own checkout becomes a folder git knows nothing of, so an env pinned to it hands off whatever checkout the suite runs in."""
     monkeypatch.setattr(cli_core, "PRODUCT_ROOT", tmp_path)
     repo = tmp_path / "core"
     repo.mkdir()
@@ -89,7 +87,7 @@ def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ],
 )
 def test_env_and_core_may_come_before_or_after_the_command(argv, expected) -> None:
-    """Rule: --env and --core may come before or after the command, with = or a separate value."""
+    """--env and --core may come before or after the command, with = or a separate value."""
     assert cli.split_globals(argv) == expected
 
 
@@ -101,15 +99,14 @@ def test_env_and_core_may_come_before_or_after_the_command(argv, expected) -> No
     ],
 )
 def test_a_missing_or_repeated_global_is_a_usage_error(argv: list[str], message: str) -> None:
-    """Rule: --env without a value, or given twice, is a usage error."""
+    """--env without a value, or given twice, is a usage error."""
     with pytest.raises(cli.UsageError) as raised:
         cli.split_globals(argv)
     assert str(raised.value) == message
 
 
 def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path, capsys) -> None:
-    """Rule: the instance is the git repository the command runs in, with nothing said, not any folder above it that
-    holds envs/."""
+    """A command takes a folder above its git repository that holds envs/ for the instance."""
     root = _instance(tmp_path, "home")
     assert cli.find_instance(root / "envs" / "home" / "values") == root
     assert capsys.readouterr() == ("", "")
@@ -122,9 +119,7 @@ def test_the_instance_is_the_git_repository_holding_envs(tmp_path: Path, capsys)
 
 
 def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: Path, monkeypatch, capsys, handed) -> None:
-    """Rule: where git cannot read the folder a command runs in, or it is in no repository, the nearest folder at or above
-    it that holds envs/ is the instance, with one WARN a run of what git said, help and --core included, and the command
-    goes on; the checkout it hands off to inherits that it was said, and says nothing more."""
+    """Where git cannot read the folder, the command stops, or doesn't take the nearest folder holding envs/ with one WARN, or the checkout it hands off to warns again."""
     plain = tmp_path / "plain"
     _env(plain, "home", "refs/tags/v9.9.9", "https://github.com/example/jarvis")
     broken = _env(tmp_path / "broken", "home")
@@ -157,7 +152,7 @@ def test_a_folder_git_cannot_read_is_the_instance_when_it_holds_envs(tmp_path: P
 
 
 def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
-    """Rule: --env is needed only when the repo holds several envs, and must name one of them."""
+    """--env is needed only when the repo holds several envs, and must name one of them."""
     assert cli.choose_env(_instance(tmp_path / "one", "home"), None) == "home"
     two = _instance(tmp_path / "two", "home", "lab")
     assert cli.choose_env(two, "lab") == "lab"
@@ -169,8 +164,7 @@ def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
 
 
 def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: exit 2 for a usage error; jarvis --help, and a command's help as jarvis <command> --help
-    or jarvis help <command>, work anywhere."""
+    """A usage error exits other than 2, or a form of help (jarvis --help, jarvis <command> --help, jarvis help <command>) needs an instance."""
     monkeypatch.chdir(tmp_path)
     usage = cli.__doc__ + "\n"
     assert "Exit codes" in usage
@@ -190,14 +184,14 @@ def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypa
 
 
 def test_every_command_names_a_module_that_has_its_entry(tmp_path: Path) -> None:
-    """Rule: each command's module exists and has the entry the CLI calls."""
+    """Each command's module exists and has the entry the CLI calls."""
     for name, command in cli.COMMANDS.items():
         module = importlib.import_module(command.module)
         assert hasattr(module, "main" if command.takes_options else "run"), name
 
 
 def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: --core <this checkout> runs it for an env pinned elsewhere, with a warning."""
+    """--core <this checkout> runs it for an env pinned elsewhere, with a warning."""
     instance = _repo(copy_sample(tmp_path / "instance"))
     monkeypatch.chdir(instance / "envs")
     assert cli.main(["--core", str(REPO_ROOT), "render", "--check"]) == 0
@@ -206,8 +200,7 @@ def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatc
 
 
 def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: every command whose run reads app files gets the apps checkout, with no APPS_REPO set:
-    jarvis site validates an env that lists apps, at their pinned tags, then runs the playbook."""
+    """jarvis site runs without the apps checkout for an env that lists apps, or not at their pinned tags."""
     values = copy_sample(instance := tmp_path / "instance", "app-hosting") / "envs" / "env-00" / "values"
     remote = sample.apps_repo(tmp_path / "remote")
     # The env's https URL, served from the local repository.
@@ -222,7 +215,7 @@ def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_pat
 
 
 def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis validate limits the schema to its env, so each env is checked by the core it pins."""
+    """jarvis validate limits the schema to its env, so each env is checked by the core it pins."""
     seen: list[str | None] = []
     monkeypatch.setattr(validate, "run", lambda instance: seen.append(os.environ.get("ENVS")) or 0)
     assert cli.COMMANDS["validate"].run(tmp_path, "lab", []) == 0
@@ -233,7 +226,7 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
 
 
 def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
+    """jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
     from jarvis.apps import remove
 
     seen: list[list[str]] = []
@@ -247,7 +240,7 @@ def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(
 
 
 def test_doctor_fails_an_age_key_others_can_read(tmp_path: Path) -> None:
-    """Rule: the age key must be yours and mode 0600; a missing one says where it goes."""
+    """The age key must be yours and mode 0600; a missing one says where it goes."""
     env_dir = tmp_path / "envs" / "home"
     (env_dir / "values").mkdir(parents=True)
     key = tmp_path / "keys.txt"
@@ -261,7 +254,7 @@ def test_doctor_fails_an_age_key_others_can_read(tmp_path: Path) -> None:
 
 
 def test_doctor_names_a_host_that_does_not_resolve(tmp_path: Path) -> None:
-    """Rule: doctor checks that every inventory host resolves, and names each one that does not."""
+    """doctor checks that every inventory host resolves, and names each one that does not."""
     env_dir = tmp_path / "envs" / "home"
     (env_dir / "inventory").mkdir(parents=True)
     (env_dir / "inventory" / "hosts.yml").write_text(
@@ -300,8 +293,7 @@ def _hangs(*_args, **kwargs):
 )  # fmt: skip
 def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, run,
                                                     result: tuple[str, str]) -> None:
-    """Rule: doctor's remote check passes a repository git can read, and otherwise names git's whole reason, or the
-    wait it gave up on, rather than a bare FAIL or a traceback."""
+    """doctor's remote check fails a readable repository, or gives a bare FAIL or a traceback instead of git's reason."""
     remote = _repo(tmp_path / "remote")
     git(remote, "commit", "-q", "--allow-empty", "-m", "one")
     url = url.format(remote=remote, empty=_repo(tmp_path / "empty"))
@@ -321,8 +313,7 @@ def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: 
     [pytest.param("{source}", id="no-such-tag"), pytest.param("{tmp}/no-such-repository", id="no-such-repository")],
 )
 def test_a_core_that_cannot_be_fetched_names_its_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str) -> None:
-    """Rule: a core release the cache cannot fetch names the tag, the URL and the settings to check, with git's
-    whole reason, and leaves no checkout behind."""
+    """A core release the cache cannot fetch fails without its tag, URL and git's reason, or leaves a checkout behind."""
     source = _repo(tmp_path / "core")
     git(source, "commit", "-q", "--allow-empty", "-m", "one")
     url = where.format(source=source, tmp=tmp_path)
@@ -364,8 +355,7 @@ error: Failed to fetch: `https://pypi.org/simple/ruff/`
 )  # fmt: skip
 def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str,
                                                                   reason: str) -> None:
-    """Rule: when a cached core's deps do not install, the error keeps the failing tool's reason, from its first
-    error line on, not mise's step echoes before it nor only its closing line."""
+    """A cached core whose tools fail to install hides the failing tool's reason behind mise's step echoes."""
     core = tmp_path / "core"
     (core / "jarvis" / "cli").mkdir(parents=True)
     bin_dir = tmp_path / "bin"
@@ -380,7 +370,7 @@ def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path
 
 
 def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a command that needs a CLI the controller lacks names it, then stops."""
+    """A command that needs a CLI the controller lacks names it, then stops."""
     from jarvis.env import runtime
     from jarvis.verify import platform
 
@@ -394,8 +384,7 @@ def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a command whose sops run fails prints one FAIL line with sops's own reason and exits 4, with no
-    traceback, and writes nothing."""
+    """A failed sops run prints a traceback, exits other than 4, or writes something."""
     instance = _repo(copy_sample(tmp_path / "instance"))
     (instance / ".sops.yaml").write_text("creation_rules: []\n", encoding="utf-8")
     plain = tmp_path / "plain.yaml"
@@ -413,8 +402,7 @@ def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.
 
 @pytest.mark.parametrize("worktree", [pytest.param(False, id="clone"), pytest.param(True, id="worktree")])
 def test_doctor_installs_the_hook_where_git_runs_it_and_keeps_anyone_elses(tmp_path: Path, worktree: bool) -> None:
-    """Rule: doctor installs the pre-commit hook a fresh clone or worktree lacks where git runs it (a
-    worktree's .git is a file and its hooks are the main repository's), and keeps anyone else's."""
+    """doctor installs the pre-commit hook where git doesn't run it (a worktree's hooks are the main repository's), or replaces someone else's."""
     instance = main = _repo(tmp_path / "main")
     if worktree:
         git(main, "commit", "-q", "--allow-empty", "-m", "one")
@@ -442,7 +430,7 @@ done
 
 
 def test_doctor_replaces_an_older_releases_hook(tmp_path: Path) -> None:
-    """Rule: doctor replaces the pre-commit hook an older release installed with this release's, once."""
+    """doctor replaces the pre-commit hook an older release installed with this release's, once."""
     instance = _repo(tmp_path / "main")
     hook = instance / ".git" / "hooks" / "pre-commit"
     hook.parent.mkdir(parents=True, exist_ok=True)
@@ -468,8 +456,7 @@ def _commit_all(instance: Path) -> None:
     ],
 )  # fmt: skip
 def test_the_hook_validates_each_env_a_commit_touches_or_the_first(tmp_path: Path, stage, validated: list[str]) -> None:
-    """Rule: the pre-commit hook runs jarvis validate for each env folder the commit stages a file in, and the first
-    env's for a commit that touches none, so the secret scan reads every commit's staged files."""
+    """The pre-commit hook skips an env a commit stages a file in, or a commit touching no env escapes the secret scan."""
     instance = _repo(tmp_path / "instance")
     for rel in ["envs/home/values/b.yaml", "envs/lab/values/a.yaml", "envs/README.md", "README.md"]:
         (instance / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -486,9 +473,7 @@ def test_the_hook_validates_each_env_a_commit_touches_or_the_first(tmp_path: Pat
 
 
 def test_the_hook_in_a_linked_worktree_checks_out_core_beside_the_instance(tmp_path: Path) -> None:
-    """Rule: the CLI's git calls name their own repository, so the pre-commit hook in a linked worktree, which git gives
-    the worktree's GIT_DIR and GIT_INDEX_FILE, checks the pinned core out into the cache, a repository of its own, and
-    leaves the instance's as it was: not bare, the commit holding only what was staged."""
+    """The pre-commit hook in a linked worktree writes core's checkout into the instance's repository through the exported GIT_DIR and GIT_INDEX_FILE."""
     core = _repo(tmp_path / "core")
     (core / "jarvis" / "cli").mkdir(parents=True)
     (core / "jarvis" / "cli" / "__init__.py").write_text("", encoding="utf-8")
@@ -564,9 +549,7 @@ def _clone_state(clone: Path) -> tuple[str, str, str, bool]:
     ],
 )
 def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path: Path, change, unread: str) -> None:
-    """Rule: up waits for the tip of flux_git_ref at flux_git_repo_url and the env tree it holds, read from the forge,
-    whatever this checkout holds, which is the user's and is left as it is; when it can't read the tip it says why, in
-    git's words."""
+    """up waits for this checkout's commit instead of the tip of flux_git_ref, changes the checkout, or fails without git's reason."""
     clone = _pushed_instance(tmp_path)
     change(clone)
     left = _clone_state(clone)
@@ -585,8 +568,7 @@ def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path
 
 
 def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: each step must pass before the next; the first failure's exit code is up's. Validate
-    checks up's env only, as jarvis validate does, so each env is checked by the core it pins."""
+    """up goes on past a failing step or exits with another code, or validates an env other than its own."""
     ran: list[str] = []
 
     def step(name: str, code: int = 0):
@@ -608,10 +590,7 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
 
 def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:00:00Z",
              releases: tuple[tuple[str, bool, int], ...] = ()):
-    """up's two kubectl lists for one poll: Kustomizations (name, Ready, observed generation,
-    applied revision), each at generation 2 and last reconciled at 08:30 from the root source, with
-    HelmReleases (name, Ready, observed generation) at generation 2; and that source, Ready, whose
-    artifact is at the newest applied revision and was archived at archived."""
+    """up's two kubectl lists for one poll: the Kustomizations and HelmReleases at generation 2, and the root source, Ready at the newest revision."""
 
     def revision(sha: str) -> str:
         return f"refs/heads/main@sha1:{sha}"
@@ -640,8 +619,7 @@ _RESOURCES = {"Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io", "He
 
 
 def _polls(*listings, calls: list[str] | None = None):
-    """A kubectl for up that answers each poll from the next listing, the last one from then on; a
-    listing that is a CompletedProcess fails that poll's reads. Each annotation is kept in calls."""
+    """A kubectl for up answering each poll from the next listing (a CompletedProcess fails that poll), keeping each annotation in calls."""
     queue = list(listings)
 
     def kubectl(args, **_kwargs):
@@ -667,9 +645,7 @@ def _polls(*listings, calls: list[str] | None = None):
 
 
 def test_up_waits_for_everything_the_env_tree_applies() -> None:
-    """Rule: up waits for what Flux's build of the env says the cluster gets: the root, core's
-    layers, the features stage and every app's wiring and own Kustomizations, and every HelmRelease
-    (core's, a listed feature's, a chart app's), not a list of its own."""
+    """up waits on a list of its own instead of everything Flux's build of the env applies."""
     expected, error = up.expected_objects(sample_root("app-hosting", "app-dns"), "env-00")
     assert error is None, error
     assert {"flux-system", "platform-controllers", "platform-configs", "features", "app-notes-wiring"} <= set(expected)
@@ -694,9 +670,7 @@ def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings,
 
 
 def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a Ready root is not a Ready cluster: each expected Kustomization must exist, be Ready for its
-    generation and, if it reads the root source, have applied the pushed commit (an older Ready is not). up says what
-    it waits on whenever that changes, and asks Flux once per archive to apply one it would apply at its interval."""
+    """up calls the cluster done before each Kustomization is Ready for its spec at the pushed commit, or asks Flux more than once per archive."""
     old = "f" * 40
     current = (("flux-system", True, 2, _SHA), ("platform-configs", True, 2, _SHA), ("app-x", True, 2, _SHA))
     calls: list[str] = []
@@ -726,8 +700,7 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
 
 
 def test_up_waits_for_each_helmrelease_to_be_ready(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: up waits for each HelmRelease the env's tree holds to exist and be Ready for its spec, as verify's Flux Ready
-    reads it, so its verify never meets a chart still installing (App DNS just switched on, a chart app)."""
+    """up's verify meets a HelmRelease still installing."""
     root = ("flux-system", True, 2, _SHA)
     code = _wait(
         monkeypatch, {"flux-system": True, "features": True, "HelmRelease/k8s-gateway": False},
@@ -756,8 +729,7 @@ _POLLS = up.FLUX_READY_TIMEOUT_SECONDS // up.POLL_SECONDS
     ],
 )
 def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.MonkeyPatch, capsys, polls: list, last: str) -> None:
-    """Rule: when the wait runs out, up fails and names each Kustomization still waited for, with why, and kubectl's
-    last error only when its last read failed."""
+    """When up's wait runs out, it doesn't name each Kustomization still waited for and why."""
     assert _wait(monkeypatch, {"flux-system": True, "platform-configs": True}, *polls) == 1
     assert capsys.readouterr().out == (
         "up: waiting on flux-system, platform-configs\n"
@@ -775,8 +747,7 @@ def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.M
     ],
 )
 def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.MonkeyPatch, capsys, in_a_row: bool, out: str) -> None:
-    """Rule: up's wait stops once kubectl fails three reads in a row, naming the kubeconfig, its server and kubectl's
-    reason, rather than waiting 20 minutes; three failures with a read between them go on."""
+    """up waits out its 20 minutes on a kubectl that fails every read, or stops on failures with reads between them."""
     refused = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
     between = [refused] if in_a_row else [_listing(("flux-system", True, 2, "f" * 40))]
     code = _wait(monkeypatch, {"flux-system": True}, refused, *between, refused, refused, _listing(("flux-system", True, 2, _SHA)))
@@ -784,8 +755,7 @@ def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.Mo
 
 
 def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: up's wait takes what to wait for from the env tree of the commit Flux reads, so a local commit that breaks
-    this checkout's tree doesn't stop it before it reads Flux's objects."""
+    """A local commit that breaks this checkout's env tree stops up's wait."""
     origin, clone = tmp_path / "origin.git", tmp_path / "clone"
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(tmp_path, "clone", "-q", str(origin), str(clone))
@@ -804,7 +774,7 @@ def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, 
 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: an env tree Flux cannot build fails up before it waits, with the build's error."""
+    """An env tree Flux cannot build fails up before it waits, with the build's error."""
     monkeypatch.setattr(up, "expected_objects", lambda instance, env: ({}, "flux build features failed: boom"))
     monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
     assert up.wait_for_flux(Path("."), "home") == 1
@@ -812,15 +782,14 @@ def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, 
 
 
 def test_the_entry_point_loads_nothing_that_reads_core_trees() -> None:
-    """Rule: an installed jarvis holds no core trees until it hands off to the pinned checkout, so
-    its entry point imports only what choosing that checkout needs (no schema, no manifests)."""
+    """The installed entry point imports what reads core trees (schema, manifests) before handing off."""
     probe = "import json, sys, jarvis.cli.main; print(json.dumps(sorted(m for m in sys.modules if m.startswith('jarvis.'))))"
     loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
     assert json.loads(loaded) == ["jarvis.cli", "jarvis.cli.core", "jarvis.cli.main", "jarvis.env", "jarvis.env.pin", "jarvis.paths"]
 
 
 def test_version_names_this_release_and_each_envs_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: --version names this CLI's release and, inside an instance repo, the release each env pins."""
+    """--version names this CLI's release and, inside an instance repo, the release each env pins."""
     monkeypatch.setattr(cli._core, "own_release", lambda: ("https://github.com/example/jarvis", "v9.9.9"))
     monkeypatch.chdir(_repo(tmp_path))
     assert cli.main(["--version"]) == 0
@@ -832,8 +801,7 @@ def test_version_names_this_release_and_each_envs_pin(tmp_path: Path, monkeypatc
 
 
 def test_help_in_an_instance_is_the_pinned_releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handed) -> None:
-    """Rule: a command's options are its env's release's; an installed CLI, which holds no core
-    trees, hands --help off to that release like the command itself, with the env it chose."""
+    """--help in an instance shows the installed CLI's options instead of the env's release's."""
     for env in ("home", "lab"):
         _env(tmp_path, env, "refs/tags/v9.9.9", "https://github.com/example/jarvis")
     monkeypatch.chdir(_repo(tmp_path))
@@ -844,8 +812,7 @@ def test_help_in_an_instance_is_the_pinned_releases(tmp_path: Path, monkeypatch:
 
 
 def test_help_outside_an_instance_says_where_to_ask_when_this_cli_cannot_load_it(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: an installed CLI without core trees answers --help outside an instance repo with where
-    to run it, not a traceback."""
+    """An installed CLI without core trees answers --help outside an instance with a traceback."""
     monkeypatch.chdir(tmp_path)
 
     def missing(name: str):
@@ -875,9 +842,7 @@ def test_help_outside_an_instance_says_where_to_ask_when_this_cli_cannot_load_it
 )  # fmt: skip
 def test_only_a_clean_checkout_at_the_envs_tag_is_its_pin(tmp_path: Path, core: Path, ref: str, edit: str | None,
                                                           message: str | None) -> None:  # fmt: skip
-    """Rule: a clean checkout at the env's tag is its pin, annotated or with untracked files; another commit, a changed
-    tracked file, a tag the checkout lacks, or a branch the env follows, even at the tip of the checkout's own branch of
-    that name, is not: a branch moves, so only its tip fetched into the cache runs."""
+    """A checkout that isn't clean at the env's tag, or at a branch the env follows, runs as the pin instead of the cache."""
     if edit:
         (core / ("new" if edit == "untracked" else "file")).write_text("two\n", encoding="utf-8")
     if edit == "commit":
@@ -889,8 +854,7 @@ def test_only_a_clean_checkout_at_the_envs_tag_is_its_pin(tmp_path: Path, core: 
 def test_an_env_pinned_elsewhere_runs_from_a_cached_checkout_of_its_tag(
     tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, handed
 ) -> None:
-    """Rule: when this checkout is not the env's pin, the command runs from a checkout of the
-    pinned tag in the cache, cloned once and set up from its own lockfiles, with the same argv."""
+    """An env pinned elsewhere runs from this checkout, or its cached checkout is set up more than once or not from its own lockfiles."""
     _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/tags/v1.0.0", f"file://{core}")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.chdir(instance)
@@ -906,8 +870,7 @@ def test_an_env_pinned_elsewhere_runs_from_a_cached_checkout_of_its_tag(
 
 
 def test_a_tag_with_slashes_has_its_own_cached_checkout(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: a tag may hold slashes (release/1.0): its cached checkout nests, a second tag gets its own,
-    and each is the tag even beside a branch of its name (an instance repository pushed under it)."""
+    """A tag with slashes shares a cached checkout with another tag, or resolves to a branch of its name."""
     for args in (("tag", "release/1.0"), ("tag", "release/1.1"), ("checkout", "-q", "-b", "release/1.0")):
         git(core, *args)
     (core / "file").write_text("branch\n", encoding="utf-8")
@@ -928,9 +891,7 @@ def test_a_tag_with_slashes_has_its_own_cached_checkout(tmp_path: Path, core: Pa
 def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
     tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed
 ) -> None:
-    """Rule: an env that follows a branch runs as a tag does, from a cached checkout of the branch's tip, set up once per
-    tip, with a WARN naming the tip, whatever this checkout's own branch of that name holds; handed off to, that checkout
-    runs the command without handing off again."""
+    """An env that follows a branch runs other than its fetched tip, without a WARN, or hands off again from the cached checkout."""
     _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/heads/main", f"file://{core}")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     # As on a machine whose git names a new repository's branch main: the cache's clone then starts on the branch it fetches.
@@ -971,8 +932,7 @@ def test_an_env_that_follows_a_branch_runs_its_tip_from_the_cache(
 )
 def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
                                                          capsys, handed, ref: str, cached: bool, out: tuple[int, str]) -> None:
-    """Rule: an env with no core_git_repo_url runs its tag from the cache with a WARN; with nothing to fetch from, a tag
-    the cache lacks or a branch's tip is refused (exit 3) before anything runs."""
+    """An env with no core_git_repo_url runs a tag the cache lacks, or a branch's tip, instead of exiting 3."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
     if cached:
@@ -997,9 +957,7 @@ def test_without_core_git_repo_url_only_a_cached_tag_runs(tmp_path: Path, core: 
 )
 def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                   where: str, fix: str) -> None:
-    """Rule: a core checkout without its CLI stops the run (exit 4), naming its fix: --core's checkout is set up with
-    its deps task, which needs only mise, its venv where the CLI looks whatever the shell exports, and a cached one is
-    made again."""
+    """A core checkout without its CLI fails without naming its fix."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv(cli_core.DELEGATED_VAR, raising=False)
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
@@ -1012,7 +970,7 @@ def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, mo
 
 
 def test_release_notes_are_the_tags_changelog_section() -> None:
-    """Rule: a release's notes are its CHANGELOG.md section; a tag with none fails the release."""
+    """A release's notes are its CHANGELOG.md section; a tag with none fails the release."""
     notes = subprocess.run([sys.executable, str(REPO_ROOT / "ci" / "release-notes"), "v0.2.0"],
                            capture_output=True, text=True, check=False)
     assert notes.returncode == 0 and "### Upgrading" in notes.stdout and "## " not in notes.stdout.replace("### ", "")

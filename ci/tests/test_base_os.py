@@ -1,5 +1,4 @@
-"""base-os Ansible role: chrony's NTS switch and restart and the pending-reboot warning; and App DNS's host step
-(core/feature/app-dns/host.yml), as site.yml's feature play runs it: the stub off and back on, and its resolv.conf links."""
+"""base-os Ansible role (chrony's NTS switch, the pending-reboot warning) and App DNS's host step (core/feature/app-dns/host.yml)."""
 
 from __future__ import annotations
 
@@ -40,8 +39,7 @@ def _pools(chrony: str) -> list[str]:
 
 
 def test_chrony_nts_off_renders_pools_without_nts() -> None:
-    """Rule: chrony_nts off, for a LAN time source without NTS, renders the pools without nts, no 4460/tcp note and no
-    other NTS mention but ntsdumpdir; the string false (ansible-playbook -e chrony_nts=false) renders exactly as off."""
+    """chrony_nts off, or the string false, still renders NTS, so chrony gets no time from a LAN source without it."""
     on, off, string_off = _chrony(True), _chrony(False), _chrony("false")
     assert _pools(on) == ["pool time.example iburst maxsources 4 nts", "pool lan.example iburst maxsources 4 nts"]
     assert "4460/tcp" in on, on
@@ -51,8 +49,7 @@ def test_chrony_nts_off_renders_pools_without_nts() -> None:
 
 
 def test_chrony_template_notifies_restart_only_when_changed(tmp_path: Path) -> None:
-    """Rule: a changed chrony.conf, written where chronyd reads it, restarts chrony and changes no other unit; a run
-    that changes nothing, --check included, calls no systemctl."""
+    """chrony restarts with its config unchanged, or not when it changes, or a run touches another unit."""
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     fake_tool(bin_dir, "chronyd", "#!/bin/sh\nexit 0\n")
@@ -77,8 +74,7 @@ def test_chrony_template_notifies_restart_only_when_changed(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("flags", [pytest.param((), id="apply"), pytest.param(("--check",), id="check")])
 def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags: tuple[str, ...]) -> None:
-    """Rule: every run, --check included, prints REBOOT PENDING on <host> for each host that has the reboot-required
-    file and for no other."""
+    """REBOOT PENDING goes missing for a host with the reboot-required file, or shows for one without."""
     require_cli("ansible-playbook")
     (tmp_path / "stale-node").touch()
     reboot_required = {"base_os_reboot_required_path": str(tmp_path / "{{ inventory_hostname }}")}
@@ -91,10 +87,7 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
 
 
 def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> None:
-    """Rule: site.yml's feature play (--tags resolved), with App DNS listed, takes an edge host off the resolved stub (drop-in, one
-    restart, resolv.conf to resolved's upstream list), and puts a host that left edge back on it; unlisted, it puts the
-    edge host back on the stub as Ubuntu ships it, with one restart; a second run changes nothing; a host that never ran
-    it is left as it is. resolved restarts only once resolv.conf names its upstream list, so the host resolves throughout."""
+    """App DNS's host step leaves an edge host on the resolved stub or a former edge host off it, the host stops resolving mid-run, or a second run changes something."""
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     log = fake_systemctl(bin_dir)
@@ -141,9 +134,7 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
 
 
 def test_resolv_conf_link_does_not_touch_its_target(tmp_path: Path) -> None:
-    """Rule: each block of the step holds one link of resolv.conf, to resolved's upstream list when the stub goes off and
-    back to its stub after, each with follow false and no owner, group or mode: resolved replaces those files, so
-    touching one leaves every run changed."""
+    """A resolv.conf link task points elsewhere, follows its link, or sets owner, group or mode, so every run reports changed once resolved replaces the file."""
     links = [task["ansible.builtin.file"] for step in yaml.safe_load(APP_DNS_HOST.read_text(encoding="utf-8"))
              for task in step["block"] if task.get("ansible.builtin.file", {}).get("state") == "link"]
     assert [(link["src"], link.get("follow")) for link in links] == [

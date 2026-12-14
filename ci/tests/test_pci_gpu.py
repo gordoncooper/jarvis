@@ -34,8 +34,7 @@ def _sysfs(root: Path, vendor: str) -> Path:
     ids=["nvidia-behind-link", "not-a-gpu-host", "no-pci-devices", "other-vendor"],
 )
 def test_a_gpu_host_without_an_nvidia_device_behind_the_sysfs_links_warns(tmp_path: Path, vendor, hosts, warns: bool) -> None:
-    """Rule: a host in the gpu group with no NVIDIA vendor id among its PCI devices, read through the sysfs links, gets a
-    WARN and the run goes on; one with an NVIDIA device, or a host outside the group, gets none."""
+    """A gpu host with no NVIDIA device behind the sysfs links goes unwarned or stops the run, or a host with one, or outside the group, warns."""
     require_cli("ansible-playbook")
     devices = _sysfs(tmp_path, vendor) if vendor else tmp_path / "devices"
     devices.mkdir(exist_ok=True)

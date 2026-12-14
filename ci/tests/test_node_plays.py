@@ -1,7 +1,4 @@
-"""jarvis node's plays: prep.yml shows the node's address, and update.yml's steps warn of what they can go on with: a
-reboot of this controller among other nodes, left for after the run, and a jarvis verify FAIL from before the first node.
-Its wait for a node to be back (roles/k3s/tasks/ready.yml) and its drain (tasks/drain.yml) run against a loopback API
-server."""
+"""jarvis node's plays (prep.yml, update.yml), with the node wait (roles/k3s/tasks/ready.yml) and drain (tasks/drain.yml) against a loopback API server."""
 
 from __future__ import annotations
 
@@ -40,9 +37,7 @@ def _inventory(tmp_path: Path, hosts: tuple[str, ...]) -> Path:
 def test_a_reboot_of_this_controller_among_other_nodes_warns_and_is_left_for_after_the_run(
     tmp_path: Path, hosts: tuple[str, ...], warns: bool
 ) -> None:
-    """Rule: a node that is this controller (its boot is this machine's) and needs a reboot among other nodes gets a WARN
-    that it is left for after the run, and nothing after it runs for that node, so no drain or reboot cuts another
-    node's update; the only node gets no WARN and goes on to its reboot."""
+    """A reboot of this controller among other nodes cuts another node's update instead of being left for after the run with a WARN, or the only node skips its reboot."""
     require_cli("ansible-playbook")
     left = _REBOOT[: _REBOOT.index(_named(_REBOOT, _LEFT)) + 1]
     tasks = [*left, {"name": "The rest of this node's steps", "ansible.builtin.debug": {"msg": "went on"}}]
@@ -92,9 +87,7 @@ _CORE = "FAIL core workloads available: deployment/traefik in kube-system: timed
 def test_the_gate_between_nodes_stops_only_for_a_fail_this_run_brought(
     tmp_path: Path, before: tuple[list[str], int], after: tuple[list[str], int], stops: bool, warned: str | None
 ) -> None:
-    """Rule: jarvis node update runs jarvis verify once before the first node and again after each; a FAIL line that it did
-    not print before, or a failed run with no FAIL line, stops the run, and a FAIL that reads as it did before gets a
-    WARN and the run goes on."""
+    """jarvis node update's gate between nodes stops for a FAIL from before the run, or goes on past one this run brought or a failed run with no FAIL line."""
     require_cli("ansible-playbook")
     fake = tmp_path / "fake" / "jarvis" / "verify"
     fake.mkdir(parents=True)
@@ -130,8 +123,7 @@ def test_the_gate_between_nodes_stops_only_for_a_fail_this_run_brought(
 )
 def test_prep_shows_the_nodes_address_and_warns_without_one(tmp_path: Path, address: dict[str, str], route: str,
                                                            reported: str, warned: str) -> None:
-    """Rule: prep shows the node's primary address and whether DHCP set it; a node that reports none gets a WARN, and
-    prep goes on."""
+    """prep hides the node's primary address or whether DHCP set it, or stops for a node that reports none."""
     require_cli("ansible-playbook")
     [prep] = load_ansible("prep.yml")
     shown = [_named(prep["tasks"], name) for name in ("Report the node's address", "Warn of a node with no primary address")]
@@ -189,8 +181,7 @@ _READY[0]["block"][0]["delay"] = 0
 def test_a_node_is_back_only_when_ready_from_this_boot_or_on_the_pinned_release(
     cluster: apiserver.Api, tmp_path: Path, boot: str, kubelet: str, ready: str, extra: dict, stopped: str
 ) -> None:
-    """Rule: the wait after a restart passes only for a Ready node whose kubelet started since: from this boot where jarvis
-    node update gives its boot id, on any release, else on the pinned k3s release; otherwise it stops the run, saying which."""
+    """The wait after a restart passes for a node not Ready since that restart (this boot, or else the pinned release), or stops without saying which."""
     node = json.loads(cluster.request("GET", "/api/v1/nodes/cp-1")[1])
     node["status"] = {"nodeInfo": {"bootID": boot, "kubeletVersion": kubelet, "machineID": "", "systemUUID": "", "kernelVersion": "",
                                    "osImage": "", "containerRuntimeVersion": "", "kubeProxyVersion": "", "operatingSystem": "linux",
@@ -229,8 +220,7 @@ def default(cluster: apiserver.Api):
 def test_a_drain_that_does_not_finish_stops_the_run_naming_each_budget_that_allows_none(
     default: apiserver.Api, tmp_path: Path, grace: int, running: bool, budgets: dict[str, int], stopped: str
 ) -> None:
-    """Rule: jarvis node update's drain stops the run when a pod is still terminating at its timeout (k8s_drain only warns)
-    or an eviction is refused, naming each PodDisruptionBudget that allows no disruption and none that allows one."""
+    """A drain that doesn't finish lets the run go on (k8s_drain only warns), or doesn't name each PodDisruptionBudget that allows no disruption."""
     pod = _write(default, "POST", "/api/v1/namespaces/default/pods", {
         "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web", "labels": {"app": "web"}, "ownerReferences": [_REPLICA_SET]},
         "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": grace, "containers": [{"name": "c", "image": "x"}]}})

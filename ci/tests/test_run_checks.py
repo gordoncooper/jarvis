@@ -21,7 +21,7 @@ from support import REPO_ROOT, copy_sample, git, set_switches
     ],
 )
 def test_every_check_runs_and_any_failure_fails_the_run(tmp_path: Path, checks: dict[str, int], failed: list[str]) -> None:
-    """Rule: run-checks runs every listed check, also after one fails, names each that failed, and then fails (#156)."""
+    """run-checks runs every listed check, also after one fails, names each that failed, and then fails (#156)."""
     root = tmp_path / "repo"
     (root / "ci" / "checks").mkdir(parents=True)
     shutil.copy(REPO_ROOT / "ci" / "run-checks", root / "ci" / "run-checks")
@@ -39,8 +39,7 @@ def test_every_check_runs_and_any_failure_fails_the_run(tmp_path: Path, checks: 
 
 
 def test_validate_skips_what_reads_the_env_once_env_schema_fails(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: once env-schema fails, every check that reads the env's values or build prints SKIP and does not run;
-    the secret scan, which reads git alone, still runs."""
+    """A check that reads the env runs after env-schema fails, or the secret scan stops running."""
     from jarvis.env import validate
 
     ran: list[str] = []
@@ -61,8 +60,7 @@ def test_validate_skips_what_reads_the_env_once_env_schema_fails(tmp_path: Path,
 
 
 def test_a_missing_sealed_file_fails_validate_once_and_names_its_command(tmp_path: Path, capsys) -> None:
-    """Rule: an env that turns alerts on without its sealed file fails env-schema with one line naming the command
-    that seals it, and validate prints no other failure for it."""
+    """Alerts on without its sealed file fails other than once, in env-schema, naming the command that seals it."""
     from jarvis.env import validate
 
     root = copy_sample(tmp_path)
@@ -81,7 +79,7 @@ def test_a_missing_sealed_file_fails_validate_once_and_names_its_command(tmp_pat
 
 
 def test_validate_runs_every_env_check_and_names_each_failure(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: jarvis validate runs every env-level check on the instance, in order, names each failure, and fails."""
+    """jarvis validate runs every env-level check on the instance, in order, names each failure, and fails."""
     from jarvis.env import validate
 
     ran: list[tuple[str, Path]] = []

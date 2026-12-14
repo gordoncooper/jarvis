@@ -52,8 +52,7 @@ def _validate(instance: Path, env: str, *, charts: bool = True) -> int:
 
 
 def test_init_writes_an_instance_that_passes_every_check(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: the env passes jarvis validate as soon as init returns; nothing is left to hand-write.
-    The devcontainer is always written, the agent kit only with --with-agents."""
+    """An instance fresh from init fails jarvis validate, or the devcontainer or agent kit is written other than as asked."""
     code, dest = _init(tmp_path)
     out = capsys.readouterr().out
     assert code == 0 and "jarvis node prep node1.home.lan" in out and "ssh-ed25519 " in out
@@ -69,9 +68,7 @@ def test_init_writes_an_instance_that_passes_every_check(tmp_path: Path, control
 
 
 def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: init with a feature that applies a sealed file of the owner's names that file and the command that seals
-    it among the next steps, and none for a feature it doesn't list: what stands between init and a passing
-    validate, which names the same file."""
+    """init's next steps miss a listed feature's file to seal and its command, or name one for an unlisted feature."""
     code, dest = _init(tmp_path, "--feature", "alerts", "--feature", "app-dns")
     steps = capsys.readouterr().out.split("\nNext:\n", 1)[1].splitlines()
     assert code == 0 and steps == [
@@ -88,8 +85,7 @@ def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, 
 
 
 def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: every secret is encrypted to the working key and the recovery key. The recovery key's
-    private half is printed once and written nowhere."""
+    """A secret doesn't open with both the working and recovery keys, or the recovery key's private half is written somewhere."""
     code, dest = _init(tmp_path)
     assert code == 0
     out = capsys.readouterr().out
@@ -108,7 +104,7 @@ def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, 
 
 
 def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: init makes a new instance repo only in an empty folder, and touches nothing else."""
+    """init makes a new instance repo only in an empty folder, and touches nothing else."""
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab" / "notes.txt").write_text("mine\n", encoding="utf-8")
     code, dest = _init(tmp_path)
@@ -117,7 +113,7 @@ def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Pat
 
 
 def test_init_writes_nothing_when_a_tool_is_missing(tmp_path: Path, controller: Path, monkeypatch, capsys) -> None:
-    """Rule: the tools are checked before the first write, so a missing one leaves nothing half made."""
+    """The tools are checked before the first write, so a missing one leaves nothing half made."""
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
     code, dest = _init(tmp_path)
     assert (code, capsys.readouterr().out) == (4, "FAIL init: not on PATH: git, age-keygen, sops, ssh-keygen (run jarvis doctor)\n")
@@ -126,8 +122,7 @@ def test_init_writes_nothing_when_a_tool_is_missing(tmp_path: Path, controller: 
 
 
 def test_a_failed_sops_run_stops_init_with_one_fail_line(tmp_path: Path, controller: Path, monkeypatch, capsys) -> None:
-    """Rule: when sops fails, jarvis init prints one FAIL line naming the file and sops's reason and exits 4, with no
-    traceback."""
+    """A failed sops run makes init print a traceback or exit other than 4, or not name the file and sops's reason."""
     bin_dir, marker = marker_sops(tmp_path)
     # The fake sops stays first on PATH: the CLI would put the pinned CLIs before it.
     monkeypatch.setattr(cli, "activate_toolchain", lambda _core: None)
@@ -141,7 +136,7 @@ def test_a_failed_sops_run_stops_init_with_one_fail_line(tmp_path: Path, control
 
 
 def test_a_given_recovery_recipient_is_used_and_nothing_is_printed(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: --recovery-recipient seals to that key and prints no private half; --no-ci writes no CI files."""
+    """--recovery-recipient seals to that key and prints no private half; --no-ci writes no CI files."""
     _secret, public = age.new_key_in_memory()
     code, dest = _init(tmp_path, "--recovery-recipient", public, "--no-ci")
     assert code == 0
@@ -166,9 +161,7 @@ def _lab(dest: Path, *extra: str) -> int:
 
 
 def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: env add makes the new env's own working key (~/.config/sops/age/<env>.txt, mode 0600) and recovery
-    key, printed once and written nowhere, seals to those two alone, so neither env's working key opens the other's
-    secrets; it reads Flux's source from the first env and passes the env checks as written."""
+    """env add shares a working or recovery key with another env, writes the recovery key somewhere, or fails the env checks."""
     code, dest = _init(tmp_path)
     assert code == 0
     capsys.readouterr()
@@ -218,9 +211,7 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
 def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch, capsys, setup, message: str
 ) -> None:
-    """Rule: env add refuses a name the repo holds, a working or recovery key another env holds, and values the
-    schema refuses, before it makes a key, prints one or writes a file. Each row's flags come after the shared ones,
-    so a row's --domain wins (argparse keeps the last)."""
+    """env add makes a key, prints one or writes a file before refusing a taken name, another env's key or a value the schema refuses."""
     code, dest = _init(tmp_path)
     assert code == 0
     home = controller / ".config" / "sops" / "age" / "keys.txt"
@@ -229,6 +220,7 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
         monkeypatch.setenv(key, value)
     before = _files(dest, controller)
     capsys.readouterr()
+    # A row's flags come after the shared ones, so its --domain wins (argparse keeps the last).
     with pytest.raises(scaffold.ScaffoldError) as raised:
         init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
     assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
@@ -251,7 +243,7 @@ _ROLES = "(roles: control_plane, workers, backup, edge, gpu)"
     ],
 )  # fmt: skip
 def test_the_nodes_must_make_a_whole_cluster(nodes: list[str], message: str) -> None:
-    """Rule: init refuses nodes that do not make the schema's whole cluster, naming what is missing."""
+    """init refuses nodes that do not make the schema's whole cluster, naming what is missing."""
     with pytest.raises(scaffold.ScaffoldError) as raised:
         spec = scaffold.EnvSpec(
             name="home", domain="home.lan", repo_url="https://github.com/me/lab", core_url=CORE[0], core_tag=CORE[1],
@@ -262,15 +254,14 @@ def test_the_nodes_must_make_a_whole_cluster(nodes: list[str], message: str) -> 
 
 
 def test_a_lone_node_gets_every_role_but_gpu() -> None:
-    """Rule: a lone node given no roles holds the whole cluster; gpu is never assumed."""
+    """A lone node given no roles holds the whole cluster; gpu is never assumed."""
     assert scaffold.Node.parse("n1", only=True).roles == ("control_plane", "workers", "backup", "edge")
 
 
 def test_a_key_path_sops_would_not_read_is_refused_before_anything_is_written(
     tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule: the env records the working key SOPS_AGE_KEY_FILE names, or nothing is made: with the
-    two naming different files, init would seal to one and record the other."""
+    """init seals to one key and records another when SOPS_AGE_KEY_FILE names a different file."""
     monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(tmp_path / "other.txt"))
     with pytest.raises(scaffold.ScaffoldError) as raised:
         _init(tmp_path, "--age-key-file", str(tmp_path / "recorded.txt"))
@@ -283,8 +274,7 @@ def test_a_key_path_sops_would_not_read_is_refused_before_anything_is_written(
 
 @pytest.mark.parametrize("domain", ["lan", "home.local"])
 def test_init_refuses_a_domain_the_schema_refuses_before_anything_is_written(tmp_path: Path, controller: Path, domain: str) -> None:
-    """Rule: init holds the values it would write to the schema before its first write, so a one-label or .local
-    domain leaves nothing half made (mint would refuse its CA midway)."""
+    """init writes something before refusing a domain the schema refuses (mint would refuse its CA midway)."""
     with pytest.raises(scaffold.ScaffoldError) as raised:
         init.run_init([str(tmp_path / "lab"), "--env", "home", "--domain", domain, "--repo-url", "ssh://git@github.com/me/lab",
                        "--node", "node1.home.lan", "--ssh-user", "ops"], CORE)  # fmt: skip
@@ -294,8 +284,7 @@ def test_init_refuses_a_domain_the_schema_refuses_before_anything_is_written(tmp
 
 
 def test_the_installed_cli_knows_its_own_release(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: init pins the release the CLI came from, by the install record uv tool install writes
-    (PEP 610)."""
+    """init pins a release other than the one the CLI was installed from (uv's PEP 610 record)."""
 
     class Dist:
         def read_text(self, name: str) -> str:
@@ -307,8 +296,7 @@ def test_the_installed_cli_knows_its_own_release(monkeypatch: pytest.MonkeyPatch
 
 
 def test_with_examples_turns_on_the_example_apps_and_passes_the_env_checks(tmp_path: Path, controller: Path, capsys) -> None:
-    """Rule: --with-examples turns on app-hosting and the example apps, reads them from the
-    repository the examples name, and the env still passes validate as written."""
+    """--with-examples leaves out app-hosting or an example app, reads them from another repository, or fails validate."""
     code, dest = _init(tmp_path, "--with-examples")
     assert code == 0
     switches = yaml.safe_load((dest / "envs/home/values/switches.yaml").read_text())
@@ -320,8 +308,7 @@ def test_with_examples_turns_on_the_example_apps_and_passes_the_env_checks(tmp_p
 
 
 def test_the_agent_kit_is_opt_in(tmp_path: Path, controller: Path) -> None:
-    """Rule: --with-agents writes the agent kit with core's own deny lists (without it, none: see
-    test_init_writes_an_instance_that_passes_every_check); an age key already on the controller is used."""
+    """--with-agents writes the kit without core's deny lists, or ignores an age key already on the controller."""
     working = age.create_key(controller / ".config" / "sops" / "age" / "keys.txt")
     code, dest = _init(tmp_path / "new", "--with-agents")
     assert code == 0 and age.recipients(dest / ".sops.yaml", "home")[0] == working
@@ -332,8 +319,7 @@ def test_the_agent_kit_is_opt_in(tmp_path: Path, controller: Path) -> None:
 
 
 def test_the_wheel_builds_offline_and_holds_everything_init_copies(tmp_path: Path) -> None:
-    """Rule: uv builds the wheel with its own backend, so a build with no network and an empty cache
-    works, and the wheel holds everything init copies (init runs from the installed CLI)."""
+    """The wheel needs the network to build, or leaves out something init copies."""
     source = tmp_path / "src"
     for rel in filter(None, git(REPO_ROOT, "ls-files", "-z").split("\0")):
         if (REPO_ROOT / rel).is_file() and not (REPO_ROOT / rel).is_symlink():

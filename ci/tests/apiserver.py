@@ -1,8 +1,4 @@
-"""A throwaway kube-apiserver and etcd on loopback, for proofs that need the real API.
-
-The binaries are mise.dev.toml's pins (Linux). The client is a token the caller makes and a loopback
-URL; a kubeconfig, when one is written, names only that, so a proof cannot reach another cluster.
-"""
+"""A throwaway kube-apiserver and etcd on loopback (mise.dev.toml's pins), whose client cannot reach another cluster."""
 
 from __future__ import annotations
 
@@ -89,8 +85,7 @@ class Api:
 
 @contextmanager
 def serve(tokens: dict[str, str]) -> Iterator[tuple[int, Path]]:
-    """etcd and kube-apiserver until the block ends: (secure port, work directory). tokens maps
-    each bearer token to its tokens.csv rest (user, uid, groups)."""
+    """etcd and kube-apiserver until the block ends: (secure port, work directory); tokens maps each bearer token to its tokens.csv rest."""
     found = binaries()
     WORK.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=WORK))

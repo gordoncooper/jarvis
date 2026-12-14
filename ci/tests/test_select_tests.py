@@ -15,19 +15,18 @@ select = select_tests.select
 
 
 def test_docs_only_runs_no_tests() -> None:
-    """Rule: a change to docs only (*.md, LICENSE) runs no tests; the rule checks still run."""
+    """A change to docs only (*.md, LICENSE) runs no tests; the rule checks still run."""
     assert select("agent/docs", ["README.md", "docs/deploy.md", "LICENSE"]) == "none"
 
 
 def test_a_non_renovate_change_runs_everything() -> None:
-    """Rule: only Renovate branches get a subset; any other code change runs the whole suite."""
+    """Only Renovate branches get a subset; any other code change runs the whole suite."""
     assert select("agent/x", ["README.md", "core/platform/kyverno/rbac.yaml"]) == "all"
     assert select("agent/x", []) == "all"
 
 
 def test_a_renovate_bump_runs_the_tests_its_file_reaches(tmp_path, monkeypatch) -> None:
-    """Rule: a CLI or Python pin runs the whole suite (any test may run that CLI or import that
-    package); an image runs the tests that name its file or its folder, and the flux build."""
+    """A CLI or Python pin bump runs less than the whole suite, or an image bump misses a test naming its file or folder, or the flux build."""
     assert select("renovate/kubeconform", ["mise.toml", "mise.lock"]) == "all"
     image = select("renovate/k8s-gateway", ["core/feature/app-dns/helmrelease.yaml"]).split()
     assert "ci/tests/test_flux_entry.py" in image and "ci/tests/test_k3s.py" not in image
@@ -39,7 +38,7 @@ def test_a_renovate_bump_runs_the_tests_its_file_reaches(tmp_path, monkeypatch) 
 
 
 def test_a_renovate_change_it_cannot_place_runs_everything() -> None:
-    """Rule: a file no test names, or one every test can reach, runs the whole suite."""
+    """A file no test names, or one every test can reach, runs the whole suite."""
     # Built here, so this file does not name it.
     assert select("renovate/x", ["/".join(("unplaced", "new.file"))]) == "all"
     assert select("renovate/python-dev", ["pyproject.toml", "uv.lock"]) == "all"

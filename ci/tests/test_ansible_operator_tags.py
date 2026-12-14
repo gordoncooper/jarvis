@@ -50,8 +50,7 @@ K3S_INSTALL = [
     ],
 )
 def test_narrow_tag_lists_only_its_own_tasks(tmp_path: Path, tag: str, own: list[str], purpose: str) -> None:
-    """Rule: a narrow tag lists the always-tagged tasks and, beside them, only its own, the one it is for among them;
-    wherever a task lands, none it lists downloads k3s, reads the sealed k3s tokens or needs the age private key."""
+    """A narrow tag lists another tag's tasks, or a task that downloads k3s, reads the sealed k3s tokens or needs the age private key."""
     vars_file = site_vars_file(tmp_path / "vars.json")
     run = playbook("site.yml", "-i", LIST_TASKS_INVENTORY, "-e", f"@{vars_file}", "--list-tasks", "--tags", tag)
     assert run.returncode == 0, run.output

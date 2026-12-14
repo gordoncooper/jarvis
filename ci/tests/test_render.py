@@ -23,7 +23,7 @@ def _files(flux: Path) -> dict[Path, bytes]:
 
 
 def test_check_passes_a_rendered_env_and_names_each_stale_file(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: --check writes nothing, passes a rendered env, and names an edited, a missing and an extra file."""
+    """--check writes nothing, passes a rendered env, and names an edited, a missing and an extra file."""
     flux = _flux(tmp_path, monkeypatch)
     assert render.main(["--env", "env-00", "--check"]) == 0
     sync = flux / "sync.yaml"
@@ -44,8 +44,7 @@ def test_check_passes_a_rendered_env_and_names_each_stale_file(tmp_path: Path, m
 
 
 def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
-    """Rule: flux/ is render output: a render removes a file it does not write anywhere under flux/
-    (a file core moved or retired leaves with no upgrade step) and restores an edited one."""
+    """A file core moved or retired stays under flux/, or an edited one isn't restored."""
     flux = _flux(tmp_path, monkeypatch)
     rendered = _files(flux)
     (flux / "kustomizations" / "platform-controllers.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
@@ -70,8 +69,7 @@ def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
 )  # fmt: skip
 def test_a_refused_render_names_the_envs_file_and_leaves_flux_as_it_was(tmp_path: Path, monkeypatch, rel: str, text: str,
                                                                        message: str) -> None:
-    """Rule: values the render refuses are named by the env's own file, which its owner can open, and change nothing
-    under flux/."""
+    """A refused render names a file the owner can't open, or changes something under flux/."""
     flux = _flux(tmp_path, monkeypatch)
     before = _files(flux)
     (flux.parent / rel).write_text(text, encoding="utf-8")

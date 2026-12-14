@@ -1,5 +1,4 @@
-"""Rules from the platform-backups contract for restic-check and the off-host copy: each CronJob as an env
-builds it, and its script run over a fake restic."""
+"""restic-check and the off-host copy (the platform-backups contract): each CronJob as an env builds it, and its script over a fake restic."""
 
 from __future__ import annotations
 
@@ -47,8 +46,7 @@ def _run(tmp_path: Path, container: dict, fake: str, repos: list[str], **env: st
 @pytest.mark.parametrize(("name", "command"), [pytest.param("restic-check", "check", id="restic-check"),
                                                pytest.param("restic-offsite", "copy", id="restic-offsite")])
 def test_restic_check_and_offsite_read_repositories_without_a_lock(name: str, command: str) -> None:
-    """Rule: restic-check and restic-offsite run the etcd copy's pinned image with a memory cap on the backup node, take no
-    local lock, have no API token or capability and mount the repositories read-only: never block, delete, prune or unlock."""
+    """restic-check or restic-offsite can block, delete, prune or unlock a repository, or runs off the backup node, uncapped, or with a token or capability."""
     root = sample_root(*_APPS_AND_OFFSITE)
     pod = _cronjob(root, name)["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     container = pod["containers"][0]
@@ -95,8 +93,7 @@ case "$2" in */pvc-bad) exit 1 ;; */pvc-other) exit 12 ;; esac
 def test_restic_check_script_checks_every_repository_and_prints_only_results(
     tmp_path: Path, repos: list[str], code: int, lines: list[str]
 ) -> None:
-    """Rule: every PVC repository and the etcd repository is checked on the week's slice of its data; a missing etcd
-    repository fails, an empty PVC glob does not, one core's password doesn't open says so, and no restic output shows."""
+    """restic-check skips a repository or its week's slice, misjudges a missing etcd repository, an empty PVC glob or a wrong password, or shows restic output."""
     container = _container(yaml_docs(ROOT / "core/platform/backups/restic-check.yaml")[0])
     (tmp_path / "bin").mkdir()
     # A date in week 5 since the epoch, so the slice the week picks is known: 5 % READ_DATA_SLICES + 1.
@@ -125,8 +122,7 @@ case "$3" in cat) [ -e "$2/config" ] || exit 10 ;; init) mkdir -p "$2"; touch "$
     ],
 )  # fmt: skip
 def test_app_repository_opens_only_with_its_own_password(tmp_path: Path, name: str, env: dict[str, str], missing: str) -> None:
-    """Rule: with app hosting on, an app repository gets its app's password file and never core's password, core
-    repositories keep core's, and an app repository with no registered credential fails alone."""
+    """An app repository opens with core's password or a core one with an app's, or an app missing its credential fails the others."""
     key = tmp_path / "credentials" / "app-shop" / "RESTIC_PASSWORD"
     key.parent.mkdir(parents=True)
     key.write_text("throwaway", encoding="utf-8")
@@ -144,8 +140,7 @@ def test_app_repository_opens_only_with_its_own_password(tmp_path: Path, name: s
 
 @pytest.mark.parametrize("features", [pytest.param(["app-hosting"], id="unlisted"), pytest.param(list(_APPS_AND_OFFSITE), id="listed")])
 def test_offsite_copy_renders_only_where_the_env_lists_it(tmp_path: Path, features: list[str]) -> None:
-    """Rule: only an env that lists the off-host copy renders restic-offsite, which reads its sealed backups-offsite
-    whole; unlisted, the sealed file it keeps renders nothing (verify's check follows the same switch: test_verify)."""
+    """restic-offsite renders for an env that doesn't list the off-host copy, or reads less than its whole sealed backups-offsite."""
     env_dir = copy_sample(tmp_path, *_APPS_AND_OFFSITE) / "envs" / "env-00"
     set_switches(env_dir, features=features)
     render_switches(env_dir, tmp_path)
@@ -173,8 +168,7 @@ case "$3 $2" in "--no-lock "*/pvc-bad) exit 1 ;; esac
                  ["PASS host-etcd-snapshots", "PASS ns-a/pvc-x", "FAIL ns-b/pvc-bad: restic exited 1"], id="a-copy-fails"),
 ])  # fmt: skip
 def test_offsite_copy_script_inits_and_copies_every_repository(tmp_path: Path, repos: list[str], code: int, lines: list[str]) -> None:
-    """Rule: after one probe of the target, each local repository is copied, lock-free, into prefix + its path, a missing
-    destination initialised first with the local chunker parameters; one line per repository, and a failed copy fails."""
+    """The off-host copy misses a repository, takes a lock, initialises a destination with other chunker parameters, or hides a failed copy."""
     offsite, data = tmp_path / "offsite", tmp_path / "data"
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, calls = _run(tmp_path, container, _FAKE_COPY, repos, RESTIC_REPOSITORY=f"{offsite}/")
@@ -187,7 +181,7 @@ def test_offsite_copy_script_inits_and_copies_every_repository(tmp_path: Path, r
 
 
 def test_offsite_copy_fails_every_repository_at_once_when_the_target_is_down(tmp_path: Path) -> None:
-    """Rule: a target that does not answer the first probe fails each repository with one line, and nothing more runs."""
+    """A target that does not answer the first probe fails each repository with one line, and nothing more runs."""
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, calls = _run(tmp_path, container, '#!/bin/sh\necho "$*" >> "$LOG"\nexit 1\n', ["host-etcd-snapshots", "ns-a/pvc-x"],
                        RESTIC_REPOSITORY="rest:http://down/")  # fmt: skip

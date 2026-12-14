@@ -48,8 +48,7 @@ def _problems(root: Path, env: str | None = None) -> list[str]:
 
 
 def _env_with(root: Path, change: dict) -> dict:
-    """A valid env-test, with change made to its cluster-vars (None leaves a key out) and an ssh:// root's deploy key
-    sealed. Returns the cluster-vars written."""
+    """A valid env-test with change made to its cluster-vars (None leaves a key out) and an ssh:// root's deploy key sealed; returns the cluster-vars."""
     cluster_vars = {key: value for key, value in {**_valid_cluster_vars(), **change}.items() if value is not None}
     env = _write_env(root, cluster_vars=cluster_vars)
     if cluster_vars["flux_git_repo_url"].startswith("ssh://"):
@@ -83,8 +82,7 @@ def _no_match(key: str, value: str) -> str:
     ],
 )  # fmt: skip
 def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, problem: str) -> None:
-    """Rule: each cluster-vars rule refuses its value with its own message: data paths stay on their disk, CIDRs are
-    CIDRs, an ssh:// root's host has a key."""
+    """A cluster-vars rule passes its bad value, or refuses it with another rule's message."""
     _env_with(tmp_path, change)
     assert _problems(tmp_path) == [f"{CLUSTER_VARS}: {problem}"]
 
@@ -104,8 +102,7 @@ def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, 
     ],
 )  # fmt: skip
 def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: dict) -> None:
-    """Rule: an env may leave out the optional keys and trust its own forge; validation fills in the schema's defaults,
-    none for an optional key."""
+    """An env that leaves out optional keys fails, or validation fills in a default for a key the schema gives none."""
     cluster_vars = _env_with(tmp_path, change)
     resolved = validate_env_tree(tmp_path)
     assert resolved == {"env-test": {**DEFAULTS, **cluster_vars}}
@@ -124,8 +121,7 @@ def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: d
 )  # fmt: skip
 def test_app_dns_needs_a_service_range_that_holds_its_address(tmp_path: Path, service_cidr: str, features: list[str],
                                                                 problems: list[str]) -> None:
-    """Rule: with App DNS listed, service_cidr is /22 or larger, so App DNS's address, its 53rd, sits where Kubernetes
-    keeps static ClusterIPs; with it off, any range passes."""
+    """With App DNS listed, a service_cidr smaller than /22 passes, leaving its 53rd address outside the static ClusterIP band; with it off, a range fails."""
     env = _write_env(tmp_path, cluster_vars={**_valid_cluster_vars(), "service_cidr": service_cidr})
     set_switches(env, features=features)
     assert _problems(tmp_path) == problems
@@ -144,8 +140,7 @@ def test_app_dns_needs_a_service_range_that_holds_its_address(tmp_path: Path, se
 )  # fmt: skip
 def test_a_feature_settings_file_is_held_to_its_schema_while_listed(tmp_path: Path, text: str, features: list[str],
                                                                      problems: list[str]) -> None:
-    """Rule: a listed feature's settings file is held to the schema in the feature's folder; an unlisted feature's
-    file is not read."""
+    """A listed feature's settings file escapes its schema, or an unlisted feature's file is read."""
     env = _write_env(tmp_path)
     set_switches(env, features=features)
     (env / "secrets" / "alerts-notify.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
@@ -168,7 +163,7 @@ def test_a_feature_settings_file_is_held_to_its_schema_while_listed(tmp_path: Pa
     ],
 )  # fmt: skip
 def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: str) -> None:
-    """Rule: across hosts, exactly one control_plane and one backup host, and at least one edge host."""
+    """Across hosts, exactly one control_plane and one backup host, and at least one edge host."""
     _write_env(tmp_path, hosts_yml=f"all: {{hosts: {hosts}}}\n")
     assert _problems(tmp_path) == [f"envs/env-test/inventory/hosts.yml: {problem}"]
 
@@ -193,8 +188,7 @@ def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: s
     ],
 )  # fmt: skip
 def test_an_env_holds_each_file_something_reads(tmp_path: Path, change: dict, features: list[str], rel: str, message: str) -> None:
-    """Rule: an env holds its values files, the secrets jarvis init seals, an ssh:// root's deploy key and each listed
-    feature's sealed file: without one it fails with that file's message, and with it it passes."""
+    """An env missing a file something reads (values, init's secrets, a deploy key, a listed feature's sealed file) passes, or fails without that file's message."""
     env = _write_env(tmp_path, cluster_vars={**_valid_cluster_vars(), **change})
     set_switches(env, features=features)
     path = env / rel
@@ -207,8 +201,7 @@ def test_an_env_holds_each_file_something_reads(tmp_path: Path, change: dict, fe
 
 @pytest.mark.parametrize("rel", ["secrets/grafana-admin.sops.yaml", "secrets/hermes/token.sops.yaml"], ids=["top-level", "in-a-folder"])
 def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
-    """Rule: every sealed file under an env's secrets/ has a reader: one nothing reads fails, at the top level or in a
-    folder."""
+    """A sealed file under an env's secrets/ that nothing reads passes."""
     env = _write_env(tmp_path)
     assert _problems(tmp_path) == []
     (env / rel).parent.mkdir(exist_ok=True)
@@ -218,8 +211,7 @@ def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
 
 
 def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:
-    """Rule: a feature's sealed file stays in Git while the env doesn't list the feature, read by nothing and passing,
-    so switching it off is one edit and switching it back on needs no new seal (a file of no feature fails, above)."""
+    """A feature's sealed file fails while the env doesn't list the feature, so switching it off means deleting a seal."""
     env = _write_env(tmp_path)
     for row in ROWS.values():
         for file in row.sealed:
@@ -228,8 +220,7 @@ def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:
 
 
 def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) -> None:
-    """Rule: a sealed file that is not SOPS-encrypted, or is encrypted to other recipients than the
-    env's creation rule names, fails; jarvis secrets --update-recipients is the fix it names."""
+    """A sealed file not SOPS-encrypted to exactly the env's creation-rule recipients passes, or fails without naming jarvis secrets --update-recipients."""
     token = copy_sample(tmp_path) / "envs" / "env-00" / "secrets" / "k3s-token.sops.yaml"
     assert _problems(tmp_path, "env-00") == []
     doc = yaml.safe_load(token.read_text(encoding="utf-8"))
@@ -257,8 +248,7 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
     ],
 )  # fmt: skip
 def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:
-    """Rule: .sops.yaml holds one creation rule per env, the one jarvis writes (SOPS would apply an edited one too),
-    and none for a folder that does not exist; validate_env_tree and validate_one_env (#167) both refuse the rest."""
+    """A .sops.yaml with an edited, extra or missing env rule passes validate_env_tree or validate_one_env (#167); SOPS would apply an edited one too."""
     _write_env(tmp_path)
     text = sops_yaml if isinstance(sops_yaml, str) else yaml.safe_dump(sops_yaml, sort_keys=False)
     (tmp_path / ".sops.yaml").write_text(text, encoding="utf-8")
@@ -266,8 +256,7 @@ def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml
 
 
 def test_an_envs_rule_encrypts_only_to_cores_kind_of_key(tmp_path: Path) -> None:
-    """Rule: every recipient on an env's rule is an X25519 age key, the kind jarvis secrets --rotate age reads: one of
-    another kind (a post-quantum key set on the rule by hand, its files re-sealed to it) fails."""
+    """An env's rule with a recipient other than an X25519 age key passes, though jarvis secrets --rotate age cannot read it."""
     _write_env(tmp_path)
     quantum = f"age1pq1{'q' * 1900}"
     for sealed in (tmp_path / "envs" / "env-test" / "secrets").glob("*.sops.yaml"):
@@ -282,8 +271,7 @@ def test_an_envs_rule_encrypts_only_to_cores_kind_of_key(tmp_path: Path) -> None
 
 
 def test_envs_limits_the_env_checks_to_the_named_envs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Rule: ENVS names the envs validate_env_tree checks, so an instance CI leg checks one env
-    against its own core pin; .sops.yaml rules still see every env folder."""
+    """ENVS doesn't limit validate_env_tree to the named envs, or hides other env folders from .sops.yaml's rules."""
     _write_env(tmp_path, "env-test")
     (_write_env(tmp_path, "env-broken") / "values" / "cluster-vars.yaml").write_text("not: valid\n", encoding="utf-8")
     broken = _values.problems(_values.CLUSTER_VARS, {"not": "valid"}, "envs/env-broken/values/cluster-vars.yaml")
@@ -304,8 +292,7 @@ def test_envs_limits_the_env_checks_to_the_named_envs(tmp_path: Path, monkeypatc
     ],
 )
 def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Rule: jarvis secrets (jarvis/secrets/mint.py), jarvis encrypt (jarvis/secrets/encrypt.py) and jarvis render
-    refuse to run without --env, and encrypt without --name, also run as a module: each file's __main__ block runs its main()."""
+    """jarvis secrets (jarvis/secrets/mint.py), jarvis encrypt (jarvis/secrets/encrypt.py) or jarvis render runs without --env, or encrypt without --name, also as a module."""
     monkeypatch.setattr(sys, "argv", [module.__file__, *argv])
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(module.__file__, run_name="__main__")
@@ -314,9 +301,7 @@ def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monk
 
 
 def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main) -> tuple[int, list[str]]:
-    """jarvis site (or main, as jarvis node update) on env-00 of the instance at tmp_path/instance, a stub
-    ansible-playbook first on PATH: its exit code and the stub's argv, the extra-vars file as @vars (the stub keeps a
-    copy at <log>.vars)."""
+    """Run jarvis site (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook; return its exit code and the stub's argv, extra-vars as @vars."""
     log = tmp_path / "ap.log"
     log.unlink(missing_ok=True)
     stub = tmp_path / "bin" / "ansible-playbook"
@@ -332,9 +317,7 @@ def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=
 
 
 def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis site runs site.yml on the env's hosts then the role groups, with the env's values (the schema's
-    defaults filled in) and what the plays no longer work out as one extra-vars file: among them each known feature's
-    host step, listed or not; --check adds --diff."""
+    """jarvis site runs the playbook on other inventories, without the env's values and each known feature's host step in one extra-vars file, or --check without --diff."""
     root = copy_sample(tmp_path / "instance")
     command = ["site.yml", "-i", f"{root}/envs/env-00/inventory/hosts.yml", "-i", "../inventory/roles", "-e", "@vars"]
     assert _run_site(tmp_path, monkeypatch) == (0, command)
@@ -358,15 +341,14 @@ def _invalid(root: Path, name: str) -> dict:
 
 
 def test_site_refuses_an_invalid_env_before_ansible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: the env schema runs first; an invalid env runs no playbook and exits 3."""
+    """The env schema runs first; an invalid env runs no playbook and exits 3."""
     monkeypatch.setattr(site, "validate_one_env", _invalid)
     assert _run_site(tmp_path, monkeypatch) == (3, [])
     assert capsys.readouterr().out == "REFUSE site: env-00 fails validation\nenvs/env-00: broken\n"
 
 
 def test_node_update_runs_update_yml_as_site_runs_site_yml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: jarvis node update runs update.yml on the env's hosts with site's extra-vars, --limit and --check, after the
-    same env schema refusal, under its own name."""
+    """jarvis node update runs update.yml other than as site runs site.yml, or skips the env schema refusal."""
     root = copy_sample(tmp_path / "instance")
     _run_site(tmp_path, monkeypatch)
     site_vars = (tmp_path / "ap.log.vars").read_text(encoding="utf-8")

@@ -77,9 +77,7 @@ def _not_found(argv: list[str], kind: str) -> CompletedProcess[str]:
 
 @dataclass
 class _Cluster:
-    """kubectl on a fake cluster: PVC demo/drill unless items says otherwise, VolSync's sources, movers and
-    destinations, the rebuild hold, and the pods and workloads of every namespace. As on a cluster, an unbound PVC
-    has no source and binds once a destination's mover mounts it. It records each call."""
+    """kubectl on a fake cluster (PVC demo/drill unless items says otherwise, VolSync's objects, the rebuild hold, pods and workloads) that binds an unbound PVC once a mover mounts it and records each call."""
 
     items: list[dict] = field(default_factory=lambda: [_pvc("demo", "drill")])
     will_pause: bool = True
@@ -231,7 +229,7 @@ _RESTORE_DRILL = [_PAUSE_DRILL, _APPLY, _DELETE_DESTINATION]
     ],
 )
 def test_cli_takes_one_namespace_or_all(argv: list[str], error: str, capsys) -> None:
-    """Rule: jarvis restore restores one namespace or every PVC, so it refuses neither flag and both."""
+    """jarvis restore restores one namespace or every PVC, so it refuses neither flag and both."""
     with pytest.raises(SystemExit) as refused:
         restore_tool.main(["--env", "env-00", *argv])
     out, err = capsys.readouterr()
@@ -239,8 +237,7 @@ def test_cli_takes_one_namespace_or_all(argv: list[str], error: str, capsys) -> 
 
 
 def test_kubectl_is_bound_to_the_environment_file(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: restore runs kubectl with the env's own kubeconfig, ~/.kube/jarvis-<env>.yaml, never the default one
-    (here the cluster marker it reads first names another env, so that is its only call)."""
+    """restore runs kubectl on the default kubeconfig instead of the env's own (the marker read first names another env, so that is its only call)."""
     kubeconfig = tmp_path / ".kube" / "jarvis-env-00.yaml"
     kubeconfig.parent.mkdir()
     kubeconfig.touch()
@@ -261,7 +258,7 @@ def test_kubectl_is_bound_to_the_environment_file(tmp_path: Path, monkeypatch, c
 
 
 def test_missing_environment_kubeconfig_refuses_before_kubectl(tmp_path: Path, monkeypatch, capsys) -> None:
-    """Rule: with no ~/.kube/jarvis-<env>.yaml, restore refuses before any kubectl call."""
+    """With no ~/.kube/jarvis-<env>.yaml, restore refuses before any kubectl call."""
     monkeypatch.setenv("HOME", str(tmp_path))
 
     def forbidden(*_args: object, **_kwargs: object) -> CompletedProcess[str]:
@@ -273,7 +270,7 @@ def test_missing_environment_kubeconfig_refuses_before_kubectl(tmp_path: Path, m
 
 
 def test_repository_environment_marker_must_match(tmp_path: Path, capsys) -> None:
-    """Rule: an instance whose env-00 marker names another env refuses before any kubectl call."""
+    """An instance whose env-00 marker names another env refuses before any kubectl call."""
     write_env_marker(tmp_path, "env-00", "wrong-env")
     cluster = _Cluster()
     assert _run(cluster) == 1
@@ -315,8 +312,7 @@ _HOLD = {"hold": ["ns-demo/pvc-drill"]}
     ],
 )
 def test_refuses_before_any_change(knobs: dict, flags: dict, message: str, capsys) -> None:
-    """Rule: restore checks the cluster's marker, its flags and every unbound PVC's node before its first change, so a
-    refusal prints only the summary and its reason and changes nothing, not even demo/drill, first in line."""
+    """A restore refusal (the marker, a flag, an unbound PVC's node) comes after its first change."""
     cluster = _Cluster(**knobs)
     assert _run(cluster, **flags) == 1
     assert capsys.readouterr().out == f"SUMMARY restored=0 accepted=0 retired=0\nFAIL {message}\n"
@@ -334,8 +330,7 @@ def test_refuses_before_any_change(knobs: dict, flags: dict, message: str, capsy
 def test_restore_pauses_the_source_then_writes_a_direct_destination(
     as_of: str | None, restored_as_of: str, capsys
 ) -> None:
-    """Rule: restore pauses the source, writes the PVC in place (Direct, deleting what the snapshot lacks) from the
-    last snapshot before the PVC was made, or at --as-of, then deletes the destination and resumes the source."""
+    """restore writes the PVC other than in place from the right snapshot (the last before the PVC was made, or --as-of), or leaves the source paused or the destination behind."""
     cluster = _Cluster()
     assert _run(cluster, as_of=as_of) == 0
     assert cluster.applied == [{
@@ -363,7 +358,7 @@ def test_restore_pauses_the_source_then_writes_a_direct_destination(
     ],
 )
 def test_restore_takes_every_enrolled_pvc_in_scope(scope: dict, restored: list[str], capsys) -> None:
-    """Rule: restore skips a PVC marked backup: none and VolSync's own; --namespace keeps to its namespace."""
+    """restore skips a PVC marked backup: none and VolSync's own; --namespace keeps to its namespace."""
     skipped = [_pvc("demo", "scratch", annotations={"backup": "none"}),
                _pvc("demo", "mover", labels={"app.kubernetes.io/created-by": "volsync"})]  # fmt: skip
     cluster = _Cluster([_pvc("demo", "drill"), _pvc("other", "keep"), *skipped])
@@ -408,9 +403,7 @@ _UNBOUND_DRILL = {"items": [_pvc("demo", "drill", volume="")]}
     ],
 )
 def test_restore_writes_nothing_until_the_source_has_paused(knobs: dict, flags: dict, message: str, capsys) -> None:
-    """Rule: no destination is written while a bound PVC has no source or an unpaused one, its mover Job (found by its
-    controller owner) runs, a pod mounts the PVC until it finishes (even while it terminates), or its restic Secret is
-    missing; restore fails without resuming, and names the first of these it still waits on."""
+    """restore writes a destination while the source isn't paused, its mover or a pod still mounts the PVC, or its restic Secret is missing."""
     cluster = _Cluster(**knobs)
     assert _run(cluster, pause_budget_s=0, **flags) == 1
     assert (cluster.applied, cluster.resumed) == ([], set())
@@ -421,7 +414,7 @@ def test_restore_writes_nothing_until_the_source_has_paused(knobs: dict, flags: 
 
 
 def test_pass_line_names_the_snapshot(capsys) -> None:
-    """Rule: the PASS line names the snapshot restic restored, read from the mover log VolSync keeps."""
+    """The PASS line names the snapshot restic restored, read from the mover log VolSync keeps."""
     logs = "restoring snapshot 3727b648 of [/data] at 2026-10-29 00:00:00.000000000 +0000 UTC by root@volsync to .\n"
     assert _run(_Cluster(logs=logs)) == 0
     assert capsys.readouterr().out.splitlines() == [
@@ -439,9 +432,7 @@ def test_pass_line_names_the_snapshot(capsys) -> None:
     ],
 )
 def test_restore_that_fails_after_writing_keeps_the_pause_for_a_rerun(knobs: dict, message: str, capsys) -> None:
-    """Rule: a destination that never finishes (named with VolSync's status of it), or a mover log with no restore in it
-    (no snapshot, or a log VolSync could not read), fails with no PASS line and keeps the source paused for the undo
-    plan; a rerun restores."""
+    """A restore that fails after writing prints PASS, resumes the source or leaves out the undo plan, or a rerun then doesn't restore."""
     cluster = _Cluster(**knobs)
     assert _run(cluster, restore_budget_s=0) == 1
     assert capsys.readouterr().out.splitlines() == [
@@ -467,8 +458,7 @@ def test_restore_that_fails_after_writing_keeps_the_pause_for_a_rerun(knobs: dic
 def test_restore_all_fails_closed_on_no_snapshot(
     accept_empty: list[str], rc: int, lines: list[str], hold: list[str] | None, resumed: set[str], capsys
 ) -> None:
-    """Rule: in restore-all, a PVC with no snapshot fails the run and keeps the hold and the pause, unless
-    --accept-empty names it: then it counts as accepted and the hold is lifted."""
+    """restore-all passes, or lifts the hold for, a PVC with no snapshot that --accept-empty doesn't name, or doesn't accept and lift one it names."""
     cluster = _Cluster(logs=_NO_SNAPSHOT_LOG, hold=["ns-demo/pvc-drill"])
     assert _run(cluster, **_ALL, accept_empty=accept_empty) == rc
     assert capsys.readouterr().out.splitlines() == [*_DRILL_WRITTEN, *lines]
@@ -476,7 +466,7 @@ def test_restore_all_fails_closed_on_no_snapshot(
 
 
 def test_restore_all_on_an_empty_env_is_a_clean_no_op(capsys) -> None:
-    """Rule: restore-all on a fresh env (no hold, no PVC) says so, exits 0 and changes nothing."""
+    """restore-all on a fresh env (no hold, no PVC) says so, exits 0 and changes nothing."""
     cluster = _Cluster([])
     assert _run(cluster, **_ALL) == 0
     assert capsys.readouterr().out == "nothing to restore: no rebuild hold and no PVC\n"
@@ -501,9 +491,7 @@ def _as_mover(placement: dict) -> dict:
 
 
 def test_unbound_pvc_is_restored_by_a_mover_placed_on_the_node(capsys) -> None:
-    """Rule: an unbound PVC has no source to pause; restore pauses its claim and writes its destination with the mover
-    placed on --node, the claim's first consumer, so its volume is made there. --node was needed, so no "no PVC needed
-    it" line."""
+    """An unbound PVC's restore mover lands off --node, so its volume is made on another node."""
     cluster = _Cluster([_pvc("demo", "pending", volume="")])
     assert _run(cluster, node="node-a") == 0
     assert _changes(cluster) == [
@@ -520,8 +508,7 @@ def test_unbound_pvc_is_restored_by_a_mover_placed_on_the_node(capsys) -> None:
 
 
 def test_node_is_unused_when_every_selected_pvc_is_bound(capsys) -> None:
-    """Rule: --node is checked even when every selected PVC is bound, then one line says no PVC needed it, and the
-    bound PVC's mover is left where VolSync puts it, by its volume."""
+    """--node goes unchecked when every PVC is bound, or moves a bound PVC's mover off its volume."""
     cluster = _Cluster([_pvc("demo", "bound")])
     assert _run(cluster, node="node-a") == 0
     assert ["get", "node", "node-a", "-o", "name"] in cluster.calls
@@ -532,7 +519,7 @@ def test_node_is_unused_when_every_selected_pvc_is_bound(capsys) -> None:
 
 
 def test_restore_all_node_pins_every_unbound_pvc(capsys) -> None:
-    """Rule: a restore-all run with one --node places every unbound PVC's mover on that node, and no bound one's."""
+    """A restore-all run with one --node places every unbound PVC's mover on that node, and no bound one's."""
     cluster = _Cluster([_pvc("demo", "one", volume=""), _pvc("other", "two", volume=""), _pvc("demo", "bound")])
     assert _run(cluster, **_ALL, node="node-a") == 0
     placed = [(doc["metadata"]["namespace"], doc["spec"]["restic"]["destinationPVC"], _placement(doc)) for doc in cluster.applied]
@@ -563,16 +550,13 @@ def test_restore_all_node_pins_every_unbound_pvc(capsys) -> None:
 def test_mover_placement_comes_from_the_workload_or_the_node(
     kind: str, template: dict, node: str | None, placement: dict
 ) -> None:
-    """Rule: local-path makes an unbound PVC's volume where its first pod runs, so its restore mover takes the
-    placement of the workload that mounts it, as VolSync's mover takes one: a nodeSelector joins the required node
-    term, and a nodeName (which skips the scheduler) becomes node affinity. --node wins."""
+    """An unbound PVC's restore mover ignores --node or its workload's nodeSelector or nodeName, so local-path makes its volume elsewhere."""
     cluster = _Cluster([], **{f"{kind}s": [_mounting(kind, template)]})
     assert restore_tool.mover_placement(cluster.kubectl, "demo", "pending", node) == placement
 
 
 def test_restore_places_an_unbound_pvcs_mover_where_its_workload_runs(capsys) -> None:
-    """Rule: with no --node, the destination restore writes for an unbound PVC places its mover where the workload that
-    mounts the PVC runs."""
+    """An unbound PVC's restore mover lands away from the workload that mounts it."""
     cluster = _Cluster([_pvc("demo", "pending", volume="")], deployments=[_mounting("deployment", _PLACED)])
     assert _run(cluster) == 0
     assert [_placement(doc) for doc in cluster.applied] == [_as_mover(_MOVER_PLACED)]
@@ -582,8 +566,7 @@ def test_restore_places_an_unbound_pvcs_mover_where_its_workload_runs(capsys) ->
 
 
 def test_pvc_unbound_after_selection_fails_unplaced(capsys) -> None:
-    """Rule: a PVC bound when selected but unbound when its turn comes fails: it has no decided placement, so
-    restore does not write a destination that would bind it blind."""
+    """restore binds a PVC that came unbound after selection with no decided placement."""
     cluster = _Cluster()
 
     def kubectl(args: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
@@ -619,8 +602,7 @@ def test_pvc_unbound_after_selection_fails_unplaced(capsys) -> None:
 def test_hold_stays_until_restore_all_restores_or_retires_every_repo(
     hold: list[str], flags: dict, rc: int, lines: list[str], changes: list[list[str]], capsys
 ) -> None:
-    """Rule: the rebuild hold keeps every source paused until restore --all has restored or retired each repo in it;
-    then restore deletes the hold before it resumes the sources (deleting it does not re-run Kyverno's generate)."""
+    """A source resumes before restore --all has restored or retired every repo in the hold, or once it has, the hold isn't deleted before the resume."""
     cluster = _Cluster(hold=hold)
     assert _run(cluster, **flags) == rc
     assert capsys.readouterr().out.splitlines() == [*_restored("demo/drill"), *lines]
@@ -632,8 +614,7 @@ _LIFT_UNDONE = [*_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _PAUSE_DRILL, _APP
 
 
 def test_lift_does_not_treat_a_missing_source_as_unpaused(capsys) -> None:
-    """Rule: a source gone once the hold is lifted is not taken as resumed: restore puts the pause and the hold back
-    and fails."""
+    """A source gone once the hold is lifted counts as resumed, instead of restore putting the pause and the hold back and failing."""
     cluster = _Cluster(hold=["ns-demo/pvc-drill"], drop_source_after_hold=True)
     assert _run(cluster, **_ALL, pause_budget_s=0) == 1
     assert (_changes(cluster), cluster.hold) == (_LIFT_UNDONE, ["ns-demo/pvc-drill"])
@@ -646,7 +627,7 @@ def test_lift_does_not_treat_a_missing_source_as_unpaused(capsys) -> None:
 
 
 def test_interrupt_during_hold_resume_restores_hold_and_reraises(capsys) -> None:
-    """Rule: an interrupt while restore-all resumes the sources puts the pause and the hold back, then re-raises."""
+    """An interrupt while restore-all resumes the sources puts the pause and the hold back, then re-raises."""
     cluster = _Cluster(hold=["ns-demo/pvc-drill"], interrupt_resume=True)
     with pytest.raises(KeyboardInterrupt):
         _run(cluster, **_ALL)
@@ -657,7 +638,7 @@ def test_interrupt_during_hold_resume_restores_hold_and_reraises(capsys) -> None
 
 
 def test_printed_hold_recovery_preserves_repo_lines(capsys) -> None:
-    """Rule: the recovery printed when restore cannot put the hold back re-creates it with every repo line."""
+    """The recovery printed when restore cannot put the hold back re-creates it with every repo line."""
     hold = ["ns-demo/pvc-drill", "ns-other/pvc-data"]
     restore_tool._print_hold_recovery(hold, [], kubeconfig=_KUBECONFIG)
     lines = capsys.readouterr().out.splitlines()
@@ -678,8 +659,7 @@ def test_printed_hold_recovery_preserves_repo_lines(capsys) -> None:
     "kustomizations", [pytest.param(["demo"], id="flux-managed"), pytest.param([], id="no-kustomization")]
 )
 def test_restore_suspends_and_restores_real_workloads(kustomizations: list[str], capsys) -> None:
-    """Rule: restore suspends the PVC's Kustomization, if any, and stops its writers (Deployment scaled to 0, CronJob
-    suspended) before the pause, then starts them after the resume; an unrelated CronJob's Kustomization is not read."""
+    """restore leaves the PVC's writers or Kustomization running through the restore, or doesn't start them after."""
     cronjob = _mounting("cronjob", {}, name="scheduled-writer", claim="drill")
     cronjob["spec"]["suspend"] = False
     in_flux_system = {"kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
@@ -710,8 +690,7 @@ def test_restore_suspends_and_restores_real_workloads(kustomizations: list[str],
 
 
 def test_interrupt_prints_complete_undo_plan(capsys) -> None:
-    """Rule: an interrupt mid-restore prints every command that undoes what restore changed, each for the env's
-    kubeconfig, then re-raises."""
+    """An interrupt mid-restore leaves out an undo command or the env's kubeconfig, or is swallowed."""
     cronjob = _mounting("cronjob", {}, name="scheduled-writer", claim="drill")
     cluster = _Cluster(deployments=[_WRITER], cronjobs=[cronjob], interrupt_destination=True)
     with pytest.raises(KeyboardInterrupt):
@@ -728,8 +707,7 @@ def test_interrupt_prints_complete_undo_plan(capsys) -> None:
 
 
 def test_restore_stops_the_statefulset_whose_claim_template_made_the_pvc(capsys) -> None:
-    """Rule: a claim a StatefulSet's volumeClaimTemplates made (<template>-<set>-<ordinal>) stops that set, scaled to 0
-    before the pause and back after the resume; a set whose template and name only resemble it is left running."""
+    """A StatefulSet whose claim template made the PVC keeps running through the restore, or a set that only resembles it is stopped."""
     claim_set = {"metadata": {"name": "db"}, "spec": {"replicas": 3, "template": {"spec": {}},
                                                        "volumeClaimTemplates": [{"metadata": {"name": "data"}}]}}
     lookalike = {"metadata": {"name": "db-0"}, "spec": {"replicas": 1, "template": {"spec": {}},

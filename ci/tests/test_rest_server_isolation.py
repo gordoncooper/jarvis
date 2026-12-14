@@ -1,10 +1,4 @@
-"""An app login cannot open a core repository or another app's; it can use its own.
-
-Runs the pinned rest-server and restic as the manifests configure them: core's server with
-core's one user and no --private-repos, and the apps server from its own manifest script
-(htpasswd composed from registered credentials, --private-repos), both on one data directory.
-Throwaway passwords; nothing is printed.
-"""
+"""An app login cannot open a core repository or another app's; it can use its own."""
 
 from __future__ import annotations
 
@@ -96,8 +90,7 @@ def _restic(servers: dict, port: str, user: str, login: str, path: str, password
 
 
 def test_app_login_is_confined_to_its_own_repositories(servers: dict) -> None:
-    """Rule: an app's login inits, backs up and prunes its own repositories on the apps server, and opens, prunes or
-    creates no other repository on either server, even with the right password; its user is its folder's name."""
+    """An app login opens, prunes or creates a repository other than its own, or cannot use its own."""
     logins = servers["logins"]
     core_pw, shop_pw, blog_pw = (secrets.token_urlsafe(24) for _ in range(3))
     payload = servers["tmp"] / "payload"

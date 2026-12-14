@@ -1,5 +1,4 @@
-"""jarvis drill on a fake cluster holding core's own backup manifests: it restores a scratch volume and the etcd
-copy, and always cleans up."""
+"""jarvis drill on a fake cluster holding core's backup manifests: it restores a scratch volume and the etcd copy, and always cleans up."""
 
 from __future__ import annotations
 
@@ -48,8 +47,7 @@ def _placement(spec: dict) -> dict:
 
 def _variant(doc: dict, *, unplaced: bool = False, unsized: bool = False, image: str | None = None,
              **placement: object) -> dict:
-    """A copy of the live doc, its pods unplaced (no nodeSelector, affinity or tolerations), unsized or running image if
-    asked, and placed by placement too."""
+    """A copy of the live doc, its pods unplaced, unsized or running image if asked, then placed by placement."""
     doc = copy.deepcopy(doc)
     spec = _pod_spec(doc)
     if unplaced:
@@ -72,10 +70,7 @@ _FORBIDDEN = "Error from server (Forbidden): the server does not allow access to
 
 @dataclass
 class Cluster:
-    """kubectl and jarvis restore on a fake cluster: the env's marker, the live CronJob and Deployment (core's unless
-    given; cronjob None: missing), the rebuild hold, and the drill's namespace and pods, each pod's log what its
-    command prints. It records each call, and each but a read as a change: the object applied or created, or the
-    argv."""
+    """kubectl and jarvis restore on a fake cluster (the env's marker, the live templates, cronjob None: missing, the rebuild hold, the drill's pods); records each call, and each change."""
 
     marker: str = "env-test"
     cronjob: dict | None = field(default_factory=lambda: _CRONJOB)
@@ -173,8 +168,7 @@ class Cluster:
         return completed(argv, found) if found is not None else _not_found(argv, argv[1], argv[2])
 
     def restore(self, args: Sequence[str]) -> CompletedProcess[str]:
-        """jarvis restore as drill runs it, one more change. It prints its PASS line even when it fails (exit 1,
-        restore_fails on stderr): drill goes by the exit code."""
+        """jarvis restore as drill runs it; it prints PASS even when it fails, so drill must go by the exit code."""
         self.changes.append(shlex.join(args))
         return completed(args, "PASS restore platform-drill/drill\n", returncode=int(self.restore_fails is not None),
                          stderr=self.restore_fails or "")
@@ -182,9 +176,7 @@ class Cluster:
 
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: Cluster, *, repo_marker: str = "env-test",
          instance_marker: str | None = None, **flags: bool) -> int:
-    """drill (cleanup-only, by flags) for env-test on cluster, from a product checkout whose env-test marker is
-    repo_marker, and with INSTANCE naming an instance whose marker is instance_marker, if given. Its waits give up at
-    once."""
+    """Run drill (cleanup-only, by flags) for env-test on cluster from a checkout and an optional INSTANCE with the given markers; its waits give up at once."""
     write_env_marker(tmp_path, "env-test", repo_marker)
     monkeypatch.setattr(drill_tool, "REPO_ROOT", tmp_path)
     if instance_marker is None:
@@ -235,8 +227,7 @@ _CLEANUP = [f"delete namespace platform-drill {_BOUNDED}",
 def test_drill_restores_a_scratch_volume_and_the_etcd_copy_then_cleans_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Rule: drill backs up a fresh scratch volume, restores it paused with jarvis restore on its node, checks it and
-    the etcd copy, and cleans up, reading no Secret."""
+    """A drill misses a step (back up, restore paused on its node, check, etcd copy, clean up) or reads a Secret."""
     cluster = Cluster()
     assert _run(tmp_path, monkeypatch, cluster) == 0
     assert capsys.readouterr().out.splitlines() == [
@@ -270,8 +261,7 @@ _SIZED = _pod_spec(_CRONJOB)["containers"][0]["resources"]
 def test_drill_pods_run_cores_image_placed_as_the_live_templates(
     cronjob: dict, deployment: dict, resources: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule: drill's pods run core's etcd copy image at the live CronJob's size, only the etcd pod naming a Secret; the
-    etcd and repository pods run as root, placed as the live templates, on existing paths read-only unless cleaning."""
+    """Drill's pods run another image or size, name a Secret beyond the etcd pod's, sit off the live templates' placement, or write existing paths outside cleanup."""
     etcd_copy, restic, never = _pod_spec(cronjob), _pod_spec(deployment), {"restartPolicy": "Never"}
     repository = next(volume for volume in restic["volumes"] if volume["name"] == "data")["hostPath"]["path"]
     repositories = [{"name": "data", "hostPath": {"path": repository, "type": "Directory"}}]
@@ -368,8 +358,7 @@ def test_drill_that_fails_after_it_starts_cleans_up(
     knobs: dict, code: int, out: list[str], changes: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Rule: a drill that fails once started (a check, its restore, a signal) cleans up and exits with that first
-    failure, 128+n for a signal; a cleanup that can't finish prints the env-bound retry and fails a passed drill."""
+    """A drill that fails once started leaves leftovers or exits with another code, or a cleanup that can't finish passes."""
     cluster = Cluster(**knobs)
     assert _run(tmp_path, monkeypatch, cluster) == code
     assert capsys.readouterr().out.splitlines() == out
@@ -396,8 +385,7 @@ def test_drill_checks_both_env_markers_before_it_reads_the_cluster(
     run: dict, marker: str, message: str, calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Rule: a drill or cleanup-only refuses an instance (the checkout INSTANCE names, else the product's) or a cluster
-    whose env marker is not the env's before it reads anything else, so a drill's leftovers stay."""
+    """A drill or cleanup-only reads a cluster, or acts for an instance, whose env marker isn't the env's."""
     cluster = Cluster(marker=marker, namespace=True, pods={("platform-backups", "drill-etcd-restore")})
     assert _run(tmp_path, monkeypatch, cluster, **run) == 1
     assert capsys.readouterr().out == f"FAIL drill: {message}\n"
@@ -442,8 +430,7 @@ def test_drill_refuses_before_any_change(
     knobs: dict, flags: dict, message: str, changes: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Rule: drill refuses a rebuild hold, a drill's leftovers (namespace, pods, or a repository, read by a probe pod it
-    then deletes), any of them it can't read, and a live template it can't find or copy, before any other change."""
+    """A drill changes something before refusing a rebuild hold, a drill's leftovers, or a live template it can't find or copy."""
     cluster = Cluster(**knobs)
     assert _run(tmp_path, monkeypatch, cluster, **flags) == 1
     assert capsys.readouterr().out == f"FAIL drill: {message}\n"
@@ -463,8 +450,7 @@ def test_cleanup_only_deletes_every_drill_leftover(
     knobs: dict, code: int, out: str, changes: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Rule: cleanup-only deletes the drill's namespace, its pods in platform-backups and its repository, and exits 1
-    when it can't."""
+    """cleanup-only leaves a drill leftover (namespace, pods, repository), or exits 0 when it can't delete one."""
     leftovers = {("platform-backups", "drill-etcd-restore"), ("platform-backups", "jarvis-drill-repo-cleanup")}
     cluster = Cluster(namespace=True, pods=leftovers, **knobs)
     assert _run(tmp_path, monkeypatch, cluster, cleanup_only=True) == code
@@ -497,8 +483,7 @@ _NO_CONTAINER = {"reason": "CreateContainerError", "message": "failed to mount /
     ],
 )
 def test_pod_that_cannot_start_fails_the_wait_at_once(status: dict, result: bool | str) -> None:
-    """Rule: a drill pod that can't be scheduled, or whose container (an injected init one too) can't be made or waits
-    on missing configuration, fails the wait at once; one still creating its container is not done yet."""
+    """A drill pod that can't start waits out its timeout, or one still creating its container fails."""
     read = ["get", "pod", "drill-etcd-restore", "-n", "platform-backups", "-o", "json"]
 
     def kubectl(args: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
@@ -556,8 +541,7 @@ _NOT_COPIED = f"{drill_tool.NOT_COPIED} etcd-snapshot-b\n"
 def test_etcd_script_restores_only_a_name_the_restic_copy_lists(
     snapshots: dict[str, int], restic: dict[str, str], code: int, out: str, tmp_path: Path
 ) -> None:
-    """Rule: the etcd pod restores the newest k3s snapshot only if restic's latest lists that very name, printing both
-    checksums; else it says not copied or no snapshot, or fails on any other restic, restore or sha256sum error."""
+    """The etcd pod restores a snapshot that restic's latest doesn't list by that name, or hides a restic, restore or sha256sum error."""
     snaps, target, bindir = (tmp_path / name for name in ("snaps", "target", "bin"))
     for path in (snaps, target, bindir):
         path.mkdir()
