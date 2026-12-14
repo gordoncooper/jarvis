@@ -160,7 +160,7 @@ def test_remove_refuses_before_any_change(tmp_path: Path, cluster: Cluster, apps
 
 
 def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
-    """remove changes something on an app already removed, or does not say that nothing is left."""
+    """remove acts on a namespace that is already gone, or does not say that nothing is left."""
     cluster = Cluster(namespace=False, pvcs=[], sources=[], flux_system=set(), secret=False)
     assert _run(tmp_path, cluster) == ["PASS notes: nothing left to remove"]
     assert _changes(cluster) == _REMOVES[2:-1]
