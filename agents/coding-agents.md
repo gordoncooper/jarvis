@@ -6,7 +6,7 @@ How an agent works on core. The brief, and the charter when the session has one,
 
 - **No real hosts, clusters or secrets.** No SSH, no `kubectl`, `helm` or `flux` against a cluster, and no `jarvis` command that reaches a host, a cluster or a secret. Never decrypt a file or read the age key, a kubeconfig, an SSH key or k3s's own files. The [deny lists](../ci/README.md#coding-agent-deny-lists) block many forms; treat the rest as blocked too. The real guard is that the agent's user holds none of those credentials. The one exception is a test env that the brief names, holding no other env's data or keys, reached only through the access the brief gives, and only within what the brief allows.
 - **No merges, tags, force-pushes or pushes to `main`.** The owner merges every PR and pushes every tag.
-- **Core holds no identity.** No env name, hostname, `dns_suffix`, `ssh_user`, owner handle or personal name ([schema/CONTRACT.md](../schema/CONTRACT.md)), and no real LAN address or numeric user ID; examples and tests use made-up or documentation ranges. A value that differs per deployment is an env setting, not a role default or a literal. A finding from one env or operator becomes a general rule or fix, never a special case.
+- **Core holds no identity.** No env name, hostname, `dns_suffix`, `ssh_user`, owner handle or personal name ([schema/CONTRACT.md](../schema/CONTRACT.md)), and no real LAN address or numeric user ID; examples and tests use made-up or documentation ranges. A value that differs per deployment is an env setting, not a role default or a literal. A finding from one env or operator becomes a general rule or fix, never a special case. The same holds, agents and private repositories included, for commit messages, branch names, PR titles, bodies, comments and reviews, and a test env's results stay in its instance repo.
 
 ## Guards already in place
 
@@ -34,6 +34,7 @@ The deny lists, `jarvis validate` (env schema, Flux identities, committed render
 - **Prefer deleting.** The PR body says what you deleted and what else you looked at deleting.
 - **Contracts are tables.** A component's `CONTRACT.md` says what it offers, what it expects and how its health is checked, and changes with the component in the same PR. Rationale goes in a code comment or the PR, not the contract.
 - **Docstrings and comments are optional and short.** None is required. Where you write one, a docstring says in one line what the function does, or what breaks if the test fails, and a comment says why where the why isn't obvious. Don't list what the code already shows, and don't copy contract text: the contract and the docs are its one home. Keep a path a test's docstring names, since `ci/select-tests` reads the test's text.
+- **Docs are lean.** They are for someone running Jarvis on their own machines: what Jarvis needs, what it does and what to do when it breaks, each fact once in its one home, as briefly as it stays clear, and a line stays only when the code relies on it or most operators would trip on it. Out: general OS, firmware and vendor how-tos, one site's setup, proofs, history (CHANGELOG's), and edge cases few will meet.
 
 ## Safety values
 
@@ -55,7 +56,7 @@ Never change a gate in the PR that has to pass it: a required check, the CI job 
 - **One batch open at a time.** The next batch starts once the last one has merged. Two build side by side only when they share no files.
 - **One writer per branch.** Before you push, check that the branch head is still the commit you started from, or the one the review named. If someone else has pushed, unless the only new commits are clean **Update branch** merges of `main`, stop and say so.
 - **Answering a review.** Do every item under its Changes, or say why not. Take a Note only where it's a line or two in a file you already touch, and say why for each one you leave. Refresh the body, then post one PR comment listing each ask and what you did, with file and line.
-- **Proven on the test env.** A PR that changes what runs on a host is run on the test env the brief names before it opens. The PR says what ran, at which commit, and what it printed.
+- **Proven on the test env.** A PR that changes what runs on a host is run on the test env the brief names before it opens. The PR says what the test env proved, in general words; the commands and output go in the env's instance-repo PR.
 - **The main agent writes.** Subagents search, read, review and run long checks. The session's main agent writes each PR's code and tests, commits and pushes; it may hand independent PRs that share no files to parallel subagents, each in its own worktree, and reviews what each made before it pushes.
 - **Fake keys in tests:** the secret scan reads every commit on every branch, so make an age key or a private key at run time, or keep one PEM literal per file and reuse it by name.
 - **Before pushing:** `bash ci/run-checks`, `bash ci/lint`, the tests near the change, and `gitleaks git . --redact --verbose --log-opts=origin/main..HEAD`. CI at the head commit is the record. After two failures on the same problem, stop and report.
