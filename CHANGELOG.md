@@ -30,6 +30,9 @@ the upgrade.
   an env more than a minor behind, merged oldest first.
 - Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
   cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
+- `jarvis node update` updates the control-plane hosts one at a time, as it does the agents. A drain
+  that a PodDisruptionBudget holds past its bound warns, naming each budget that allows no disruption,
+  and goes on with the node's update, where it stopped the run.
 
 ### Upgrading
 
