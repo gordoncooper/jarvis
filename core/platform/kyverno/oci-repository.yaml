@@ -12,6 +12,7 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
+  # No spec.verify: Kyverno signs its charts into ghcr.io/kyverno/signatures, a repository Flux's verify can't name.
   url: oci://ghcr.io/kyverno/charts/kyverno
   ref:
     tag: "3.10.0"

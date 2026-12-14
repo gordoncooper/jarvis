@@ -16,12 +16,6 @@
   },
   "packageRules": [
     {
-      "description": "mise-action's own reading of its version input moves the version without the checksum beside it; the custom manager below moves both.",
-      "matchManagers": ["github-actions"],
-      "matchDepNames": ["jdx/mise"],
-      "enabled": false
-    },
-    {
       "description": "The flux CLI (mise.toml) moves with the Flux version core's FluxInstance runs, so an operator's CLI matches the cluster.",
       "groupName": "flux",
       "matchPackageNames": ["fluxcd/flux2"]
@@ -171,14 +165,6 @@
     }
   ],
   "customManagers": [
-    {
-      "customType": "regex",
-      "description": "The mise release mise-action installs in core's workflows and the app-check Action, with the sha256 of its linux-x64 binary, which mise-action checks: Renovate reads the new release's SHASUMS256.txt and writes both.",
-      "managerFilePatterns": ["/^\\.github\\/(workflows\\/[^/]+|actions\\/app-check\\/action)\\.yml$/"],
-      "matchStrings": ["\\n\\s+version: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n\\s+sha256: (?<currentDigest>[0-9a-f]{64})\\n"],
-      "datasourceTemplate": "github-release-attachments",
-      "depNameTemplate": "jdx/mise"
-    },
     {
       "customType": "jsonata",
       "description": "Core's k3s release in infra/ansible/group_vars/all.yml, which every env runs unless it overrides it, with its checksum: Renovate reads the new release's sha256sum-amd64.txt and writes k3s_sha256, which comes after k3s_version. The dep is named after its key, where Renovate starts looking for both values in the file (a JSONata match gives no span to replace).",

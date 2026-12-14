@@ -933,33 +933,38 @@ def _pins_commit(env_dir: Path, ref: str, commit: str) -> None:
                                                                 "spec": {"ref": {"name": ref, "commit": commit}}}), encoding="utf-8")  # fmt: skip
 
 
+_RUNS_CACHED = (0, "WARN jarvis: {values}: core_git_repo_url is not set; core v1.0.0 runs from its cached checkout at {commit}\n")
+_UNSET = (3, "REFUSE jarvis: {values}: core_git_repo_url is not set\n")
+
+
 @pytest.mark.parametrize(
-    ("ref", "rendered", "out"),
+    ("ref", "rendered", "cached", "out"),
     [
-        pytest.param("refs/tags/v1.0.0", True, (0, "WARN jarvis: {values}: core_git_repo_url is not set; core v1.0.0 runs from"
-                     " its cached checkout\n"), id="the-cached-commit-the-render-pins"),
-        pytest.param("refs/tags/v1.0.0", False, (3, "REFUSE jarvis: {values}: core_git_repo_url is not set\n"), id="no-render-pins-it"),
-        pytest.param("refs/heads/main", True, (3, "REFUSE jarvis: {values}: core_git_repo_url is not set\n"), id="a-branch"),
+        pytest.param("refs/tags/v1.0.0", True, True, _RUNS_CACHED, id="the-commit-the-render-pins"),
+        pytest.param("refs/tags/v1.0.0", False, True, _RUNS_CACHED, id="the-tags-cached-checkout"),
+        pytest.param("refs/tags/v1.0.0", False, False, _UNSET, id="nothing-cached"),
+        pytest.param("refs/heads/main", True, True, _UNSET, id="a-branch"),
     ],
 )
-def test_without_core_git_repo_url_only_the_cached_commit_its_render_pins_runs(
-    tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed, ref: str, rendered: bool, out: tuple[int, str]
-) -> None:
-    """An env with no core_git_repo_url runs a commit no render pins, or a branch's tip, instead of exiting 3."""
+def test_without_core_git_repo_url_a_cached_checkout_of_the_tag_runs(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                    capsys, handed, ref: str, rendered: bool, cached: bool,
+                                                                    out: tuple[int, str]) -> None:  # fmt: skip
+    """An env with no core_git_repo_url refuses a tag it has cached, or runs one it can't fetch or a branch's tip, without a WARN or REFUSE."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
-    cached = cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    commit = git(core, "rev-parse", "v1.0.0^{commit}")
+    checkout = cli_core.checkout_tag(f"file://{core}", "v1.0.0") if cached else None
     env_dir = _env(instance := _repo(tmp_path / "instance"), "env-x", ref)
     if rendered:
-        _pins_commit(env_dir, ref, git(core, "rev-parse", "v1.0.0^{commit}"))
+        _pins_commit(env_dir, ref, commit)
     monkeypatch.chdir(instance)
     try:
         code = cli.main(["render", "--check"])
     except SystemExit as stop:
         code = stop.code
     status, err = out
-    assert (code, capsys.readouterr()) == (status, ("", err.format(values=env_dir / "values" / "cluster-vars.yaml")))
-    assert handed == ([(cached, ["render", "--check"])] if status == 0 else [])
+    assert (code, capsys.readouterr()) == (status, ("", err.format(values=env_dir / "values" / "cluster-vars.yaml", commit=commit[:12])))
+    assert handed == ([(checkout, ["render", "--check"])] if status == 0 else [])
 
 
 def test_a_moved_tag_runs_only_where_no_cached_checkout_holds_the_commit_the_render_pins(
@@ -989,6 +994,40 @@ def test_a_moved_tag_runs_only_where_no_cached_checkout_holds_the_commit_the_ren
                                        f" running {moved[:12]}, which a render pins\n")  # fmt: skip
     assert handed == [(first, ["render", "--check"]), (second, ["render", "--check"])]
     assert (first.name, (second / "file").read_text(encoding="utf-8")) == (f"v1.0.0-{pinned}", "two\n")
+
+
+def test_a_tag_whose_commit_cant_be_read_runs_its_newest_cached_checkout(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                         capsys, handed) -> None:  # fmt: skip
+    """A tag the controller has cached fails offline, or runs without a WARN naming why and which commit."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
+    cached = cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    url = str(tmp_path / "no-such-repository")
+    _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/tags/v1.0.0", url)
+    monkeypatch.chdir(instance)
+    with pytest.raises(SystemExit):
+        cli.main(["render", "--check"])
+    reason = _git_reason("ls-remote", url, "refs/tags/v1.0.0", "refs/tags/v1.0.0^{}")
+    assert capsys.readouterr() == ("", f"WARN jarvis: core v1.0.0: cannot read refs/tags/v1.0.0 from {url}: {reason}; check"
+                                       f" core_git_repo_url; core v1.0.0 runs from its cached checkout at {git(core, 'rev-parse', 'HEAD')[:12]}\n")  # fmt: skip
+    assert handed == [(cached, ["render", "--check"])]
+
+
+def test_a_render_of_another_tag_pins_nothing_for_the_new_one(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              capsys, handed) -> None:  # fmt: skip
+    """A pin moved before its render runs the old tag's commit, or warns that the new tag moved."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
+    old = cli_core.checkout_tag(f"file://{core}", "v1.0.0")
+    git(core, "commit", "-q", "--allow-empty", "-m", "two")
+    git(core, "tag", "-a", "v1.1.0", "-m", "v1.1.0")
+    env_dir = _env(instance := _repo(tmp_path / "instance"), "env-x", "refs/tags/v1.1.0", f"file://{core}")
+    _pins_commit(env_dir, "refs/tags/v1.0.0", old.name.rpartition("-")[2])
+    monkeypatch.chdir(instance)
+    with pytest.raises(SystemExit):
+        cli.main(["render", "--check"])
+    assert capsys.readouterr() == ("", "")
+    assert handed == [(tmp_path / "cache" / "jarvis" / "core" / f"v1.1.0-{git(core, 'rev-parse', 'HEAD')}", ["render", "--check"])]
 
 
 @pytest.mark.parametrize(

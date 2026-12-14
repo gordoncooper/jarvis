@@ -16,7 +16,7 @@ The Flux Operator and the Flux controllers it installs, bootstrapped once by Ans
 
 | What | From |
 | --- | --- |
-| `flux/sync.yaml`: GitRepository `flux-system` (`flux_git_repo_url` at `flux_git_ref`, including `core` at `core/`), GitRepository `core` (`core_git_repo_url` at `core_git_ref`, public), root Kustomization `flux-system` applying `./envs/<env>/flux` with `postBuild.substitute: {jarvis_env: <env>}` | `jarvis render` |
+| `flux/sync.yaml`: GitRepository `flux-system` (`flux_git_repo_url` at `flux_git_ref`, including `core` at `core/`), GitRepository `core` (`core_git_repo_url` at `core_git_ref`, public; for a tag, at the commit the render's core holds for it, `ref.commit`, read hourly), root Kustomization `flux-system` applying `./envs/<env>/flux` with `postBuild.substitute: {jarvis_env: <env>}` | `jarvis render` |
 | Every other Kustomization and HelmRelease names `spec.serviceAccountName` | policy `flux-identity` (`jarvis validate`'s `policies`) |
 
 ## Health

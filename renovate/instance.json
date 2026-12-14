@@ -13,7 +13,7 @@
       "prBodyNotes": ["Follow this release's **Upgrading** notes in core's `CHANGELOG.md`."]
     },
     {
-      "description": "The instance workflow (uses: <owner>/jarvis/.github/workflows/instance.yml@<tag>) and this preset's own ref move together, in a PR of their own: the workflow checks each env with the core that env pins, so it may move before or after any env. Merge it first when a release's Upgrading says so.",
+      "description": "The instance workflow (uses: <owner>/jarvis/.github/workflows/instance.yml@<commit> # <tag>, or @<tag> from an older jarvis init) and this preset's own ref move together, in a PR of their own: the workflow checks each env with the core that env pins, so it may move before or after any env. Merge it first when a release's Upgrading says so.",
       "groupName": "jarvis core workflow and preset",
       "matchManagers": ["github-actions", "renovate-config"],
       "matchDepNames": ["/^[^/]+/jarvis$/"]

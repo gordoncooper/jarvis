@@ -41,7 +41,7 @@ def tag_commit(core_root: Path, ref: str) -> str | None:
 
 
 def running_commit(core_root: Path, env: str, ref: str) -> str | None:
-    """The commit this core runs from when it is the env's tag pin (ref); None for a branch, or an unpinned run (--core)."""
+    """The commit this core runs from when it is a clean checkout of the env's tag (ref); else None (a branch, or --core elsewhere)."""
     return None if pin_problem(core_root, env, ref) else tag_commit(core_root, ref)
 
 

@@ -7,7 +7,7 @@ cert-manager signs every certificate from the env's internal CA, the Gateway's w
 | What | Detail |
 | --- | --- |
 | ClusterIssuer `internal-ca` | Signs from Secret `platform-cert-manager/cert-manager-ca` |
-| HelmRelease `cert-manager` | OCI chart `quay.io/jetstack/charts/cert-manager`, pinned by tag and digest in `oci-repository.yaml`, signature not checked (cert-manager signs it with its own key over SHA-512, which Flux's `spec.verify` can't check); `crds.enabled`, images digest-pinned |
+| HelmRelease `cert-manager` | OCI chart `quay.io/jetstack/charts/cert-manager`, pinned by tag and digest in `oci-repository.yaml`, signature not checked; `crds.enabled`, images digest-pinned |
 
 ## Expects
 
