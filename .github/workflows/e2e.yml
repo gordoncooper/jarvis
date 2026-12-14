@@ -1,6 +1,6 @@
 name: e2e
 
-# A real cluster from this commit, in two legs (ci/README.md, End to end).
+# A real cluster from this commit (ci/README.md, End to end).
 on:
   push:
     tags:
@@ -53,9 +53,7 @@ jobs:
     name: cluster (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Every feature on, and core only: each feature's switch proven both ways. Each leg's nodes are k3d's names less
-    # k3d-<env>-, with their roles: every feature on runs on three, a dedicated control plane that backs up and two
-    # agents that run the workloads and serve the LAN; core only on one.
+    # Each feature's switch proven both ways. nodes: k3d's node names less k3d-<env>-, with their roles.
     strategy:
       fail-fast: false
       matrix:
@@ -68,12 +66,10 @@ jobs:
             nodes: server-0:control_plane,backup,edge
     env:
       E2E_ENV: e2e
-      # The root source's branch, in the env's own repository on the runner (ci/e2e/env-repo).
       E2E_BRANCH: main
       KUBECONFIG: /home/runner/.kube/jarvis-e2e.yaml
-      # What the run writes to an app's volume, and reads back from each restore and copy.
       E2E_MARKER: run ${{ github.run_id }} attempt ${{ github.run_attempt }}
-      # The off-host target's data, on the runner beside the node's backup folder, so it outlives the cluster.
+      # On the runner, so the off-host copy outlives the cluster.
       E2E_OFFSITE: /var/lib/e2e-offsite
     steps:
       - name: Checkout
@@ -86,7 +82,7 @@ jobs:
         with:
           version: 2026.12.6
           install_args: --locked
-          # mise.dev.toml's tools too (k3d), for this step and every later one (MISE_ENV).
+          # mise.dev.toml's tools too (k3d).
           mise_env: dev
           # The tools' own directories on PATH, not shims, which resolve per directory.
           add_shims_to_path: false
@@ -96,8 +92,6 @@ jobs:
           mise bin-paths >> "${GITHUB_PATH}"
           mise exec -- uv sync --frozen
 
-      # The example apps' repository (jarvis/kit/examples-apps.yaml) with every tag, which the env's
-      # checks read each app at (jarvis/apps/checkout.py).
       - name: Check out the apps repository with its tags
         run: |
           set -euo pipefail
@@ -109,7 +103,7 @@ jobs:
       - name: Make the throwaway env, and serve it to Flux from the runner
         env:
           FEATURES_FLAG: ${{ matrix.features == 'all' && '--every-feature' || '' }}
-          # The commit under test, read from this repository: a pull request's own ref, which a fork's has here too.
+          # A pull request's own ref, which a fork's pull request has here too.
           CORE_REF: ${{ github.event.pull_request.number && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           NODES: ${{ matrix.nodes }}
         run: |
@@ -124,7 +118,6 @@ jobs:
             "${nodes[@]}" ${FEATURES_FLAG}
           ci/e2e/env-repo serve
 
-      # ci/e2e/cluster's three steps, which the rebuild below runs again.
       - name: Create the k3d cluster at the env's k3s version
         run: ci/e2e/cluster create
 
@@ -134,9 +127,7 @@ jobs:
       - name: Wait for every Kustomization and HelmRelease
         run: ci/e2e/cluster wait
 
-      # The off-host copy's target: a rest-server in the cluster, at the address the env sealed (ci/tests/sample.py,
-      # OFFSITE_TARGET), as testapp stands in for the alerts target. It runs core's rest-server image, with no login,
-      # and keeps its data in $E2E_OFFSITE on the runner, so the rebuild below finds the copy after the cluster is gone.
+      # At the address the env sealed (ci/tests/sample.py, OFFSITE_TARGET), with no login.
       - name: The off-host copy's target runs in the cluster
         if: matrix.features == 'all'
         run: |
@@ -194,7 +185,6 @@ jobs:
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
-          # Each pin, and how the env's render runs the app: its deploy/ Kustomization, or its chart's HelmRelease.
           pins="$(.venv/bin/python -c '
           import sys, yaml
           charts = {d["metadata"]["name"] for d in yaml.safe_load_all(open(sys.argv[2])) if d and d["kind"] == "HelmRelease"}
@@ -203,7 +193,7 @@ jobs:
           ' "${env_dir}/values/apps.yaml" "${env_dir}/flux/generated/apps.yaml")"
           [[ -n "${pins}" ]] || { echo "no app pins"; exit 1; }
           while read -r app version kind; do
-            # The env's wiring makes the app file's Kustomization, then the app's own; wait for each to exist, then apply.
+            # The wiring makes each object in turn: wait for it to exist, then for Ready.
             for object in "kustomization/app-${app}-file" "${kind}/app-${app}"; do
               for attempt in $(seq 1 60); do
                 kubectl -n flux-system get "${object}" >/dev/null 2>&1 && break
@@ -221,9 +211,8 @@ jobs:
             done
             kubectl -n "app-${app}" wait --for=condition=Available deployment --all --timeout=10m
           done <<<"${pins}"
-          # hello-web through Traefik, on the cluster CA's certificate; then its needs: the env provides its
-          # files from notes:http, and nothing from lan-demo (the default-deny egress drops it: 502 or 504).
-          # /notes/ can read 502 for a moment after / answers, so both are waited for, within one bound.
+          # /blocked/ is lan-demo, which nothing grants: the default-deny egress gives 502 or 504.
+          # /notes/ can read 502 for a moment after / answers, so both are waited for.
           host="hello-web.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
           code() { curl -sS --cacert "${env_dir}/ca.crt" -o /dev/null -w '%{http_code}' --max-time 20 "https://${host}$1" || true; }
           for attempt in $(seq 1 30); do
@@ -234,10 +223,7 @@ jobs:
           echo "${host}: / ${root}, /notes/ ${notes}, /blocked/ ${blocked}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${root}" == 200 && "${notes}" == 200 && "${blocked}" =~ ^50[24]$ ]]
 
-      # Where the apps run, and where the LAN reaches them: each app's pods and volumes on a workers host (none on the
-      # dedicated control plane, which the label play taints), Traefik's and App DNS's LoadBalancers at every edge
-      # host's address and no other, and at each of those addresses App DNS answering an app's name with all of them and
-      # Traefik serving it. Later steps read EDGE_ADDRESSES and WORKERS.
+      # Later steps read WORKERS and EDGE_ADDRESSES.
       - name: Apps run on the workers, and every edge node serves Traefik and App DNS
         if: matrix.features == 'all'
         run: |
@@ -257,7 +243,6 @@ jobs:
             kubectl get node "${node}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}'
           done | sort | paste -sd' ')"
           printf 'WORKERS=%s\nEDGE_ADDRESSES=%s\n' "${workers}" "${edge_addresses}" >> "${GITHUB_ENV}"
-          # "<what> <namespace>/<name> <node>" for each app pod and each volume an app's claim holds (local-path's node).
           pods="$(kubectl get pods -A -o json | jq -r '.items[] | select(.metadata.namespace | startswith("app-"))
             | "pod \(.metadata.namespace)/\(.metadata.name) \(.spec.nodeName // "unscheduled")"')"
           volumes="$(kubectl get pv -o json | jq -r '.items[] | select((.spec.claimRef.namespace // "") | startswith("app-"))
@@ -268,7 +253,7 @@ jobs:
           grep -q '^pod ' <<<"${placed}" && grep -q '^volume ' <<<"${placed}" || fail "no app pod or no app volume to place"
           off="$(awk -v workers=" ${workers} " 'index(workers, " " $3 " ") == 0' <<<"${placed}")"
           [[ -z "${off}" ]] || fail "not on a workers host (${workers}): ${off//$'\n'/; }"
-          # ServiceLB gives a LoadBalancer the address of each edge host once its svclb pod runs there.
+          # ServiceLB adds each edge address once its svclb pod runs there.
           balanced() {
             kubectl -n "$1" get services -o json \
               | jq -r '[.items[] | select(.spec.type == "LoadBalancer") | .status.loadBalancer.ingress[]?.ip] | unique | .[]' | sort | paste -sd' '
@@ -290,10 +275,7 @@ jobs:
             echo "edge ${at}: App DNS answers ${host} with ${answer}, and Traefik serves it" | tee -a "${GITHUB_STEP_SUMMARY}"
           done
 
-      # What the env opens is the render's: hello-web asks for the internet and needs files, and the env's
-      # internet and provide files notes:http open them (env-internet; env-need-files, with notes' env-from-hello-web-files).
-      # Without the grants the render drops them, Flux prunes them, and hello-web's connection to github.com (a host e2e
-      # already reaches) and its /notes/ are refused; with them back, both open again. No app tag moves.
+      # github.com is a host e2e already reaches. No app tag moves.
       - name: hello-web's internet and files open and close with the env's grants
         if: matrix.features == 'all'
         run: |
@@ -341,9 +323,7 @@ jobs:
           until_ reach
           echo "hello-web: internet and files open with the env's grants, closed without them, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # Each app's tenant, flux-system/app-<name>, which kustomize-controller impersonates for the
-      # app, read live: what it may do, what admission refuses it, how its Kustomizations and
-      # release run, what its sources hold, and the bindings that hold it.
+      # An app's tenant is flux-system/app-<name>, which kustomize-controller impersonates for it.
       - name: Each app's tenant stays in its namespace and on the kinds an app ships
         if: matrix.features == 'all'
         run: |
@@ -361,15 +341,13 @@ jobs:
             for app in "${apps[@]}"; do kubectl -n "app-${app}" delete rolebinding e2e-tenant-admin --ignore-not-found >/dev/null; done
           }
           trap cleanup EXIT
-          # Every rule an account holds in a namespace, as "<group>/<resource> <verbs>" lines; a
-          # ClusterRoleBinding's rules show in every namespace.
           rules() {
             printf '{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectRulesReview", "spec": {"namespace": "%s"}}' "$2" \
               | kubectl create --validate=false --as="$1" -o json -f - \
               | jq -r '[.status.resourceRules[] | .apiGroups[] as $group | .resources[] as $resource
                         | "\($group)/\($resource) \(.verbs | sort | join(","))"] | sort | .[]'
           }
-          # The tenant's, less what Kubernetes gives every service account (an unbound one's).
+          # Less what Kubernetes gives every service account.
           rights() {
             local own every
             own="$(rules "system:serviceaccount:flux-system:app-$1" "$2")"
@@ -397,7 +375,7 @@ jobs:
             [[ "${out}" == *"ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request: "* ]] \
               || fail "app-$1 in $2: ${out}"
           }
-          # The files a source's artifact holds (its tarball lists folders too).
+          # -type f: the tarball lists folders too.
           files() {
             local url dir
             url="$(kubectl -n flux-system get gitrepository "$1" -o jsonpath='{.status.artifact.url}')"
@@ -412,14 +390,13 @@ jobs:
           done
           for i in "${!apps[@]}"; do
             app="${apps[$i]}" other="${apps[$(( (i + 1) % ${#apps[@]} ))]}"
-            # Its rights: the shipped kinds in its own namespace, with no * and no subresource; nothing anywhere else.
             held="$(rights "${app}" "app-${app}")"
             [[ "${held}" == "${shipped}" ]] || fail "app-${app} in app-${app} holds: ${held}"
             for ns in flux-system platform-backups kube-system "app-${other}"; do
               held="$(rights "${app}" "${ns}")"
               [[ -z "${held}" ]] || fail "app-${app} holds in ${ns}: ${held}"
             done
-            # What RBAC would allow, app-tenant still refuses: an edit to its namespace's isolation, and another app's namespace.
+            # Admin for a moment, so each refusal is app-tenant's, not RBAC's.
             for ns in "app-${app}" "app-${other}"; do
               kubectl -n "${ns}" create rolebinding e2e-tenant-admin --clusterrole=admin --serviceaccount="flux-system:app-${app}" >/dev/null
             done
@@ -430,8 +407,6 @@ jobs:
               \"subjects\": [{\"kind\": \"ServiceAccount\", \"name\": \"app-${app}\", \"namespace\": \"flux-system\"}]}" rolebindings
             refused "${app}" "app-${other}" '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e2e-tenant"}}' configmaps
             for ns in "app-${app}" "app-${other}"; do kubectl -n "${ns}" delete rolebinding e2e-tenant-admin >/dev/null; done
-            # How Flux runs it: as the tenant, into its namespace, from its own source, decrypting nothing and substituting
-            # app_host, and for deploy/ the network ConfigMap the render writes in flux-system, which the tenant cannot.
             kustomizations=("app-${app}-file")
             if kubectl -n flux-system get helmrelease "app-${app}" >/dev/null 2>&1; then
               holds "$(kubectl -n flux-system get helmrelease "app-${app}" -o json)" \
@@ -450,7 +425,6 @@ jobs:
                    and ((.postBuild.substitute // {}) | keys - ["app_host"]) == []' \
                 "Kustomization ${name}" --arg ns "app-${app}" --arg name "${name}"
             done
-            # What its sources hold: its app file, and its deploy/ folder, nothing else of the apps repository.
             held="$(files "app-${app}-file")"
             [[ "${held}" == "${app}/app.yaml" ]] || fail "app-${app}-file holds: ${held}"
             if [[ " ${kustomizations[*]} " == *" app-${app} "* ]]; then
@@ -458,7 +432,6 @@ jobs:
               [[ -n "${held}" && -z "$(grep -v "^${app}/deploy/" <<<"${held}" || true)" ]] || fail "app-${app} holds: ${held}"
             fi
           done
-          # The policies that hold every tenant, each bound to deny; app-file refuses where a namespace has no App.
           for policy in app-identity app-tenant app-file app-grants; do
             holds "$(kubectl get validatingadmissionpolicybinding "${policy}" -o json)" \
               '.spec.policyName == $policy and .spec.validationActions == ["Deny"]' "binding ${policy}" --arg policy "${policy}"
@@ -468,10 +441,6 @@ jobs:
           echo "tenants of ${apps[*]}: own namespace and shipped kinds only, Flux runs as each, sources hold their app only" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # The core door admits routes only from namespaces labelled with a core layer, which an app's
-      # never is, and port 80's listener only from core's Gateway namespace: a route offered from an
-      # app's namespace, for a name each listener covers, is refused by both. Port 80 answers a core
-      # name and an app's with a redirect to https.
       - name: An app's route attaches to neither the core door nor port 80, and port 80 redirects
         if: matrix.features == 'all'
         run: |
@@ -508,9 +477,6 @@ jobs:
             [[ "${answer}" == "302 https://${host}/a/b?c=d" ]] || { echo "::error::port 80 did not redirect ${host} to https"; exit 1; }
           done
 
-      # lan-demo's named port http on the LAN at the env's number, by its app's name: core's LoadBalancer lan-http takes
-      # the number from the env's lan-port line and the target from lan-demo's Service (8080), and App DNS answers
-      # lan-demo.apps.<dns suffix> with its addresses.
       - name: lan-demo's LAN port answers at its name, on the env's number
         if: matrix.features == 'all'
         run: |
@@ -521,7 +487,7 @@ jobs:
             if g.startswith("lan-port http ")))' "${env_dir}/values/apps.yaml")"
           [[ "$(kubectl -n app-lan-demo get service lan-demo -o jsonpath='{.spec.type}/{.spec.ports[0].port}')" == ClusterIP/8080 && "${port}" != 8080 ]] \
             || { echo "::error::lan-demo's own Service is not ClusterIP on 8080, or the env's number is not another"; exit 1; }
-          # Every edge host's address, as for Traefik's: ServiceLB adds each once its svclb pod runs there.
+          # As for Traefik's, above.
           for attempt in $(seq 1 30); do
             lb="$(kubectl -n app-lan-demo get service lan-http -o json 2>/dev/null \
               | jq -r '[.status.loadBalancer.ingress[]?.ip] | unique | .[]' | sort | paste -sd' ' || true)"
@@ -535,8 +501,7 @@ jobs:
             sleep 5
           done
           [[ "${address}" == "${lb}" ]] || { echo "::error::App DNS answered ${host} with '${address}', not ${lb}"; exit 1; }
-          # The LoadBalancer can refuse for a moment after k3s gives it its address: retry, within the
-          # same bound as the dig loop.
+          # The LoadBalancer can refuse for a moment after k3s gives it its address.
           for at in ${address}; do
             for attempt in $(seq 1 30); do
               curl -sS -f -o /dev/null --max-time 20 --resolve "${host}:${port}:${at}" "http://${host}:${port}/health" && break
@@ -546,9 +511,6 @@ jobs:
           done
           echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # A hosted app's backup and restore, with its own credential on the apps rest-server: a file
-      # written to notes reaches a fresh backup. jarvis restore puts it back twice: once deleted
-      # while notes runs, which restore quiesces and brings back, and once with its volume lost.
       - name: A hosted app's volume backs up and restores
         if: matrix.features == 'all'
         run: |
@@ -574,7 +536,6 @@ jobs:
             [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
             sleep 10
           done
-          # Core's pvc-backup enrolls only core's namespaces: the source is the app's own, on the apps server.
           core_password="$(kubectl -n platform-backups get secret backups-restic -o jsonpath='{.data.RESTIC_PASSWORD}')"
           app_password="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_PASSWORD}')"
           repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
@@ -587,17 +548,14 @@ jobs:
               sleep 5
             done
           }
-          # In place: restore suspends notes' wiring, scales it down, restores, and undoes both.
           get -f -X DELETE "${url}"
           [[ "$(get -o /dev/null -w '%{http_code}' "${url}")" == 404 ]]
           .venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
           [[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
           back "deleted"
-          # Lose the volume: its claim deleted and made again, unbound, with notes stopped and its
-          # wiring suspended. The API server defaults what it defaulted before, so Flux's manifest
-          # still owns the claim. jarvis restore's mover is its first consumer, so the claim binds
-          # where that mover runs, and the restore fills it.
+          # The claim made again, unbound: the API server defaults it as before, so Flux still owns it,
+          # and restore's mover, its first consumer, binds it where the mover runs.
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":true}}'
           kubectl -n app-notes scale deployment notes --replicas=0
           kubectl -n app-notes get pvc data -o json | jq '{apiVersion, kind,
@@ -611,7 +569,6 @@ jobs:
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":false}}'
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
           back "volume lost"
-          # The mover bound the new claim on a workers host, as notes' pods are placed, across nodes from the apps rest-server.
           volume="$(kubectl get pv "$(kubectl -n app-notes get pvc data -o jsonpath='{.spec.volumeName}')" -o json \
             | jq -r '[.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]? | select(.key == "kubernetes.io/hostname") | .values[]] | first // "unplaced"')"
           server="$(kubectl -n platform-backups get pods -l app.kubernetes.io/name=restic-apps -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)"
@@ -619,37 +576,30 @@ jobs:
           echo "notes: ${url} backed up, then restored deleted and with its volume lost; its volume on ${volume}, the apps rest-server on ${server:-?}" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # The standing checks, then each enabled capability's short-lived probe (jarvis/verify/smoke.py).
       - name: jarvis verify --smoke
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
 
-      # App DNS switched off on the running cluster, as its contract's Turn it off says, then on again; k3d runs no host
-      # step (quickstart's node does). What the switch took out is read from Flux's inventories: each of those objects is
-      # gone, none waits on a finalizer, nothing Helm made for a pruned release outlives it, and switching back on puts
-      # back exactly what went. jarvis verify passes each way.
+      # k3d runs no host step; quickstart's node proves App DNS's.
       - name: App DNS switched off and on again on the running cluster
         if: matrix.features == 'all'
         run: |
           set -euo pipefail
           shopt -s inherit_errexit
           fail() { echo "::error::$*"; exit 1; }
-          # Every object Flux's Kustomizations hold, one "<Kind>[.<group>] <namespace or -> <name>" line each, from each
-          # inventory id "<namespace>_<name>_<group>_<Kind>" (a name's ":" is written "__").
+          # Inventory ids are "<namespace>_<name>_<group>_<Kind>", a name's ":" written "__".
           applied() {
             kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A -o json \
               | jq -r '.items[].status.inventory.entries[]?.id | split("_") as $f | ($f | length) as $n
                   | "\($f[$n - 1])\(if $f[$n - 2] == "" then "" else "." + $f[$n - 2] end) \(if $f[0] == "" then "-" else $f[0] end) \($f[1:$n - 2] | join("_") | gsub("__"; ":"))"' \
               | LC_ALL=C sort -u
           }
-          # Every object a HelmRelease's Helm made, by the labels helm-controller puts on each, one
-          # "<release namespace>/<release> <kind>/<namespace or ->/<name>" line each.
+          # By the labels helm-controller puts on what Helm makes.
           made() {
             kubectl get "$(kubectl api-resources --verbs=list -o name | grep -v '\.metrics\.k8s\.io$' | paste -sd, -)" -A \
               -l helm.toolkit.fluxcd.io/name -o json \
               | jq -r '.items[] | .metadata as $m | "\($m.labels["helm.toolkit.fluxcd.io/namespace"])/\($m.labels["helm.toolkit.fluxcd.io/name"]) \(.kind)/\($m.namespace // "-")/\($m.name)"' \
               | LC_ALL=C sort -u
           }
-          # Each listed object that still exists, with its finalizers.
           left() {
             local kind namespace name got
             while read -r kind namespace name; do
@@ -663,8 +613,6 @@ jobs:
                 '"\($what): finalizers \((.metadata.finalizers // []) + (.spec.finalizers // []) | join(",")), deleting since \(.metadata.deletionTimestamp // "never")"' <<<"${got}"
             done <<<"$1"
           }
-          # App DNS on or off as its contract says: the switch, render, commit and push; then Flux reads the commit, and
-          # jarvis verify passes once Flux has applied it.
           switch() {
             .venv/bin/python -c '
           import sys, yaml
@@ -700,7 +648,6 @@ jobs:
           gone="$(LC_ALL=C comm -23 <(printf '%s\n' "${before}") <(printf '%s\n' "${after}"))"
           [[ -n "${gone}" ]] || fail "switching App DNS off took nothing out of Flux's inventories"
           printf '%s\n' "${gone}" | sed 's/^/pruned: /' | tee -a "${GITHUB_STEP_SUMMARY}"
-          # What each pruned HelmRelease's Helm made, as found while it ran: "<kind>/<namespace or ->/<name>" lines.
           helm_made=""
           for release in $(awk '$1 == "HelmRelease.helm.toolkit.fluxcd.io" {print $2 "/" $3}' <<<"${gone}"); do
             found="$(awk -v release="${release}" '$1 == release {print $2}' <<<"${made_before}")"
@@ -720,15 +667,13 @@ jobs:
           switch on
           back="$(applied)"
           [[ "${back}" == "${before}" ]] || fail "switching App DNS back on changed Flux's inventories: $(diff <(printf '%s\n' "${before}") <(printf '%s\n' "${back}") | tr '\n' ' ' || true)"
-          # Each pruned object is back, so left() finds every one: its lookups read live objects, and the wait above
-          # can't pass by looking up the wrong name or namespace.
+          # left() finds each again, so the wait above can't have passed on a wrong lookup.
           found="$(left "${gone}")"
           [[ "$(grep -c . <<<"${found}" || true)" == "$(wc -l <<<"${gone}")" ]] \
             || fail "with App DNS back on, left() finds only: ${found//$'\n'/; }"
           echo "App DNS on: left() finds each of the $(wc -l <<<"${gone}") pruned objects again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # The env seals testapp as its alerts target (ci/tests/sample.py, ALERTS_TARGET): a Kustomization
-      # that cannot build raises an error event, and notification-controller POSTs it there.
+      # testapp is the env's sealed alerts target (ci/tests/sample.py, ALERTS_TARGET).
       - name: A failed reconcile reaches the alerts target
         if: matrix.features == 'all'
         run: |
@@ -761,7 +706,7 @@ jobs:
       - name: Take an etcd snapshot and copy it, as the schedules would
         run: |
           set -euo pipefail
-          # k3s's own schedule is every 12 h and the copy runs after it; the drill restores the newest copy.
+          # k3s snapshots every 12 h; the drill needs a copy now.
           backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
           # The save subcommand does not read the server's flags; give it the same snapshot dir.
           node="k3d-${E2E_ENV}-server-0"
@@ -783,8 +728,7 @@ jobs:
             || { kubectl -n platform-backups logs job/etcd-snapshots-e2e --all-containers --tail 50 || true; exit 1; }
           kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":false}}'
 
-      # One off-host copy, as the nightly schedule runs it, then notes' file read back from its copy, with notes' own
-      # password (an app's repository is copied with its app's password on both sides): the copy holds the data.
+      # An app's repository is copied with the app's own password on both sides.
       - name: The off-host copy holds notes' file
         if: matrix.features == 'all'
         run: |
@@ -822,18 +766,14 @@ jobs:
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # The cluster lost with its backup node's data disk and rebuilt, as docs/backups.md's Rebuild a dead node says, its
-      # server steps after "Data disk lost": the k3d cluster deleted and its backup folder emptied; on the new cluster, before Flux, the
-      # repositories copied back from the off-host copy as written (its target, its data kept on the runner, run again);
-      # then Flux bootstrapped, where the rebuild hold appears over them. jarvis restore --all puts notes' file back,
-      # notes' backups go on from the restored volume, and verify passes.
+      # docs/backups.md's Rebuild a dead node, from "Data disk lost"; the runner is the backup node.
       - name: The cluster rebuilt from the off-host copy, its backup folder lost
         if: matrix.features == 'all'
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
-          # host-etcd-snapshots and the repository of each PVC the env still has that backs up, as restore --all selects them.
+          # The repositories restore --all selects.
           repos="host-etcd-snapshots $(kubectl get pvc -A -o json | .venv/bin/python -c 'import json, sys
           from jarvis.backups.restore import eligible
           for claim in json.load(sys.stdin)["items"]:
@@ -854,15 +794,15 @@ jobs:
             [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
             sleep 1
           done
-          # Step 1: each password, read with the env's working key into a mode 0600 file; core's sops is this checkout's.
+          # The runbook's step 1, with this checkout's sops.
           umask 077
           sealed() { SOPS_AGE_KEY_FILE="${RUNNER_TEMP}/age/keys.txt" "$(mise which sops)" -d --extract "[\"stringData\"][\"$2\"]" "${env_dir}/secrets/$1"; }
           sealed backups-restic.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-local"
           sealed backups-offsite.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-off-host"
-          # <target>: the copy's RESTIC_REPOSITORY, reached from the runner through the port-forward.
+          # The runbook's <target>, through the port-forward.
           target="$(sealed backups-offsite.sops.yaml RESTIC_REPOSITORY)"
           target="rest:http://127.0.0.1:18000/${target#rest:http://*/}"
-          # Step 2, as root on the backup node, which the runner is, with core's restic: an app's repository with its own password.
+          # The runbook's step 2; an app's repository has its own password.
           restic="$(mise which restic)"
           for repo in ${repos}; do
             local_password="${RUNNER_TEMP}/password-local" off_host_password="${RUNNER_TEMP}/password-off-host"
@@ -884,11 +824,10 @@ jobs:
           echo "rebuild hold: ${held//$'\n'/ }" | tee -a "${GITHUB_STEP_SUMMARY}"
           grep -qx 'ns-app-notes/pvc-data' <<<"${held}" || { echo "::error::the rebuild hold does not hold notes' repository"; exit 1; }
           ci/e2e/cluster wait
-          # notes' wiring makes its Kustomization, which makes its claim: restore --all needs the claim for each held repository.
+          # restore --all needs each held repository's claim.
           kubectl -n flux-system wait --for=create kustomization/app-notes --timeout=10m
           kubectl -n flux-system wait --for=condition=Ready kustomization/app-notes --timeout=10m
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=10m
-          # The hold paused notes' source from its creation, so nothing has backed up the empty volume.
           kubectl -n app-notes wait --for=create replicationsource/data --timeout=5m
           state="$(kubectl -n app-notes get replicationsource data -o jsonpath='{.spec.paused}/{.status.lastSyncTime}')"
           [[ "${state}" == "true/" ]] \
@@ -900,7 +839,6 @@ jobs:
             [ "${attempt}" -lt 30 ] || { echo "::error::${url} did not come back after the rebuild"; exit 1; }
             sleep 5
           done
-          # With the hold lifted, notes' source is no longer paused and syncs from the restored volume.
           for attempt in $(seq 1 60); do
             [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
             [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
@@ -909,16 +847,12 @@ jobs:
           .venv/bin/jarvis --env "${E2E_ENV}" verify
           echo "rebuilt: ${url} came back from notes' repository, which backs up again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # Two apps turned off as docs/add-a-hosted-app.md says: notes, whose volume Flux keeps until
-      # jarvis app remove takes it with its namespace (hello-web's files, which the env provided from it, go with
-      # it), and lan-demo, whose LoadBalancer lan-http Flux prunes, the cloud controller's cleanup of it passing.
       - name: Two apps turned off as the docs say, and their namespaces go
         if: matrix.features == 'all'
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           gone=(notes lan-demo)
-          # Step 1: out of values/apps.yaml, with notes' sealed backup credential and each line providing a need from them.
           .venv/bin/python -c '
           import sys, yaml
           path, gone = sys.argv[1], sys.argv[2:]
@@ -935,15 +869,14 @@ jobs:
           for app in "${gone[@]}"; do
             kubectl -n "app-${app}" wait --for=delete "apps.hosting.jarvis.io/${app}" --timeout=10m
           done
-          # Core's LoadBalancer goes with the wiring's prune, its cleanup finalizer dropped by a writer that is not the tenant.
           kubectl -n app-lan-demo wait --for=delete service/lan-http --timeout=5m
-          # Flux's prune of notes is over once its Kustomization is gone; notes' volume stays: bound, and not being deleted.
+          # Flux's prune of notes is over once its Kustomization is gone.
           kubectl -n flux-system wait --for=delete kustomization/app-notes --timeout=5m
           [[ -z "$(kubectl -n app-notes get deployment notes --ignore-not-found -o name)" ]] \
             || { echo "::error::notes kept running once notes was dropped"; exit 1; }
           kept="$(kubectl -n app-notes get pvc data -o jsonpath='{.status.phase}/{.metadata.deletionTimestamp}')"
           [[ "${kept}" == "Bound/" ]] || { echo "::error::notes' volume did not stay once notes was dropped: ${kept}"; exit 1; }
-          # Step 2: jarvis app remove; notes' backup from the step above is fresh, and lan-demo keeps no volume.
+          # notes' backup from the step above is fresh, as jarvis app remove requires.
           for app in "${gone[@]}"; do
             .venv/bin/jarvis --env "${E2E_ENV}" app remove "${app}" || {
               kubectl get namespace "app-${app}" -o yaml || true
@@ -969,10 +902,8 @@ jobs:
           kubectl -n kyverno logs deploy/kyverno-background-controller --tail=100 || true
           kubectl get replicationsources.volsync.backube,persistentvolumeclaims -A -o yaml || true
 
-  # The upgrade leg: the newest release below this commit brought up with that release's own code (its make-env, CLI,
-  # cluster script and tools), every feature on and the example apps running, then moved to this commit as this commit's
-  # CHANGELOG Upgrading says (today: the pin and a render), waited for as jarvis up waits, and verified. Not on pull
-  # requests, so it is not a required check; a release PR dispatches it (docs/releasing.md).
+  # The newest release below this commit, on its own code and tools, moved as this commit's CHANGELOG
+  # Upgrading says. Not on pull requests; a release PR dispatches it (docs/releasing.md).
   upgrade:
     if: github.event_name != 'pull_request'
     name: upgrade (from the last release)
@@ -1047,9 +978,8 @@ jobs:
           done
           cat "${RUNNER_TEMP}/verify.log"
 
-      # The instance's copy of the env, here this checkout's envs/, moved as Upgrading says; then what jarvis up does on
-      # the cluster for a move: ask Flux for the pushed commit at once, and wait until everything its tree applies is
-      # current and Ready. k3d runs no host step. A release whose Upgrading adds a step adds it here.
+      # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a
+      # step adds it here.
       - name: The env moved to this commit, as its CHANGELOG's Upgrading says
         run: |
           set -euo pipefail
@@ -1062,7 +992,6 @@ jobs:
           ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
-          # Flux's core source holds this commit: the cluster moved, and verify reads the new core.
           revision="$(kubectl -n flux-system get gitrepository core -o jsonpath='{.status.artifact.revision}')"
           echo "core source: ${revision}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${revision}" == "${GITHUB_REF}@sha1:$(git rev-parse HEAD)" ]] || { echo "::error::Flux's core source is not at this commit"; exit 1; }

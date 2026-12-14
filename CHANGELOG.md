@@ -30,9 +30,8 @@ the upgrade.
   an env more than a minor behind, merged oldest first.
 - Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
   cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
-- `jarvis node update`'s drain, when a PodDisruptionBudget or a pod still terminating holds it past its
-  bound, warns, naming each budget that allows no disruption, and goes on with the node's update,
-  where it stopped the run.
+- `jarvis node update`'s drain, held past its bound, warns, naming each budget that allows no
+  disruption, and goes on, where it stopped the run.
 
 ### Fixed
 
@@ -1469,7 +1468,7 @@ Kustomizations on the new App schema; move the app pins, or rebuild it.
   `make verify` now expects a successful copy within about two hours.
 - The instance preset makes a core release one PR: every env's `core_git_ref`, the instance
   workflow and the preset's own ref (group `jarvis core`). An app release still opens one PR
-  per env, now named after the env (`renovate/env-01-notes-0.x`), not its `values` folder.
+  per env, now named after the env (`renovate/<env>-notes-0.x`), not its `values` folder.
 - The instance workflow's header adds `workflow_dispatch:` to the caller, to re-check on
   demand.
 
@@ -1487,7 +1486,7 @@ In this order, on the controller, for each instance repository:
    `mise use -g uv`, then
    `mise exec -- uv tool install "git+https://github.com/<owner>/jarvis@v0.5.0"`.
    From then on run `jarvis` from inside the instance repository, in place of
-   `make … ENV=… INSTANCE=…` from a core checkout: `make site ENV=env-01 INSTANCE=<path>` is
+   `make … ENV=… INSTANCE=…` from a core checkout: `make site ENV=<env> INSTANCE=<path>` is
    `jarvis site`, `make restore APP=<ns>` is `jarvis restore --app <ns>`, `make bootstrap-secrets`
    is `jarvis secrets`, and so on (`jarvis --help`). The core checkout on the controller is no
    longer needed for operating an env.

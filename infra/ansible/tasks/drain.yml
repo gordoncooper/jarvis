@@ -1,9 +1,6 @@
 ---
-# jarvis node update drains a node when there is somewhere to drain to. A PodDisruptionBudget can
-# refuse an eviction for good, so the drain is tried again until update_drain_timeout; a pod still
-# terminating then counts too (k8s_drain only warns). Each try waits 10 s for pods to go, so the
-# tries together take update_drain_timeout. Then it warns, naming each budget that allows no
-# disruption, and goes on with the node's update, as it would have once drained.
+# A PodDisruptionBudget can refuse an eviction for good, so the drain is retried until update_drain_timeout
+# (each try waits 10 s), a pod still terminating counting too since k8s_drain only warns; then it warns and goes on.
 - name: Drain this node
   block:
     - name: Evict this node's pods
