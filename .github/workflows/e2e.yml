@@ -985,6 +985,10 @@ jobs:
           ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
+          # Flux's core source holds this commit: the cluster moved, and verify reads the new core.
+          revision="$(kubectl -n flux-system get gitrepository core -o jsonpath='{.status.artifact.revision}')"
+          echo "core source: ${revision}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          [[ "${revision}" == "${GITHUB_REF}@sha1:$(git rev-parse HEAD)" ]] || { echo "::error::Flux's core source is not at this commit"; exit 1; }
 
       - name: jarvis verify --smoke, after the move
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
