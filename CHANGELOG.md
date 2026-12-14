@@ -1099,7 +1099,7 @@ Kustomizations on the new App schema; move the app pins, or rebuild it.
 - The `alerts` feature: one Flux Alert posts every failed Kustomization or HelmRelease reconcile
   to a target the env owner seals in `secrets/alerts-notify.sops.yaml` (key `address`), with
   the Provider type from `alerts_provider` in `values/cluster-vars.yaml` (default `generic`)
-  ([deploy.md](docs/deploy.md#alerts)). Every env's cluster-vars ConfigMap now carries
+  ([Turn it on](core/feature/alerts/CONTRACT.md#turn-it-on)). Every env's cluster-vars ConfigMap now carries
   `alerts_provider`.
 
 ### Changed
@@ -1214,7 +1214,7 @@ Kustomizations on the new App schema; move the app pins, or rebuild it.
   keeps its backups; the old selection is not read.
 - Every env's render gains `alerts_provider` in its cluster-vars ConfigMap; the instance workflow
   commits it to the Renovate PR, so there is nothing to edit. To turn alerts on, see
-  [deploy.md](docs/deploy.md#alerts).
+  [Turn it on](core/feature/alerts/CONTRACT.md#turn-it-on).
 - Hosts: nothing to run. (Corrected in v0.6.1; this said to run `jarvis site` for Helm 4.3.2
   and `python3-kubernetes`.) On an existing cluster that run changes nothing: the flux-operator
   role installs Helm only to bootstrap Flux Operator on a new cluster, and the k3s role already
