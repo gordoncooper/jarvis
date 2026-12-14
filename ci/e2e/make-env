@@ -5,10 +5,10 @@ The env is written by jarvis init's own code (jarvis/env/scaffold.py) with its s
 --key-file, a throwaway age key it makes as jarvis init does, which lives only on the runner. It is
 core only, or with --every-feature every feature core holds, edited as an owner would: the example
 apps (jarvis/kit/examples-apps.yaml), and alerts and the off-host copy sealed to the sample's
-in-cluster targets. Its root source is this repository at --ref, the branch the job pushes
-with the env on it, and its core source the same repository at --core-ref (default --ref; a
-release tag on a tag run). Nothing here talks to
-a cluster. The render reads the app files at their tags from APPS_REPO, or the apps repository.
+in-cluster targets. Its root source is --repo-url at --ref, until the job points it at the env's
+own repository on the runner (ci/e2e/env-repo), and its core source the same URL at --core-ref
+(default --ref): the commit under test. Nothing here talks to a cluster. The render reads the app
+files at their tags from APPS_REPO, or the apps repository.
 
   ci/e2e/make-env --env e2e --repo-url https://github.com/<owner>/<repo> --ref refs/heads/<branch> \\
     --key-file <path> --node <node>

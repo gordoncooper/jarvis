@@ -10,17 +10,23 @@ Core ships as tags (`v<major>.<minor>.<patch>`). An env runs exactly one: `core_
    `## Unreleased` above it. A minor release lists every env change under **Upgrading**, and until
    v0.9.0 a patch release may list them too. In the
    same PR, set `JARVIS_VERSION` in [quickstart.md](quickstart.md)'s choices to `<tag>`.
-2. Merge that, then tag the merge commit and push the tag:
+2. Run the `e2e` workflow on the release PR's branch (**Actions**, **e2e**, **Run workflow**). Its
+   `upgrade` job brings an env with every feature on up at the newest release, with that
+   release's own code, moves it to the branch as **Upgrading** says, waits as `jarvis up` does,
+   and runs `jarvis verify --smoke`. It must be green before the tag; a step **Upgrading** adds
+   beyond the pin and a render goes into that job's move in the same PR.
+3. Merge that, then tag the merge commit and push the tag:
 
    ```bash
    git tag -a <tag> <sha> -m "<tag>"
    git push origin <tag>
    ```
 
-3. `.github/workflows/release.yml` publishes the GitHub release with that section as its notes.
+4. `.github/workflows/release.yml` publishes the GitHub release with that section as its notes.
    A tag with no section fails the workflow, and a re-run checks out the same tag: add the section
    on `main` and cut the next patch release.
-4. The tag also runs `e2e` with the cluster's core source at the tag itself, and `quickstart`:
+5. The tag also runs `e2e` with the cluster's core source at the tag itself (its `upgrade` job
+   moving from the release before), and `quickstart`:
    the Quickstart's commands as written, installing the tag. A red run means the release is
    broken: fix it on `main` and cut a patch release.
 

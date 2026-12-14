@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The e2e job's k3d cluster for the env $E2E_ENV, in the three steps the job runs to bring it up, and again to
-# rebuild it over its backups. The node's backup_path is the runner's own, mounted at the same path, so a deleted
-# cluster leaves its backups where the flux-operator role's rebuild hold looks for them (ci/e2e/hosts.yml).
+# rebuild it. The node's backup_path is the runner's own, mounted at the same path, where the flux-operator role's
+# rebuild hold looks for repositories (ci/e2e/hosts.yml); so is $E2E_OFFSITE, when set, the off-host target's data.
 #
 #   ci/e2e/cluster create      k3d at the env's k3s release, its node labelled and named in /etc/hosts
 #   ci/e2e/cluster bootstrap   Flux, by the flux-operator role, as jarvis site runs it (ci/e2e/flux.yml)
@@ -22,8 +22,9 @@ create() {
   backup_path="$(read_var backup_path)"
   sudo mkdir -p "${backup_path}"
   mkdir -p "$(dirname "${KUBECONFIG:?}")"
-  k3d cluster create "${E2E_ENV}" --image "${image}" --wait --timeout 300s \
-    --volume "${backup_path}:${backup_path}@server:0" \
+  local volumes=(--volume "${backup_path}:${backup_path}@server:0")
+  [[ -z "${E2E_OFFSITE:-}" ]] || volumes+=(--volume "${E2E_OFFSITE}:${E2E_OFFSITE}@server:0")
+  k3d cluster create "${E2E_ENV}" --image "${image}" --wait --timeout 300s "${volumes[@]}" \
     --k3s-arg "--cluster-cidr=$(read_var pod_cidr)@server:0" \
     --k3s-arg "--service-cidr=$(read_var service_cidr)@server:0" \
     --k3s-arg "--cluster-init@server:0" \
