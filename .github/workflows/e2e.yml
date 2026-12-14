@@ -40,7 +40,7 @@ jobs:
           run=true
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
             changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-            pattern='^(core/|infra/ansible/roles/(flux-operator|backups|k3s)/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$)'
+            pattern='^(core/|infra/ansible/roles/(flux-operator|backups|k3s)/|infra/inventory/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$)'
             grep -Eq "${pattern}" <<<"${changed}" || run=false
           fi
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
@@ -251,7 +251,8 @@ jobs:
           hosts = yaml.safe_load(open(sys.argv[1]))["all"]["hosts"]
           print(*sorted(name for name, host in hosts.items() if sys.argv[2] in host["node_roles"]))' "${env_dir}/inventory/hosts.yml" "$1"
           }
-          workers="$(role workers)" edges="$(role edge)"
+          workers="$(role workers)"
+          edges="$(role edge)"
           edge_addresses="$(for node in ${edges}; do
             kubectl get node "${node}" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}'
           done | sort | paste -sd' ')"
@@ -509,7 +510,7 @@ jobs:
 
       # lan-demo's named port http on the LAN at the env's number, by its app's name: core's LoadBalancer lan-http takes
       # the number from the env's lan-port line and the target from lan-demo's Service (8080), and App DNS answers
-      # lan-demo.apps.<dns suffix> with its address.
+      # lan-demo.apps.<dns suffix> with its addresses.
       - name: lan-demo's LAN port answers at its name, on the env's number
         if: matrix.features == 'all'
         run: |
@@ -821,8 +822,8 @@ jobs:
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # The node lost with its data disk and rebuilt, as docs/backups.md's Rebuild a dead node says, its server steps after
-      # "Data disk lost": the k3d cluster deleted and its backup folder emptied; on the new cluster, before Flux, the
+      # The cluster lost with its backup node's data disk and rebuilt, as docs/backups.md's Rebuild a dead node says, its
+      # server steps after "Data disk lost": the k3d cluster deleted and its backup folder emptied; on the new cluster, before Flux, the
       # repositories copied back from the off-host copy as written (its target, its data kept on the runner, run again);
       # then Flux bootstrapped, where the rebuild hold appears over them. jarvis restore --all puts notes' file back,
       # notes' backups go on from the restored volume, and verify passes.

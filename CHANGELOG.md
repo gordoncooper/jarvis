@@ -30,8 +30,9 @@ the upgrade.
   an env more than a minor behind, merged oldest first.
 - Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
   cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
-- `jarvis node update`'s drain, when a PodDisruptionBudget holds it past its bound, warns, naming
-  each budget that allows no disruption, and goes on with the node's update, where it stopped the run.
+- `jarvis node update`'s drain, when a PodDisruptionBudget or a pod still terminating holds it past its
+  bound, warns, naming each budget that allows no disruption, and goes on with the node's update,
+  where it stopped the run.
 
 ### Fixed
 
@@ -41,7 +42,9 @@ the upgrade.
   repository with keys and no config, failing every later mover. It fails at once, where it waited
   20 minutes, when its namespace goes away while it waits for that backup.
 - `jarvis restore --all` over a rebuild hold resumes each app's Flux Kustomization after it has lifted
-  the hold and each claim's `backup: paused`, so Flux's apply of a claim can't pause its source again.
+  the hold and each claim's `backup: paused`, or once the run stops short of that, so Flux's apply of a
+  claim can't pause its source again. A claim it can't restore keeps its Kustomization suspended, and
+  its resume command is printed with the rest.
 - `jarvis node update --help` shows `node update`'s options, where it showed `node prep`'s.
 - For about a minute after the API server starts, until it has discovered the App kind, app hosting's
   `app-file` policy refused pods, workloads, claims and HTTPRoutes in every namespace (`failed to

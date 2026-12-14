@@ -81,7 +81,7 @@ class Cluster:
     forbidden: str | None = None  # the name of an object no get may read
     probe_log: str = "ABSENT\n"
     writer_sum: str = SUM
-    synced: bool | None = True  # None: Kyverno hasn't made the drill's ReplicationSource again
+    synced: bool | None = True  # None: Kyverno hasn't made the drill's ReplicationSource
     pending: str | None = None  # the name of a pod that stays Pending, its container not ready
     restore_fails: str | None = None  # jarvis restore exits 1, saying this on stderr ("": nothing)
     reader_sum: str = SUM
@@ -91,7 +91,7 @@ class Cluster:
     cleanup_fails: bool = False
     stuck: str | None = None  # the name of an object whose delete times out
     writer_reads: int = 0  # how many reads of the writer pod show it still running, its image pulling
-    namespace_goes: bool = False  # something deletes platform-drill once the drill waits for its backup
+    namespace_goes: str | None = None  # "deleted" or "terminating": platform-drill, once the drill waits for its backup
     claim_paused: bool | None = None
     raced: bool = False  # a mover ran restic init while the writer ran, so the repository holds keys and no config
     source_reads: int = 0
@@ -111,12 +111,14 @@ class Cluster:
                        "latestMoverStatus": {"result": "Failed", "logs": "open repository\nFatal: unable to open config file\n"}}
             if self.raced:
                 failing["latestMoverStatus"]["logs"] = "Fatal: create key in repository failed: repository already contains keys\n"
-            synced = {"lastSyncTime": "2026-10-31T00:00:00Z"} if self.synced and not self.raced else failing
+            # A paused source never syncs.
+            synced = {"lastSyncTime": "2026-10-31T00:00:00Z"} if self.synced and not self.raced and not self.claim_paused else failing
             objects[("replicationsource", "platform-drill", "drill")] = {"status": synced}
         if self.hold:
             objects[("configmap", "kube-system", drill_tool.HOLD_NAME)] = {"data": {"repos": "ns-demo/pvc-data\n"}}
         if self.namespace:
-            objects[("namespace", None, "platform-drill")] = {"metadata": {"name": "platform-drill"}}
+            gone = {"deletionTimestamp": "2026-10-31T00:00:00Z"} if self.namespace_goes == "terminating" else {}
+            objects[("namespace", None, "platform-drill")] = {"metadata": {"name": "platform-drill", **gone}}
         for namespace, name in self.pods:
             failed = (name == "jarvis-drill-repo-cleanup" and self.cleanup_fails) or (
                 name == "drill-etcd-restore" and not self.etcd_log.startswith("ETCD "))
@@ -176,7 +178,7 @@ class Cluster:
             self.source_reads += 1
             assert self.source_reads < 5, "drill keeps waiting on a backup that cannot come"
             if self.namespace_goes:
-                self.namespace, self.synced = False, None
+                self.namespace, self.synced = self.namespace_goes == "terminating", None
         if argv[0] == "get" and argv[2] == self.forbidden:
             return completed(argv, returncode=1, stderr=_FORBIDDEN)
         if argv[0] == "logs":
@@ -273,11 +275,12 @@ def test_drill_keeps_its_claim_paused_until_a_slow_writer_has_written(
     assert (cluster.writer_reads, cluster.raced, cluster.changes) == (0, False, [*_TO_ETCD, *_CLEANUP])
 
 
+@pytest.mark.parametrize("goes", ["deleted", "terminating"])
 def test_drill_fails_at_once_when_its_namespace_goes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    goes: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A drill whose namespace something else deleted waits out its backup's timeout for a source that can't come back."""
-    cluster = Cluster(namespace_goes=True)
+    """A drill whose namespace something else deleted, or is deleting, waits out its backup's timeout for a source that can't come back."""
+    cluster = Cluster(namespace_goes=goes)
     assert _run(tmp_path, monkeypatch, cluster, wait=600) == 1
     assert capsys.readouterr().out.splitlines() == [
         _RESTORING[0], "FAIL drill: namespace platform-drill went away while the drill waited for its backup"]
@@ -351,7 +354,7 @@ def test_drill_pods_run_cores_image_placed_as_the_live_templates(
                      "platform-drill/drill: Synchronizing True: Synchronization in-progress; latest mover Failed: Fatal: "
                      "unable to open config file"], [*_TO_SYNC, *_CLEANUP], id="no-fresh-backup"),
         pytest.param({"synced": None}, 1, [_RESTORING[0], "FAIL drill: fresh volume backup: timed out; ReplicationSource "
-                     "platform-drill/drill: it does not exist"], [*_TO_SYNC, *_CLEANUP], id="source-not-made-again"),
+                     "platform-drill/drill: it does not exist"], [*_TO_SYNC, *_CLEANUP], id="source-not-made"),
         pytest.param({"restore_fails": ""}, 1, [*_RESTORED, "FAIL drill: jarvis restore failed"],
                      [*_TO_RESTORE, *_CLEANUP], id="restore-fails"),
         pytest.param({"reader_sum": OTHER}, 1, [*_RESTORED, "FAIL drill: restored volume checksum mismatch"],
