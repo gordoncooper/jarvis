@@ -109,7 +109,7 @@ _SAID = ["DELETE namespace app-notes, its volumes with it", "DELETE flux-system/
          "DELETE flux-system/gitrepository.source.toolkit.fluxcd.io/app-notes",
          "DELETE flux-system/gitrepository.source.toolkit.fluxcd.io/app-notes-file",
          "DELETE platform-backups/secret/backups-restic-app-notes", "PASS notes removed; its backups stay"]
-_KEEP = "Its data goes with app-notes: to keep it, list notes again and back it up (docs/backups.md, Retire an app), or add --force"
+_KEEP = "Its data goes with app-notes: to keep it, list notes again and back it up (docs/add-a-hosted-app.md, Retire an app), or add --force"
 
 
 @pytest.mark.parametrize(
@@ -152,8 +152,7 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
     ],
 )  # fmt: skip
 def test_remove_refuses_before_any_change(tmp_path: Path, cluster: Cluster, apps: dict | None, message: str) -> None:
-    """Rule: remove refuses before any change, and --force skips only the backup check; an app the env still provides
-    another app's need from is still in use, whatever names merely start with its own."""
+    """remove changes something before refusing, --force skips more than the backup check, or a provider is judged by name prefix."""
     for force in (False, True) if apps or cluster.app or cluster.namespace == "unlabelled" else (False,):
         with pytest.raises(remove.Refused) as refused:
             _run(tmp_path, cluster, force=force, apps=apps)
@@ -180,8 +179,7 @@ def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
 )  # fmt: skip
 def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                              cluster: Cluster, marker: str, code: int, out: str) -> None:
-    """Rule: remove reaches only the cluster whose marker names its env, and exits 3 refused, 0 removed, 1 failed, changing
-    nothing unless it removes."""
+    """remove reaches a cluster whose marker names another env, changes something without removing, or exits other than 3, 0 or 1."""
     _env(tmp_path, {})
     config = tmp_path / "kubeconfig"
     config.write_text("", encoding="utf-8")

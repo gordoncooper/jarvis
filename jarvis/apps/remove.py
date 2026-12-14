@@ -82,10 +82,7 @@ def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str
 
 def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: str, force: bool, now: datetime,
         kubectl_line: str) -> None:
-    """Remove what app name left, once Git lists it no more, saying each step.
-
-    Refused before any change; any other failure names its step, and a second run picks up from there.
-    """
+    """Remove what app name left, saying each step: refused before any change, and a second run picks up where one failed."""
     namespace = f"app-{name}"
     data, errors = _apps.load_values(env_dir)
     if errors:
@@ -107,7 +104,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
                           " delete it by hand, then run this again")
         if not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
             raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again"
-                          f" and back it up (docs/backups.md, Retire an app), or add --force to remove it without one")
+                          f" and back it up (docs/add-a-hosted-app.md, Retire an app), or add --force to remove it without one")
     removed = False
     if exists:
         _step(kubectl_(["delete", "namespace", namespace, "--wait=false"]), f"delete namespace {namespace}")

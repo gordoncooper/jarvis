@@ -1,6 +1,6 @@
 # CONTRACT: internal CA
 
-cert-manager signs every certificate from the env's internal CA, the Gateway's wildcards included ([traefik](../traefik/CONTRACT.md)). Rotating the CA: [docs/secrets.md](../../../docs/secrets.md#rotate-the-ca).
+cert-manager signs every certificate from the env's internal CA, the Gateway's wildcard included ([traefik](../traefik/CONTRACT.md)). Rotating the CA: [docs/secrets.md](../../../docs/secrets.md#rotate-the-ca).
 
 ## Offers
 
