@@ -4,7 +4,7 @@ From nothing to a verified cluster on one node. Every command below runs on your
 
 ## You need
 
-- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that your DNS resolves, from the controller and from the node itself.
+- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that your DNS resolves, from the controller and from the node itself. [nodes.md](nodes.md) has the recommended setup: firmware, install, a data disk and the network.
 - **A controller:** macOS or Linux, with `curl` and `git`, and git set up to push to GitHub as you (`user.name`, `user.email`, and an SSH key or credential GitHub accepts).
 - **An empty private repository on GitHub** for your clusters. Flux reads it with a read-only deploy key that `jarvis init` makes; you push with your own access. A controller that reaches GitHub only over HTTPS: [deploy.md](deploy.md#prerequisites).
 
@@ -85,7 +85,7 @@ jarvis verify --smoke
 ## 7. Reach it
 
 - Trust `envs/home/ca.crt` on your devices: it is the root of every certificate the cluster issues.
-- Point `*.home.lan` at the node in your DNS (a wildcard record). Or turn App DNS on ([its steps](../core/feature/app-dns/CONTRACT.md#turn-it-on)), and once `jarvis up` has passed with it, have your router forward `home.lan` to the node.
+- Point `*.home.lan` at the node in your DNS (a wildcard record). Or turn App DNS on ([its steps](../core/feature/app-dns/CONTRACT.md#turn-it-on)), and once `jarvis up` has passed with it, have your router forward `home.lan` to the node (to every `edge` node, once there are more).
 - `https://testapp.home.lan` then answers. It is the cluster's canary.
 
 ## Next

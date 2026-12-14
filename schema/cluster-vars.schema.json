@@ -149,7 +149,7 @@
       "pattern": "^v\\d+\\.\\d+\\.\\d+\\+k3s\\d+$"
     },
     "local_path_data": {
-      "description": "Where the k3s local-path provisioner keeps volumes: an absolute path. On a data_disk host, a subdirectory of the data mount, which node-disk checks.",
+      "description": "Where the k3s local-path provisioner keeps volumes: an absolute path. k3s starts on a node only once the mounts that hold it are mounted.",
       "type": "string",
       "pattern": "^(/(?!\\.\\.?(/|$))[^/]+)+/?$"
     },

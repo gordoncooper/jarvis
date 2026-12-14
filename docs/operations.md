@@ -19,6 +19,13 @@ Renovate opens one PR per pin and env: the core release, which brings its k3s, e
 
 `jarvis node update` installs each node's pending OS updates, one node at a time, reboots a node that needs it, restarts k3s where a certificate is inside its renewal window, waits until `jarvis verify` fails nothing it passed before, and copies the controller's kubeconfig again. Nodes install security updates daily on their own and never reboot on their own. Details: [infra/ansible/README.md](../infra/ansible/README.md#patching-and-reboots).
 
+### While a node reboots
+
+`jarvis node update` drains a node before its reboot and waits for `jarvis verify` after it; a reboot by hand does neither. On a dedicated control plane with two `workers` and `edge` nodes:
+
+- **An agent:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge node goes on serving the LAN, when the router forwards the DNS suffix to every edge node. The agent is `Ready` about two minutes after the reboot. If it ran a Flux controller, Flux reconciles once more when that controller starts again, and `verify` fails `Flux Ready` for a minute or two until it settles.
+- **The control plane:** the API is out until it is back, so `kubectl` and every `jarvis` command wait; running pods go on serving. For about a minute after the API server starts, `verify` can fail `nodes Ready` (a kubelet's lease not yet renewed) and `pod health` (a controller restarting), and app hosting refuses a new pod or route in an app's namespace until the API server has discovered the App kind; controllers try again. `verify --smoke` passes two to three minutes after the boot.
+
 ## What ages
 
 - k3s's certificates last a year. k3s renews one when it starts within 120 days of its expiry; the monthly `jarvis node update` restarts k3s for that.

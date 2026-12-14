@@ -19,7 +19,7 @@ all:
   hosts:
     cp-1: # primary
       node_roles: [control_plane]
-      data_disk: true
+      k3s_kubelet_kube_reserved: cpu=500m
     wk-1:
       # leave this comment
       node_roles: [workers, edge]
@@ -31,7 +31,7 @@ all:
   hosts:
     node-a: # primary
       node_roles: [control_plane]
-      data_disk: true
+      k3s_kubelet_kube_reserved: cpu=500m
     wk-1:
       # leave this comment
       node_roles: [workers, edge]

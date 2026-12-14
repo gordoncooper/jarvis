@@ -30,23 +30,19 @@ NAME = "env-00"
 ALERTS_TARGET = "http://testapp.platform-testapp.svc.cluster.local:8080/alerts-e2e"
 # The off-host copy's sealed target: a rest-server in the cluster, which e2e runs at this address.
 OFFSITE_TARGET = "rest:http://offsite.e2e-offsite.svc.cluster.local:8000/"
-# Every role, a host with a data disk and one without, in as few hosts as cover them: each
-# Ansible proof runs on every host, so each host here costs every proof time.
+# Every role, and a worker that is no edge, in as few hosts as cover them: each Ansible proof
+# runs on every host, so each host here costs every proof time.
 HOSTS = """# Host names only; each must resolve from the controller and every node.
 all:
   hosts:
     cp-1:
       node_roles: [control_plane]
-      data_disk: true
     wk-1:
       node_roles: [workers, edge, gpu]
-      data_disk: true
     wk-2:
-      # Keeps data on the root disk. No data_disk.
       node_roles: [workers]
     bk-1:
       node_roles: [backup]
-      data_disk: true
 """
 def spec(name: str = NAME, *, features: Iterable[str] = ()) -> scaffold.EnvSpec:
     """The sample env's starting decisions as jarvis init takes them: core only, or with features on in core's order; an unknown name is refused."""

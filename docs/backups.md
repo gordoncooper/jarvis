@@ -34,7 +34,18 @@ jarvis drill --env <env>
 
 Writes a scratch payload in `platform-drill`, waits for a fresh sync, deletes and restores the volume with `jarvis restore`, and compares checksums. It also restores the newest file from `host-etcd-snapshots` and compares it with the k3s file. It refuses a rebuild hold or drill leftovers, and always cleans up; if cleanup cannot finish, run `jarvis drill --cleanup-only --env <env>`.
 
-Done: `PASS drill cleanup complete`, exit 0. `newest etcd snapshot <file> is not yet in the restic copy` means run it again after the next `etcd-snapshots` run, at a quarter past each hour. That is the case on a new cluster, whose first hourly run is still due, and right after a k3s move, whose snapshot is newer than the last copy. After a move, start one copy instead of waiting: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots etcd-snapshots-now`, and run the drill once it completes. On a new cluster, wait for the hourly run ([backups](../core/platform/backups/CONTRACT.md#limits)).
+Done: `PASS drill cleanup complete`, exit 0. `newest etcd snapshot <file> is not yet in the restic copy` means run it again after the next `etcd-snapshots` run, at a quarter past each hour. That is the case on a new cluster, whose first hourly run is still due, and right after a k3s move, whose snapshot is newer than the last copy. Start one copy instead of waiting: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots etcd-snapshots-now`, and run the drill once it completes; `jarvis site` took a new cluster's first snapshot. Before the first scheduled copy has run, start it while none runs or is due: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups get cronjob etcd-snapshots` shows `ACTIVE 0`, and it isn't a quarter past the hour. Two copies making the repository at once can leave it unreadable ([backups](../core/platform/backups/CONTRACT.md#limits)).
+
+## Back up a volume now
+
+Kyverno makes each claim's ReplicationSource and puts back any change to it, `spec.trigger.manual` included. Delete the source instead: Kyverno makes it again, and a source that has never synced syncs at once.
+
+```bash
+kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> delete replicationsource <pvc>
+kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get replicationsource <pvc> -o jsonpath='{.status.lastSyncTime}'
+```
+
+Done once the second command prints a time. A claim annotated `backup: paused`, or under the rebuild hold, gets a paused source, which doesn't sync.
 
 ## etcd cluster reset
 
@@ -64,7 +75,7 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 
 **Server.**
 
-1. Reinstall the node, mount the surviving data disk at `/var/lib/jarvis`, and run `jarvis node prep` ([deploy.md](deploy.md)). If the disk is lost too, prepare a new one and restore the repositories from the off-host copy first (below).
+1. Reinstall the node, mount the surviving data disk at `/var/lib/jarvis` ([nodes.md](nodes.md#a-data-disk)), and run `jarvis node prep` ([deploy.md](deploy.md)). If the disk is lost too, prepare a new one and restore the repositories from the off-host copy first (below).
 2. `jarvis site --env <env>`. With restic repositories on the backup host and no root GitRepository yet, it creates the rebuild hold.
 3. Once Flux has reconciled: `jarvis restore --all --env <env>`.
 

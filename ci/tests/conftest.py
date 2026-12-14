@@ -36,7 +36,6 @@ ROLE_PROOFS = {
     "test_flux_operator.py": "roles_others",
     "test_inventory_roles.py": "roles_others",
     "test_kubeconfig.py": "roles_others",
-    "test_node_disk.py": "roles_others",
     "test_node_plays.py": "roles_others",
     "test_pci_gpu.py": "roles_others",
 }

@@ -4,7 +4,7 @@ The [Quickstart](quickstart.md) is the same path in seven steps; this page is th
 
 ## Prerequisites
 
-- amd64 Ubuntu Server nodes, exactly one with the `control_plane` role, which `site.yml`'s opening play checks before it changes a node. It warns of a release core doesn't support (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04) or a `gpu` host with no NVIDIA device, and goes on.
+- amd64 Ubuntu Server nodes, set up as [nodes.md](nodes.md) recommends (firmware, install, disks, network), exactly one with the `control_plane` role, which `site.yml`'s opening play checks before it changes a node. It warns of a release core doesn't support (`ubuntu_releases` in `infra/ansible/group_vars/all.yml`: 26.04) or a `gpu` host with no NVIDIA device, and goes on.
 - Internet on the nodes and the controller (Linux or macOS, amd64 or arm64) with [mise](https://mise.jdx.dev/getting-started.html).
 - Inventory hostnames resolve from the controller and every node.
 - One network interface up on each node: k3s registers the address of the default route's interface (core sets no `node-ip`), and pod traffic between nodes uses it, so a second link up (Wi-Fi beside Ethernet) can register the wrong one.
@@ -54,21 +54,6 @@ Everything under `flux/` is render output, replaced whole by `jarvis render`; a 
 ### Deploy key
 
 An `ssh://` root reads with one read-only deploy key, sealed in `secrets/flux-deploy-key.sops.yaml`. `site.yml` creates `flux-system/flux-deploy-key` from it once. A lost or leaked key: `jarvis secrets --rotate deploy-key` ([secrets.md](secrets.md#changing-recipients-and-rotating-keys)).
-
-## Prepare a data disk
-
-Jarvis never partitions, formats or mounts disks. To keep a host's data off its root disk, mount a filesystem at `/var/lib/jarvis` and set `data_disk: true` on that host:
-
-```bash
-ls -l /dev/disk/by-id/
-lsblk -o NAME,SIZE,MODEL,SERIAL,MOUNTPOINT /dev/disk/by-id/<disk-id>
-sudo mkfs.ext4 -L jarvis-data /dev/disk/by-id/<disk-id>
-sudo mkdir -p /var/lib/jarvis
-printf '%s\n' 'LABEL=jarvis-data /var/lib/jarvis ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
-sudo mount /var/lib/jarvis
-```
-
-`<disk-id>` is the whole-disk name under `/dev/disk/by-id/`. `mkfs.ext4` erases it: check the `lsblk` line first.
 
 ## Prepare a node
 

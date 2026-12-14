@@ -41,10 +41,6 @@
                   ]
                 }
               },
-              "data_disk": {
-                "description": "true when a filesystem of its own is mounted at /var/lib/jarvis; omit it otherwise. node-disk checks the mount before any change.",
-                "const": true
-              },
               "ssh_user": {
                 "description": "The user Ansible logs in to this host as, in place of the env's ssh_user.",
                 "type": "string",

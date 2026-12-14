@@ -49,10 +49,19 @@ the upgrade.
   find resource referenced by paramKind`). `app-file` and `app-grants` now select app namespaces in
   their own match rather than their bindings, so the minute holds only in an app's namespace.
 
+### Removed
+
+- The host flag `data_disk` and the `node-disk` role and tag. `jarvis site` no longer checks a data
+  disk at `/var/lib/jarvis`; k3s's unit still needs the mounts that hold `local_path_data` and
+  `backup_path`, so k3s doesn't start on a host whose data disk didn't mount. How to mount one, with
+  the rest of a node's setup, is [docs/nodes.md](docs/nodes.md), where `docs/deploy.md`'s "Prepare a
+  data disk" was.
+
 ### Upgrading
 
-An env on v0.8.9 needs only the pin and a render (`docs/releasing.md`, "Move an env to a release");
-the render adds `commit:` under the core source in `flux/sync.yaml`. An instance made by an older
+An env on v0.8.9 needs the pin and a render (`docs/releasing.md`, "Move an env to a release");
+the render adds `commit:` under the core source in `flux/sync.yaml`. Remove `data_disk: true` from
+each host in `inventory/hosts.yml` that sets it, since `jarvis validate` refuses the key. An instance made by an older
 `jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
 replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
 commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,

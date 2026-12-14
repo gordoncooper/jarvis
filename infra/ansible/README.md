@@ -2,7 +2,7 @@
 
 `jarvis site --env <env>` runs `site.yml` from the instance repository, after the env schema passes. Settings come from the env's `cluster-vars.yaml` as validation resolves it (the schema's defaults, the age key's path and the env's `.sops.yaml` recipients), passed once as one extra-vars file (`-e @…`); the inventory is the env's hosts file, then core's `infra/inventory/roles`, which turns each `node_roles` entry into a group.
 
-1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, no foreign or unmarked k3s, each declared data disk, and on a new cluster core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. It warns, and goes on, of an age key file not mode `0600` and yours, a release outside `ubuntu_releases` (what CI proves), a `gpu` host with no NVIDIA device, and a running cluster's missing Flux file.
+1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, no foreign or unmarked k3s, and on a new cluster core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. It warns, and goes on, of an age key file not mode `0600` and yours, a release outside `ubuntu_releases` (what CI proves), a `gpu` host with no NVIDIA device, and a running cluster's missing Flux file.
 2. `base-os` on every host.
 3. The k3s server on `control_plane`, then every other host as an agent, one at a time. Node role labels and the dedicated taint.
 4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is installed from the controller, with its own Helm (`mise.toml`), by the digest core pins.
@@ -22,7 +22,6 @@ The host name must be an inventory key and resolve on the controller. It settles
 | Tag | Purpose | Example |
 | --- | --- | --- |
 | `base-os` | Packages, journald, chrony, apt policy, timezone | `jarvis site --env <env> --tags base-os` |
-| `node-disk` | Check a declared data disk. Never partitions, formats, wipes or mounts | `jarvis site --env <env> --tags node-disk` |
 | `k3s` | k3s server, agents, node role labels, the dedicated taint | `jarvis site --env <env> --tags k3s` |
 | `labels` | Only the node role labels and the taint; reads no sealed token | `jarvis site --env <env> --tags labels` |
 | `flux-operator` | The kubeconfig, then Flux Operator, `sops-age` (the working key alone), the deploy key, FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` on every run | `jarvis site --env <env> --tags flux-operator` |
@@ -35,9 +34,7 @@ The host name must be an inventory key and resolve on the controller. It settles
 
 The opening play checks every host, so a narrow run while a node is down needs `--limit` with the control plane or the target hosts.
 
-**node-disk** (only on `data_disk: true` hosts): `/var/lib/jarvis` is a mount of its own filesystem. An empty mount is refused once k3s has state, since data would be missing. `local_path_data` and `backup_path` belong each in a folder under the mount, not the mount itself, and the mount's top-level entries are only their first directories (and `lost+found`): it warns of anything else, and goes on (the mount is `node_disk_mount` in the role's vars, the one place it is set).
-
-**k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700` on every host, with a `RequiresMountsFor=` drop-in on its unit. It restarts k3s only when it was already running and its config, binary or unit changed. The server gets `token` and `agent-token` from the sealed file, agents the agent token only. A server whose token differs from the sealed one stops before its config changes, printing neither value.
+**k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700` on every host, with a `RequiresMountsFor=` drop-in on its unit, so k3s doesn't start on a host whose data disk didn't mount ([nodes.md](../../docs/nodes.md#a-data-disk)). Core never partitions, formats or mounts a disk. It restarts k3s only when it was already running and its config, binary or unit changed. The server gets `token` and `agent-token` from the sealed file, agents the agent token only. A server whose token differs from the sealed one stops before its config changes, printing neither value.
 
 **Feature host steps:** a feature that changes hosts keeps its tasks in its folder's `host.yml`. `jarvis site` includes each on every host with `feature_listed`, so a change undoes itself on a host that ran it once the feature is off. App DNS's turns edge hosts' stub listener off (`DNSStubListener=no`, `/etc/resolv.conf` → `/run/systemd/resolve/resolv.conf`); its contract gives the order to switch it on and off ([CONTRACT.md](../../core/feature/app-dns/CONTRACT.md)).
 
@@ -57,7 +54,6 @@ A node that is also the controller (`/proc/sys/kernel/random/boot_id` the same o
 
 ## Recovery
 
-- **node-disk refuses an empty data path after k3s has run:** restore the data onto the mount, or wipe the node and prepare the disk again ([deploy.md](../../docs/deploy.md#prepare-a-data-disk)).
 - **The node's address changed** (etcd member URL mismatch): `systemctl stop k3s`, `/usr/local/bin/k3s server --cluster-reset` once, `systemctl start k3s`.
 - **Flux rollback:** revert the commit; the root Kustomization runs as kustomize-controller itself, so it applies even when a Kustomization's identity is broken. If the FluxInstance, sources or operator are broken: `kubectl apply -f` core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml` (and `core/flux/identities.yaml` if the accounts are gone) with `KUBECONFIG=~/.kube/jarvis-<env>.yaml`. An unusable operator Deployment: delete it and `jarvis site --env <env> --tags flux-operator`.
 - **Age keys:** [secrets.md](../../docs/secrets.md#recovery).

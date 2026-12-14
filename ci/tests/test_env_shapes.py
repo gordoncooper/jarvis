@@ -40,7 +40,7 @@ def _agent_hosts(copy: ExampleCopy, tmp_path: Path) -> set[str]:
     [
         pytest.param(sample.HOSTS, id="sample"),
         *(pytest.param((_SHAPES / shape / "hosts.yml").read_text(encoding="utf-8"), id=shape)
-          for shape in ("single-node", "gpu-mix", "secondary-disk")),
+          for shape in ("single-node", "gpu-mix", "three-node")),
     ],
 )
 def test_env_shape_copy_bootstraps_builds_and_lists_hosts(tmp_path: Path, hosts: str) -> None:

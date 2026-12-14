@@ -41,7 +41,7 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 ## Limits
 
 - Backups share a host with the data unless `backup_path` is on another disk, or a feature copies them off-host ([features](../../feature/CONTRACT.md)).
-- No on-demand backup: `trigger.manual` starts a sync and is not a pause.
+- No on-demand backup command: Kyverno puts back a change to a source, `trigger.manual` included. Deleting the source makes one that syncs at once ([Back up a volume now](../../../docs/backups.md#back-up-a-volume-now)).
 - A repository that none of `restic-check`'s passwords opens (one a retired feature or app left on disk) fails it until it is removed.
 - Kyverno's background controller can read every Secret.
-- Two `etcd-snapshots` copies started at the same moment on a repository that doesn't exist yet can leave it unreadable (each runs `restic init`). Don't start a copy by hand in a new cluster's first hour, before the hourly job has run once.
+- Two `etcd-snapshots` copies started at the same moment on a repository that doesn't exist yet can leave it unreadable (each runs `restic init`). Before the hourly job has run once, start a copy by hand only while none runs or is due.
