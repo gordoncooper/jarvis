@@ -35,12 +35,35 @@ def core_pin(env_dir: Path) -> tuple[str, str | None]:
     return ref.strip(), url.strip() if isinstance(url, str) and url.strip() else None
 
 
+def tag_commit(core_root: Path, ref: str) -> str | None:
+    """The commit a tag pin (ref) names in the core checkout, or None: a branch, or a tag the checkout lacks."""
+    return _git(core_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if ref.startswith(TAG_PREFIX) else None
+
+
+def running_commit(core_root: Path, env: str, ref: str) -> str | None:
+    """The commit this core runs from when it is the env's tag pin (ref); None for a branch, or an unpinned run (--core)."""
+    return None if pin_problem(core_root, env, ref) else tag_commit(core_root, ref)
+
+
+def rendered_commit(env_dir: Path, ref: str) -> str | None:
+    """The commit the env's committed render pins its core source to, while that source is ref; else None."""
+    try:
+        docs = list(yaml.safe_load_all((env_dir / "flux" / "sync.yaml").read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError):
+        return None
+    for doc in docs:
+        if isinstance(doc, dict) and doc.get("kind") == "GitRepository" and (doc.get("metadata") or {}).get("name") == "core":
+            pinned = (doc.get("spec") or {}).get("ref") or {}
+            return str(pinned["commit"]) if pinned.get("name") == ref and pinned.get("commit") else None
+    return None
+
+
 def pin_problem(core_root: Path, env: str, ref: str) -> str | None:
     """Why the core checkout is not the env's pin (ref), or None when it is."""
     if not ref.startswith(TAG_PREFIX):
         return f"{env} follows {ref}, whose tip this checkout may not be"
     name = ref.removeprefix(TAG_PREFIX)
-    pinned = _git(core_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    pinned = tag_commit(core_root, ref)
     if pinned is None:
         return f"{env} pins core {name}, which this checkout does not have"
     head = _git(core_root, "rev-parse", "HEAD")

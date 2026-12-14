@@ -332,3 +332,26 @@ def test_the_wheel_builds_offline_and_holds_everything_init_copies(tmp_path: Pat
     names = set(zipfile.ZipFile(wheel).namelist())
     kit = {path.relative_to(REPO_ROOT).as_posix() for path in scaffold.KIT.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
     assert kit and kit <= names, sorted(kit - names)
+
+
+@pytest.mark.parametrize(
+    ("moved_on", "uses"),
+    [
+        pytest.param(False, "owner/core/.github/workflows/instance.yml@{commit} # v1.0.0", id="the-tag-init-runs"),
+        pytest.param(True, "owner/core/.github/workflows/instance.yml@v1.0.0", id="an-unpinned-core"),
+    ],
+)
+def test_the_ci_caller_pins_the_commit_init_runs_from_beside_its_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved_on: bool,
+                                                                     uses: str) -> None:  # fmt: skip
+    """The instance's CI caller follows the tag's name, so a moved tag changes its CI with no PR, or pins a commit init doesn't run."""
+    core = tmp_path / "core"
+    core.mkdir()
+    for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "one"), ("tag", "-a", "v1.0.0", "-m", "v1.0.0")):
+        git(core, *args)
+    if moved_on:
+        git(core, "commit", "-q", "--allow-empty", "-m", "two")
+    monkeypatch.setattr(scaffold, "core_root", lambda: core)
+    spec = scaffold.EnvSpec(name="home", domain="home.example", repo_url="https://github.com/owner/instance",
+                            core_url="https://github.com/owner/core", core_tag="v1.0.0", nodes=[])  # fmt: skip
+    called = [line.strip() for line in scaffold.ci_workflow(spec).splitlines() if line.strip().startswith("uses:")]
+    assert called == ["uses: " + uses.format(commit=git(core, "rev-parse", "v1.0.0^{commit}"))]

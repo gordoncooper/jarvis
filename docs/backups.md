@@ -2,7 +2,7 @@
 
 What backs up and how: [core/platform/backups/CONTRACT.md](../core/platform/backups/CONTRACT.md). Every command runs from the instance repository with `~/.kube/jarvis-<env>.yaml`, and checks the repository's and the cluster's env markers before it changes anything. Never print a Secret value.
 
-The runbooks that run `sops` or `restic` by hand take them from the pinned core's toolchain on the controller, run from the instance repository: `"$(mise -C ~/.cache/jarvis/core/<tag> which sops)" …`, where `<tag>` is the env's `core_git_ref` tag. No role installs restic on a node, so on a backup node that isn't the controller, put restic there first at the version that core's `mise.toml` pins: the controller's binary (`mise -C ~/.cache/jarvis/core/<tag> which restic`) when the two share an OS and architecture, otherwise `restic_<version>_linux_amd64.bz2` from restic's GitHub release, checked against its `SHA256SUMS`.
+The runbooks that run `sops` or `restic` by hand take them from the pinned core's toolchain on the controller, run from the instance repository: `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)" …`, where `<tag>` is the env's `core_git_ref` tag and `<commit>` the core source's `commit` in its `flux/sync.yaml`. No role installs restic on a node, so on a backup node that isn't the controller, put restic there first at the version that core's `mise.toml` pins: the controller's binary (`mise -C ~/.cache/jarvis/core/<tag>-<commit> which restic`) when the two share an OS and architecture, otherwise `restic_<version>_linux_amd64.bz2` from restic's GitHub release, checked against its `SHA256SUMS`.
 
 Do not merge a change to the `pvc-backup` policies during a restore: Flux recreates them (`force: Enabled`), and Kyverno regenerates every Secret and ReplicationSource they own.
 
@@ -70,7 +70,7 @@ What the cluster wrote after the snapshot is lost; backed-up volumes keep their 
 
 **Data disk lost: restore the repositories from the off-host copy first**, before `jarvis site`: it makes the rebuild hold only over `ns-*/pvc-*` repositories already in `<backup_path>/restic`, and `jarvis restore --all` restores from them.
 
-1. On the controller, read each password with the env's working key: `SOPS_AGE_KEY_FILE=<age_key_file> "$(mise -C ~/.cache/jarvis/core/<tag> which sops)" -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
+1. On the controller, read each password with the env's working key: `SOPS_AGE_KEY_FILE=<age_key_file> "$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)" -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>` for core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its `RESTIC_REPOSITORY`, the `<target>` below, and its login) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
 2. As root on the backup node, with restic there (above) and the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has (the copy never prunes, so skip `ns-platform-drill/pvc-drill` and retired apps' repositories, or `restore --all` keeps the hold):
 
    ```bash
@@ -115,7 +115,7 @@ Core repositories only: skip every `ns-app-*` directory and every PVC in an `app
 
    ```bash
    python3 -c 'import json, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(json.dumps(pathlib.Path(sys.argv[1]).read_text()))' new-password new-password.json
-   SOPS_AGE_KEY_FILE=<age_key_file> "$(mise -C ~/.cache/jarvis/core/<tag> which sops)" set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
+   SOPS_AGE_KEY_FILE=<age_key_file> "$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)" set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
    ```
 
 3. Check that `backups-restic` and every core `restic-<pvc>` Secret now hold it, comparing hashes only:

@@ -76,7 +76,7 @@ The restic passwords, the CA and the k3s tokens live in running systems too, so 
 
 1. **The working key is lost, the recovery key is not:** put the recovery key at `age_key_file` (mode `0600`), run `jarvis secrets --rotate age`, then the steps after it above; the last one takes the recovery key off the controller again.
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Do not delete sealed files or run `jarvis secrets`.
-3. **The cluster is up and every key is gone:** make a new age key (`"$(mise -C ~/.cache/jarvis/core/<tag> which age-keygen)" -pq=false -o <file>`, core's X25519 kind, from the pinned core's toolchain), put its public key on the env's rule in place of the lost keys, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
+3. **The cluster is up and every key is gone:** make a new age key (`"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which age-keygen)" -pq=false -o <file>`, core's X25519 kind, from the pinned core's toolchain), put its public key on the env's rule in place of the lost keys, and reseal each live Secret from a mode `0600` manifest the owner holds, from the instance repository:
    - `secrets/<name>.sops.yaml`: `jarvis encrypt --env <env> --name <name> --force <file>`.
    - `secrets/<folder>/<name>.sops.yaml` (a feature's, such as an app's credential under `app-<name>/`): `jarvis encrypt --env <env> --folder <folder> --name <name> --force <file>`.
 

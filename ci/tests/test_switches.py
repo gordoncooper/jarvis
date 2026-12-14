@@ -19,6 +19,7 @@ from support import (
     copy_sample,
     core_at,
     flux_built,
+    git,
     render_switches,
     set_switches,
     yaml_error,
@@ -202,3 +203,28 @@ def test_a_sealed_app_credential_registers_on_the_apps_server(tmp_path: Path) ->
     objects = _objects(copy, "features")
     assert {("Deployment", "restic-apps"), ("Secret", "backups-restic-app-notes")} <= objects
     assert not any(name.startswith("backups-restic-app-") and name != "backups-restic-app-notes" for _kind, name in objects)
+
+
+@pytest.mark.parametrize(
+    ("ref", "moved_on", "pinned"),
+    [
+        pytest.param("refs/tags/v1.0.0", False, True, id="the-tag-the-core-runs"),
+        pytest.param("refs/tags/v1.0.0", True, False, id="a-tag-the-core-is-not-at"),
+        pytest.param("refs/heads/main", False, False, id="a-branch"),
+    ],
+)
+def test_a_tag_pin_renders_the_commit_its_core_runs_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: str, moved_on: bool,
+                                                        pinned: bool) -> None:  # fmt: skip
+    """A tag pin's core source names no commit, so a moved tag reaches the cluster with no render, or another commit or a branch's tip is pinned."""
+    core = tmp_path / "core"
+    core.mkdir()
+    for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "one"), ("tag", "-a", "v1.0.0", "-m", "v1.0.0")):
+        git(core, *args)
+    if moved_on:
+        git(core, "commit", "-q", "--allow-empty", "-m", "two")
+    monkeypatch.setattr(_switches._paths, "core_root", lambda: core)
+    cluster_vars = {"flux_git_repo_url": "https://example.com/owner/instance", "flux_git_ref": "refs/heads/main",
+                    "core_git_repo_url": "https://example.com/owner/core", "core_git_ref": ref}  # fmt: skip
+    source = next(doc for doc in yaml.safe_load_all(_switches.sync(cluster_vars, "env-x")) if doc["metadata"]["name"] == "core")
+    commit = {"commit": git(core, "rev-parse", "v1.0.0^{commit}")} if pinned else {}
+    assert source["spec"] == {"interval": "1h" if pinned else "1m", "url": "https://example.com/owner/core", "ref": {"name": ref, **commit}}

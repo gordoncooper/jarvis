@@ -17,3 +17,9 @@ spec:
   ref:
     tag: "0.65.0"
     digest: sha256:dd38b33792591c23b44e12a1ec437b0ce964793d98533fb481fb83ff9cbc05be
+  # The publisher signs each chart with cosign, keyless, from its charts repository's release workflow.
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/controlplaneio-fluxcd/charts/\.github/workflows/release\.yml@refs/tags/v.*$'
