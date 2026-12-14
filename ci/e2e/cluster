@@ -51,6 +51,9 @@ create() {
   # dedicated taint on a host that is neither workers nor edge.
   (cd infra/ansible && ../../.venv/bin/ansible-playbook ../../ci/e2e/labels.yml \
     -i "../../${env_dir}/inventory" -i ../inventory/roles -e k3s_kubeconfig_path="${KUBECONFIG}")
+  # SEEDED BREAK (never merged): the control plane schedulable and the agents cordoned, so apps land on it.
+  kubectl taint node "k3d-${E2E_ENV}-server-0" node-role.jarvis.io/dedicated- || true
+  kubectl get nodes -o name | grep agent | xargs -r kubectl cordon
   # The LAN's DNS stand-in: the canary host and the apps at the first edge node, where ServiceLB serves Traefik. A
   # rebuilt node's address takes the place of the last one's.
   suffix="$(read_var dns_suffix)"
