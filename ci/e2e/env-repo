@@ -38,7 +38,7 @@ serve() {
   # The runner's own address, which the cluster's pods reach, and its host key, which Flux trusts for it.
   address="$(hostname -I | awk '{print $1}')"
   for _ in $(seq 1 30); do
-    host_key="$(ssh-keyscan -t ed25519 "${address}" 2>/dev/null || true)"
+    host_key="$(ssh-keyscan -t ed25519 "${address}" 2>/dev/null | grep -v '^#' || true)"
     [[ -n "${host_key}" ]] && break
     sleep 1
   done
