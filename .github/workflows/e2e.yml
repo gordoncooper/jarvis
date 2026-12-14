@@ -189,13 +189,14 @@ jobs:
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
-          # Each pin, and how the env's render runs the app: its deploy/ Kustomization, or its chart's HelmRelease.
+          # Each pin, and how the env's render runs the app: its deploy/ Kustomization, or its chart's HelmRelease, which
+          # the render writes in the app's folder.
           pins="$(.venv/bin/python -c '
           import sys, yaml
-          charts = {d["metadata"]["name"] for d in yaml.safe_load_all(open(sys.argv[2])) if d and d["kind"] == "HelmRelease"}
+          from pathlib import Path
           for app, entry in yaml.safe_load(open(sys.argv[1]))["apps"].items():
-              print(app, entry["version"], "helmrelease" if f"app-{app}" in charts else "kustomization")
-          ' "${env_dir}/values/apps.yaml" "${env_dir}/flux/generated/apps.yaml")"
+              print(app, entry["version"], "helmrelease" if Path(sys.argv[2], app, "chart.yaml").exists() else "kustomization")
+          ' "${env_dir}/values/apps.yaml" "${env_dir}/flux/apps")"
           [[ -n "${pins}" ]] || { echo "no app pins"; exit 1; }
           while read -r app version kind; do
             # The env's wiring makes the app file's Kustomization, then the app's own; wait for each to exist, then apply.

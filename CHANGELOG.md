@@ -24,6 +24,10 @@ the upgrade.
 - The instance preset (`renovate/instance.json`) takes core releases from the repository's
   published GitHub releases, not its tags, so a stray tag opens no PR, and opens one PR per minor for
   an env more than a minor behind, merged oldest first.
+- A chart app's source, values and release (OCIRepository and HelmRelease `app-<name>`, ConfigMap
+  `app-<name>-values`) are rendered into its folder, `flux/apps/<name>/chart.yaml`, where
+  `flux/generated/apps.yaml` held them, so its wiring applies them once `features` has: a core move
+  applies `app-tenant` and the grant policies before an app's release upgrades.
 - Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
   cert-manager, App DNS and VolSync charts are not checked; each contract says why.
 
@@ -33,7 +37,10 @@ An env on v0.8.9 needs only the pin and a render (`docs/releasing.md`, "Move an 
 the render adds `commit:` under the core source in `flux/sync.yaml`. An instance made by an older
 `jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
 replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
-commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,
+commit the tag names. On the move, the root Kustomization prunes each chart app's release and values from its old place,
+which uninstalls the release, and the app's wiring installs it again once `features` is current:
+the app restarts once, and its volumes stay (`helm.sh/resource-policy: keep`). Renovate's next core
+PR for an env more than a minor behind comes per minor,
 on a branch of its own. On the controller, delete the `~/.cache/jarvis/core/<tag>` folders: nothing
 reads them now.
 

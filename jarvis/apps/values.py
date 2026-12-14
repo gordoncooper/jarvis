@@ -26,6 +26,9 @@ APPS_REL = "apps"
 TEMPLATE = "core/feature/app-hosting/app"
 DEPLOY_TEMPLATE = "core/feature/app-hosting/app-deploy"
 NETWORK = "network.yaml"
+# A chart app's source, values and release, in its folder: its wiring applies them after the features stage, so a core
+# move applies app-tenant and the grant policies before an app's release upgrades.
+CHART = "chart.yaml"
 # Flux's annotations: keep a chart source when the app leaves the list, as every Flux source is
 # kept; and apply the app's and the env's chart values as written, with no substitution.
 _KEEP = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
@@ -481,17 +484,21 @@ def network_config(app: str, values: dict[str, str]) -> dict[str, Any]:
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": f"app-{app}-network", "namespace": "flux-system"}, "data": values}
 
 
-def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]]) -> dict[str, str]:
-    """The app's folder under flux/: a Kustomization of core's template and, if the env opens anything, network.yaml."""
+def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]], chart: list[dict[str, Any]]) -> dict[str, str]:
+    """The app's folder under flux/: a Kustomization of core's template, network.yaml if the env opens anything, and chart.yaml for a chart."""
     folder = app_folder(env, app)
     template = posixpath.relpath(DEPLOY_TEMPLATE if deploy else TEMPLATE, folder)
-    listing = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": [template, *([NETWORK] if network else [])]}
+    listing = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
+               "resources": [template, *([NETWORK] if network else []), *([CHART] if chart else [])]}  # fmt: skip
     rel = folder.removeprefix(f"envs/{env}/flux/")
-    files = {f"{rel}/kustomization.yaml": _HEADER + "# The app's wiring: core's app template, and what the env opens for it.\n"
+    files = {f"{rel}/kustomization.yaml": _HEADER + "# The app's wiring: core's app template, what the env opens for it, and its chart.\n"
              + yaml.safe_dump(listing, sort_keys=False)}
     if network:
         files[f"{rel}/{NETWORK}"] = (_HEADER + "# What the env opens for this app.\n"
                                      + yaml.safe_dump_all(network, sort_keys=False, explicit_start=True))
+    if chart:
+        files[f"{rel}/{CHART}"] = (_HEADER + "# The app's chart, from its app file at its tag.\n"
+                                   + yaml.dump_all(chart, Dumper=_Dumper, sort_keys=False, default_flow_style=False, explicit_start=True))
     return files
 
 
@@ -585,11 +592,8 @@ def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, An
 def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], settings: dict[str, Any],
            specs: dict[str, dict[str, Any]], backups_allows: dict[str, dict[str, Any]], resolver: Providers) -> dict[str, str]:
     """The env's files for its apps, by path under flux/: the wiring and each chart's release, and each app's folder."""
-    header = _HEADER + "# One trusted wiring per listed app, and each chart's release (core/feature/app-hosting/CONTRACT.md).\n"
-    found = {app: spec["chart"] for app, spec in specs.items() if spec.get("chart")}
+    header = _HEADER + "# One trusted wiring per listed app (core/feature/app-hosting/CONTRACT.md).\n"
     docs = wiring_documents(env, data, settings)
-    for app, chart in found.items():
-        docs += chart_documents(app, chart, (data[app] or {}).get("values"))
     files = {GENERATED_REL: header + yaml.dump_all(docs, Dumper=_Dumper, sort_keys=False, default_flow_style=False, explicit_start=True)}
     opened, _ = resolve(data, specs, resolver)
     # A provide line's other half lands with the providing app, whose wiring makes its namespace; a feature's
@@ -600,7 +604,8 @@ def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], setting
         for need, provider, port in opened[app].needs:
             docs_for[provider if provider in docs_for else app].append(caller_allow(app, need, port))
     for app in app_names(data):
-        deploy = not specs[app].get("chart")
-        extra = [network_config(app, variables(grants_for(data, app), resolver))] if deploy else []
-        files.update(app_files(env, app, deploy, docs_for[app] + extra))
+        chart = specs[app].get("chart")
+        extra = [] if chart else [network_config(app, variables(grants_for(data, app), resolver))]
+        release = chart_documents(app, chart, (data[app] or {}).get("values")) if chart else []
+        files.update(app_files(env, app, not chart, docs_for[app] + extra, release))
     return files

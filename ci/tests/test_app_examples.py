@@ -10,6 +10,7 @@ import yaml
 
 from jarvis.apps import values as _apps
 from jarvis.apps.app_file import chart_objects, check_folder
+from jarvis.checks.flux_build import env_tree
 from jarvis.schema import env as env_schema
 from support import PASS, REPO_ROOT, app_deploy, app_doc, app_mutated, copy_sample, run_admission, sample_root
 
@@ -31,7 +32,9 @@ def _env(tmp_path: Path) -> tuple[Path, Path, dict]:
     values["lan-demo"]["grants"] = ["lan-port http 18080"]
     _write(env_dir, values)
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    (env_dir / "flux" / _apps.GENERATED_REL).write_text(_apps.rendered(env_dir, cluster_vars).files[_apps.GENERATED_REL], encoding="utf-8")
+    for rel, text in _apps.rendered(env_dir, cluster_vars).files.items():
+        (env_dir / "flux" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (env_dir / "flux" / rel).write_text(text, encoding="utf-8")
     return instance, env_dir, values
 
 
@@ -86,3 +89,20 @@ def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> Non
     problems = env_schema.apps_problems(env_dir, cluster_vars)
     where = f"envs/env-00/{_apps.APPS_VALUES}: lan-demo {values['lan-demo']['version']}: lan-demo chart {_chart('lan-demo')['version']}"
     assert problems == [f"{where}: app-file: app-lan-demo/Deployment/lan-demo: grant: host network and host ports need the app file's risky.hostNetwork"]
+
+
+def test_a_chart_apps_release_is_applied_by_its_wiring_after_the_features_stage(tmp_path: Path) -> None:
+    """A chart app's source, values or release is applied by the root, so a core move can upgrade it before app-tenant and the grant policies."""
+    instance, _env_dir, _values = _env(tmp_path)
+    tree = env_tree(instance, "envs/env-00/flux")
+    assert tree.error is None
+
+    def chart(docs: list[dict]) -> list[str]:
+        return sorted(f"{doc['kind']}/{doc['metadata']['name']}" for doc in docs
+                      if doc["kind"] in ("OCIRepository", "ConfigMap", "HelmRelease") and doc["metadata"]["name"].startswith("app-lan-demo"))  # fmt: skip
+
+    wiring = next(path for path in tree.paths if path.kustomization["metadata"]["name"] == "app-lan-demo-wiring")
+    assert (chart(tree.env_docs), chart(wiring.docs)) == ([], ["ConfigMap/app-lan-demo-values", "HelmRelease/app-lan-demo", "OCIRepository/app-lan-demo"])
+    root = sorted(doc["metadata"]["name"] for doc in tree.env_docs if doc["kind"] == "Kustomization" and doc["metadata"]["name"].startswith("app-"))
+    assert (root, wiring.kustomization["spec"]["dependsOn"]) == (["app-hello-web-wiring", "app-lan-demo-wiring", "app-notes-wiring"],
+                                                                [{"name": "features"}])  # fmt: skip
