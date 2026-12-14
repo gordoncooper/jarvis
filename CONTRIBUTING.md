@@ -28,7 +28,7 @@ CI runs every check and the full suite at the head commit. Fill in the pull requ
 
 Every pull request runs three workflows: `ci` (the rule checks and the unit suite), `e2e` (a k3d cluster brought up from the change, with every feature on and with core only, when the change reaches the cluster) and `quickstart` (the Quickstart's commands as written, on fresh runners, when the change reaches them). `ci` and `e2e` are required, on a branch up to date with `main`. The owner reviews each pull request and merges it once they pass.
 
-`e2e` and `quickstart` push throwaway branches and tags to this repository, which a fork can't. On a pull request from a fork their cluster jobs are skipped, so before merging the owner runs them on a copy of its branch pushed here.
+`e2e` runs on a fork's pull request too: its cluster reads core from the pull request's own ref here, and the env from a repository on the runner, so it needs no secret and pushes nothing. `quickstart` installs the change from a throwaway tag it pushes here, with a GitHub App's key, which a fork's run can't have: on a pull request from a fork it is skipped, and the owner runs it on a copy of the branch pushed here before merging.
 
 ## Coding agents
 

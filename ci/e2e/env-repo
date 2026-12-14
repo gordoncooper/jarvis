@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# The e2e env's own repository, Flux's root source: a bare repository on the runner, which the runner's sshd serves
+# read-only (a forced git-upload-pack) to the env's sealed deploy key, as an instance's ssh:// root is read. The job
+# pushes no branch to GitHub, so it needs no write token and a fork's pull request runs it. Core stays on GitHub.
+#
+#   ci/e2e/env-repo serve [<checkout>]            the env's root moved here, a deploy key sealed, rendered and pushed
+#   ci/e2e/env-repo push <message> [<checkout>]   the env (envs/$E2E_ENV and .sops.yaml) committed and pushed; prints the commit
+#
+# <checkout> holds the env and runs its CLI: this one by default, or a release's own (the upgrade job).
+set -euo pipefail
+
+repo="${RUNNER_TEMP:?}/env.git"
+work="${RUNNER_TEMP}/env-work"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+push() {
+  local message="$1" from="${2:-${here}}"
+  if [[ ! -d "${work}/.git" ]]; then
+    git init -q "${work}"
+    git -C "${work}" config user.name e2e
+    git -C "${work}" config user.email e2e@users.noreply.github.com
+  fi
+  mkdir -p "${work}/envs"
+  rsync -a --delete "${from}/envs/${E2E_ENV:?}/" "${work}/envs/${E2E_ENV}/"
+  cp "${from}/.sops.yaml" "${work}/.sops.yaml"
+  git -C "${work}" add -A
+  git -C "${work}" commit -q -m "${message}"
+  git -C "${work}" push -q "${repo}" "HEAD:refs/heads/${E2E_BRANCH:?}"
+  git -C "${work}" rev-parse HEAD
+}
+
+serve() {
+  local from="${1:-${here}}" env_dir address host_key deploy own key
+  env_dir="${from}/envs/${E2E_ENV:?}"
+  git init -q --bare "${repo}"
+  sudo apt-get install -y -qq openssh-server >/dev/null
+  sudo systemctl start ssh
+  # The runner's own address, which the cluster's pods reach, and its host key, which Flux trusts for it.
+  address="$(hostname -I | awk '{print $1}')"
+  for _ in $(seq 1 30); do
+    host_key="$(ssh-keyscan -t ed25519 "${address}" 2>/dev/null | grep -v '^#' || true)"
+    [[ -n "${host_key}" ]] && break
+    sleep 1
+  done
+  [[ -n "${host_key}" ]] || { echo "::error::no ssh host key at ${address}"; exit 1; }
+  sed -i "s|^flux_git_repo_url:.*|flux_git_repo_url: ssh://$(id -un)@${address}${repo}|" "${env_dir}/values/cluster-vars.yaml"
+  printf 'flux_known_hosts: "%s"\n' "${host_key}" >> "${env_dir}/values/cluster-vars.yaml"
+  (cd "${from}" && .venv/bin/jarvis --env "${E2E_ENV}" secrets --rotate deploy-key >/dev/null)
+  deploy="$(mktemp)"
+  (cd "${from}" && SOPS_AGE_KEY_FILE="${RUNNER_TEMP}/age/keys.txt" "$(mise which sops)" -d \
+    --extract '["stringData"]["identity"]' "envs/${E2E_ENV}/secrets/flux-deploy-key.sops.yaml") > "${deploy}"
+  # The runner reads the root too (jarvis up's wait fetches its tip), with a key of its own.
+  install -d -m 700 ~/.ssh
+  [[ -f ~/.ssh/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+  own="$(cat ~/.ssh/id_ed25519.pub)"
+  echo "${host_key}" >> ~/.ssh/known_hosts
+  key="$(ssh-keygen -y -f "${deploy}")"
+  # Whatever a key asks for, sshd runs a fetch of this repository: a push is refused.
+  for key in "${key}" "${own}"; do
+    printf "restrict,command=\"git-upload-pack '%s'\" %s\n" "${repo}" "${key}" >> ~/.ssh/authorized_keys
+  done
+  chmod 600 ~/.ssh/authorized_keys
+  rm -f "${deploy}"
+  (cd "${from}" && .venv/bin/jarvis --env "${E2E_ENV}" render)
+  push "e2e env for run ${GITHUB_RUN_ID:-local}" "${from}" >/dev/null
+  git ls-remote "ssh://$(id -un)@${address}${repo}" "refs/heads/${E2E_BRANCH}"
+}
+
+case "${1:-}" in
+  serve) serve "${@:2}" ;;
+  push) push "${@:2}" ;;
+  *) echo "usage: ci/e2e/env-repo serve [<checkout>] | push <message> [<checkout>]" >&2; exit 2 ;;
+esac
