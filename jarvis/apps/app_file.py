@@ -1,16 +1,4 @@
-"""Validate one hosted app's folder: its app file and the objects in deploy/, or its chart's.
-
-CONTRACT: core/feature/app-hosting/CONTRACT.md. kubeconform holds the App to the App CRD
-(core/feature/app-hosting/crd/app-crd.yaml), unknown keys refused; the CRD's one CEL rule is
-the API server's to run. The objects meet the cluster's own admission as the app's tenant
-applies them: MutatingPolicy app-priority, then ValidatingAdmissionPolicies app-tenant and
-app-file, run by the Kyverno CLI with the App as the param. app-grants holds the env's grants,
-which the folder alone cannot decide, and stays the cluster's. A deploy/ app's objects are
-read as its Kustomization applies them (in app-<name>, with ${app_host} and the env's network
-values, or a stand-in for each need and named port its file declares); a chart app's are the
-chart's, rendered by `helm template` as helm-controller installs them (release <name> in
-app-<name>, the app's values, then the env's). Each named port gives a Service there with a selector.
-"""
+"""Validate one hosted app's folder: its app file and the objects in deploy/, or its chart's."""
 
 from __future__ import annotations
 
@@ -89,8 +77,7 @@ def _stand_ins(spec: dict, name: str) -> dict[str, str]:
 
 
 def objects(folder: Path, env_values: dict | None, k3s: str | None, network: dict[str, str]) -> list[dict]:
-    """The app's objects as the env runs them (render reads its named ports' Services there); none if they fail to
-    build, which validate reports."""
+    """The app's objects as the env runs them; none if they fail to build, which validate reports."""
     return _objects(str(folder), json.dumps(env_values, sort_keys=True), k3s, json.dumps(network, sort_keys=True))[0]
 
 
@@ -107,8 +94,7 @@ def _objects(folder: str, env_values: str, k3s: str | None, network: str) -> tup
 def chart_objects(
     name: str, chart: dict, env_values: dict | None = None, k3s: str | None = None
 ) -> tuple[list[dict], str | None]:
-    """The chart's objects as helm-controller installs them for app name, at the k3s release given
-    (the env's), or core's."""
+    """The chart's objects as helm-controller installs them for app name, at the env's k3s release or core's."""
     from jarvis.checks.rendered import helm_template
     from jarvis.env.k3s import core_release
 
@@ -121,17 +107,14 @@ def chart_objects(
 
 
 def web_labels(folder: Path) -> list[str]:
-    """The host label of each web entry of the app in folder, which check_folder passes: <name>
-    for the entry with no name and <name>-<entry> for a named one, each one label under the env's
-    apps domain (core's routes, app-derive, take the same names)."""
+    """The host label of each web entry of the app in folder: <name>, or <name>-<entry> for a named one."""
     spec = yaml.safe_load((folder / APP_FILE).read_text(encoding="utf-8"))["spec"]
     return [folder.name + (f"-{entry['name']}" if entry.get("name") else "")
             for entry in (spec.get("network") or {}).get("web") or []]
 
 
 def app_problems(app: dict, name: str, k3s: str | None = None) -> list[str]:
-    """The folder's rules (one App, named after its folder, each web entry's host one label), then
-    kubeconform against the App CRD."""
+    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD."""
     from jarvis.env.k3s import core_release
 
     if app.get("apiVersion") != API_VERSION or app.get("kind") != KIND:
@@ -168,9 +151,7 @@ _NO_REMOTE = {"GIT_ALLOW_PROTOCOL": "none", "HTTPS_PROXY": "http://127.0.0.1:9",
 
 
 def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[list[dict], str | None]:
-    """deploy/'s objects as the app's Kustomization applies them: kustomize when it holds a
-    kustomization.yaml, with remote resources off, Flux's strict substitution of what it gives,
-    app_host and the network values, and its targetNamespace, app-<name>."""
+    """deploy/'s objects as the app's Kustomization applies them, in app-<name>."""
     from jarvis.checks.rendered import _tool
 
     if not deploy.is_dir():
@@ -204,8 +185,7 @@ def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[l
 
 
 def stand_in_crd(group: str, version: str, kind: str) -> dict:
-    """A schemaless CRD for a kind that is not built in: the Kyverno CLI maps kinds from CRDs, and
-    a loopback API server serves no other."""
+    """A schemaless CRD for a kind that is not built in, which the Kyverno CLI and a loopback API server need."""
     plural = kind.lower() + "s"
     return {
         "apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
@@ -219,8 +199,7 @@ def stand_in_crd(group: str, version: str, kind: str) -> dict:
 
 
 def app_file_binding(name: str) -> dict:
-    """The shipped app-file binding as it resolves in app-<name>: the CLI resolves no selector
-    paramRef, so its paramRef names the App (test_app_admission_apiserver.py proves the shipped one)."""
+    """The shipped app-file binding as it resolves in app-<name>: the CLI resolves no selector paramRef."""
     binding = next(doc for doc in yaml.safe_load_all((HOSTING / "policies" / "admission.yaml").read_text(encoding="utf-8"))
                    if (doc["kind"], doc["metadata"]["name"]) == ("ValidatingAdmissionPolicyBinding", "app-file"))
     action = binding["spec"]["paramRef"]["parameterNotFoundAction"]
@@ -235,9 +214,7 @@ def userinfo(username: str) -> dict:
 
 def mutated(docs: list[dict], username: str, names: tuple[str, ...] = ("app-priority",),
             context: tuple[dict, ...] = ()) -> tuple[list[dict], str]:
-    """docs as app-hosting's MutatingPolicies names leave them at admission when username writes
-    them, and the CLI's error. context: the objects their resource.get reads, among them the
-    Namespaces whose labels the policies select."""
+    """docs as the MutatingPolicies names leave them when username writes them (context: what they read), and the CLI's error."""
     from jarvis.checks.rendered import _tool
 
     files = {"policy": [doc for doc in yaml.safe_load_all((HOSTING / "priority.yaml").read_text(encoding="utf-8"))
@@ -269,9 +246,7 @@ def _namespace_values(namespaces: Iterable[dict]) -> dict:
 
 
 def admission_problems(app: dict, name: str, objects: list[dict]) -> list[str]:
-    """What app-tenant and app-file refuse of objects as the app's tenant applies them, once
-    app-priority has set each workload's class: one message per policy and object. An object
-    with no namespace lands in app-<name>, the release's or the Kustomization's."""
+    """What app-tenant and app-file refuse of objects as the app's tenant applies them, after app-priority."""
     return list(_admission(json.dumps([app, name, objects], sort_keys=True, default=str)))
 
 

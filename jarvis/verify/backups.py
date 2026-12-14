@@ -1,6 +1,4 @@
-"""Backup standing checks. Each ReplicationSource and each backup CronJob is judged by its own
-status, as VolSync and Kubernetes publish it. A check that passes may return a note: a state that
-needs nothing yet, such as a first run not due."""
+"""Backup standing checks, each judged by its object's own status as VolSync and Kubernetes publish it."""
 
 from __future__ import annotations
 
@@ -62,12 +60,7 @@ def _when(stamp: object, what: str) -> datetime:
 
 
 def freshness(pvc: dict, source: dict | None, now: datetime, kubectl_line: str) -> str | None:
-    """VolSync starts a new source's first sync at once, then sets nextSyncTime from its own
-    schedule after each success. A synced source is stale once now is past nextSyncTime by more
-    than the gap from that sync's start: VolSync's own deadline, two scheduled starts after the
-    last sync, on an even schedule. A missing or paused source fails, and so does a first sync VolSync
-    reports an error for, whose mover failed, or that is not done FIRST_SYNC_LIMIT after it began,
-    or after its source was made if it never began."""
+    """A volume's backups are current: within VolSync's own deadline once synced, FIRST_SYNC_LIMIT for a first sync."""
     meta = pvc.get("metadata") or {}
     namespace, name = meta.get("namespace"), meta.get("name")
     where = f"{namespace}/{name}"
@@ -95,6 +88,7 @@ def freshness(pvc: dict, source: dict | None, now: datetime, kubectl_line: str) 
     synced, due = _when(last, where), _when(status["nextSyncTime"], where)
     took = timedelta(seconds=sum(float(count) * _SECONDS[unit]
                                  for count, unit in _GO_DURATION.findall(str(status.get("lastSyncDuration") or ""))))
+    # VolSync's own deadline: two scheduled starts after the last sync, on an even schedule.
     if now > due + (due - synced + took):
         raise CheckError(f"{where}: last sync {last} is stale; {mover_result(status)}")
     return None
@@ -121,8 +115,7 @@ def _latest_job(kubectl: Kubectl, cronjob: str, kubectl_line: str) -> str:
 
 
 def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str) -> str | None:
-    """A backup CronJob's status: its latest scheduled run succeeded, or one is running. Before
-    its first run it passes with a note, and a run that ended without success fails at once."""
+    """A backup CronJob's status: its latest scheduled run succeeded, or one is running; before its first run, a note."""
     cronjob = _cronjob(kubectl, name)
     spec, status = cronjob.get("spec") or {}, cronjob.get("status") or {}
     if spec.get("suspend") is True:
@@ -139,9 +132,7 @@ def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str) -> str
 
 
 def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:
-    """Every backed-up volume's source and the etcd copy's CronJob, once no rebuild hold pauses
-    them; the next steps it prints run kubectl on the env's kubeconfig. A volume in a namespace of
-    judged is its feature's to check (a listed app's, with its own credential)."""
+    """Every backed-up volume's source outside judged's namespaces, and the etcd copy's CronJob, once no rebuild hold pauses them."""
     kubectl_line = kubectl_command(kubeconfig_for(env))
     hold = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
     if hold.returncode == 0:

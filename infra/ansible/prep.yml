@@ -1,9 +1,7 @@
 ---
-# jarvis node prep's host steps (jarvis/node/prep.py), after ssh-copy-id gave the login user this
-# controller's key: python3 for Ansible, the hostname, the Ansible user with that key and
-# passwordless sudo, and the node's address. It changes the host only as far as jarvis site needs
-# to log in. prep.py passes the login user, prep_user, prep_key, and prep_hostname (empty to keep
-# the hostname) with prep_fqdn, its inventory name.
+# jarvis node prep's host steps (jarvis/node/prep.py): it changes the host only as far as jarvis
+# site needs to log in. prep.py passes the login user, prep_user, prep_key, and prep_hostname
+# (empty to keep the hostname) with prep_fqdn, its inventory name.
 - name: Prepare a node for jarvis site
   hosts: all
   become: true

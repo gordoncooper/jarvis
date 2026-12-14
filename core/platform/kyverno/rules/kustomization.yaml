@@ -1,14 +1,7 @@
-# Core's rules (rules.yaml) installed for admission, on platform-configs once Kyverno's CRDs are
-# up. A feature that needs an exception adds it from its own Component. jarvis validate reads the
-# rules as the env's build makes them, without the namespace scope, so it checks every object an
-# env deploys. At admission:
-# - they hold only in namespaces labelled with a core layer. Hosted apps have their own admission
-#   (core/feature/app-hosting), and k3s's and Flux's namespaces carry no layer;
-# - a workload rule skips an object with an owner: a controller made it from a template that was
-#   admitted (a Deployment's ReplicaSet and pods, a CronJob's Jobs) or that a trusted controller
-#   writes (VolSync's movers);
-# - probes skips a pod that does not restart, which runs to completion as a Job's does (the
-#   drill's pods).
+# The namespace scope is for admission only: jarvis validate reads the rules without it, so it checks
+# every object an env deploys. Hosted apps have their own admission, and k3s's and Flux's namespaces carry
+# no layer. An object with an owner was made from an admitted template or by a trusted controller
+# (VolSync's movers); a pod that does not restart runs to completion, as the drill's do.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

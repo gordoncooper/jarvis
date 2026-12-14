@@ -1,4 +1,4 @@
-"""Shared SOPS encryption helpers (bootstrap-secrets, seal)."""
+"""Shared SOPS encryption helpers (jarvis secrets, jarvis encrypt)."""
 
 from __future__ import annotations
 
@@ -17,12 +17,7 @@ _SEGMENT = re.compile(r"^[a-z0-9-]+$")
 
 
 def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = None) -> Path:
-    """Return envs/<env>/secrets/[<namespace>/]<name>.sops.yaml, or refuse before sops runs.
-
-    An app's credential sits in its namespace's folder. The env directory must already
-    exist. The resolved file's parent must be that folder, so a symlinked secrets/
-    cannot leave the repo.
-    """
+    """Return envs/<env>/secrets/[<namespace>/]<name>.sops.yaml, or refuse before sops runs."""
     segments = (name,) if namespace is None else (name, namespace)
     if not env_name_ok(env) or not all(_SEGMENT.fullmatch(segment) for segment in segments):
         raise SystemExit("refusing env, namespace or name: only [a-z0-9-] segments are allowed")
@@ -33,6 +28,7 @@ def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = No
     folder = Path("secrets") if namespace is None else Path("secrets") / namespace
     expected_parent = env_dir / folder
     destination = expected_parent / f"{name}.sops.yaml"
+    # A symlinked secrets/ cannot lead outside the repo.
     if destination.resolve().parent != expected_parent:
         raise SystemExit("refusing a secret path outside envs/<env>/secrets")
     return repo_root / "envs" / env / folder / f"{name}.sops.yaml"
@@ -52,8 +48,8 @@ class SopsError(Exception):
 
 
 def reason(result: subprocess.CompletedProcess[str]) -> str:
-    """sops's own reason for a failed run: all it printed, on one line (a failed decrypt's cause comes
-    before its generic tail). sops prints no secret value on a failure."""
+    """sops's own reason for a failed run: every line it printed, as a failed decrypt's cause comes before its generic tail."""
+    # sops prints no secret value on a failure.
     lines = [line.strip() for line in (result.stderr or result.stdout or "").splitlines() if line.strip()]
     return " ".join(lines) or f"exit status {result.returncode}"
 
@@ -77,11 +73,7 @@ def encrypt_secret_to_file(
     sops_bin: str,
     namespace: str | None = None,
 ) -> None:
-    """Write an encrypted Secret manifest under envs/<env>/secrets/[<namespace>/].
-
-    Plaintext is piped to sops on stdin and is not written to disk. The
-    ciphertext is renamed into place so a failed encrypt leaves no target file.
-    """
+    """Encrypt document under envs/<env>/secrets/[<namespace>/]: plaintext only on sops's stdin, ciphertext renamed into place."""
     destination = secret_path(repo_root, env, name, namespace).resolve()
     repo_root = repo_root.resolve()
     override = destination.relative_to(repo_root).as_posix()

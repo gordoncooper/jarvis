@@ -1,11 +1,4 @@
-"""Core's features, one row each, which core's generic code reads (core/feature/CONTRACT.md).
-
-A row is what a feature brings beyond its folder: the sealed files it applies, its settings file
-and the keys of it the features stage substitutes, and the hooks core calls while an env lists
-it. Its folder says the rest (CONTRACT.md there): its objects, the patches/ Component it puts on
-platform-configs, its settings' schema. A feature is known while its folder holds a
-kustomization.yaml, so deleting the folder retires it.
-"""
+"""Core's features, one row each, which core's generic code reads (core/feature/CONTRACT.md)."""
 
 from __future__ import annotations
 
@@ -100,8 +93,7 @@ def hook(name: str, field: str) -> Callable[..., Any] | None:
 
 
 def settings(env_dir: Path, name: str) -> tuple[dict[str, Any], list[str]]:
-    """A listed feature's settings with its schema's defaults, or the file's problems. A missing
-    or empty file holds no setting."""
+    """A listed feature's settings with its schema's defaults, or the file's problems."""
     path = env_dir / "values" / ROWS[name].settings
     rel = f"envs/{env_dir.name}/values/{ROWS[name].settings}"
     try:

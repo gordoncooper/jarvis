@@ -51,10 +51,7 @@ def flux_source(instance: Path, env: str) -> tuple[str, str]:
 
 
 def expected_objects(instance: Path, env: str) -> tuple[dict[str, bool], str | None]:
-    """Every Flux Kustomization the env applies, from Flux's build of its tree (the root, core's
-    layers, the features stage, each app's wiring and its own Kustomizations), each with whether it reads the
-    root source, and every HelmRelease in it (a feature's chart, a chart app), as HelmRelease/<name>; or why the
-    tree does not build."""
+    """Each Kustomization (with whether it reads the root source) and HelmRelease the env's tree applies, or why it does not build."""
     tree = env_tree(instance, f"envs/{env}/flux")
     if tree.error:
         return {}, tree.error
@@ -69,9 +66,7 @@ def expected_objects(instance: Path, env: str) -> tuple[dict[str, bool], str | N
 
 
 def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
-    """Fetch what Flux reads for the env, the tip of its flux_git_ref at its flux_git_repo_url, into
-    dest, an empty folder, and check it out there: (its commit, ""), or ("", why it can't be read).
-    This checkout is the user's, and is left as it is."""
+    """Check out the tip Flux reads for the env into dest, leaving this checkout alone: (commit, "") or ("", why not)."""
     url, ref = flux_source(instance, env)
     for args in (("init", "-q"), ("fetch", "-q", "--depth", "1", url, ref), ("checkout", "-q", "FETCH_HEAD")):
         proc = _git(dest, *args)
@@ -81,10 +76,7 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
 
 
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
-    """Each expected Kustomization or HelmRelease that is not yet done, with why: not created, not current
-    (jarvis/env/flux_state.py, as verify's Flux Ready reads it), or (reading the root source) not yet at the pushed
-    commit; and, for Kustomizations Flux would apply only at their next interval, when the artifact they wait for was
-    archived."""
+    """Each expected Kustomization or HelmRelease not yet done, with why, and when each due one's artifact was archived."""
     listed = {("" if item.get("kind") == "Kustomization" else f"{item.get('kind')}/") + str(item["metadata"]["name"]): item
               for item in items}
     index = flux_state.source_index(sources)
@@ -118,16 +110,9 @@ def _server(env: str) -> str:
 
 
 def wait_for_flux(instance: Path, env: str) -> int:
-    """Until every Kustomization the env's tree applies exists, is current (Ready for its spec, at
-    its source's latest artifact) and, if it reads the root source, has applied the pushed commit,
-    and every HelmRelease in the tree exists and is Ready for its spec, so verify's Flux Ready meets no
-    chart still installing.
-    The tree is the pushed commit's, what Flux reads, whatever this checkout holds; it says what to
-    wait for, so a layer that applies its children only once it is Ready is waited for like any other. A Kustomization that is Ready but has not applied its source's newest
-    artifact (a new core tag) is asked to reconcile once per archive, rather than waited for until
-    its interval.
-    It prints what it waits on whenever that changes, and stops once kubectl fails several times
-    in a row."""
+    """Wait until everything the pushed commit's tree applies is current and Ready, so verify meets no chart still installing."""
+    # The pushed commit's tree, what Flux reads, says what to wait for, whatever this checkout holds, so
+    # a layer that applies its children only once it is Ready is waited for like any other.
     with tempfile.TemporaryDirectory() as tip:
         revision, unread = read_tip(instance, env, Path(tip))
         expected, error = expected_objects(Path(tip), env) if not unread else ({}, None)
@@ -161,6 +146,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
             if set(waiting) != shown:
                 shown = set(waiting)
                 print(f"up: waiting on {', '.join(sorted(waiting))}", flush=True)
+            # Ready but behind its source's newest artifact (a new core tag): ask once per archive, not wait for its interval.
             for name, archived in sorted(due.items(), key=lambda item: item[0] != ROOT_SOURCE):
                 if (name, archived) not in requested:
                     requested.add((name, archived))

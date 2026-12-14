@@ -1,6 +1,5 @@
-# Hosted apps: one wildcard one level down, <name>.apps.${dns_suffix}, so no app has its own
-# certificate. A separate Certificate, so adding it leaves core's wildcard and its key alone.
-# The apps listener (kustomization.yaml) serves it.
+# One wildcard one level down, so no app has its own certificate. A separate Certificate, so
+# adding it leaves core's wildcard and its key alone.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

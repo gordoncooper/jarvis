@@ -141,8 +141,7 @@ def _checks(core: Sequence[Callable[[Context], list[Check]]], listed: Sequence[s
 
 
 def _report(checks: Sequence[tuple[str, Callable[[], object]]]) -> int:
-    """Run each check and print its line; returns how many failed. A check that passes may return
-    a note, a state that needs nothing yet, which its PASS line shows in brackets."""
+    """Run each check and print its line, a returned note in brackets; returns how many failed."""
     failed = 0
     for label, check in checks:
         try:

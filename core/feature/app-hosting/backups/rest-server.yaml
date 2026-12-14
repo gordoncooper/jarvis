@@ -1,9 +1,6 @@
-# rest-server, at core's pin: app hosting's Component copies the image from
-# core/platform/backups/rest-server.yaml (../kustomization.yaml, replacements). Serves hosted apps'
-# repositories only. --private-repos confines user
-# ns-app-<name> to ns-app-<name>/..., so an app login cannot open a core repository or another
-# app's. Its users are only the app credentials the env registers; core's backups-restic is
-# never mounted here.
+# The image is copied from core's rest-server (../kustomization.yaml, replacements).
+# --private-repos confines user ns-app-<name> to ns-app-<name>/..., so an app login cannot open a
+# core repository or another app's.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

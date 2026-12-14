@@ -1,18 +1,4 @@
-"""Short-lived probes for jarvis verify --smoke: each makes something, checks it, and removes it.
-
-The standing checks read the cluster. A probe proves a capability by using it once. The ones that
-make objects work in namespace platform-smoke, which the run creates first (labelled core's layer,
-platform, as core's own namespaces are) and deletes at the end (a namespace left by an interrupted
-run is deleted first); the admission probe is a server-side dry run, which leaves nothing.
-
-  platform     a Certificate from ClusterIssuer internal-ca becomes Ready; a copy of testapp's running
-               pod is admitted, and refused by policy images-pinned once unpinned and by Pod
-               Security once privileged
-  app-dns      a new HTTPRoute on the core door is Accepted there, then its name answers at App DNS's
-               address, with Traefik's address
-  app-hosting  a copy of a running pod of a listed app is admitted, and the same copy with one
-               risky item the env does not grant that app is refused for that grant
-"""
+"""Short-lived probes for jarvis verify --smoke: each makes something, checks it, and removes it."""
 
 from __future__ import annotations
 
@@ -101,6 +87,7 @@ def open_scratch(ctx: Context) -> None:
         raise CheckError(f"namespace {NAMESPACE} exists and is not jarvis verify's (label {OWNER_LABEL}); nothing was changed")
     if owner == OWNER:
         _remove_namespace(ctx)
+    # jarvis.io/layer: platform is why the core door takes the probe's route and core's rules hold here.
     labels = {OWNER_LABEL: OWNER, "jarvis.io/layer": "platform"}
     body = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NAMESPACE, "labels": labels}}
     _apply(ctx, body, f"create namespace {NAMESPACE}")

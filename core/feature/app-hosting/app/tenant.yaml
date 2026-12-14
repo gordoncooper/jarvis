@@ -1,8 +1,6 @@
-# The tenant identity. kustomize-controller impersonates it for the app's two Kustomizations;
-# no pod mounts its token. It holds rights only in app-<name>, on the kinds an app ships;
-# ValidatingAdmissionPolicy app-tenant holds it to the same list and namespace whatever this
-# Role says. prune: disabled keeps the account while those Kustomizations clean up after
-# the env drops the app; without it Flux skips that cleanup.
+# The tenant identity: app-tenant holds it to the same kinds and namespace whatever this Role says.
+# prune: disabled keeps the account while the app's Kustomizations clean up after the env drops
+# the app; without it Flux skips that cleanup.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

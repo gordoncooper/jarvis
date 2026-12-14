@@ -1,5 +1,4 @@
-# GeneratingPolicy app-derive reads each hosted app's App and writes that app's quota,
-# NetworkPolicies and HTTPRoutes in its own namespace. Kyverno's chart roles aggregate this.
+# What app-derive reads and writes; Kyverno's chart roles aggregate this.
 # Prune stays off so a path move cannot drop the permissions under live policies.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

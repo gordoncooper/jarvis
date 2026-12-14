@@ -36,21 +36,18 @@ def _env_schema(instance: Path) -> list[str]:
 
 
 def _render_check(instance: Path) -> list[str]:
-    """Each env's committed flux/ is the render of its values: jarvis render --check. A refusal
-    already names the env's own file."""
+    """Each env's committed flux/ is the render of its values: jarvis render --check."""
     problems = []
     for env_dir in env_dirs(instance):
         try:
             problems += [f"envs/{env_dir.name}/{line}" for line in _render.stale(env_dir, instance)]
         except SystemExit as exc:
-            problems.append(str(exc))
+            problems.append(str(exc))  # a refusal names the env's own file
     return problems
 
 
 def _secret_scan(instance: Path) -> list[str]:
-    """gitleaks over the instance's whole git history, then over what is staged (the pre-commit
-    hook's commit, before it is made). A folder git cannot read is scanned as the files it holds,
-    and a shallow clone as the history it has, each with a WARN naming what was not scanned."""
+    """gitleaks over the instance's whole git history, then over what is staged, with a WARN for what it could not scan."""
     gitleaks = shutil.which("gitleaks")
     if gitleaks is None:
         return ["gitleaks is not on PATH (run jarvis doctor)"]
@@ -112,8 +109,7 @@ def run(instance: Path, only: list[str] | None = None) -> int:
 
 
 def run_env(instance: Path, env: str) -> int:
-    """jarvis validate and jarvis up: the env's own checks only, since each env is checked by the
-    core release it pins."""
+    """jarvis validate and jarvis up: the env's own checks only, since each env is checked by the core release it pins."""
     os.environ[ENVS_VAR] = env
     return run(instance)
 

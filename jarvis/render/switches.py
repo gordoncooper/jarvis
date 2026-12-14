@@ -1,12 +1,4 @@
-"""Render an env's Flux wiring from values/switches.yaml (schema/CONTRACT.md).
-
-Writes flux/kustomization.yaml, flux/kustomizations/features.yaml (the features stage, with the
-values it substitutes), flux/platform-configs/kustomization.yaml and
-flux/features/kustomization.yaml, with what each listed feature's render hook adds (app hosting:
-the app wiring and its credentials' registrations). Names and each listed feature's settings and
-rules are checked before the first write; env-schema then checks what needs the whole env, such
-as sealed files. A second run changes nothing.
-"""
+"""Render an env's Flux wiring from values/switches.yaml (schema/CONTRACT.md)."""
 
 from __future__ import annotations
 
@@ -20,9 +12,7 @@ from jarvis.schema.env import feature_problems, switches_problems
 
 
 def refusals(env_dir: Path, repo_root: Path) -> list[str]:
-    """What the env's values give that the render refuses: its switches, then each listed feature's
-    settings and rules (an app's, read at its pinned tag). Run on the env's own folder, so each names
-    a file its owner can open."""
+    """What the env's values give that the render refuses, each naming a file in the env's own folder."""
     if not (env_dir / _switches.SWITCHES_FILE).is_file():
         return [f"{env_dir.relative_to(repo_root)}: missing {_switches.SWITCHES_FILE}"]
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")) or {}
