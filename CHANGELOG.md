@@ -7,14 +7,34 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.9
+
 ### Changed
 
 - `jarvis secrets` starts its lines with `secrets:` where it said `bootstrap-secrets:`, the pre-CLI
-  name, and `jarvis encrypt --help`'s `--force` no longer names `bootstrap-secrets` and `seal`.
-- `jarvis secrets --help` says it never overwrites a sealed file, except under `--rotate`, where it
+  name, and its `--help` says it never overwrites a sealed file, except under `--rotate`, where it
   said it never overwrites.
+- `jarvis encrypt --help`'s `--force` reads "Replace an existing file, to rotate it", where it named
+  `bootstrap-secrets` and `seal`.
+- `jarvis render --help` no longer carries its paragraph on why the app wiring is a render and not a
+  Flux ResourceSet.
 - `jarvis site --check` tells an operator to run `jarvis site --check --tags flux-operator` to
   include the Flux Operator play, where it said "run with TAGS=flux-operator".
+- `jarvis app remove`, when it refuses for a volume with no fresh backup, points at
+  `docs/add-a-hosted-app.md`'s Retire an app, where it pointed at `docs/backups.md`.
+- Runbooks an operator follows changed. [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node)
+  restores the repositories from the off-host copy when the data disk is lost, where it said to
+  restore one etcd snapshot file. [etcd cluster reset](docs/backups.md#etcd-cluster-reset) ends with
+  `jarvis up --env <env>`. The off-host
+  [restore into the drill namespace](core/feature/offsite-backup-copy/CONTRACT.md#restore-from-it-into-the-drill-namespace)
+  opens a hosted app's repository with that app's password, where it used the off-host copy's for
+  every repository. [docs/operations.md](docs/operations.md) is new: what to run each month and each
+  year.
+
+### Upgrading
+
+An env on v0.8.8 needs only the pin and a render (`docs/releasing.md`, "Move an env to a release");
+an env on an earlier release first applies each release's steps in this file, in order.
 
 ## v0.8.8
 
@@ -1099,7 +1119,7 @@ Kustomizations on the new App schema; move the app pins, or rebuild it.
 - The `alerts` feature: one Flux Alert posts every failed Kustomization or HelmRelease reconcile
   to a target the env owner seals in `secrets/alerts-notify.sops.yaml` (key `address`), with
   the Provider type from `alerts_provider` in `values/cluster-vars.yaml` (default `generic`)
-  ([deploy.md](docs/deploy.md#alerts)). Every env's cluster-vars ConfigMap now carries
+  ([Turn it on](core/feature/alerts/CONTRACT.md#turn-it-on)). Every env's cluster-vars ConfigMap now carries
   `alerts_provider`.
 
 ### Changed
@@ -1214,7 +1234,7 @@ Kustomizations on the new App schema; move the app pins, or rebuild it.
   keeps its backups; the old selection is not read.
 - Every env's render gains `alerts_provider` in its cluster-vars ConfigMap; the instance workflow
   commits it to the Renovate PR, so there is nothing to edit. To turn alerts on, see
-  [deploy.md](docs/deploy.md#alerts).
+  [Turn it on](core/feature/alerts/CONTRACT.md#turn-it-on).
 - Hosts: nothing to run. (Corrected in v0.6.1; this said to run `jarvis site` for Helm 4.3.2
   and `python3-kubernetes`.) On an existing cluster that run changes nothing: the flux-operator
   role installs Helm only to bootstrap Flux Operator on a new cluster, and the k3s role already
