@@ -1,16 +1,4 @@
-"""The env's age recipients over its life: who every sealed file opens for, and changing that.
-
-Each env's creation rule in .sops.yaml names its recipients: the working key and the offline
-recovery key. Every sealed file under envs/<env>/secrets/ is encrypted to exactly those
-(jarvis validate checks it). The operations here change the rule and re-encrypt the files to
-match, with sops updatekeys; each needs the working key to open the files, and none prints a
-secret value.
-
-  update     re-encrypt every file whose recipients differ from the rule's
-  recovery   give an env with one recipient its offline recovery key (shown once)
-  rotate     a new working key in place of the old (or lost) one: added to the key file, put in
-             the rule, every file re-encrypted
-"""
+"""The env's age recipients over its life: who every sealed file opens for, and changing that."""
 
 from __future__ import annotations
 
@@ -109,8 +97,7 @@ def update(instance: Path, env: str) -> list[str]:
 
 
 def unopened(instance: Path, env: str, key_file: Path) -> list[str]:
-    """The env's sealed files key_file cannot open, and only it: sops gets that file and an empty
-    home, as age-key-check does. Each file is decrypted in memory; nothing is printed or kept."""
+    """The env's sealed files key_file alone cannot open, decrypted in memory with an empty home; nothing is printed or kept."""
     import shutil
     import tempfile
 
@@ -149,9 +136,7 @@ def require_working_key(instance: Path, env: str, key_file: Path) -> None:
 
 
 def add_recovery(instance: Path, env: str) -> str | None:
-    """Give an env whose rule has one recipient the offline recovery key: print its private half
-    once, add its public key to the rule, re-encrypt every file. Returns the public key, or None
-    when the rule already has a second recipient."""
+    """Give a one-recipient env its offline recovery key and re-encrypt; returns its public key, or None if it has two."""
     sops_config = instance / ".sops.yaml"
     keys = _age.recipients(sops_config, env)
     if not keys:
@@ -165,12 +150,9 @@ def add_recovery(instance: Path, env: str) -> str | None:
 
 
 def rotate(instance: Path, env: str, key_file: Path) -> tuple[str, str]:
-    """A new working key. The rule's first recipient is the working key (init and add_recovery
-    write it first); the new key replaces it, and the recovery key stays. key_file must hold one
-    of the recipients, so the files still open while they are re-encrypted: the working key, or
-    the recovery key when the working key is lost. The new identity is put first in key_file,
-    beside what it held. Returns (old working public key, new public key)."""
+    """A new working key in place of the rule's first recipient, the recovery key kept; returns (old, new) public keys."""
     sops_config = instance / ".sops.yaml"
+    # init and add_recovery put the working key first; key_file may be the recovery key when the working key is lost.
     keys = _age.recipients(sops_config, env)
     if not any(key in keys for key in _age.public_keys(key_file)):
         raise RecipientsError(f"{key_file} is not one of envs/{env}/secrets/'s recipients; it cannot rotate them")

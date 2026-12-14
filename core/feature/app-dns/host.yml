@@ -1,10 +1,6 @@
-# App DNS's host step (CONTRACT.md). jarvis site includes it on every host with feature_listed,
-# whether the env lists app-dns. ServiceLB requests hostPort 53 with no hostIP, and the portmap DNAT
-# sends locally generated traffic for the stub at 127.0.0.53 to App DNS, so an edge host takes its
-# own DNS off the stub while App DNS is on (systemd-resolved.service(8): with the stub off,
-# resolv.conf points at the upstream list resolved already uses). Once it is off, or the host leaves
-# edge, the host goes back on the stub; a host that never ran this is left as it is. A task file
-# holds no handlers, so the restart is a task.
+# ServiceLB requests hostPort 53 with no hostIP, and the portmap DNAT sends locally generated
+# traffic for the stub at 127.0.0.53 to App DNS, so an edge host takes its own DNS off the stub
+# while App DNS is on. A task file holds no handlers, so the restart is a task.
 - name: Keep edge host DNS off the resolved stub
   when: "'edge' in group_names and feature_listed | bool"
   block:

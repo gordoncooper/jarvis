@@ -1,7 +1,5 @@
-# Core's rules for what an env deploys, as Kyverno policies, in two places: jarvis validate applies
-# them with the Kyverno CLI to Flux's build of every env path and each HelmRelease's rendered chart
-# (jarvis/checks/rendered.py), and platform-configs installs them for admission, scoped by
-# kustomization.yaml beside this file.
+# Core's rules for what an env deploys: jarvis validate applies them to every env's build, and
+# platform-configs installs them for admission (kustomization.yaml).
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:

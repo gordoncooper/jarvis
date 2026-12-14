@@ -23,11 +23,7 @@ class EnvError(Exception):
 
 
 def instance_root(product_root: Path) -> Path:
-    """The checkout that holds envs/<env> and its .sops.yaml.
-
-    INSTANCE points at an instance checkout. Unset or empty, the product
-    checkout itself holds the env, as it does for env-00.
-    """
+    """The checkout that holds envs/<env> and its .sops.yaml: INSTANCE, or else the product checkout itself."""
     value = os.environ.get(INSTANCE_VAR, "")
     return Path(value).expanduser().resolve() if value else product_root
 

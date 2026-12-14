@@ -1,5 +1,4 @@
-"""The restic image drill's pods run: the etcd copy's, as core's manifest names it in the env's
-pinned core. images-pinned holds that image to a digest at admission."""
+"""The restic image drill's pods run: the etcd copy's, as core's manifest names it in the env's pinned core."""
 
 from __future__ import annotations
 

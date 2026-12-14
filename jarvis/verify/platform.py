@@ -1,5 +1,4 @@
-"""Platform standing checks: Flux, nodes, core's workloads, k3s's charts, pods and LAN HTTPS, which
-always run; and App DNS's, which runs while the env lists it."""
+"""Platform standing checks, which always run, and App DNS's, which runs while the env lists it."""
 
 from __future__ import annotations
 
@@ -139,8 +138,7 @@ def _inventory(repo_root: Path, env: str) -> dict[str, set[str]]:
 
 
 def check_flux(kubectl: Kubectl) -> None:
-    """Every Flux object is Ready for its current spec, and each Kustomization has applied its
-    source's current artifact (jarvis/env/flux_state.py): a Ready left from before an upgrade fails."""
+    """Every Flux object is Ready for its current spec, and each Kustomization has applied its source's current artifact."""
     listed = kubectl(["get", flux_state.SOURCES, "-A", "-o", "json"])
     sources = flux_state.source_index(items(listed, "list Flux sources"))
     behind = []
@@ -215,13 +213,11 @@ def _leases(kubectl: Kubectl, namespace: str) -> dict[str, dict]:
 
 
 def _unreported(kubectl: Kubectl, names: list[str]) -> dict[str, str]:
-    """Each named node whose kubelet has not renewed its Lease within the Lease's own duration
-    (the node controller's rule), with since when. In the minute after a control-plane restart,
-    the node controller still shows such a node Ready. Now is the cluster's: the newest renewal
-    among kube-system's Leases, which the API server (its identity Lease) and any leader-elected
-    controller renew every few seconds, so the clock of the machine running verify plays no part.
-    A kubelet's renewTime is its node's clock: a node whose clock is off by more than the Lease's
-    duration reads as fresh."""
+    """Each named node whose kubelet has not renewed its Lease within the Lease's own duration, with since when."""
+    # The node controller still shows such a node Ready for a minute after a control-plane restart. Now is the
+    # cluster's, the newest kube-system Lease renewal (the API server and each leader renew every few seconds), so
+    # this machine's clock plays no part. renewTime is the node's own clock, so a node whose clock is off by more than
+    # the Lease's duration reads as fresh.
     clock = [at for spec in _leases(kubectl, "kube-system").values() if (at := _renewed(spec))]
     if not clock:
         raise CheckError("no Lease in kube-system to read the cluster's time from")
@@ -240,8 +236,7 @@ def _unreported(kubectl: Kubectl, names: list[str]) -> dict[str, str]:
 
 
 def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
-    """Every node is Ready, its kubelet reports, and it runs the env's k3s release (core's, or the
-    env's own k3s_version)."""
+    """Every node is Ready, its kubelet reports, and it runs the env's k3s release."""
     listed = sorted(items(kubectl(["get", "nodes", "-o", "json"]), "list nodes"),
                     key=lambda node: str((node.get("metadata") or {}).get("name")))  # fmt: skip
     names = [str((item.get("metadata") or {}).get("name") or "") for item in listed]
@@ -266,9 +261,7 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
 
 
 def check_workloads(kubectl: Kubectl) -> None:
-    """Every Deployment, StatefulSet and DaemonSet in core's namespaces (labelled jarvis.io/layer
-    platform or feature) has rolled out, as kubectl rollout status judges it, one call each: its
-    exit status is the verdict, and its own lines say what the workload waits on."""
+    """Every Deployment, StatefulSet and DaemonSet in core's namespaces has rolled out, as kubectl rollout status judges it."""
     core = {
         str((item.get("metadata") or {}).get("name"))
         for item in items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
@@ -288,10 +281,9 @@ def check_workloads(kubectl: Kubectl) -> None:
 
 
 def check_k3s_charts(kubectl: Kubectl, kubectl_line: str) -> None:
-    """Each HelmChart's latest Helm release is deployed: the release Secret with the highest version
-    label, which helm-controller itself reads to judge a chart installed. Under failurePolicy retry,
-    a failed upgrade's Job still completes and the HelmChart's Failed condition stays False, so
-    neither says so, and helm-controller runs the Job again every few seconds."""
+    """Each HelmChart's latest Helm release is deployed, read from the release Secret with the highest version label."""
+    # Not the Job or the Failed condition: under failurePolicy retry a failed upgrade's Job still completes, and
+    # Failed stays False.
     failing = []
     for chart in items(kubectl(["get", HELM_CHARTS, "-A", "-o", "json"]), "list HelmCharts"):
         meta, spec = chart.get("metadata") or {}, chart.get("spec") or {}
@@ -402,8 +394,7 @@ def _addresses(host: str) -> set[str]:
 
 
 def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> None:
-    """App DNS's half of LAN HTTPS: the LAN's DNS forwards the zone to App DNS, so testapp resolves
-    here to Traefik's address."""
+    """App DNS's half of LAN HTTPS: through the LAN's DNS, testapp resolves to Traefik's address."""
     host, expected = f"testapp.{dns_suffix}", traefik_address(kubectl)
     found = _addresses(host)
     if expected not in found:

@@ -10,13 +10,7 @@ on:
       - main
 
 jobs:
-  # Core holds no env: its env checks run on a sample instance (ci/checks/sample-instance), so one
-  # leg covers it. Real envs live in instance repos, whose CI runs jarvis validate.
-  # Three groups run side by side: "checks" (the rule checks, lint, every test but the Ansible role
-  # proofs, the app-check Action), and the role proofs, over half the suite's time, in two halves of
-  # about equal time: "roles_k3s" and "roles_others" (ROLE_PROOFS in ci/tests/conftest.py). The
-  # second runs every role proof but the first's, so a file ROLE_PROOFS puts in no known half still
-  # runs. The ci job below is the one check a merge waits on.
+  # Three groups side by side (ci/README.md); the ci job below is the one check a merge waits on.
   suite:
     name: suite (${{ matrix.group }})
     runs-on: ubuntu-latest

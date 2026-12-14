@@ -94,9 +94,7 @@ def split_globals(argv: list[str]) -> tuple[str | None, str | None, list[str]]:
 
 
 def find_instance(start: Path) -> Path:
-    """The git repository start is in, which holds envs/ when it is an instance repo. Where git cannot
-    read start, or it is in no repository, the nearest folder at or above it that holds envs/, with
-    one WARN of what git said."""
+    """The git repository start is in, or else the nearest folder at or above it that holds envs/, with one WARN."""
     proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False,
                           env=git_env())
     if proc.returncode == 0:
@@ -126,8 +124,7 @@ def choose_env(instance: Path, name: str | None) -> str:
 
 
 def activate_toolchain(core: Path) -> None:
-    """Put the core checkout's pinned CLIs (mise) and its venv first on PATH. Without mise, the
-    machine's own CLIs run, and jarvis doctor says so."""
+    """Put the core checkout's pinned CLIs (mise) and its venv first on PATH; without mise, the machine's own CLIs run."""
     paths = _core.pinned_tool_paths(core) or []
     paths.append(str(Path(sys.executable).parent))
     os.environ["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", "")])
@@ -235,8 +232,7 @@ def _help(name: str, command: Command) -> int:
 
 
 def _version() -> int:
-    """The release this CLI came from, and inside an instance repo the release each env pins:
-    every command runs the env's, so a difference is fine, but it is worth seeing."""
+    """The release this CLI came from and, inside an instance repo, the release each env pins."""
     own = _core.own_release()
     print(f"jarvis {own[1]} ({own[0]})" if own else "jarvis: release unknown (not installed from git+<url>@<tag>)")
     try:
@@ -264,8 +260,7 @@ def _take(args: list[str], name: str) -> tuple[str | None, list[str]]:
 
 
 def _start(command: str, args: list[str], core: str | None, env_name: str | None) -> int:
-    """jarvis init and jarvis env add: no env to read a pin from yet, so the new env pins the core
-    release this CLI came from (--core-url and --core-ref name another), and runs from it."""
+    """jarvis init and jarvis env add: the new env pins the core release this CLI came from, or --core-url and --core-ref's."""
     from jarvis.cli import init
 
     if command == "env" and (not args or args[0] != "add"):

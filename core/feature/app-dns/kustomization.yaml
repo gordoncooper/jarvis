@@ -1,5 +1,3 @@
-# App DNS's own objects, which the env's features stage applies while values/switches.yaml lists
-# app-dns. Its exception to core's load-balancers rule is patches/, on platform-configs.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

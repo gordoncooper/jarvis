@@ -1,7 +1,5 @@
-# The app's deploy/ objects, as its tenant identity, from a source holding only that folder at
-# the same pinned tag as the app file. They wait on the app file, which admission reads.
-# The network ConfigMap is required, so a missing one fails the Kustomization rather than
-# filling empty strings.
+# The app's deploy/ objects wait on the app file, which admission reads. The network ConfigMap is
+# required, so a missing one fails the Kustomization rather than filling empty strings.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:

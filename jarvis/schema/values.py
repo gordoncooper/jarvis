@@ -1,6 +1,4 @@
-"""The JSON Schemas for an env's values files (schema/*.schema.json, and a feature's settings
-schema in its own folder). A schema is the one home of its file's shape: keys, types, patterns and
-defaults. Its errors are the validator's own."""
+"""The JSON Schemas for an env's values files, and a feature's settings schema in its own folder."""
 
 from __future__ import annotations
 
@@ -36,8 +34,7 @@ def _key_validator(key: str) -> Draft202012Validator:
 
 
 def cluster_var_ok(key: str, value: Any) -> bool:
-    """The schema's rule for one cluster-vars key, for the guards that act on a value before an
-    env's files are read or written."""
+    """The schema's rule for one cluster-vars key, for guards that act on a value before the env's files are read."""
     return _key_validator(key).is_valid(value)
 
 

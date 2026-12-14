@@ -1,7 +1,5 @@
-# The app file, from the app's folder in the apps repository at its pinned tag (${app_ref}:
-# refs/tags/<app>/v<version>, from the env's values/apps.yaml), never a branch, applied as the
-# app's tenant identity. Admission reads the App and refuses the app's objects until it exists.
-# The source holds only that file, and no other app's folder.
+# The app file at its pinned tag, never a branch. Admission reads the App and refuses the app's
+# objects until it exists.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:

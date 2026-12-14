@@ -1,11 +1,6 @@
-# The core door: HTTPS for *.${dns_suffix}, from core's own namespaces: those labelled with a
-# core layer. Only core's wiring creates namespaces and sets that label, so a tenant cannot
-# attach here, and a namespace without it (a feature's left after it is switched off, or one
-# made by hand) gets nothing. A feature adds its own door beside it from its own Component.
-# Both doors share Traefik's websecure entrypoint (container port 8443, published on 443):
-# shared-address mode. Listener http is Traefik's web entrypoint (container port 8000, published
-# on 80), there only to redirect.
-# platform-configs postBuild fills ${dns_suffix}.
+# The core door, for core's own namespaces: only core's wiring sets the layer label, so a tenant
+# cannot attach here. Ports are Traefik's entrypoints: websecure (container port 8443, published on
+# 443) and web (container port 8000, published on 80), there only to redirect.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
