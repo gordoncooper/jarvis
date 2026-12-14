@@ -21,8 +21,7 @@ from conftest import require_cli
 
 
 def test_env_hosts_file_alone_fails_before_any_change(tmp_path: Path) -> None:
-    """Rule: site.yml given only the env hosts file stops at the control-plane assert, before any other task, and
-    says to pass both inventories."""
+    """site.yml given only the env hosts file runs a task before the control-plane assert, or doesn't say to pass both inventories."""
     require_cli("ansible-playbook")
     hosts = inventory_path()
     run = playbook(
@@ -41,7 +40,7 @@ def test_env_hosts_file_alone_fails_before_any_change(tmp_path: Path) -> None:
 
 
 def test_data_disk_is_a_host_var_with_no_group(tmp_path: Path) -> None:
-    """Rule: a host's data_disk: true reaches node-disk as a host var, and no group is made from it."""
+    """A host's data_disk: true reaches node-disk as a host var, and no group is made from it."""
     require_cli("ansible-inventory")
     hosts = tmp_path / "hosts.yml"
     hosts.write_text("all:\n  hosts:\n    n1:\n      node_roles: [control_plane]\n      data_disk: true\n", encoding="utf-8")

@@ -1,13 +1,4 @@
-"""Write a new instance repo, or a new env in one: jarvis init and jarvis env add.
-
-An env is decisions only: its values, its inventory and its sealed secrets. Everything under its
-flux/ is render output, so a new env is these few files plus a render. The keys written are the
-ones the schema requires (schema/cluster-vars.schema.json), with defaults that suit one small
-cluster; every other key is optional and documented in schema/CONTRACT.md.
-
-Each env has its own age keys: a working key on the controller (age_key_file), and an offline
-recovery key whose private half init and env add print once and keep no copy of.
-"""
+"""Write a new instance repo, or a new env in one: jarvis init and jarvis env add."""
 
 from __future__ import annotations
 
@@ -324,8 +315,7 @@ AGENTS = (
 
 
 def write_repo_files(instance: Path, spec: EnvSpec, *, ci: bool, agents: bool = False) -> list[str]:
-    """README and the devcontainer; with agents the agent kit; with ci the Renovate config and the
-    CI caller. Returns what it skipped and why."""
+    """README, the devcontainer, the agent kit (agents) and the Renovate config and CI caller (ci); returns what it skipped and why."""
     (instance / "README.md").write_text(readme(instance, spec.core_url), encoding="utf-8")
     _copy_kit(instance, DEVCONTAINER + (AGENTS if agents else ()))
     if not ci:
@@ -340,8 +330,7 @@ def write_repo_files(instance: Path, spec: EnvSpec, *, ci: bool, agents: bool = 
 
 
 def hook_path(instance: Path) -> Path | None:
-    """Where git runs this repository's pre-commit hook, or None outside a git repository. git
-    says: in a worktree .git is a file, and the hooks are the main repository's."""
+    """Where git runs this repository's pre-commit hook (a worktree's are the main repository's), or None outside a repository."""
     proc = subprocess.run(
         ["git", "-C", str(instance), "rev-parse", "--git-path", "hooks/pre-commit"], capture_output=True, text=True, check=False,
         env=git_env(),
@@ -360,8 +349,7 @@ def install_hook(instance: Path) -> Path:
 
 
 def deploy_key(env: str) -> tuple[str, str]:
-    """A new read-only deploy key for Flux: (private key, public key). Made in a 0700 folder
-    that is removed before this returns."""
+    """A new read-only deploy key for Flux: (private key, public key), made in a 0700 folder removed before it returns."""
     with tempfile.TemporaryDirectory(prefix="jarvis-deploy-key-") as folder:
         os.chmod(folder, 0o700)
         key = Path(folder) / "id"

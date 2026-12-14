@@ -21,9 +21,7 @@ REPOSITORY = "repository"
 APPS = "apps"
 # The render, under envs/<env>/flux/, which the env's flux/kustomization.yaml lists.
 GENERATED_REL = "generated/apps.yaml"
-# Each app's wiring applies its own folder the render writes, flux/apps/<app>/: core's template
-# (an app with a chart gets the base, and one with deploy/ the base and its deploy/ Kustomization,
-# beside it) and what the env opens for the app (NETWORK).
+# Each app's folder the render writes, flux/apps/<app>/, which its wiring applies (app_files).
 APPS_REL = "apps"
 TEMPLATE = "core/feature/app-hosting/app"
 DEPLOY_TEMPLATE = "core/feature/app-hosting/app-deploy"
@@ -70,8 +68,7 @@ def _file(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
 
 
 def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
-    """The env's apps (the file's apps) as {app: entry}, or errors. A missing or empty file lists no
-    app; its shape is the schema's to check (env-schema)."""
+    """The env's apps (the file's apps) as {app: entry}, or errors; their shape is the schema's to check."""
     data, errors = _file(env_dir)
     apps = data.get(APPS) or {}
     if errors or not isinstance(apps, dict) or not all(isinstance(entry, dict) for entry in apps.values()):
@@ -80,8 +77,7 @@ def load_values(env_dir: Path) -> tuple[dict[str, Any], list[str]]:
 
 
 def lan_cidrs_problems(value: Any, pod_cidr: Any, service_cidr: Any) -> list[str]:
-    """lan_cidrs is a list of IPv4 ranges, each inside RFC 1918 and clear of the cluster's own
-    ranges, so neither lan-all nor a need provided from inside them opens the internet or the cluster."""
+    """lan_cidrs is a list of RFC 1918 ranges clear of the cluster's own, so no LAN grant opens the internet or the cluster."""
     if value is None:
         return []
     if not isinstance(value, list) or not value:
@@ -183,9 +179,7 @@ def asks(spec: dict[str, Any], grant: str) -> bool:
 
 
 def unopened(spec: dict[str, Any], grants: list[str]) -> tuple[list[str], list[str]]:
-    """What the app's file asks for and the env leaves closed: each risky item, for which
-    app-grants would refuse the app's pods, then the internet, the whole LAN and each need, which the app runs
-    without."""
+    """What the app's file asks for and the env leaves closed: risky items admission refuses, then what it runs without."""
     risky = spec.get("risky") or {}
     refused = [f"asks for risky.{field}, which the env does not grant: add grant {grant}, or pin a version that does not ask for it"
                for grant, field in RISKY.items() if risky.get(field) is True and grant not in grants]
@@ -238,8 +232,7 @@ def app_ref(data: dict[str, Any], app: str) -> str:
 
 
 def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dict[str, str]:
-    """The inline values one app's wiring reads: its name, the grants admission reads from its
-    namespace, and where the apps repository holds it."""
+    """The inline values one app's wiring reads: its name, its grants and where the apps repository holds it."""
     grants = grant_data(data, app, "")
     return {
         "app_name": app,
@@ -331,8 +324,7 @@ def service_port(objects: list[dict[str, Any]], namespace: str | None, service: 
 
 @dataclass
 class Providers:
-    """The one resolver of <provider>:<named port>, for a listed app (its file's named port, its objects at its tag)
-    and a listed feature (its row's provides, its folder's build) alike."""
+    """The one resolver of <provider>:<named port>, for a listed app and a listed feature alike."""
 
     specs: dict[str, dict[str, Any]]
     app_objects: Callable[[str], list[dict[str, Any]]]
@@ -445,14 +437,13 @@ def _pods(port: Port) -> dict[str, Any]:
 
 
 def _lan_port(app: str, name: str, number: int, port: Port, dns_suffix: str) -> list[dict[str, Any]]:
-    """The named port on the LAN at the env's number: core's LoadBalancer, named for App DNS as the app's web name is,
-    with the selector and targetPort copied from the port's Service; and the allow from any address to those pods,
-    whose source stays any address because ServiceLB's paths rewrite it (its own pod's, or a node's on kube-proxy's)."""
+    """The named port on the LAN at the env's number: core's LoadBalancer, and the allow to its pods."""
     meta = {"name": f"lan-{name}", "namespace": f"app-{app}"}
     service = {"apiVersion": "v1", "kind": "Service",
                "metadata": {**meta, "annotations": {"coredns.io/hostname": f"{app}.apps.{dns_suffix}", COPIED_FROM: port.origin()}},
                "spec": {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False, "selector": port.selector,
                         "ports": [{"name": name, "port": number, "targetPort": port.target, "protocol": port.protocol}]}}  # fmt: skip
+    # From any address: ServiceLB's paths rewrite the source (to its own pod's, or a node's on kube-proxy's).
     allow = _policy(f"app-{app}", f"lan-{name}", {"podSelector": {"matchLabels": port.selector}, "policyTypes": ["Ingress"], "ingress": [
         {"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": port.target, "protocol": port.protocol}]}]}, port.origin())
     return [service, allow]
@@ -491,8 +482,7 @@ def network_config(app: str, values: dict[str, str]) -> dict[str, Any]:
 
 
 def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]]) -> dict[str, str]:
-    """The app's folder under flux/: a Kustomization of core's template and, if the env opens
-    anything for it, network.yaml."""
+    """The app's folder under flux/: a Kustomization of core's template and, if the env opens anything, network.yaml."""
     folder = app_folder(env, app)
     template = posixpath.relpath(DEPLOY_TEMPLATE if deploy else TEMPLATE, folder)
     listing = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": [template, *([NETWORK] if network else [])]}
@@ -512,15 +502,12 @@ _KEEP_VOLUMES = {"kustomize": {"patches": [{"target": {"kind": "PersistentVolume
 
 
 def _retry() -> dict[str, Any]:
-    """A failed install or upgrade (the app's admission params not applied yet, say) is retried,
-    not stalled. Helm does not wait on the objects, as an app's deploy/ Kustomization does not."""
+    """A failed install or upgrade (admission params not applied yet, say) is retried; Helm waits on no object, as deploy/ doesn't."""
     return {"disableWait": True, "strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
 
 
 def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """An app's chart, installed by helm-controller as the app's tenant into app-<name>: its source,
-    the app file's values as a ConfigMap, and the release, the env's values inline on top. They live
-    in flux-system, where the tenant writes nothing."""
+    """An app's chart: its source, values and release, kept in flux-system, where the app's tenant writes nothing."""
     name = f"app-{app}"
     meta = {"name": name, "namespace": "flux-system"}
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {**meta, "annotations": _KEEP},

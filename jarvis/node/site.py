@@ -28,10 +28,7 @@ from jarvis.secrets import age
 
 
 def site_vars(instance: Path, env: str, cluster_vars: dict[str, Any]) -> dict[str, Any]:
-    """What every play reads of the env, resolved once: its cluster-vars with the schema's
-    defaults (validate_one_env's result), the instance, the controller's kubeconfig for the env,
-    the working age key's path, the age recipients of the env's .sops.yaml rule, and each known
-    feature's host step with whether the env lists it, so a step undoes itself once its feature is off."""
+    """What every play reads of the env, resolved once."""
     listed = _switches.listed(instance / "envs" / env)
     return {
         **cluster_vars,

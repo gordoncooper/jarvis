@@ -37,12 +37,7 @@ def _one_secret(env: str) -> Path | None:
 
 
 def _decrypt_env(key_file: Path, empty: str) -> dict[str, str]:
-    """Pass sops this key file and no other identity.
-
-    The process environment is not copied. HOME and XDG_CONFIG_HOME point at
-    an empty directory, so the default per-user key file and the default SSH
-    key files are absent.
-    """
+    """Pass sops this key file and no other identity: no copied environment, and an empty HOME and XDG_CONFIG_HOME."""
     return {
         "PATH": os.environ.get("PATH", ""),
         "HOME": empty,

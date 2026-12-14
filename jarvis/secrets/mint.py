@@ -1,4 +1,4 @@
-"""Create-if-missing SOPS bootstrap secrets for an env. Never overwrites.
+"""Create-if-missing SOPS bootstrap secrets for an env. Never overwrites a sealed file, except under `--rotate`.
 
 Also writes envs/<env>/ca.crt, the public CA certificate, and never the key.
 A new CA permits only that env's dns_suffix. A backups-restic file git already
@@ -95,8 +95,7 @@ def _sops_child_env(env: str) -> dict[str, str]:
 
 
 def _generate_ca_material(dns_suffix: str) -> tuple[str, str]:
-    """Return (certificate PEM, key PEM). The key stays in memory. The CA signs only names under
-    dns_suffix: no IP address, mail address or URI outside it."""
+    """Return (certificate PEM, key PEM), the key kept in memory; the CA signs only names under dns_suffix."""
     # The suffix is the CA's one permitted DNS subtree, so it holds two or more labels (the schema's
     # rule): a CA for a whole top-level name would sign for anything under it.
     if not _values.cluster_var_ok("dns_suffix", dns_suffix):
@@ -295,8 +294,7 @@ def _secret_name(filename: str) -> str:
 
 
 def _git_env() -> dict[str, str]:
-    """Environment for a git read: git_env's, with messages in C so the stderr checks below do not
-    depend on the operator's locale."""
+    """git_env's environment with messages in C, so the stderr checks below do not depend on the operator's locale."""
     return {**git_env(), "LC_ALL": "C"}
 
 
@@ -333,11 +331,7 @@ def _git_run(repo: Path, args: list[str], rel: str) -> subprocess.CompletedProce
 
 
 def _git_records(rel: str) -> bool:
-    """True when git already has rel in the index, in HEAD, or in an earlier commit.
-
-    A directory with no .git is not a repository, so the path is not recorded.
-    When .git is present, a git error refuses. It does not count as "not recorded".
-    """
+    """True when git already has rel in the index, in HEAD or in an earlier commit; a git error refuses."""
     repo = _repo_root()
     # lexists: a .git symlink to nowhere is a broken repository (git refuses below), not "no repository".
     if not os.path.lexists(repo / ".git"):
@@ -430,7 +424,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
             created.append(str(ca_root.relative_to(_repo_root())))
     if not ca_root.exists() and ca_secret.exists():
         print(
-            f"bootstrap-secrets: {ca_root.relative_to(_repo_root())} is missing; "
+            f"secrets: {ca_root.relative_to(_repo_root())} is missing; "
             "decrypting tls.crt needs the age key",
             file=sys.stderr,
         )
@@ -440,12 +434,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
 
 
 def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> list[str]:
-    """Create-if-missing one hosted app's sealed credential; jarvis render then registers it
-    (core/feature/app-hosting/CONTRACT.md).
-
-    Every refusal runs before the first write. A credential git already records is never
-    minted again: its repositories only open with the password it holds.
-    """
+    """Create-if-missing one hosted app's sealed credential, every refusal before the first write."""
     repo = _repo_root()
     missing = []
     for spec in _app_specs(namespace):
@@ -511,7 +500,7 @@ def _apps_needing_credentials(env_dir: Path) -> list[str]:
     try:
         apps_root = _apps_checkout.apps_repo_root(env_dir)
     except _apps_checkout.AppsRepoError as exc:
-        raise SystemExit(f"bootstrap-secrets: the env's apps decide which credentials to mint: {exc}") from exc
+        raise SystemExit(f"secrets: the env's apps decide which credentials to mint: {exc}") from exc
     return _app_backups.needing_credentials(data, apps_root)
 
 
@@ -652,7 +641,7 @@ def main(argv: list[str] | None = None) -> int:
         for rel in created:
             print(f"created {rel}")
     else:
-        print("bootstrap-secrets: all files present; nothing changed")
+        print("secrets: all files present; nothing changed")
     return 0
 
 

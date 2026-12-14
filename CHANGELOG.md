@@ -7,6 +7,15 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- `jarvis secrets` starts its lines with `secrets:` where it said `bootstrap-secrets:`, the pre-CLI
+  name, and `jarvis encrypt --help`'s `--force` no longer names `bootstrap-secrets` and `seal`.
+- `jarvis secrets --help` says it never overwrites a sealed file, except under `--rotate`, where it
+  said it never overwrites.
+- `jarvis site --check` tells an operator to run `jarvis site --check --tags flux-operator` to
+  include the Flux Operator play, where it said "run with TAGS=flux-operator".
+
 ## v0.8.8
 
 ### Added

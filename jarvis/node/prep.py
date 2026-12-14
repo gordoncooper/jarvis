@@ -1,15 +1,4 @@
-"""Prepare a fresh Ubuntu Server node for site.yml, then record it in the env.
-
-Usage: jarvis node prep <hostname> [--login-user <user>]
-
-The login user gets this controller's key with ssh-copy-id, then infra/ansible/prep.yml sets the
-hostname, makes the Ansible user with that key and passwordless sudo, installs python3 if it is
-missing, and reports the node's address; Ansible asks for the sudo password only when the login
-user needs one. Stops at the first failure. Does not commit, does not run site.yml, does not
-write or rename netplan, does not write the node address into the repo, and does not touch disks
-or print an age private key. The env's age key must already be here and be one of its recipients
-(jarvis init makes both).
-"""
+"""Prepare a fresh Ubuntu Server node for site.yml, then record it in the env."""
 
 from __future__ import annotations
 
@@ -112,8 +101,7 @@ def known_hosts_path() -> Path:
 
 
 def ensure_public_key(user: str, host: str) -> Path:
-    """The first key ssh offers for user@host (ssh -G, as Ansible logs in) that has its .pub, or a
-    new ed25519 key where ssh looks for one."""
+    """The first key ssh offers for user@host (ssh -G, as Ansible logs in) with its .pub, or a new ed25519 key."""
     shown = subprocess.run(["ssh", "-G", f"{user}@{host}"], capture_output=True, text=True, check=False)
     offered = [Path(line.split(None, 1)[1]).expanduser() for line in shown.stdout.splitlines() if line.startswith("identityfile ")]
     for private in offered:
@@ -223,8 +211,7 @@ def _append_keys(lines: list[str]) -> None:
 
 
 def ensure_host_key(host: str) -> None:
-    """Record host's keys on a first meeting, after a yes; keep the recorded ones while the node still
-    offers each of them; ask before replacing one it no longer offers."""
+    """Record host's keys on a first meeting, after a yes; ask before replacing one the node no longer offers."""
     scanned = scan_host_keys(host)
     existing = recorded_keys(host)
     if existing and _materials(existing) <= _materials(scanned):
@@ -352,11 +339,7 @@ def effective_ssh_user(repo: Path, env: str) -> str:
 
 
 def settle_ansible_user(repo: Path, env: str, login: str, host: str) -> str:
-    """Choose the Ansible user before any host step.
-
-    A recorded value (including a missing key, which is the schema default) is
-    kept. A different user is refused.
-    """
+    """Choose the Ansible user before any host step: a recorded value (or the schema default) is kept, another refused."""
     require_token(login, "login user")
     host_user = host_ssh_user(repo, env, host)
     if host_user is not None:
@@ -515,8 +498,7 @@ def apply_env_edits(repo: Path, env: str, old_host: str, new_host: str, ssh_user
 
 
 def check_age_key(repo: Path, env: str) -> None:
-    """The env's working age key is on this controller and is one of its recipients in
-    .sops.yaml (jarvis init made both). Changes nothing."""
+    """The env's working age key is on this controller and one of its .sops.yaml recipients; changes nothing."""
     try:
         path = _age.key_path(_cluster_vars(repo / "envs" / env / "values" / "cluster-vars.yaml").get("age_key_file"))
     except _age.AgeError as exc:

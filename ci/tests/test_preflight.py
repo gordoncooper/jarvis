@@ -46,12 +46,7 @@ _UNMARKED = ("Refuse host with foreign or unmarked k3s", "k3s is already present
 def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",), gpu: tuple[str, ...] = (),
           host_vars: dict[str, dict] | None = None, running: bool = False, is_active_rc: int | None = 4, fail: str = "",
           **values: object) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """site.yml --tags always (the opening play's tasks, no later role) as jarvis site runs it, for cp-1 and wk-1 on this
-    machine through core's roles inventory: cp-1 the control plane unless control_plane says otherwise, gpu naming the gpu
-    hosts, host_vars a host's own vars. The sample env's vars with values over them (None drops one); the hosts' facts
-    are _UBUNTU's; k3s's paths and the data path point at nothing in tmp_path; the fake systemctl's is-active exits 4 (no
-    such unit) unless told otherwise; the age key file is missing.
-    Returns the run and its systemctl calls but `--version`, sorted."""
+    """Run site.yml --tags always as jarvis site runs it for cp-1 and wk-1 on this machine, the sample env's vars with values over them (None drops one); return the run and its sorted systemctl calls but --version."""
     require_cli("ansible-playbook")
     hosts = {name: {"node_roles": ["control_plane" if name in control_plane else "workers", *(["gpu"] if name in gpu else [])],
                     **(host_vars or {}).get(name, {})} for name in _BOTH}
@@ -112,9 +107,7 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
 def test_a_refused_host_stops_every_host_before_any_change(
     tmp_path: Path, knobs: dict[str, object], refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
 ) -> None:
-    """Rule: each refusal of the opening play (arch, control plane count, memory.available, instance, a new cluster's Flux
-    files, an unmarked k3s, a failed probe, a data disk) stops every host before Base OS, with nothing changed and no marker
-    written."""
+    """A refusal of the opening play (arch, control plane count, memory.available, instance, Flux files, an unmarked k3s, a probe, a data disk) lets a host reach Base OS, change something or write a marker."""
     task, message = refusal
     expected = {host: (task, message.format(host=host, tmp=tmp_path)) for host in hosts}
     run, calls = _site(tmp_path, "--check", **knobs)
@@ -140,8 +133,7 @@ _ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
     ],
 )
 def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: dict[str, object], flags: tuple[str, ...]) -> None:
-    """Rule: a readable memory.available and k3s inactive (is-active 3) or absent (4) pass the opening play, changing nothing,
-    in check mode too; it reads core's FluxInstance beside the playbook and sync.yaml in the instance, which holds no core."""
+    """A host the opening play should pass (memory.available readable, k3s inactive or absent) fails it or changes something, in check mode too."""
     run, calls = _site(tmp_path, *flags, **knobs)
     assert run.returncode == 0 and changed(run) == dict.fromkeys(_BOTH, 0), run.output
     assert {task: ran(run, task) for task in _PASSED} == dict.fromkeys(_PASSED, dict.fromkeys(_BOTH, "ok"))
@@ -167,8 +159,7 @@ _WARNED = ("WARN {host} runs k3s v1.36.5+k3s1, and the env pins {pinned}, which 
     ],
 )
 def test_a_k3s_pin_that_skips_a_minor_or_goes_back_one_warns_and_goes_on(tmp_path: Path, pinned: str, why: str | None) -> None:
-    """Rule: on a host whose k3s release this env marked, the opening play warns of a pin more than one minor above it or
-    below its minor, naming the risk and the runbook, and goes on; a patch either way, or the next minor, says nothing."""
+    """A k3s pin more than one minor above the marked release, or below its minor, goes unwarned or stops the run, or a patch or the next minor warns."""
     k3s = fake_tool(tmp_path / "k3s-bin", "k3s", "#!/bin/sh\necho 'k3s version v1.36.5+k3s1 (0123abcd)'\necho 'go version go1.25.4'\n")
     marker = tmp_path / "marker"
     marker.write_text("env-00\n", encoding="utf-8")
@@ -179,8 +170,7 @@ def test_a_k3s_pin_that_skips_a_minor_or_goes_back_one_warns_and_goes_on(tmp_pat
 
 
 def _running(tmp_path: Path, where: str) -> dict[str, object]:
-    """_site's knobs for k3s this env marked on every host, or on the control plane alone (an agent joining a running
-    cluster); none for a new cluster."""
+    """_site's knobs for k3s this env marked on every host, or on the control plane alone (an agent joining); none for a new cluster."""
     if not where:
         return {}
     k3s = fake_tool(tmp_path / "k3s-bin", "k3s", "#!/bin/sh\necho 'k3s version v1.36.5+k3s1 (0123abcd)'\n")
@@ -237,9 +227,7 @@ _SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster F
 def test_the_opening_play_warns_of_what_it_can_go_on_with(
     tmp_path: Path, knobs: dict[str, object], running: str, task: str, warned: dict[str, str]
 ) -> None:
-    """Rule: an age key file not mode 0600 or not the runner's, a release core's CI doesn't prove, a gpu host with no
-    NVIDIA device, or a running cluster's missing Flux file gets a WARN naming what it saw (per host, or once for the
-    controller's files), and the play goes on, changing nothing; the other WARNs say nothing."""
+    """A WARN the opening play owes (a loose age key file, an unproven release, a gpu host with no NVIDIA device, a missing Flux file) is missing or stops the run, or another WARN prints."""
     key = _key(tmp_path, *knobs["key"]) if "key" in knobs else {}
     others = {name: value for name, value in knobs.items() if name != "key"}
     run, calls = _site(tmp_path, "--check", **others, **key, **_running(tmp_path, running))
@@ -251,8 +239,7 @@ def test_the_opening_play_warns_of_what_it_can_go_on_with(
 
 
 def test_a_run_that_leaves_the_control_plane_out_counts_the_cluster_as_running(tmp_path: Path) -> None:
-    """Rule: a run whose --limit leaves the control plane out (an agent's) can't tell whether the cluster runs, and its
-    bootstrap doesn't run, so a missing sync.yaml warns there and the play goes on, though no host has k3s."""
+    """A --limit that leaves the control plane out (an agent's run, which can't tell whether the cluster runs) refuses on a missing sync.yaml instead of warning and going on."""
     run, calls = _site(tmp_path, "--check", "--limit", "wk-1", flux_sync_file="/nonexistent/sync.yaml")
     assert (run.returncode, _failures(run), said(run, _NO_FLUX_SYNC)) == (0, {}, {"wk-1": _SYNC_SAID}), run.output
     assert (changed(run), calls) == ({"wk-1": 0}, ["is-active k3s-agent"])

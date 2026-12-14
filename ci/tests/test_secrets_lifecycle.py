@@ -62,8 +62,7 @@ def _snapshot(paths: list[Path]) -> dict[Path, bytes | None]:
 
 
 def test_the_recovery_key_is_added_once_and_opens_every_file(instance: Path, tmp_path: Path, capsys) -> None:
-    """Rule: --add-recovery-key adds a second recipient, shows its private half once and writes it
-    nowhere, and re-encrypts every file so either key opens it. A second run changes nothing."""
+    """--add-recovery-key writes its private half somewhere, leaves a file the recovery key can't open, or changes something on a second run."""
     assert len(age.recipients(instance / ".sops.yaml", ENV)) == 1
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
     secret = _identity(capsys.readouterr().out)
@@ -83,8 +82,7 @@ def test_the_recovery_key_is_added_once_and_opens_every_file(instance: Path, tmp
 
 
 def test_update_recipients_follows_the_rule(instance: Path, capsys) -> None:
-    """Rule: after the rule changes, the schema names every file left behind, and
-    --update-recipients re-encrypts exactly those."""
+    """After the rule changes, the schema misses a file left behind, or --update-recipients re-encrypts other files."""
     _secret, extra = age.new_key_in_memory()
     keys = age.recipients(instance / ".sops.yaml", ENV)
     recipients.set_rule(instance / ".sops.yaml", ENV, [*keys, extra])
@@ -103,8 +101,7 @@ def test_update_recipients_follows_the_rule(instance: Path, capsys) -> None:
 
 
 def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: Path, tmp_path: Path, capsys) -> None:
-    """Rule: --rotate age puts a new identity first in the key file, swaps it for the old public
-    key in the rule (the recovery key stays), and re-encrypts: the old key alone opens nothing."""
+    """--rotate age leaves the old working key opening a file, or drops the recovery key."""
     key_file = instance / ".age" / "keys.txt"
     old_secret = _identity(key_file.read_text())
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
@@ -134,7 +131,7 @@ def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: 
 
 
 def test_a_key_that_is_not_a_recipient_cannot_rotate(instance: Path, tmp_path: Path) -> None:
-    """Rule: rotate refuses a key file that holds none of the env's recipients, before it writes anything."""
+    """rotate refuses a key file that holds none of the env's recipients, before it writes anything."""
     stranger = tmp_path / "stranger.txt"
     age.create_key(stranger)
     before = _snapshot([instance / ".sops.yaml", stranger])
@@ -145,8 +142,7 @@ def test_a_key_that_is_not_a_recipient_cannot_rotate(instance: Path, tmp_path: P
 
 
 def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None:
-    """Rule: each --rotate deploy-key seals a new deploy key in place of the last, and prints the public half of
-    the one it sealed with the steps that swap it on the forge."""
+    """--rotate deploy-key keeps the old key, or doesn't print the new public half and the forge steps."""
     sealed = instance / "envs" / ENV / "secrets" / "flux-deploy-key.sops.yaml"
     assert not sealed.exists()
     seen = []
@@ -169,8 +165,7 @@ def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None
 
 
 def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) -> None:
-    """Rule: doctor WARNs, naming --add-recovery-key, while the env's secrets open for one key only,
-    and PASSes once they open for the recovery key too."""
+    """doctor doesn't WARN while the env's secrets open for one key only, or still WARNs once the recovery key opens them."""
     env_dir = instance / "envs" / ENV
     assert check_recovery(instance, env_dir) == [
         ("WARN", f"envs/{ENV}/secrets/ open for one age key only; add the recovery key: jarvis secrets --add-recovery-key")
@@ -181,8 +176,7 @@ def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) 
 
 @pytest.mark.parametrize("which", [pytest.param(0, id="rule-has-the-new-key"), pytest.param(1, id="rule-has-the-old-key")])
 def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path, capsys, which: int) -> None:
-    """Rule: mid-rotation the key file holds two identities; node prep passes when any one of
-    them is a recipient, and names that one."""
+    """Mid-rotation, node prep refuses a key file with two identities when one is a recipient, or doesn't name it."""
     assert mint.main(["--env", ENV, "--rotate", "age"]) == 0
     held = age.public_keys(instance / ".age" / "keys.txt")
     recipients.set_rule(instance / ".sops.yaml", ENV, [held[which]])
@@ -192,8 +186,7 @@ def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path,
 
 
 def test_a_lost_working_key_is_replaced_from_the_recovery_key(instance: Path, tmp_path: Path, capsys) -> None:
-    """Rule: with only the recovery key at hand, --rotate age replaces the lost working key (the
-    rule's first recipient) and keeps the recovery key; the lost key opens nothing afterwards."""
+    """With only the recovery key, --rotate age can't replace the lost working key, drops the recovery key, or leaves the lost key opening a file."""
     key_file = instance / ".age" / "keys.txt"
     lost = _one_identity(tmp_path, _identity(key_file.read_text()), "lost.txt")
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
@@ -214,8 +207,7 @@ def test_a_lost_working_key_is_replaced_from_the_recovery_key(instance: Path, tm
 def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
     instance: Path, tmp_path: Path, capsys, monkeypatch, key: str, flags: list[str]
 ) -> None:
-    """Rule: every check comes before the first change: a working key that opens none of the env's files, or none
-    at all, is refused before a recovery key is made, printed or added to the rule."""
+    """A working key that opens nothing gets a recovery key made, printed or added to the rule before the refusal."""
     key_file = tmp_path / f"{key}.txt"
     if key == "stranger":
         age.create_key(key_file)
@@ -235,8 +227,7 @@ def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
 
 @pytest.mark.parametrize("flags", [OPERATIONS[0], OPERATIONS[2]])
 def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypatch, flags: list[str]) -> None:
-    """Rule: if re-encrypting fails partway, .sops.yaml, every sealed file already re-encrypted and the key file (a
-    rotation's new identity) are put back as they were, with nothing left for the owner to undo by hand."""
+    """A re-encryption that fails partway leaves .sops.yaml, a sealed file or the key file changed."""
     key_file = instance / ".age" / "keys.txt"
     sealed = recipients.sealed_files(instance / "envs" / ENV)
     rules = []

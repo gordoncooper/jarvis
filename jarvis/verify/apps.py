@@ -1,7 +1,4 @@
-"""Hosted-app standing checks (core/feature/app-hosting/CONTRACT.md, Health). Read-only.
-
-jarvis verify runs them while the env lists app-hosting, through its row (jarvis/features.py).
-"""
+"""Hosted-app standing checks (core/feature/app-hosting/CONTRACT.md, Health). Read-only."""
 
 from __future__ import annotations
 
@@ -24,11 +21,7 @@ def _key(item: dict) -> tuple[str, str]:
 
 
 def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None:
-    """The cluster-wide admission bindings exist. Every listed app's namespace carries its label,
-    network baseline and LimitRange; its annotations hold exactly the env's risky grants; each web
-    entry its App does not route itself has core's route; every HTTPRoute hostname in it is a web
-    entry's <name>[-<entry>].apps.<dns suffix>. A namespace app hosting's label
-    names an app the env no longer lists is reported."""
+    """The cluster-wide admission bindings exist, and each listed app's namespace holds what the env gives it."""
     namespaces = {_key(item)[1]: item for item in _list(kubectl, "namespaces", "list namespaces")}
     policies = {_key(item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies")}
     ranges = {_key(item) for item in _list(kubectl, "limitranges", "list LimitRanges")}
@@ -100,9 +93,7 @@ def check_declared_unbacked(kubectl: Kubectl, namespaces: set[str]) -> str | Non
 
 
 def check_app_backups(kubectl: Kubectl, *, on: list[str]) -> None:
-    """Each volume backups cover in the namespace of an app whose backups are on has a
-    ReplicationSource. An app with them off is not checked. The backups component checks every
-    source's freshness."""
+    """Each volume backups cover in a namespace of an app with backups on has a ReplicationSource."""
     sources = {_key(item) for item in _list(kubectl, "replicationsource", "list ReplicationSources")}
     problems = [
         f"{namespace}/{name}"
@@ -124,8 +115,7 @@ def _copied(kind: str, item: dict) -> tuple[dict, object]:
 
 
 def check_copies(kubectl: Kubectl) -> None:
-    """Each LoadBalancer and allow the render copied from a named port's Service still selects what that Service does,
-    on its target port, as the cluster holds it; and each LoadBalancer has an address."""
+    """Each LoadBalancer and allow the render copied from a named port's Service still matches it; each LoadBalancer has an address."""
     services = _list(kubectl, "services", "list Services")
     problems, waiting = [], []
     # Only core makes a LoadBalancer or a NetworkPolicy in an app namespace; a tenant's own Service can carry any annotation.
@@ -156,8 +146,7 @@ def check_copies(kubectl: Kubectl) -> None:
 
 
 def app_namespaces(env_dir: Path) -> set[str]:
-    """The listed apps' namespaces, whose volumes these checks judge. An unreadable apps file names
-    none: apps_checks refuses it before any check runs."""
+    """The listed apps' namespaces, whose volumes these checks judge."""
     return {f"app-{app}" for app in _apps.app_names(_apps.load_values(env_dir)[0])}
 
 

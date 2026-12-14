@@ -88,8 +88,7 @@ def _ask(value: str | None, question: str) -> str:
 
 
 def _ssh_user(given: str | None) -> str:
-    """--ssh-user, or the answer from a terminal. Blank, or no terminal, writes none: the schema's
-    default holds."""
+    """--ssh-user, or the answer from a terminal; blank or no terminal writes none, so the schema's default holds."""
     from jarvis.schema.env import DEFAULT_SSH_USER
 
     if given or not sys.stdin.isatty():
@@ -126,8 +125,7 @@ def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, co
 
 
 def _refuse_shared_keys(instance: Path, spec: scaffold.EnvSpec, given_recovery: str | None) -> None:
-    """Before any key is made or printed: the env's working key file and recovery key are no other
-    env's recipients, and a given recovery key is an age public key."""
+    """Before any key is made or printed: the env's keys are no other env's, and a given recovery key is an age public key."""
     taken = _age.every_recipient(instance / ".sops.yaml")
     path = _age.key_path(spec.age_key_file)
     if path.exists() and taken & set(_age.public_keys(path)):

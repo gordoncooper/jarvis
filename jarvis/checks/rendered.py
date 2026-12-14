@@ -1,25 +1,4 @@
-"""What an env deploys, checked by the upstream tools: kubeconform for schemas, the Kyverno CLI for
-core's rules: those the cluster also enforces at admission (core/platform/kyverno/rules/rules.yaml,
-as the env's build applies them, a feature's exception included, but without their namespace scope)
-and those only Git keeps (git-rules.yaml beside this file).
-
-The objects are Flux's build of every path on the root artifact (flux_build.env_tree) and each
-HelmRelease's chart, rendered by `helm template` from the source the build names, with the
-release's values, at the env's Kubernetes version. Each chart is pulled once into the jarvis
-cache, an OCI chart by the digest its source pins (what Flux pulls) and a Helm repository's by
-its version, and rendered from there, so a run with the cache reaches no chart host.
-helm-controller renders the same way; its postRenderers are not applied here. A hosted app's
-objects are the app checks' to read: its deploy/ paths read the apps repository, and its chart's
-release, run as its tenant, is left out here: only a release run as flux-platform is rendered. k3s's own charts (Traefik, configured by a HelmChartConfig) ship inside
-k3s and are not rendered.
-
-kubeconform reads the CRDs these objects carry themselves and the ones the pinned flux CLI
-installs, then the kinds k3s ships with no CRD among them (Gateway, HTTPRoute, HelmChartConfig) from
-schemas/ beside this file, copied from datreeio/CRDs-catalog at 3eb90d4, then Kubernetes' schemas.
-Every object must find a schema. CustomResourceDefinitions are not sent:
-kubernetes-json-schema has none for them, the API server checks them in e2e, and here each one's
-own schema checks its objects.
-"""
+"""What an env deploys, checked by the upstream tools: kubeconform for schemas, the Kyverno CLI for core's rules."""
 
 from __future__ import annotations
 
@@ -40,15 +19,14 @@ from jarvis.env.k3s import release
 from jarvis.schema.env import env_dirs, kubernetes_version_from_k3s
 
 GIT_RULES = Path(__file__).with_name("git-rules.yaml")
+# The kinds k3s ships with no CRD in the env (Gateway, HTTPRoute, HelmChartConfig), from datreeio/CRDs-catalog at 3eb90d4.
 SCHEMAS = Path(__file__).with_name("schemas")
 _LAYOUT = "/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _cache(name: str) -> Path:
-    """A download cache in the jarvis cache. kubeconform's schemas are fixed by the Kubernetes
-    version, and a chart by the digest its OCI source pins (an app's chart, or one from a Helm
-    repository, by its version), so one cache serves every run."""
+    """A download cache in the jarvis cache; what it holds is pinned, so one cache serves every run."""
     path = _paths.cache_dir() / name
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -86,8 +64,7 @@ def _chart(release_doc: dict, sources: dict[tuple[str, str, str], dict]) -> tupl
 
 @functools.cache
 def _pulled(chart: tuple[str, ...]) -> tuple[str, str]:
-    """The chart's archive in the cache, pulled by `helm pull` the first time, and the pull's error.
-    A finished pull is renamed into place whole, so runs side by side never read half of one."""
+    """The chart's archive in the cache, pulled the first time and renamed into place whole, and the pull's error."""
     folder = _cache("charts") / hashlib.sha256("\0".join(chart).encode()).hexdigest()[:32]
     if not folder.is_dir():
         work = tempfile.mkdtemp(prefix=".pull-", dir=folder.parent)
@@ -105,8 +82,7 @@ def _pulled(chart: tuple[str, ...]) -> tuple[str, str]:
 
 @functools.cache
 def helm_template(release_name: str, namespace: str, chart: tuple[str, ...], values: tuple[str, ...], kube: str) -> tuple[str, str]:
-    """helm template's output and error for one release, its values files merged by Helm in order;
-    the same release renders once per run."""
+    """helm template's output and error for one release, its values files merged by Helm in order."""
     archive, error = _pulled(chart)
     if error:
         return "", error
@@ -136,6 +112,7 @@ def env_objects(root: Path, env: str) -> tuple[list[dict], list[str], str]:
     sources = {_key(doc): doc for doc in docs if doc.get("kind") in ("OCIRepository", "HelmRepository")}
     rendered: list[dict] = []
     for doc in docs:
+        # A hosted app's release runs as its tenant, and the app checks read it.
         if doc.get("kind") != "HelmRelease" or (doc.get("spec") or {}).get("serviceAccountName") != "flux-platform":
             continue
         _, namespace, name = _key(doc)
@@ -186,13 +163,13 @@ def _crd_schemas(docs: list[dict], out: Path) -> None:
 
 
 def kubeconform(docs: list[dict], k3s: str) -> list[str]:
-    """Each object against its schema, strictly. CRDs only give schemas; sealed Secrets are left out
-    (their data is SOPS's)."""
+    """Each object against its schema, strictly; CRDs only give schemas, and sealed Secrets are left out."""
     kube = kubernetes_version_from_k3s(k3s)
     if kube is None:
         return [f"k3s version {k3s} names no Kubernetes release"]
     with tempfile.TemporaryDirectory(prefix="jarvis-schemas-") as work:
         _crd_schemas(docs, Path(work))
+        # No CRD is sent: kubernetes-json-schema has none for them, and e2e's API server checks them.
         docs = [doc for doc in docs if doc.get("kind") != "CustomResourceDefinition" and not (doc.get("kind") == "Secret" and "sops" in doc)]
         proc = subprocess.run(
             [_tool("kubeconform"), "-strict", "-output", "json", "-kubernetes-version", kube,
@@ -214,8 +191,7 @@ def _load(path: Path) -> list[dict]:
 
 
 def core_rules(docs: list[dict]) -> list[dict]:
-    """Core's admission rules among docs, as the env's build made them. Offline there are no
-    namespaces to select (a chart's objects carry none of their labels), so each holds every object."""
+    """Core's admission rules among docs, without their namespace scope: offline there are no namespaces to select."""
     names = {rule["metadata"]["name"] for rule in _load(_paths.core_root() / "core" / "platform" / "kyverno" / "rules" / "rules.yaml")}
     rules = [doc for doc in docs if doc.get("kind") == "ValidatingPolicy" and _key(doc)[2] in names]
     return [{**rule, "spec": {**rule["spec"], "matchConstraints": {
@@ -227,9 +203,7 @@ def git_rules() -> list[dict]:
 
 
 def policies(docs: list[dict], rules: list[dict], inputs: dict[str, list[dict]] | None = None) -> list[str]:
-    """Each object against rules (policies and their bindings), with the Kyverno CLI. inputs: what
-    else an admission request carries, as documents by the CLI flag that reads them
-    (--parameter-resource, --values-file, --userinfo, --crd-paths)."""
+    """Each object against rules with the Kyverno CLI; inputs: more documents, by the CLI flag that reads them."""
     # The CLI's time grows with every object it reads, so it reads only objects in the groups the
     # rules match; the CLI itself matches kinds within them.
     groups = {group for rule in rules if "matchConstraints" in rule["spec"]

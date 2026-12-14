@@ -1,12 +1,4 @@
-"""The node memory reserve as the kubelet's memory.available eviction threshold.
-
-The kubelet subtracts its hard eviction thresholds from allocatable, so pods cannot be
-scheduled into them, and once free memory falls below them it evicts pods whose usage
-exceeds their requests first, by priority among those, before the kernel has to act. The reserve is node_memory_reserve_percent of the node's
-memory, rendered as a percent (the kubelet applies it to the node's own capacity); the
-env's or host's eviction-hard keeps its other signals, and its memory.available wins when
-it is larger. A percent of 0 leaves eviction-hard as written.
-"""
+"""The node memory reserve as the kubelet's memory.available eviction threshold."""
 
 from __future__ import annotations
 
@@ -34,8 +26,7 @@ def _bytes(threshold: str, memtotal_mb: int) -> float:
 
 
 def with_memory_reserve(eviction_hard: object, memtotal_mb: object, percent: object) -> str:
-    """eviction-hard with memory.available at least percent of the node's memory. The schema holds
-    percent to a whole number from 0 to 50."""
+    """eviction-hard with memory.available at least percent of the node's memory (the schema holds percent to 0-50)."""
     entries = [entry.strip() for entry in str(eviction_hard).split(",") if entry.strip()]
     reserve = int(percent)
     if reserve == 0:

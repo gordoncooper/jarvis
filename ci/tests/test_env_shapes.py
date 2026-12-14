@@ -19,8 +19,7 @@ _SHAPES = Path(__file__).resolve().parent / "fixtures" / "env-shapes"
 
 
 def test_example_copy_passes_env_schema(example_copy: ExampleCopy) -> None:
-    """Rule: a copy of the sample env with every feature, as jarvis init and an owner write it,
-    is a valid env."""
+    """The sample env with every feature, as jarvis init and an owner write it, fails env-schema."""
     validate_env_tree(example_copy.root)
 
 
@@ -45,8 +44,7 @@ def _agent_hosts(copy: ExampleCopy, tmp_path: Path) -> set[str]:
     ],
 )
 def test_env_shape_copy_bootstraps_builds_and_lists_hosts(tmp_path: Path, hosts: str) -> None:
-    """Rule: a copy of the sample env with each hosts shape is valid and builds, its inventory has one group per node
-    role, and every host but the control plane joins as an agent."""
+    """A hosts shape breaks the env's validity or build, its inventory's role groups, or which hosts join as agents."""
     require_cli("ansible-playbook")
     copy = bootstrap_example_copy(tmp_path, hosts_text=hosts)
     validate_env_tree(copy.root)

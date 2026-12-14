@@ -1,16 +1,5 @@
-# Hosted apps' backups. Each app's data has its own restic password and its own login on the
-# apps rest-server (rest-server.yaml), which confines that login to the app's own folder
-# ns-<namespace>/. An app's backups are on unless its entry in values/apps.yaml says backups:
-# false; jarvis secrets --env mints its credential, and the render registers it and writes the
-# app's allow to the apps server, env-backups (core/feature/app-hosting/CONTRACT.md).
-# Core's pvc-backup enrolls only namespaces labelled with a core layer, which an app's never is,
-# so core's credential never reaches one.
-#
-# pvc-backup-app: a hosted app's PVC. Its Secret comes only from that app's own credential, so
-# an app with no registered credential gets neither object. Each field that reads "pvc-backup's"
-# is core's pvc-backup's (core/platform/backups/enrollment.yaml), copied by app hosting's
-# Component (../kustomization.yaml, replacements): the conditions, the hold, the Secret, the
-# source and when each is made. Only where it looks and whose credential it uses are its own.
+# Each field that reads "pvc-backup's" is copied from core's pvc-backup (../kustomization.yaml,
+# replacements); only where it looks and whose credential it uses are its own.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:

@@ -1,15 +1,4 @@
-"""The sample instance core's tests and checks run on: built the way jarvis init builds one.
-
-Core ships no env of its own. Tests and the env-level rule checks run on an instance written by
-the same code jarvis init runs (jarvis/env/scaffold.py), then edited as an owner would: more
-nodes, the sample hosted apps from the apps fixture, and stand-in sealed files for what an
-owner seals by hand. Its secrets are sealed to a throwaway age key that stays in the instance's
-own .age/ folder. Like an env jarvis init writes with no --feature, it is core only unless its
-caller lists features; this script lists every one.
-
-  python ci/tests/sample.py <dest>               writes a sample instance at <dest> and prints its path
-  python ci/tests/sample.py --validate <dest>    and runs every env check on it (ci/checks/sample-instance)
-"""
+"""The sample instance core's tests and checks (ci/checks/sample-instance) run on, built by jarvis init's code (jarvis/env/scaffold.py) and edited as an owner would."""
 
 from __future__ import annotations
 
@@ -60,8 +49,7 @@ all:
       data_disk: true
 """
 def spec(name: str = NAME, *, features: Iterable[str] = ()) -> scaffold.EnvSpec:
-    """The sample env's starting decisions, as jarvis init takes them: core only, or with features
-    on (in core's order). A name core does not hold is refused, as init refuses it."""
+    """The sample env's starting decisions as jarvis init takes them: core only, or with features on in core's order; an unknown name is refused."""
     wanted = set(features)
     if not wanted <= set(ALL_FEATURES):
         raise ValueError(f"unknown feature {sorted(wanted - set(ALL_FEATURES))}; core holds {list(ALL_FEATURES)}")
@@ -83,8 +71,7 @@ def example_pins() -> dict[str, str]:
 
 
 def tag_apps(repo: Path, pins: dict[str, str] | None = None) -> Path:
-    """Commit repo's tree and tag each app <app>/<version> at that commit, as the apps repository
-    releases one: by default example_pins()."""
+    """Commit repo's tree and tag each app <app>/<version> at that commit, as the apps repository releases one (default: example_pins())."""
     pins = example_pins() if pins is None else pins
     git = ["git", "-C", str(repo), "-c", "user.email=sample@example.invalid", "-c", "user.name=sample"]
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--allow-empty", "-m", "apps"],
@@ -149,8 +136,7 @@ def add_env(
     features: Iterable[str] = (),
     public_keys: list[str],
 ) -> Path:
-    """One sample env in root: scaffolded, edited as an owner would, sealed and rendered. Core
-    only unless features say otherwise."""
+    """One sample env in root, scaffolded, edited as an owner would, sealed and rendered; core only unless features say otherwise."""
     return add_env_from_spec(root, spec(name, features=features), public_keys=public_keys, hosts_text=hosts_text)
 
 
@@ -161,8 +147,7 @@ def add_env_from_spec(
     public_keys: list[str],
     hosts_text: str | None = HOSTS,
 ) -> Path:
-    """The env sample describes, in root: written by jarvis init's code, then the sample apps and
-    the owner's hand-sealed files, minted, sealed and rendered."""
+    """The env sample describes, in root: written by jarvis init's code, then the sample apps and hand-sealed files, minted, sealed and rendered."""
     # The example apps on, as jarvis init --with-examples turns them on.
     sample = dataclasses.replace(sample, examples="app-hosting" in sample.features)
     name = sample.name
@@ -184,8 +169,7 @@ def add_env_from_spec(
 
 
 def _render_sealed(root: Path, sample: scaffold.EnvSpec, env_dir: Path) -> None:
-    """Mint the env's secrets, seal what an owner seals by hand, and render: each reads the apps
-    at APPS_REPO."""
+    """Mint the env's secrets, seal what an owner seals by hand, and render, each reading the apps at APPS_REPO."""
     from jarvis.render.env import render_env
 
     name = sample.name

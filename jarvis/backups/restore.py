@@ -146,9 +146,7 @@ def eligible(item: dict) -> bool:
 
 
 def destination_body(namespace: str, pvc: str, as_of: str, manual: str, placement: dict | None = None) -> dict:
-    """The one-shot restore. For an unbound claim, placement puts its mover, the claim's first
-    consumer, where the volume belongs; VolSync takes moverAffinity and moverTolerations over its
-    own choice."""
+    """The one-shot restore; for an unbound claim, placement puts its mover where the volume belongs."""
     placed = placement or {}
     mover = {key: placed[field] for key, field in (("moverAffinity", "affinity"), ("moverTolerations", "tolerations"))
              if placed.get(field)}
@@ -212,8 +210,7 @@ def _source_unpaused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
 
 
 def _mover_stopped(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    """The source's mover Job, if any, has parallelism 0, as VolSync sets it once the source is
-    paused. VolSync makes the Job with the source as its controller owner."""
+    """The source's mover Job, if any, has parallelism 0, as VolSync sets it once the source is paused."""
     body = _load(kubectl(["get", "jobs", "-n", namespace, "-o", "json"]), f"list jobs {namespace}")
     return all(
         (job.get("spec") or {}).get("parallelism", 1) == 0
@@ -258,9 +255,9 @@ def _secret_ready(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
 
 
 def _not_paused(kubectl: Kubectl, namespace: str, pvc: str, *, unbound: bool) -> str | None:
-    """What the restore still waits on before it writes, or None. An unbound claim has no source
-    yet: Kyverno makes it, paused, once the restore's mover binds the claim."""
+    """What the restore still waits on before it writes, or None."""
     source = _replication_source(kubectl, namespace, pvc)
+    # An unbound claim has no source yet: Kyverno makes it, paused, once the restore's mover binds the claim.
     if source is None and not unbound:
         return "no ReplicationSource"
     if source is not None and (source.get("spec") or {}).get("paused") is not True:
@@ -564,8 +561,7 @@ def _node_placement(node: str) -> dict:
 
 
 def _workload_placement(template: dict) -> dict:
-    """A pod template's placement as VolSync's mover takes it, which has no nodeSelector: each
-    label the template selects joins every required node term, as the scheduler reads the two."""
+    """A pod template's placement for VolSync's mover, which has no nodeSelector: each label it selects joins every required node term."""
     if template.get("nodeName"):
         # nodeName skips the scheduler, so the mover gets the same node by affinity.
         return _node_placement(str(template["nodeName"]))
@@ -583,8 +579,7 @@ def _workload_placement(template: dict) -> dict:
 
 
 def mover_placement(kubectl: Kubectl, namespace: str, pvc: str, node: str | None) -> dict:
-    """Where an unbound claim's restore mover runs, and so where its volume is made: the named
-    node, or where the workloads that mount the claim run."""
+    """Where an unbound claim's restore mover runs, and so its volume is made: the named node, or where its workloads run."""
     if node is not None:
         return _node_placement(node)
     owns: dict[str, Callable[[dict], bool]] = {
@@ -664,8 +659,7 @@ def mover_result(status: dict) -> str:
 
 
 def volsync_status(body: dict | None) -> str:
-    """A ReplicationSource's or ReplicationDestination's conditions and latest mover, to print
-    before a restore or drill that waited on it gives up."""
+    """A ReplicationSource's or ReplicationDestination's conditions and latest mover, printed before a wait gives up."""
     if body is None:
         return "it does not exist"
     status = body.get("status") or {}

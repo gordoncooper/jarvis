@@ -110,8 +110,7 @@ def _verbs(calls: list[list[str]]) -> set[str]:
 
 @dataclass
 class Cluster:
-    """A sound env for verify: its own files, kubectl on its cluster and the canary's HTTPS answers. Each field is one
-    piece a case can change. It records each kubectl call."""
+    """A sound env for verify (its files, kubectl on its cluster, the canary's HTTPS answers), one field per piece a case can change; records each kubectl call."""
 
     # The env's files: its marker in cluster-vars, and its switches and apps files when given.
     repo_marker: str = "env-test"
@@ -331,8 +330,7 @@ def _out(**lines: str) -> str:
 
 
 def test_smoke_runs_the_probes_of_each_feature_the_env_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rule: jarvis verify --smoke runs core's probes, then each probe of a feature the env's switches list, the list
-    verify read for its own checks."""
+    """verify --smoke skips a listed feature's probes, or runs those of a feature the env's switches don't list."""
     reported: list[list[str]] = []
     monkeypatch.setattr(verify_tool, "_report", lambda checks: reported.append([label for label, _ in checks]) or 0)
     monkeypatch.setattr(verify_tool._smoke, "open_scratch", lambda ctx: None)
@@ -344,7 +342,7 @@ def test_smoke_runs_the_probes_of_each_feature_the_env_lists(tmp_path: Path, mon
 
 
 def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a sound env passes every check on reads alone, and the restic Secret is read for its key names only."""
+    """A sound env passes every check on reads alone, and the restic Secret is read for its key names only."""
     cluster = Cluster()
     assert _run(tmp_path, cluster, monkeypatch) == 0
     assert capsys.readouterr().out == _out()
@@ -361,8 +359,7 @@ def test_verify_passes_without_writes_or_secret_output(tmp_path: Path, monkeypat
     ],
 )
 def test_https_is_a_get_and_a_chain_check_on_the_env_ca_alone(tmp_path, monkeypatch, capsys, switches, out: str) -> None:
-    """Rule: the canary is a plain GET and its chain is verified on the env's CA alone, both at Traefik's address,
-    with App DNS or without: App DNS's own check asks for the name."""
+    """The canary isn't a plain GET verified on the env's CA alone at Traefik's address, with or without App DNS."""
     answers = {"curl": "testapp\n", "s_client": "CERT\n", "x509": "issuer=CN = fixture-ca\n"}
     runs: list[tuple[list[str], str | None]] = []
     monkeypatch.setattr(verify_platform, "_run", lambda argv, *, input=None, cwd=None: runs.append((list(argv), input))
@@ -583,8 +580,7 @@ _STATES = {
 
 @pytest.mark.parametrize(("knobs", "out"), _STATES.values(), ids=_STATES)
 def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knobs: dict, out: str) -> None:
-    """Rule: each standing check prints one line, PASS, WARN or FAIL, from reads alone, and any FAIL exits 1. Each
-    case changes one piece of a sound env, past a limit or just inside it."""
+    """A standing check prints other than its one PASS, WARN or FAIL line, writes, or a FAIL exits 0."""
     cluster = Cluster(**knobs)
     assert _run(tmp_path, cluster, monkeypatch) == int("FAIL " in out)
     assert capsys.readouterr().out == out
@@ -599,9 +595,7 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
 ])  # fmt: skip
 def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, checks, label: str, pvc: tuple[str, str],
                                                         annotations: dict[str, str], outcome: str | None) -> None:
-    """Rule: while the env lists app hosting and the app (its row's namespaces), core's backup check leaves the app's
-    volume with no source to hosted app volumes, which judges each listed app's namespace and no other; core fails any
-    other app- volume with no source (the standing states an-app-without-app-hosting and hand-made-app-namespace)."""
+    """Core's backup check and hosted app volumes judge the wrong volumes: a listed app's goes to both or neither, or an unlisted app- volume with no source passes."""
     env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
     (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
     (env_dir / "values" / "apps.yaml").write_text("repository: https://example.invalid/o/apps\napps:\n  shop:\n    version: v1.0.0\n",
@@ -641,9 +635,7 @@ _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/
 )  # fmt: skip
 def test_a_backup_job_is_judged_by_its_cronjob_status(monkeypatch, last, scheduled, active: bool, suspend: bool, jobs: int,
                                                        result: str | None) -> None:
-    """Rule: a backup CronJob passes while its latest scheduled run succeeded or one runs, and with a note before its
-    first run; a run that ended without success fails at once, naming the newest Job the CronJob owns, and a suspended
-    one fails, naming its resume."""
+    """A backup CronJob's verdict ignores its latest run, a failed or suspended one passes, or its line doesn't name the failed Job or the resume."""
     monkeypatch.setenv("HOME", "/home/op")
     owned = [_job("restic-check", f"restic-check-{n}", f"2026-10-31T{9 + n}:00:00Z") for n in range(1, jobs + 1)]
     cluster = Cluster(check=_cronjob("30 6 * * 3", last, scheduled, "restic-check" if active else None, suspend),
@@ -677,8 +669,7 @@ _BACKUP_JOBS = {
     ],
 )
 def test_each_backup_job_prints_its_line(tmp_path, monkeypatch, capsys, name: str, last, scheduled, line: str) -> None:
-    """Rule: verify judges each backup CronJob it reads by that rule, on its own line: the etcd copy with the volumes'
-    freshness, the repository check, and the off-host copy for an env that lists it."""
+    """verify leaves out a backup CronJob's line, or shows the off-host copy for an env that doesn't list it."""
     key, label, what, knob, schedule, switches = _BACKUP_JOBS[name]
     cluster = Cluster(switches=switches, jobs=[_job(name, f"{name}-1", "2026-10-31T11:00:00Z")],
                       **{knob: _cronjob(schedule, last, scheduled)})  # fmt: skip
@@ -706,15 +697,14 @@ _UNREADABLE = "features: [\n"
     ],
 )
 def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: dict, calls: list, out: str) -> None:
-    """Rule: the env's marker, the cluster's, and the env's switches and apps files are read before any standing check;
-    the first that is wrong or unreadable fails verify, and nothing more is read."""
+    """verify runs a standing check before reading both markers and the switches and apps files, or reads on past a bad one."""
     cluster = Cluster(**knobs)
     assert _run(tmp_path, cluster, monkeypatch) == 1
     assert (cluster.calls, capsys.readouterr().out) == (calls, out)
 
 
 def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, tmp_path: Path) -> None:
-    """Rule: kubectl runs on the env's kubeconfig, and verify's bound kubectl adds a request and a process timeout."""
+    """kubectl runs on the env's kubeconfig, and verify's bound kubectl adds a request and a process timeout."""
     seen: list[tuple[list[str], object]] = []
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: seen.append((list(args), kwargs["timeout"])) or completed(args))
@@ -729,7 +719,7 @@ def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, 
 
 
 def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Rule: a kubectl call past verify's timeout fails as one line, with no traceback."""
+    """A kubectl call past verify's timeout fails as one line, with no traceback."""
 
     def run(argv: list[str], *, timeout: float | None, **kwargs: object) -> CompletedProcess[str]:
         # A call without a timeout answers at once, so only a timeout verify passes can expire.
@@ -775,8 +765,7 @@ def _kubeconfig(path: Path, expires: datetime | None) -> None:
 )
 def test_verify_warns_a_month_before_the_kubeconfig_expires(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
                                                             days: int | None, out: str) -> None:
-    """Rule: verify warns, before its checks, once the env's kubeconfig's client certificate has under 30 days left,
-    naming jarvis node update, which renews it; with more left, or no certificate, it says nothing of it."""
+    """verify doesn't warn of a kubeconfig certificate with under 30 days left, or warns of one with more."""
     monkeypatch.setenv("HOME", str(tmp_path))
     path = tmp_path / ".kube" / "jarvis-env-test.yaml"
     expires = None if days is None else (datetime.now(UTC) + timedelta(days=days)).replace(microsecond=0)
@@ -788,7 +777,7 @@ def test_verify_warns_a_month_before_the_kubeconfig_expires(tmp_path: Path, monk
 
 
 def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
-    """Rule: jarvis verify starts from the installed CLI, with no test's import path to lean on."""
+    """jarvis verify starts from the installed CLI, with no test's import path to lean on."""
     # Python 3.14's argparse colours its help under FORCE_COLOR or PYTHON_COLORS=1; PYTHON_COLORS=0 wins over both.
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"} | {"PYTHON_COLORS": "0"}
     done = subprocess.run(

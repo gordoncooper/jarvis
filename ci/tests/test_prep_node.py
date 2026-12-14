@@ -189,8 +189,7 @@ def _host_keys(tmp_path: Path, count: int) -> list[str]:
 )
 def test_host_key_is_asked_only_when_new_or_no_longer_offered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded,
                                                               offered, answer, kept, refusal) -> None:
-    """Rule: prep asks before recording a node's first host keys, keeps recorded keys the node still offers without asking,
-    and asks before replacing a recorded key it no longer offers; a no stops prep and changes nothing."""
+    """prep records a node's first host keys, or replaces one it no longer offers, without asking, asks about keys already recorded, or changes something on a no."""
     module = _load()
     keys = _host_keys(tmp_path, 3)
     (tmp_path / "home").mkdir()
@@ -246,8 +245,7 @@ def test_inventory_name_keeps_the_connected_domain() -> None:
 
 
 def test_age_key_create_does_not_overwrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Creating an age key refuses to replace an existing file. The env names the path, with no
-    default, and SOPS_AGE_KEY_FILE overrides it."""
+    """Creating an age key replaces an existing file, or ignores the env's path or SOPS_AGE_KEY_FILE."""
     require_cli("age-keygen")
     from jarvis.secrets import age
 
@@ -302,7 +300,7 @@ def _keyed_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, recipients: s
 def test_a_key_among_the_recipients_passes_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Rule: the working key is one of the env's recipients (with the recovery key beside it)."""
+    """The working key is one of the env's recipients (with the recovery key beside it)."""
     module = _load()
     repo, _key, public = _keyed_env(tmp_path, monkeypatch, recipients="{public},age1" + "q" * 58)
     before = {path: path.read_bytes() for path in repo.rglob("*") if path.is_file()}
@@ -314,7 +312,7 @@ def test_a_key_among_the_recipients_passes_and_changes_nothing(
 def test_a_key_that_is_not_a_recipient_is_refused_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule: a mismatched age key deletes nothing and edits nothing, and points at the recovery."""
+    """A mismatched age key deletes nothing and edits nothing, and points at the recovery."""
     module = _load()
     repo, _key, _public = _keyed_env(tmp_path, monkeypatch, recipients="age1" + "q" * 58)
     before = {path: path.read_bytes() for path in repo.rglob("*") if path.is_file()}
@@ -332,8 +330,7 @@ def test_a_missing_key_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 def test_env_schema_checks_only_the_env_it_prepares(tmp_path: Path) -> None:
-    """Rule: prep validates its own env only: another env's problems (its apps repository out of reach, say) are that
-    env's, checked by the core it pins."""
+    """prep fails on another env's problems, such as its apps repository out of reach."""
     module = _load()
     shutil.copytree(sample_root(), tmp_path, dirs_exist_ok=True)
     shutil.copytree(tmp_path / "envs" / "env-00", tmp_path / "envs" / "env-01")

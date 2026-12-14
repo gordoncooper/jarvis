@@ -1,15 +1,6 @@
 name: e2e
 
-# A real cluster from this commit: k3d (k3s in Docker), the env's FluxInstance and sync.yaml
-# applied by the flux-operator role, every Kustomization and HelmRelease Ready, in two legs. Every
-# feature on: the sample hosted apps running at their pinned tags from the apps repository, an app
-# kept off core's door and core's backups, one app's lost volume restored, jarvis verify --smoke,
-# App DNS switched off and on again on the running cluster, one alert delivered, one off-host copy
-# that holds an app's file, jarvis drill, the cluster rebuilt from its backups, and two apps turned
-# off. Core only: jarvis verify --smoke and jarvis drill.
-# The env is a throwaway one written by jarvis init's code (ci/e2e/make-env), whose root source is
-# a temporary branch of this repository; its core source is that branch too, or on a release tag
-# push the tag itself. The job deletes the branch.
+# A real cluster from this commit, in two legs (ci/README.md, End to end).
 on:
   push:
     tags:

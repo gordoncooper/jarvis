@@ -23,9 +23,7 @@ def _holding(root: Path, needle: bytes) -> list[Path]:
 def test_right_key_passes_and_wrong_key_fails_without_plaintext(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], rescue: str | None
 ) -> None:
-    """Rule: the env's key prints PASS and another key FAIL naming the file it could not open, even with the env's key
-    in the per-user default location (5c736a5) or in the caller's environment, and neither prints anything else or
-    leaves the plaintext anywhere."""
+    """The env's key fails or another passes, a key found elsewhere (the per-user default, 5c736a5, or the environment) is used, or plaintext shows or stays."""
     right = support.sealing_root(tmp_path, monkeypatch)
     wrong = tmp_path / "wrong.txt"
     age.create_key(wrong)
@@ -67,8 +65,7 @@ def test_key_check_fails_before_sops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], mode: int | str | None,
     other_owner: bool, secret: bool, sops_ran: bool, cause: str,
 ) -> None:  # fmt: skip
-    """Rule: a key file missing, not a file, not mode 0600 or not the runner's, or an env with no secret, prints FAIL
-    and its cause before sops runs."""
+    """A bad key file (missing, not a file, not 0600, not the runner's) or an env with no secret reaches sops."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     bin_dir, marker = support.marker_sops(tmp_path)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -100,8 +97,7 @@ def test_key_check_fails_before_sops(
 )  # fmt: skip
 def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
                                               sops_script: str | None, cause: str) -> None:
-    """Rule: a sound key file and a sealed file, but no sops to run or one that does not start, prints FAIL and that
-    cause."""
+    """A missing or broken sops goes unnamed in the FAIL line."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test" / "secrets").mkdir(parents=True)
     (tmp_path / "envs" / "env-test" / "secrets" / "app.sops.yaml").write_text("fake-ciphertext\n", encoding="utf-8")
@@ -120,7 +116,7 @@ def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytes
 
 
 def test_an_error_in_the_check_prints_only_fail(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
-    """Rule: an error inside the check prints FAIL and no traceback, which could quote decrypted bytes."""
+    """An error inside the check prints FAIL and no traceback, which could quote decrypted bytes."""
 
     def check(env: str, key_file: Path) -> str | None:
         raise RuntimeError(_SENTINEL)
@@ -134,8 +130,7 @@ def test_an_error_in_the_check_prints_only_fail(monkeypatch: pytest.MonkeyPatch,
 @pytest.mark.parametrize("make", [lambda path: age.create_key(path), lambda path: age.new_key_in_memory()],
                          ids=["to-a-file", "in-memory"])
 def test_an_age_keygen_too_old_for_pq_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make) -> None:
-    """Rule: making a key fails with age-keygen's own words, so one older than 1.3.0, which has no -pq flag, names it
-    rather than failing as only "age-keygen failed"."""
+    """An age-keygen older than 1.3.0 (no -pq) fails as only "age-keygen failed" instead of in its own words."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     # What age 1.2.1's age-keygen prints for -pq=false: Go's flag package, then its usage.
