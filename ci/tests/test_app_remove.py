@@ -125,7 +125,7 @@ _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it 
 )  # fmt: skip
 def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tmp_path: Path, cluster: Cluster,
                                                                               force: bool) -> None:
-    """Rule: remove deletes what an unlisted app left, never its backups."""
+    """remove leaves something an unlisted app left, or deletes its backups."""
     assert _run(tmp_path, cluster, force=force) == _SAID
     assert _changes(cluster) == _REMOVES
 
@@ -160,7 +160,7 @@ def test_remove_refuses_before_any_change(tmp_path: Path, cluster: Cluster, apps
 
 
 def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
-    """Rule: re-run on an app already removed, remove changes nothing it does not find and says so."""
+    """remove changes something on an app already removed, or does not say that nothing is left."""
     cluster = Cluster(namespace=False, pvcs=[], sources=[], flux_system=set(), secret=False)
     assert _run(tmp_path, cluster) == ["PASS notes: nothing left to remove"]
     assert _changes(cluster) == _REMOVES[2:-1]
@@ -212,7 +212,7 @@ def _chart_patches() -> list[dict]:
     pytest.param(_chart_patches, "helm.sh/resource-policy", "keep", id="chart"),
 ])
 def test_an_apps_volumes_outlive_the_env_dropping_it(tmp_path: Path, patches, key: str, value: str) -> None:
-    """Rule: unlisting an app keeps its volumes for jarvis app remove."""
+    """Unlisting an app no longer keeps its volumes for jarvis app remove."""
     claim = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "data", "annotations": {"backup": "none"}}}
     other = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "cache"}}
     deployment = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web"}}
