@@ -5,9 +5,9 @@ What a node needs before `jarvis node prep`, which Jarvis can't do for it: the f
 ## Hardware
 
 - **amd64.** `site.yml`'s opening play refuses any other architecture before it changes a node. The controller may be amd64 or arm64.
-- **What's proven:** a 4-CPU, 16 GB machine runs core, every feature and the example apps (CI's runners, in e2e and the quickstart), on one node or as three. Less is untested.
+- **What's proven:** CI's 4-CPU, 16 GB runners. e2e runs core, every feature and the example apps on three k3s nodes sharing one runner, and core alone on one; the quickstart runs core and App DNS on one. Less is untested.
 - **One wired network interface,** up. k3s registers the address of the default route's interface (core sets no `node-ip`), and pod traffic between nodes uses it, so a second link up (Wi-Fi beside Ethernet) can register the wrong one.
-- **GPUs:** NVIDIA only, on a host with the `gpu` role; `site.yml` warns of a `gpu` host with no NVIDIA device. Their drivers come with the GPU feature, not yet. A node with a discrete GPU shows its firmware and GRUB on the GPU's video output only, not the board's.
+- **GPUs:** NVIDIA only, on a host with the `gpu` role; `site.yml` warns of a `gpu` host with no NVIDIA device. Their drivers wait for the GPU feature. A node with a discrete GPU may show its firmware and GRUB on the GPU's video output, not the board's: keep a screen for it.
 
 ## Firmware
 
@@ -22,15 +22,15 @@ What a node needs before `jarvis node prep`, which Jarvis can't do for it: the f
 - **No swap:** the kubelet evicts pods once free memory falls under `node_memory_reserve_percent`, and memory swapped out hides that. The installer makes `/swap.img`: `sudo swapoff -a`, delete it, and remove its line from `/etc/fstab`.
 - **No sleep:** `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`.
 - **No crash-kernel reservation:** the minimized install still adds `kdump-tools`, which keeps memory from the node (512 MiB of 32 GiB). `sudo apt purge kdump-tools kexec-tools`, then `sudo update-grub` and a reboot; `/proc/cmdline` then has no `crashkernel=`.
-- **The hardware clock in UTC:** `timedatectl` shows `RTC in local TZ: no` (`sudo timedatectl set-local-rtc 0`). Core's chrony keeps the system clock (`time_zone` is only how it is shown).
+- **The hardware clock in UTC:** `timedatectl` shows `RTC in local TZ: no` (`sudo timedatectl set-local-rtc 0`). Core's chrony keeps the system clock.
 
 ## Network
 
 - **A fixed address,** by a DHCP reservation on the router or a static one. `jarvis node prep` warns when DHCP set it: k3s breaks when a node's address changes.
-- **One subnet** for all nodes, each name resolving from the controller and from every node (`inventory/hosts.yml` holds names, never addresses).
+- **Host names:** each node's name resolves from the controller and from every node (`inventory/hosts.yml` holds names, never addresses).
 - **Ports:** nodes reach each other on 8472/udp (flannel's VXLAN) and 10250/tcp (the kubelet), and agents reach the control plane on 6443/tcp. Core sets up no host firewall. The rest: [deploy.md](deploy.md#prerequisites).
 - **Time:** the nodes reach NTP on 123/udp, and with NTS on (`chrony_nts`, the default) on 4460/tcp too. A network that blocks NTS needs `chrony_nts: false`.
-- **Names:** with App DNS on, the router forwards the env's `dns_suffix` to every `edge` node, so names keep resolving while one reboots ([App DNS](../core/feature/app-dns/CONTRACT.md)). Without it, a wildcard record for `*.<dns_suffix>` at the edge nodes' addresses.
+- **The env's names:** with App DNS on, the router forwards the env's `dns_suffix` to every `edge` node, so names keep resolving while one reboots ([App DNS](../core/feature/app-dns/CONTRACT.md)). Without it, a wildcard record for `*.<dns_suffix>` at the edge nodes' addresses.
 
 ## Disks
 
@@ -71,6 +71,7 @@ jarvis init my-clusters --env home --domain home.lan --repo-url "$REPO_URL" \
 `envs/home/inventory/hosts.yml` then reads:
 
 ```yaml
+# Host names only; each must resolve from the controller and every node.
 all:
   hosts:
     node1.home.lan:
@@ -83,6 +84,6 @@ all:
 
 - Each host's data disk, if it has one, is mounted on that host, as above.
 - `jarvis node prep <host> --login-user <user>` on every host, then `jarvis up`.
-- A host with neither `workers` nor `edge` gets the taint `node-role.jarvis.io/dedicated=true:NoSchedule`, so only core's backup workloads run there, which tolerate it: the rest-servers, `restic-check`, the etcd snapshot copies and the off-host copy. Apps and their volumes land on node2 and node3, and the LoadBalancers (Traefik, App DNS, an app's LAN ports) answer at both their addresses.
+- A host with neither `workers` nor `edge` gets the taint `node-role.jarvis.io/dedicated=true:NoSchedule`, so only core's backup workloads run there, which tolerate it. Apps and their volumes land on node2 and node3, and the LoadBalancers (Traefik, App DNS, an app's LAN ports) answer at both their addresses.
 - With App DNS on, the router forwards `home.lan` to both node2 and node3.
 - One host has `control_plane`: a high-availability control plane isn't supported yet, so its reboot is an API outage ([what to expect](operations.md#while-a-node-reboots)).

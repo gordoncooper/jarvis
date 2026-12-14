@@ -63,7 +63,8 @@ the upgrade.
 
 An env on v0.8.9 needs the pin and a render (`docs/releasing.md`, "Move an env to a release");
 the render adds `commit:` under the core source in `flux/sync.yaml`. Remove `data_disk: true` from
-each host in `inventory/hosts.yml` that sets it, since `jarvis validate` refuses the key. An instance made by an older
+each host in `inventory/hosts.yml` that sets it, before the pin moves or in the same PR: this release's
+`jarvis validate` refuses the key, and v0.8.9's accepts it missing. An instance made by an older
 `jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
 replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
 commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,

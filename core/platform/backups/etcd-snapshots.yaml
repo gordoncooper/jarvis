@@ -77,8 +77,8 @@ spec:
               # cat config exit 10 means the repository is missing. It reads with no lock, since a
               # repository's config never changes, so it never meets another run's prune. Two runs
               # at once (a manual run beside the schedule) wait for each other's lock (--retry-lock).
-              # Two inits at once on a new repository are not safe, so a manual run waits until the
-              # schedule's first run has made it.
+              # Two inits at once on a new repository are not safe, so a manual run before the first
+              # scheduled one starts while none runs (docs/backups.md, Drill).
               command:
                 - /bin/sh
                 - -c

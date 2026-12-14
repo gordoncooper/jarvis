@@ -24,7 +24,7 @@ Dependencies point down only: a feature relies on the platform, an app on both. 
 
 ## Nodes and roles
 
-Each host in `inventory/hosts.yml` takes roles: `control_plane` (exactly one; the API and etcd), `workers`, `backup` (exactly one; the rest-server and its repositories), `edge` (at least one) and `gpu`. Every LoadBalancer, Traefik's 80 and 443 among them, answers on each `edge` node's own address, so the LAN's DNS points the env's names at an edge node. A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only core's pods that tolerate it run there.
+Each host in `inventory/hosts.yml` takes roles: `control_plane` (exactly one; the API and etcd), `workers`, `backup` (exactly one; the rest-server and its repositories), `edge` (at least one) and `gpu`. Every LoadBalancer, Traefik's 80 and 443 among them, answers on each `edge` node's own address, so the LAN's DNS points the env's names at the edge nodes. A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only core's pods that tolerate it run there.
 
 ## An env is decisions only
 
