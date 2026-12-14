@@ -493,14 +493,18 @@ def _resume_kustomization(ref_ns: str, ref_name: str) -> list[str]:
     return ["patch", "kustomization", ref_name, "-n", ref_ns, "--type", "merge", "-p", json.dumps({"spec": {"suspend": False}})]
 
 
+def _resume_line(kubeconfig: Path, ref_ns: str, ref_name: str) -> str:
+    """The printed command that resumes a Flux Kustomization."""
+    return f"{kubectl_command(kubeconfig)} patch kustomization {ref_name} -n {ref_ns} --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'"
+
+
 def _resume_kustomizations(kubectl: Kubectl, refs: list[tuple[str, str]], *, kubeconfig: Path) -> bool:
     """Resume each Flux Kustomization, printing the command for each that would not."""
     resumed = True
     for ref_ns, ref_name in refs:
         if kubectl(_resume_kustomization(ref_ns, ref_name)).returncode:
             resumed = False
-            _line(f"{kubectl_command(kubeconfig)} patch kustomization {ref_name} -n {ref_ns}"
-                  " --type merge -p '{\"spec\":{\"suspend\":false}}'")
+            _line(_resume_line(kubeconfig, ref_ns, ref_name))
     return resumed
 
 
@@ -529,10 +533,7 @@ def _print_left(
             " --type merge -p '{\"spec\":{\"suspend\":false}}'"
         )
     for ref_ns, ref_name in state.kustomizations:
-        _line(
-            f"{command} patch kustomization {ref_name} -n {ref_ns}"
-            " --type merge -p '{\"spec\":{\"suspend\":false}}'"
-        )
+        _line(_resume_line(kubeconfig, ref_ns, ref_name))
     if state.destination:
         _line(
             f"{command} delete replicationdestination restore-{pvc}"

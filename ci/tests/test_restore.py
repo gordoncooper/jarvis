@@ -89,6 +89,8 @@ class _Cluster:
     no_source: bool = False
     no_secret: bool = False
     drop_source_after_hold: bool = False
+    # Claims whose source never pauses, as one whose mover still runs.
+    never_paused: set[str] = field(default_factory=set)
     interrupt_destination: bool = False
     interrupt_resume: bool = False
     jobs: list[dict] = field(default_factory=lambda: [_mover("drill", 0)])
@@ -101,6 +103,7 @@ class _Cluster:
     bound: set[str] = field(default_factory=set)
     paused: set[str] = field(default_factory=set)
     resumed: set[str] = field(default_factory=set)
+    suspended: set[str] = field(default_factory=set)
 
     def _pvcs(self, argv: list[str]) -> list[dict]:
         """The PVCs in argv's namespace (all of them with -A), each bound once a destination's mover mounted it."""
@@ -138,7 +141,8 @@ class _Cluster:
             if self.no_source or (unbound and name not in self.bound):
                 return _not_found(argv, "replicationsources.volsync.backube")
             # The rebuild hold keeps a source paused whatever its PVC's annotation says.
-            paused = self.will_pause and name in self.paused and (name not in self.resumed or self.hold is not None)
+            paused = (self.will_pause and name not in self.never_paused and name in self.paused
+                      and (name not in self.resumed or self.hold is not None))
             return completed(argv, {"spec": {"paused": paused}})
         if argv[:2] == ["get", "replicationdestination"] and self.destination_done:
             status = {"lastManualSync": self.applied[-1]["spec"]["trigger"]["manual"],
@@ -150,7 +154,9 @@ class _Cluster:
                        "message": f'Secret "restic-{argv[2].removeprefix("restore-")}" not found'}  # fmt: skip
             return completed(argv, {"status": {"conditions": [waiting], "latestMoverStatus": {}}})
         if argv[:2] == ["get", "kustomization"]:
-            return completed(argv, {"spec": {}})
+            return completed(argv, {"spec": {"suspend": argv[2] in self.suspended}})
+        if argv[:2] == ["patch", "kustomization"]:
+            self.suspended = self.suspended | {argv[2]} if json.loads(argv[-1])["spec"]["suspend"] else self.suspended - {argv[2]}
         if argv[:2] == ["annotate", "pvc"] and "backup=paused" in argv:
             self.paused.add(argv[2])
         elif argv[:2] == ["annotate", "pvc"] and "backup-" in argv:
@@ -614,29 +620,42 @@ _SUSPEND_DEMO, _RESUME_DEMO = (["patch", "kustomization", "demo", "-n", "flux-sy
                                 json.dumps({"spec": {"suspend": state}})] for state in (True, False))
 
 
+_PAUSE_DATA, _RESUME_DATA = (["annotate", "pvc", "data", "-n", "demo", *tail] for tail in (["backup=paused", "--overwrite"], ["backup-"]))
+_RESTORE_DATA = [_PAUSE_DATA, _APPLY, [*_DELETE_DESTINATION[:2], "restore-data", *_DELETE_DESTINATION[3:]]]
+
+
 @pytest.mark.parametrize(
-    ("hold", "pvcs", "rc", "changes"),
+    ("hold", "pvcs", "knobs", "rc", "changes", "printed"),
     [
-        pytest.param(["ns-demo/pvc-drill"], ["drill"], 0, [_SUSPEND_DEMO, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _RESUME_DEMO],
-                     id="lifted"),
+        pytest.param(["ns-demo/pvc-drill"], ["drill"], {}, 0,
+                     [_SUSPEND_DEMO, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _RESUME_DEMO], None, id="lifted"),
+        pytest.param(["ns-demo/pvc-drill"], ["drill"], {"logs": _NO_SNAPSHOT_LOG, "accept_empty": ["demo/drill"]}, 0,
+                     [_SUSPEND_DEMO, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _RESUME_DEMO], None, id="accepted-empty"),
         # Two claims of one Kustomization: suspended once, resumed once the hold and both pauses are gone.
-        pytest.param(["ns-demo/pvc-data", "ns-demo/pvc-drill"], ["data", "drill"], 0, [
-            _SUSPEND_DEMO, ["annotate", "pvc", "data", "-n", "demo", "backup=paused", "--overwrite"], _APPLY,
-            [*_DELETE_DESTINATION[:2], "restore-data", *_DELETE_DESTINATION[3:]], *_RESTORE_DRILL, _DELETE_HOLD,
-            ["annotate", "pvc", "data", "-n", "demo", "backup-"], _RESUME_DRILL, _RESUME_DEMO], id="one-kustomization-two-claims"),
+        pytest.param(["ns-demo/pvc-data", "ns-demo/pvc-drill"], ["data", "drill"], {}, 0,
+                     [_SUSPEND_DEMO, *_RESTORE_DATA, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DATA, _RESUME_DRILL, _RESUME_DEMO],
+                     None, id="one-kustomization-two-claims"),
+        # The second claim can't pause: its Kustomization stays suspended, so Flux brings back no writer over it.
+        pytest.param(["ns-demo/pvc-data", "ns-demo/pvc-drill"], ["data", "drill"],
+                     {"never_paused": {"drill"}, "pause_budget_s": 0}, 1, [_SUSPEND_DEMO, *_RESTORE_DATA, _PAUSE_DRILL],
+                     f"{_KUBECTL} patch kustomization demo -n flux-system --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'",
+                     id="a-later-claim-fails"),
         # The hold stays for a repository with no claim; the app's Kustomization still resumes.
-        pytest.param(["ns-demo/pvc-drill", "ns-ghost/pvc-gone"], ["drill"], 1, [_SUSPEND_DEMO, *_RESTORE_DRILL, _RESUME_DEMO],
-                     id="hold-kept"),
+        pytest.param(["ns-demo/pvc-drill", "ns-ghost/pvc-gone"], ["drill"], {}, 1, [_SUSPEND_DEMO, *_RESTORE_DRILL, _RESUME_DEMO],
+                     None, id="hold-kept"),
     ],
 )
 def test_restore_all_resumes_an_apps_kustomization_only_after_lifting_the_hold_and_its_pause(
-    hold: list[str], pvcs: list[str], rc: int, changes: list[list[str]], capsys
+    hold: list[str], pvcs: list[str], knobs: dict, rc: int, changes: list[list[str]], printed: str | None, capsys
 ) -> None:
-    """restore --all resumes a claim's Flux Kustomization before the hold and the claim's pause are gone, so Flux's apply of the claim can pause its source again, or leaves it suspended once the run ends."""
-    cluster = _Cluster([_pvc("demo", name, labels=_FLUX) for name in pvcs], hold=hold, jobs=[])
-    assert _run(cluster, **_ALL) == rc
+    """restore --all resumes a claim's Flux Kustomization before the hold and the claim's pause are gone, so Flux's apply of the claim can pause its source again, over a claim it could not restore, or not at all."""
+    flags = {key: knobs[key] for key in ("accept_empty", "pause_budget_s") if key in knobs}
+    cluster = _Cluster([_pvc("demo", name, labels=_FLUX) for name in pvcs], hold=hold, jobs=[],
+                       **{key: value for key, value in knobs.items() if key not in flags})
+    assert _run(cluster, **_ALL, **flags) == rc
     assert _changes(cluster) == changes
-    capsys.readouterr()
+    out = capsys.readouterr().out.splitlines()
+    assert printed is None or printed in out, out
 
 
 # A lift that fails: drill restored, the hold deleted and drill's resume tried, then its pause and the hold put back.
