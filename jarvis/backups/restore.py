@@ -1035,9 +1035,8 @@ def run(
         if node is not None and not placements:
             _line(f"node {node}: no PVC needed it")
         done: list[tuple[str, str]] = []
-        # Flux applies a claim again once its Kustomization resumes, and Kyverno then pauses the claim's source while the
-        # hold or the claim's pause is there. So under a hold that this run lifts, each Kustomization resumes after the lift,
-        # or once the run stops short of it.
+        # A resumed Kustomization re-applies its claim, and Kyverno pauses the claim's source while the hold or the
+        # claim's pause is there: under a hold this run lifts, each resumes after the lift, or once the run stops short.
         held_back: list[tuple[str, str]] = []
         try:
             for namespace, pvc, created in chosen:

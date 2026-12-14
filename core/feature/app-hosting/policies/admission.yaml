@@ -1,9 +1,6 @@
 # Native admission for hosted apps, run by the API server with no webhook.
-#
-# app-identity. A namespace already being deleted may lose its label: app-file refuses every write
-# in a labelled namespace whose App is gone, the API server deciding before any match condition,
-# so a removed app's claims could never drop their PVC protection finalizer. Unlabelled, the
-# namespace leaves the app bindings, and its delete finishes.
+# app-identity: a namespace being deleted may lose its label, so it leaves the app bindings and a
+# removed app's claims can drop their finalizer (app-file decides before any match condition).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -82,8 +79,7 @@ spec:
     # The grant reconciler leaves VolSync's movers running, knowing them by their owner.
     - expression: "request.resource.resource != 'jobs' || request.operation == 'DELETE' || !has(object.metadata.ownerReferences)"
       message: "an app's Job names no owner"
-    # Nor may a finalizer hold up what the reconciler deletes. Controllers set their own; a tenant
-    # adds none.
+    # Nor may a finalizer hold up what the reconciler deletes. Controllers set their own; a tenant adds none.
     - expression: >-
         !(request.resource.resource in ['jobs', 'services', 'httproutes']) || request.operation == 'DELETE' ||
         (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
@@ -113,16 +109,9 @@ spec:
   policyName: app-tenant
   validationActions: [Deny]
 ---
-# app-file and app-grants: one binding each, here, covers every labelled namespace, so a namespace
-# holds these whatever becomes of its wiring. Each policy's own match selects the namespaces, not its
-# binding: for about a minute after the API server starts, until it has discovered the App kind,
-# app-file can't be configured, and refuses every request it matches before a binding is read.
-# Carve-outs, keyed on identities a tenant cannot take: VolSync's own Jobs and claims, and the job
-# controller's pods for a Job, whose template these policies already admitted unless VolSync made
-# it; finishesVolsyncClaimDelete keys on the change. The two policies share their match, carve-outs
-# and variables word for word. A message that starts "grant: " marks a rule a grant or the file's
-# ask for one decides. The grant reconciler (../grant-revoke.yaml) stops a running object refused by
-# such a rule, and only those.
+# app-file and app-grants select app namespaces in their own match: for a minute after an API server
+# starts, app-file refuses all it matches before reading any binding. Both share their match and
+# carve-outs word for word; a "grant: " message is a rule ../grant-revoke.yaml acts on.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -188,12 +177,9 @@ spec:
           (has(object.spec.template.metadata) && has(object.spec.template.metadata.annotations) ?
            object.spec.template.metadata.annotations : {}) :
         {}
-    # Pod Security restricted's seccomp: each container's own profile, or else the pod's, is
-    # RuntimeDefault or Localhost.
     - name: podSeccompSet
       expression: >-
         has(variables.podSecurity.seccompProfile) && variables.podSecurity.seccompProfile.type in ['RuntimeDefault', 'Localhost']
-    # Pod Security baseline's SELinux options: no user or role, and a container type only.
     - name: badSELinux
       expression: >-
         ((has(variables.podSecurity.seLinuxOptions) ? [variables.podSecurity.seLinuxOptions] : []) +
@@ -202,8 +188,7 @@ spec:
         ).exists(o,
           (has(o.type) && !(o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t'])) ||
           (has(o.user) && o.user != '') || (has(o.role) && o.role != ''))
-    # The privileged item: restricted's container checks and more; host network, hostPath and root
-    # are items of their own.
+    # hostNetwork, hostPath and root are risky items of their own.
     - name: usesPrivileged
       expression: >-
         (has(variables.podSpec.hostPID) && variables.podSpec.hostPID) ||
@@ -225,8 +210,7 @@ spec:
            c.securityContext.capabilities.add.exists(cap, cap != 'NET_BIND_SERVICE')) ||
           (has(c.securityContext.procMount) && c.securityContext.procMount != 'Default') ||
           (has(c.securityContext.appArmorProfile) && c.securityContext.appArmorProfile.type == 'Unconfined'))
-    # Volume types a pod may use. Others (nfs, iscsi, rbd, cephfs and the like) mount from the
-    # node's network, where no NetworkPolicy applies. hostPath is its own risky item.
+    # Others (nfs, iscsi, rbd, cephfs and the like) mount from the node's network, past any NetworkPolicy.
     - name: usesOtherVolume
       expression: >-
         has(variables.podSpec.volumes) && variables.podSpec.volumes.exists(v, !(
@@ -255,8 +239,7 @@ spec:
         object.metadata.ownerReferences.exists(o,
           o.apiVersion.startsWith('volsync.backube/') &&
           o.kind in ['ReplicationSource', 'ReplicationDestination'])
-    # A VolSync claim already being deleted may lose the PVC protection finalizer, and nothing
-    # else may change in that write. Keyed on the change, whoever makes it.
+    # A VolSync claim being deleted may drop its PVC protection finalizer and change nothing else, whoever writes.
     - name: finishesVolsyncClaimDelete
       expression: >-
         request.operation == 'UPDATE' && variables.volsyncOwned &&
@@ -304,38 +287,31 @@ spec:
         every PVC (and StatefulSet claim template, whose claims the StatefulSet controller names
         <volume>-<set>-<n>) is a volume the app file declares; one declared
         backup: false carries annotation backup: none, one declared backup: true does not
-    # A route's hostnames are its web entries': <name>.apps. or <name>-<entry>.apps. (app-grants
-    # holds the rest to the env's apps domain).
     - expression: >-
         variables.hosts.all(h, params.spec.?network.?web.orValue([]).exists(e,
           h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.')))
       message: "an app's HTTPRoute hostname is one of its web entries': <name>[-<entry>].apps.<dns suffix>"
-    # Core makes the route of every web entry but those marked ownRoute. A route the app ships for
-    # another entry, or for none, is a stray, such as a chart's own route left on.
+    # Core makes each web entry's route but ownRoute's; any other route is a stray (a chart's own left on).
     - expression: >-
         object.kind != 'HTTPRoute' || !request.userInfo.username.startsWith('system:serviceaccount:flux-system:app-') ||
         variables.hosts.all(h, params.spec.?network.?web.orValue([]).exists(e, e.?ownRoute.orValue(false) &&
           h.startsWith(params.metadata.name + (e.?name.orValue('') == '' ? '' : '-' + e.name) + '.apps.')))
       message: "an app ships an HTTPRoute only for a web entry marked ownRoute; core makes every other entry's route"
-    # Every app pod runs at the lowest priority: core preempts it, it never preempts core, and
-    # among pods the kubelet would evict alike it goes first. MutatingPolicy app-priority sets
-    # the class; this refuses any other.
+    # Every app pod runs at the lowest priority: core preempts it, it never preempts core, and it is evicted first.
+    # MutatingPolicy app-priority sets the class; this refuses any other.
     - expression: >-
         !has(variables.podSpec.containers) ||
         (has(variables.podSpec.priorityClassName) && variables.podSpec.priorityClassName == 'hosted-app')
       message: "an app's pods run at PriorityClass hosted-app, which core sets on its workloads; no other class"
-    # An app reserves all the memory it may use: a container's memory request is its limit, so
-    # it never uses more of a node than the scheduler set aside for it. A limit alone passes
-    # (Kubernetes copies it to the request); a pod with neither gets the LimitRange's equal pair.
+    # A container's memory request is its limit, so an app never uses more of a node than the scheduler set aside.
+    # A limit alone passes (Kubernetes copies it); a pod with neither gets the LimitRange's pair.
     - expression: >-
         variables.containers.all(c, !has(c.resources) || !has(c.resources.requests) ||
           !('memory' in c.resources.requests) ||
           (has(c.resources.limits) && 'memory' in c.resources.limits &&
            quantity(string(c.resources.requests.memory)).compareTo(quantity(string(c.resources.limits.memory))) == 0))
       message: "a hosted app's container sets a memory limit equal to its memory request (or a limit alone)"
-    # A claim binds only to the volume the cluster provisions for it: no pre-chosen volume and
-    # no copy of another claim or snapshot. The volume binder sets volumeName when the claim
-    # binds; it stays as it is after that.
+    # A claim binds only to the volume the cluster provisions for it; the binder sets volumeName as it binds.
     - expression: >-
         (object.kind == 'PersistentVolumeClaim' ? [object.spec] :
          object.kind == 'StatefulSet' && has(object.spec.volumeClaimTemplates) ?
@@ -422,12 +398,9 @@ spec:
           (has(object.spec.template.metadata) && has(object.spec.template.metadata.annotations) ?
            object.spec.template.metadata.annotations : {}) :
         {}
-    # Pod Security restricted's seccomp: each container's own profile, or else the pod's, is
-    # RuntimeDefault or Localhost.
     - name: podSeccompSet
       expression: >-
         has(variables.podSecurity.seccompProfile) && variables.podSecurity.seccompProfile.type in ['RuntimeDefault', 'Localhost']
-    # Pod Security baseline's SELinux options: no user or role, and a container type only.
     - name: badSELinux
       expression: >-
         ((has(variables.podSecurity.seLinuxOptions) ? [variables.podSecurity.seLinuxOptions] : []) +
@@ -436,8 +409,7 @@ spec:
         ).exists(o,
           (has(o.type) && !(o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t'])) ||
           (has(o.user) && o.user != '') || (has(o.role) && o.role != ''))
-    # The privileged item: restricted's container checks and more; host network, hostPath and root
-    # are items of their own.
+    # hostNetwork, hostPath and root are risky items of their own.
     - name: usesPrivileged
       expression: >-
         (has(variables.podSpec.hostPID) && variables.podSpec.hostPID) ||
@@ -459,8 +431,7 @@ spec:
            c.securityContext.capabilities.add.exists(cap, cap != 'NET_BIND_SERVICE')) ||
           (has(c.securityContext.procMount) && c.securityContext.procMount != 'Default') ||
           (has(c.securityContext.appArmorProfile) && c.securityContext.appArmorProfile.type == 'Unconfined'))
-    # Volume types a pod may use. Others (nfs, iscsi, rbd, cephfs and the like) mount from the
-    # node's network, where no NetworkPolicy applies. hostPath is its own risky item.
+    # Others (nfs, iscsi, rbd, cephfs and the like) mount from the node's network, past any NetworkPolicy.
     - name: usesOtherVolume
       expression: >-
         has(variables.podSpec.volumes) && variables.podSpec.volumes.exists(v, !(
@@ -489,8 +460,7 @@ spec:
         object.metadata.ownerReferences.exists(o,
           o.apiVersion.startsWith('volsync.backube/') &&
           o.kind in ['ReplicationSource', 'ReplicationDestination'])
-    # A VolSync claim already being deleted may lose the PVC protection finalizer, and nothing
-    # else may change in that write. Keyed on the change, whoever makes it.
+    # A VolSync claim being deleted may drop its PVC protection finalizer and change nothing else, whoever writes.
     - name: finishesVolsyncClaimDelete
       expression: >-
         request.operation == 'UPDATE' && variables.volsyncOwned &&
@@ -513,8 +483,7 @@ spec:
       message: "grant: host network and host ports need the env's grant host-network"
     - expression: "!variables.usesHostPath || variables.grants[?'hosting.jarvis.io/host-path'].orValue('') == 'true'"
       message: "grant: hostPath volumes need the env's grant host-path"
-    # A route with no hostnames takes its listener's: every name on the apps door. A name is one
-    # label under the apps domain; app-file holds that label to the app's web entries.
+    # A route with no hostnames takes its listener's: every name on the apps door.
     - expression: >-
         object.kind != 'HTTPRoute' ||
         (size(variables.hosts) > 0 &&
