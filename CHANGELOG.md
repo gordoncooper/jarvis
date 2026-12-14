@@ -11,6 +11,36 @@ the upgrade.
 
 - [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node), when the data disk is lost, copies
   back the repository of each claim that backs up: one annotated `backup: none` has none to copy.
+- `jarvis render` writes, beside a tag pin, the commit that tag names in the core it runs from, as the
+  core source's `ref.commit` in `flux/sync.yaml`, and Flux checks that commit out: a tag moved after a
+  render reaches no cluster until a render pins its new commit. That source reads hourly, where it
+  read every minute; a move still applies at once. A `--core` checkout at another commit renders the
+  same commit while it has the tag; a branch pin, or a core without the tag, names no commit.
+- Each command runs its core from `~/.cache/jarvis/core/<tag>-<commit>`, one checkout per commit,
+  where it used `~/.cache/jarvis/core/<tag>`: the commit the env's render pins, with no fetch once
+  cached, or else the tag's commit now, with a `WARN` naming both when they differ; where that can't
+  be read, the tag's newest cached checkout, with a `WARN`. The runbooks name the new folder.
+- After a core tag moves upstream, an instance PR's env job fails its render check, since it renders
+  the tag's new commit, while the controller goes on running the commit the env's render pins.
+- `jarvis init` pins the instance's CI caller by the commit its tag names in the core it runs from,
+  with its tag in a comment (`instance.yml@<commit> # <tag>`), which Renovate moves together. The
+  preset stays pinned by tag, since Renovate can't move a preset pinned by commit.
+- The instance preset (`renovate/instance.json`) takes core releases from the repository's
+  published GitHub releases, not its tags, so a stray tag opens no PR, and opens one PR per minor for
+  an env more than a minor behind, merged oldest first.
+- Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
+  cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
+
+### Upgrading
+
+An env on v0.8.9 needs only the pin and a render (`docs/releasing.md`, "Move an env to a release");
+the render adds `commit:` under the core source in `flux/sync.yaml`. An instance made by an older
+`jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
+replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
+commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,
+on a branch of its own. The cache's new folders come with this release's installed CLI (`uv tool
+install`, as the Quickstart's step 1 does); with an older one, commands still run, from
+`~/.cache/jarvis/core/<tag>`. Once it is installed, delete those `<tag>` folders: nothing reads them.
 
 ## v0.8.9
 

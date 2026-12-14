@@ -6,7 +6,8 @@
 Run it from inside an instance repo (the git repository that holds envs/). --env is needed only when
 the repo holds more than one env; it may come before or after the command. A command runs at
 the core release its env pins (core_git_ref): this checkout when it is that tag, otherwise a
-checkout of the tag cached under ~/.cache/jarvis/core/, set up from that release's own lockfiles.
+checkout of the commit the env's render pins for it (the tag's own, when none is cached), cached
+under ~/.cache/jarvis/core/<tag>-<commit> and set up from that release's own lockfiles.
 An env that follows a branch runs the branch's tip the same way, with a warning. --core <path>
 runs a local core checkout instead, whatever the env pins (core development).
 

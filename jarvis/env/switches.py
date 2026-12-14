@@ -9,6 +9,8 @@ from typing import Any
 import yaml
 
 from jarvis import features as _features
+from jarvis import paths as _paths
+from jarvis.env.pin import tag_commit
 
 # envs/<env>/values/switches.yaml.
 SWITCHES_FILE = "values/switches.yaml"
@@ -154,7 +156,7 @@ spec:
       fromPath: core
       toPath: core
 ---
-# Public core, read with no credential.
+# Public core, read with no credential.{core_note}
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
@@ -163,11 +165,11 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  interval: 1m
+  interval: {core_interval}
   url: {core_url}
   ref:
     name: {core_ref}
----
+{core_commit}---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -198,14 +200,25 @@ spec:
 _DEPLOY_KEY_REF = "  secretRef:\n    name: flux-deploy-key\n"
 
 
+# Flux checks out a commit over the tag's name. A commit doesn't move, and Flux clones every branch whole to find one,
+# so that source reads it hourly, not each minute; a move changes its spec, which Flux reads at once.
+_CORE_PINNED = """
+# The tag's commit as the render's core holds it: a moved tag reaches the cluster only once a render pins its commit."""
+
+
 def sync(cluster_vars: dict[str, Any], env: str) -> str:
     """flux/sync.yaml: the root and core sources and the root Kustomization, from cluster-vars."""
     root_url = str(cluster_vars.get("flux_git_repo_url") or "")
+    core_ref = str(cluster_vars.get("core_git_ref") or "")
+    commit = tag_commit(_paths.core_root(), core_ref)
     return _SYNC.format(
         root_url=root_url,
         root_ref=cluster_vars.get("flux_git_ref") or "",
         core_url=cluster_vars.get("core_git_repo_url") or "",
-        core_ref=cluster_vars.get("core_git_ref") or "",
+        core_ref=core_ref,
+        core_note=_CORE_PINNED if commit else "",
+        core_interval="1h" if commit else "1m",
+        core_commit=f"    commit: {commit}\n" if commit else "",
         secret_ref=_DEPLOY_KEY_REF if root_url.startswith("ssh://") else "",
         env=env,
     )

@@ -32,4 +32,4 @@ Core supports the releases in `ubuntu_releases` (`infra/ansible/group_vars/all.y
 
 ## The controller
 
-Each command runs the core release its env pins, from `~/.cache/jarvis/core/<tag>`: one checkout per tag, each with its own Python packages (a few hundred MB), and the pinned tools in mise's own store. Nothing prunes it: delete the folder of a tag no env on this controller pins. When a release adds a command the installed CLI doesn't know, install that release's CLI ([releasing.md](releasing.md#move-an-env-to-a-release)).
+Each command runs the core release its env pins, from `~/.cache/jarvis/core/<tag>-<commit>`: one checkout per release, each with its own Python packages (a few hundred MB), and the pinned tools in mise's own store. Nothing prunes it: delete the folder of a release no env on this controller pins. When a release adds a command the installed CLI doesn't know, install that release's CLI ([releasing.md](releasing.md#move-an-env-to-a-release)).

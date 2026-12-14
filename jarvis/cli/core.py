@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
-from jarvis.env.pin import TAG_PREFIX, PinError, pin_problem
+from jarvis.env.pin import TAG_PREFIX, PinError, pin_problem, rendered_commit
 from jarvis.paths import PRODUCT_ROOT, cache_dir, git_env
 
 # Set in a command that runs from a cached checkout, so that checkout never hands off again.
@@ -49,49 +50,96 @@ def runs_here(instance: Path, env: str, ref: str) -> bool:
 
 
 def checkout(env_dir: Path, ref: str, url: str | None) -> Path:
-    """The cached checkout of the core the env pins (ref, from url): its tag, or the tip of the branch it follows."""
+    """The cached checkout of the core the env pins (ref, from url): the commit its render pins, else its ref's now."""
     tag = ref.removeprefix(TAG_PREFIX) if ref.startswith(TAG_PREFIX) else None
-    if url is None:
-        # Nothing to fetch from: only a tag's checkout already in the cache runs.
-        unset = f"{env_dir / 'values' / 'cluster-vars.yaml'}: core_git_repo_url is not set"
-        if tag is None or not (cache_dir() / "core" / tag / _READY).is_file():
-            raise PinError(unset)
-        print(f"WARN jarvis: {unset}; core {tag} runs from its cached checkout", file=sys.stderr)
-        return cache_dir() / "core" / tag
-    if tag is not None:
-        return checkout_tag(url, tag)
-    listed = _run(["git", "ls-remote", "--exit-code", url, ref], f"core {ref}: cannot read it from {url}",
-                  hint="check core_git_ref and core_git_repo_url", env=git_env())
-    tip = listed.split()[0]
-    print(f"WARN jarvis: {env_dir.name} follows {ref}, not a tag: running its tip, {tip[:12]}", file=sys.stderr)
-    return _cached(url, ref, tip[:12])
+    rendered = rendered_commit(env_dir, ref) if tag is not None else None
+    if rendered is not None and _ready(folder(tag, rendered)):
+        # What the cluster runs, with no fetch.
+        if url is None:
+            _warn_cached(f"{env_dir / 'values' / 'cluster-vars.yaml'}: core_git_repo_url is not set", tag, rendered)
+        return folder(tag, rendered)
+    try:
+        if url is None:
+            raise PinError(f"{env_dir / 'values' / 'cluster-vars.yaml'}: core_git_repo_url is not set")
+        commit = remote_commit(url, ref)
+    except (PinError, CoreError) as unread:
+        # A tag's newest cached checkout goes on where its commit can't be read now.
+        cached = _newest(tag) if tag is not None else None
+        if cached is None:
+            raise
+        _warn_cached(str(unread), tag, cached.name.rpartition("-")[2])
+        return cached
+    if tag is None:
+        print(f"WARN jarvis: {env_dir.name} follows {ref}, not a tag: running its tip, {commit[:12]}", file=sys.stderr)
+    elif rendered is not None and rendered != commit:
+        print(f"WARN jarvis: core {tag} at {url} is {commit[:12]} now, but {env_dir.name}'s render pins {rendered[:12]}:"
+              f" running {commit[:12]}, which a render would pin", file=sys.stderr)  # fmt: skip
+    return _cached(url, ref, commit, tag)
+
+
+def _warn_cached(why: str, tag: str | None, commit: str) -> None:
+    print(f"WARN jarvis: {why}; core {tag} runs from its cached checkout at {commit[:12]}", file=sys.stderr)
+
+
+def _newest(tag: str) -> Path | None:
+    """The tag's most recently set-up cached checkout, of any commit, or None."""
+    sample = folder(tag, "0" * 40)
+    named = re.compile(re.escape(sample.name[:-40]) + "[0-9a-f]{40}")
+    found = [path for path in sample.parent.glob("*") if named.fullmatch(path.name) and _ready(path)] if sample.parent.is_dir() else []
+    return max(found, key=lambda path: (path / _READY).stat().st_mtime, default=None)
 
 
 def checkout_tag(url: str, tag: str) -> Path:
-    """The cached checkout of core at tag, cloned from url and set up on first use."""
-    return _cached(url, TAG_PREFIX + tag, tag)
+    """The cached checkout of core at tag as url holds it now, cloned and set up on first use."""
+    return _cached(url, TAG_PREFIX + tag, remote_commit(url, TAG_PREFIX + tag), tag)
 
 
-def _cached(url: str, ref: str, name: str) -> Path:
-    """The cached checkout of core at ref, under name, cloned from url and set up on first use."""
+def folder(tag: str | None, commit: str) -> Path:
+    """A commit's cached checkout: one per commit, so a moved tag or a fork's tag of the same name has its own."""
+    return cache_dir() / "core" / (f"{tag}-{commit}" if tag else commit)
+
+
+def _ready(dest: Path) -> bool:
+    return (dest / _READY).is_file()
+
+
+def remote_commit(url: str, ref: str) -> str:
+    """The commit ref names at url now (a tag peeled)."""
+    listed = _run(["git", "ls-remote", url, ref, f"{ref}^{{}}"], f"core {ref.removeprefix(TAG_PREFIX)}: cannot read {ref} from {url}",
+                  hint="check core_git_repo_url", env=git_env())  # fmt: skip
+    found = {name: commit for commit, _, name in (line.partition("\t") for line in listed.splitlines())}
+    commit = found.get(f"{ref}^{{}}") or found.get(ref)
+    if commit is None:
+        raise CoreError(f"core {ref.removeprefix(TAG_PREFIX)}: {url} has no {ref}; check core_git_ref and core_git_repo_url")
+    return commit
+
+
+def _cached(url: str, ref: str, commit: str, tag: str | None) -> Path:
+    """The cached checkout of commit, fetched from url as ref and set up on first use."""
     # A tag may hold slashes (release/1.0): its checkout nests, and the partial clone sits beside it.
-    dest = cache_dir() / "core" / name
-    if not (dest / _READY).is_file():
-        if not dest.is_dir():
-            partial = dest.parent / f".{dest.name}.partial"
+    dest = folder(tag, commit)
+    name = tag or commit[:12]
+    if not dest.is_dir():
+        partial = dest.parent / f".{dest.name}.partial"
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        # The ref itself, under its own name: `git clone --branch` takes a branch of a tag's name
+        # first. A branch may be the one init named, unborn, so the fetch may write it.
+        made = f"core {name}: cannot make its checkout at {partial}"
+        _run(["git", "init", "--quiet", str(partial)], made, env=git_env())
+        _run(["git", "-C", str(partial), "remote", "add", "origin", url], made, env=git_env())
+        _run(["git", "-C", str(partial), "fetch", "--quiet", "--update-head-ok", "--depth", "1", "--no-tags", "origin",
+              f"{ref}:{ref}"], f"core {name}: cannot fetch {ref} from {url}", hint="check core_git_ref and core_git_repo_url",
+             env=git_env())
+        _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", ref],
+             f"core {name}: cannot check out {ref}", env=git_env())
+        # A ref that moved since it was read: the commit fetched is the one cached and run.
+        dest = folder(tag, _run(["git", "-C", str(partial), "rev-parse", "HEAD"], made, env=git_env()).strip())
+        if dest.is_dir():
             shutil.rmtree(partial, ignore_errors=True)
-            partial.parent.mkdir(parents=True, exist_ok=True)
-            # The ref itself, under its own name: `git clone --branch` takes a branch of a tag's name
-            # first. A branch may be the one init named, unborn, so the fetch may write it.
-            made = f"core {name}: cannot make its checkout at {partial}"
-            _run(["git", "init", "--quiet", str(partial)], made, env=git_env())
-            _run(["git", "-C", str(partial), "remote", "add", "origin", url], made, env=git_env())
-            _run(["git", "-C", str(partial), "fetch", "--quiet", "--update-head-ok", "--depth", "1", "--no-tags", "origin",
-                  f"{ref}:{ref}"], f"core {name}: cannot fetch {ref} from {url}", hint="check core_git_ref and core_git_repo_url",
-                 env=git_env())
-            _run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout", "--quiet", ref],
-                 f"core {name}: cannot check out {ref}", env=git_env())
+        else:
             partial.rename(dest)
+    if not _ready(dest):
         setup(dest)
     return dest
 

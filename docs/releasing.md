@@ -37,7 +37,8 @@ apply each skipped release's **Upgrading** in `CHANGELOG.md`, oldest first, k3s 
 
 1. Follow the release's **Upgrading** notes in the instance repository, up to the move.
 2. Set `core_git_ref` to `refs/tags/<tag>`, run `jarvis render`, which writes the core source's
-   ref from it, and merge. Renovate's core PR does both.
+   ref from it and the tag's commit beside it, and merge. Renovate's core PR does both. Flux
+   checks out that commit, so a tag moved since reaches the cluster only through a render.
 3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It
    applies the release's host side (k3s, its config, base-os), asks Flux to apply the new core
    at once rather than at its next interval, waits until every layer has, and ends with
@@ -45,8 +46,10 @@ apply each skipped release's **Upgrading** in `CHANGELOG.md`, oldest first, k3s 
    takes an etcd snapshot first, so `jarvis drill` fails its etcd check until the next hourly copy
    ([Drill](backups.md#drill)).
 
-Every jarvis command runs the release the env pins, from a cached checkout of the tag when the
-installed CLI is not it. A release that adds a command needs that release's CLI installed (the
+Every jarvis command runs the release the env pins, from a cached checkout of the commit its
+render pins when the installed CLI is not it, or of the tag's commit now when none is cached, with
+a warning naming both when the two differ; offline, the tag's newest cached checkout, with a
+warning. A release that adds a command needs that release's CLI installed (the
 Quickstart's `uv tool install`, at the tag), since the installed CLI refuses a command it doesn't
 know before it hands off. An env that follows a branch runs the branch's tip the same way, with a
 warning. `jarvis --core <path>` runs a local checkout anyway, with a warning, for a deliberate run

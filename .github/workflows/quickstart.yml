@@ -208,7 +208,7 @@ jobs:
           set -euo pipefail
           export PATH="${HOME}/.local/bin:${PATH}"
           # The kubectl the cluster's core release pins, which jarvis installed for its checkout.
-          kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}" exec -- kubectl "$@"; }
+          kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}-$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" exec -- kubectl "$@"; }
           dropin=/etc/systemd/resolved.conf.d/jarvis.conf
           [[ -e "${dropin}" ]] || { echo "::error::with App DNS on, the node is still on the resolved stub"; exit 1; }
           kubectl get namespace platform-app-dns -o name >/dev/null
@@ -241,7 +241,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="${HOME}/.local/bin:${PATH}"
-          kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}" exec -- kubectl "$@"; }
+          kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}-$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" exec -- kubectl "$@"; }
           dir="$(sed -n 's/^backup_path:[[:space:]]*//p' envs/home/values/cluster-vars.yaml)/etcd-snapshots"
           kubectl -n default create configmap quickstart-before-snapshot
           sudo /usr/local/bin/k3s etcd-snapshot save --name quickstart --etcd-snapshot-dir "${dir}"

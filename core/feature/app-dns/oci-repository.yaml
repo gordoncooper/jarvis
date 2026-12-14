@@ -9,6 +9,7 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
+  # No spec.verify: the publisher doesn't sign the chart (Sigstore's Fulcio doesn't trust Codeberg's CI tokens).
   url: oci://codeberg.org/k8s-gateway/charts/k8s-gateway
   ref:
     tag: "4.0.1"
