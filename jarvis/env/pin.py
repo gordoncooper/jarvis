@@ -40,11 +40,6 @@ def tag_commit(core_root: Path, ref: str) -> str | None:
     return _git(core_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if ref.startswith(TAG_PREFIX) else None
 
 
-def running_commit(core_root: Path, env: str, ref: str) -> str | None:
-    """The commit this core runs from when it is a clean checkout of the env's tag (ref); else None (a branch, or --core elsewhere)."""
-    return None if pin_problem(core_root, env, ref) else tag_commit(core_root, ref)
-
-
 def rendered_commit(env_dir: Path, ref: str) -> str | None:
     """The commit the env's committed render pins its core source to, while that source is ref; else None."""
     try:

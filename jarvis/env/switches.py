@@ -10,7 +10,7 @@ import yaml
 
 from jarvis import features as _features
 from jarvis import paths as _paths
-from jarvis.env.pin import running_commit
+from jarvis.env.pin import tag_commit
 
 # envs/<env>/values/switches.yaml.
 SWITCHES_FILE = "values/switches.yaml"
@@ -210,7 +210,7 @@ def sync(cluster_vars: dict[str, Any], env: str) -> str:
     """flux/sync.yaml: the root and core sources and the root Kustomization, from cluster-vars."""
     root_url = str(cluster_vars.get("flux_git_repo_url") or "")
     core_ref = str(cluster_vars.get("core_git_ref") or "")
-    commit = running_commit(_paths.core_root(), env, core_ref)
+    commit = tag_commit(_paths.core_root(), core_ref)
     return _SYNC.format(
         root_url=root_url,
         root_ref=cluster_vars.get("flux_git_ref") or "",

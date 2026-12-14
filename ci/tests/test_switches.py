@@ -209,13 +209,14 @@ def test_a_sealed_app_credential_registers_on_the_apps_server(tmp_path: Path) ->
     ("ref", "moved_on", "pinned"),
     [
         pytest.param("refs/tags/v1.0.0", False, True, id="the-tag-the-core-runs"),
-        pytest.param("refs/tags/v1.0.0", True, False, id="a-tag-the-core-is-not-at"),
+        pytest.param("refs/tags/v1.0.0", True, True, id="a-tag-the-core-is-not-at"),
+        pytest.param("refs/tags/v2.0.0", False, False, id="a-tag-the-core-lacks"),
         pytest.param("refs/heads/main", False, False, id="a-branch"),
     ],
 )
-def test_a_tag_pin_renders_the_commit_its_core_runs_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: str, moved_on: bool,
-                                                        pinned: bool) -> None:  # fmt: skip
-    """A tag pin's core source names no commit, so a moved tag reaches the cluster with no render, or another commit or a branch's tip is pinned."""
+def test_a_tag_pin_renders_the_commit_the_tag_names_in_its_core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: str, moved_on: bool,
+                                                               pinned: bool) -> None:  # fmt: skip
+    """A tag pin's core source pins no commit, or HEAD's, so a moved tag reaches the cluster unrendered, a --core run off the tag fails its render check, or a branch's tip or a missing tag is pinned."""
     core = tmp_path / "core"
     core.mkdir()
     for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "one"), ("tag", "-a", "v1.0.0", "-m", "v1.0.0")):

@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from jarvis import features as _features
-from jarvis.env.pin import TAG_PREFIX, running_commit
+from jarvis.env.pin import TAG_PREFIX, tag_commit
 from jarvis.paths import core_root, git_env
 from jarvis.schema import values as _values
 from jarvis.schema.values import env_name_ok
@@ -188,8 +188,8 @@ def renovate_json(spec: EnvSpec) -> str:
 
 def ci_workflow(spec: EnvSpec) -> str:
     core = _github(spec.core_url)
-    # By the commit init runs from, with its tag beside it, which Renovate moves together: a moved tag changes no instance's CI.
-    commit = running_commit(core_root(), spec.name, TAG_PREFIX + spec.core_tag)
+    # The tag's commit in the core init runs, with the tag beside it, which Renovate moves together: a moved tag changes no instance's CI.
+    commit = tag_commit(core_root(), TAG_PREFIX + spec.core_tag)
     caller = f"{core}/.github/workflows/instance.yml@" + (f"{commit} # {spec.core_tag}" if commit else spec.core_tag)
     return f"""name: ci
 

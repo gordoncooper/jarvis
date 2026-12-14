@@ -14,15 +14,15 @@ the upgrade.
 - `jarvis render` writes, beside a tag pin, the commit that tag names in the core it runs from, as the
   core source's `ref.commit` in `flux/sync.yaml`, and Flux checks that commit out: a tag moved after a
   render reaches no cluster until a render pins its new commit. That source reads hourly, where it
-  read every minute; a move still applies at once. A render whose core isn't the env's tag (a branch
-  pin, or `--core` at another commit) names no commit.
+  read every minute; a move still applies at once. A `--core` checkout at another commit renders the
+  same commit while it has the tag; a branch pin, or a core without the tag, names no commit.
 - Each command runs its core from `~/.cache/jarvis/core/<tag>-<commit>`, one checkout per commit,
   where it used `~/.cache/jarvis/core/<tag>`: the commit the env's render pins, with no fetch once
   cached, or else the tag's commit now, with a `WARN` naming both when they differ; where that can't
   be read, the tag's newest cached checkout, with a `WARN`. The runbooks name the new folder.
-- `jarvis init` pins the instance's CI caller by the commit it runs from, with its tag in a comment
-  (`instance.yml@<commit> # <tag>`), which Renovate moves together. The preset stays pinned by tag,
-  since Renovate can't move a preset pinned by commit.
+- `jarvis init` pins the instance's CI caller by the commit its tag names in the core it runs from,
+  with its tag in a comment (`instance.yml@<commit> # <tag>`), which Renovate moves together. The
+  preset stays pinned by tag, since Renovate can't move a preset pinned by commit.
 - The instance preset (`renovate/instance.json`) takes core releases from the repository's
   published GitHub releases, not its tags, so a stray tag opens no PR, and opens one PR per minor for
   an env more than a minor behind, merged oldest first.
