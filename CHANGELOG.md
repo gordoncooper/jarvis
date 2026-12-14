@@ -34,6 +34,21 @@ the upgrade.
   that a PodDisruptionBudget holds past its bound warns, naming each budget that allows no disruption,
   and goes on with the node's update, where it stopped the run.
 
+### Fixed
+
+- `jarvis drill` keeps its scratch claim's `backup: paused` until its writer has written, then lifts
+  it, so its first backup holds the payload; it no longer deletes the claim's ReplicationSource. A
+  mover could start `restic init` while the writer's image still pulled, and the delete left the
+  repository with keys and no config, failing every later mover. It fails at once, where it waited
+  20 minutes, when its namespace goes away while it waits for that backup.
+- `jarvis restore --all` over a rebuild hold resumes each app's Flux Kustomization after it has lifted
+  the hold and each claim's `backup: paused`, so Flux's apply of a claim can't pause its source again.
+- `jarvis node update --help` shows `node update`'s options, where it showed `node prep`'s.
+- For about a minute after the API server starts, until it has discovered the App kind, app hosting's
+  `app-file` policy refused pods, workloads, claims and HTTPRoutes in every namespace (`failed to
+  find resource referenced by paramKind`). `app-file` and `app-grants` now select app namespaces in
+  their own match rather than their bindings, so the minute holds only in an app's namespace.
+
 ### Upgrading
 
 An env on v0.8.9 needs only the pin and a render (`docs/releasing.md`, "Move an env to a release");

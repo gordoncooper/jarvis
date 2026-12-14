@@ -609,6 +609,36 @@ def test_hold_stays_until_restore_all_restores_or_retires_every_repo(
     assert _changes(cluster) == changes
 
 
+_FLUX = {"kustomize.toolkit.fluxcd.io/name": "demo", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
+_SUSPEND_DEMO, _RESUME_DEMO = (["patch", "kustomization", "demo", "-n", "flux-system", "--type", "merge", "-p",
+                                json.dumps({"spec": {"suspend": state}})] for state in (True, False))
+
+
+@pytest.mark.parametrize(
+    ("hold", "pvcs", "rc", "changes"),
+    [
+        pytest.param(["ns-demo/pvc-drill"], ["drill"], 0, [_SUSPEND_DEMO, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _RESUME_DEMO],
+                     id="lifted"),
+        # Two claims of one Kustomization: suspended once, resumed once the hold and both pauses are gone.
+        pytest.param(["ns-demo/pvc-data", "ns-demo/pvc-drill"], ["data", "drill"], 0, [
+            _SUSPEND_DEMO, ["annotate", "pvc", "data", "-n", "demo", "backup=paused", "--overwrite"], _APPLY,
+            [*_DELETE_DESTINATION[:2], "restore-data", *_DELETE_DESTINATION[3:]], *_RESTORE_DRILL, _DELETE_HOLD,
+            ["annotate", "pvc", "data", "-n", "demo", "backup-"], _RESUME_DRILL, _RESUME_DEMO], id="one-kustomization-two-claims"),
+        # The hold stays for a repository with no claim; the app's Kustomization still resumes.
+        pytest.param(["ns-demo/pvc-drill", "ns-ghost/pvc-gone"], ["drill"], 1, [_SUSPEND_DEMO, *_RESTORE_DRILL, _RESUME_DEMO],
+                     id="hold-kept"),
+    ],
+)
+def test_restore_all_resumes_an_apps_kustomization_only_after_lifting_the_hold_and_its_pause(
+    hold: list[str], pvcs: list[str], rc: int, changes: list[list[str]], capsys
+) -> None:
+    """restore --all resumes a claim's Flux Kustomization before the hold and the claim's pause are gone, so Flux's apply of the claim can pause its source again, or leaves it suspended once the run ends."""
+    cluster = _Cluster([_pvc("demo", name, labels=_FLUX) for name in pvcs], hold=hold, jobs=[])
+    assert _run(cluster, **_ALL) == rc
+    assert _changes(cluster) == changes
+    capsys.readouterr()
+
+
 # A lift that fails: drill restored, the hold deleted and drill's resume tried, then its pause and the hold put back.
 _LIFT_UNDONE = [*_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _PAUSE_DRILL, _APPLY]
 

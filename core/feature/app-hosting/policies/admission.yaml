@@ -82,7 +82,8 @@ spec:
     # The grant reconciler leaves VolSync's movers running, knowing them by their owner.
     - expression: "request.resource.resource != 'jobs' || request.operation == 'DELETE' || !has(object.metadata.ownerReferences)"
       message: "an app's Job names no owner"
-    # Nor may a finalizer hold up what the reconciler deletes. Controllers set their own; a tenant adds none.
+    # Nor may a finalizer hold up what the reconciler deletes. Controllers set their own; a tenant
+    # adds none.
     - expression: >-
         !(request.resource.resource in ['jobs', 'services', 'httproutes']) || request.operation == 'DELETE' ||
         (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
@@ -113,12 +114,15 @@ spec:
   validationActions: [Deny]
 ---
 # app-file and app-grants: one binding each, here, covers every labelled namespace, so a namespace
-# holds these whatever becomes of its wiring. Carve-outs, keyed on identities a tenant cannot take:
-# VolSync's own Jobs and claims, and the job controller's pods for a Job, whose template these
-# policies already admitted unless VolSync made it; finishesVolsyncClaimDelete keys on the change.
-# The two policies share their match, carve-outs and variables word for word.
-# A message that starts "grant: " marks a rule a grant or the file's ask for one decides. The
-# grant reconciler (../grant-revoke.yaml) stops a running object refused by such a rule, and only those.
+# holds these whatever becomes of its wiring. Each policy's own match selects the namespaces, not its
+# binding: for about a minute after the API server starts, until it has discovered the App kind,
+# app-file can't be configured, and refuses every request it matches before a binding is read.
+# Carve-outs, keyed on identities a tenant cannot take: VolSync's own Jobs and claims, and the job
+# controller's pods for a Job, whose template these policies already admitted unless VolSync made
+# it; finishesVolsyncClaimDelete keys on the change. The two policies share their match, carve-outs
+# and variables word for word. A message that starts "grant: " marks a rule a grant or the file's
+# ask for one decides. The grant reconciler (../grant-revoke.yaml) stops a running object refused by
+# such a rule, and only those.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -129,6 +133,10 @@ spec:
     apiVersion: hosting.jarvis.io/v1alpha1
     kind: App
   matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
@@ -194,8 +202,8 @@ spec:
         ).exists(o,
           (has(o.type) && !(o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t'])) ||
           (has(o.user) && o.user != '') || (has(o.role) && o.role != ''))
-    # The privileged item: restricted's container checks and more; host network, hostPath and root are
-    # items of their own.
+    # The privileged item: restricted's container checks and more; host network, hostPath and root
+    # are items of their own.
     - name: usesPrivileged
       expression: >-
         (has(variables.podSpec.hostPID) && variables.podSpec.hostPID) ||
@@ -351,11 +359,6 @@ spec:
   paramRef:
     selector: {}
     parameterNotFoundAction: Deny
-  matchResources:
-    namespaceSelector:
-      matchExpressions:
-        - key: hosting.jarvis.io/app
-          operator: Exists
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -364,6 +367,10 @@ metadata:
 spec:
   failurePolicy: Fail
   matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
@@ -429,8 +436,8 @@ spec:
         ).exists(o,
           (has(o.type) && !(o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t'])) ||
           (has(o.user) && o.user != '') || (has(o.role) && o.role != ''))
-    # The privileged item: restricted's container checks and more; host network, hostPath and root are
-    # items of their own.
+    # The privileged item: restricted's container checks and more; host network, hostPath and root
+    # are items of their own.
     - name: usesPrivileged
       expression: >-
         (has(variables.podSpec.hostPID) && variables.podSpec.hostPID) ||
@@ -523,8 +530,3 @@ metadata:
 spec:
   policyName: app-grants
   validationActions: [Deny]
-  matchResources:
-    namespaceSelector:
-      matchExpressions:
-        - key: hosting.jarvis.io/app
-          operator: Exists

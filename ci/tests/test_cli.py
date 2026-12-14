@@ -170,10 +170,11 @@ def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypa
     usage = cli.__doc__ + "\n"
     assert "Exit codes" in usage
     # Each word is in the usage too, so each form must print the command's own help, and both the same.
-    for command, words in (("restore", "--as-of"), ("site", "--tags"), ("up", "doctor, validate")):
-        assert cli.main([command, "--help"]) == 0
+    for command, words in ((["restore"], "--as-of"), (["site"], "--tags"), (["node", "update"], "--check"),
+                           (["node", "prep"], "--login-user"), (["up"], "doctor, validate")):
+        assert cli.main([*command, "--help"]) == 0
         own = capsys.readouterr()
-        assert cli.main(["help", command]) == 0
+        assert cli.main(["help", *command]) == 0
         assert capsys.readouterr() == own and words in own.out and own.out != usage and own.err == "", own
     # As a shell runs the installed script (own is up's help): main() gets the words typed, no more, and exits with its code.
     outside = "jarvis: run jarvis from inside an instance repo (a git repository that holds envs/)\n"
