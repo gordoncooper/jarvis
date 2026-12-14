@@ -35,20 +35,14 @@ the upgrade.
 
 ### Fixed
 
-- `jarvis drill` keeps its scratch claim's `backup: paused` until its writer has written, then lifts
-  it, so its first backup holds the payload; it no longer deletes the claim's ReplicationSource. A
-  mover could start `restic init` while the writer's image still pulled, and the delete left the
-  repository with keys and no config, failing every later mover. It fails at once, where it waited
-  20 minutes, when its namespace goes away while it waits for that backup.
-- `jarvis restore --all` over a rebuild hold resumes each app's Flux Kustomization after it has lifted
-  the hold and each claim's `backup: paused`, or once the run stops short of that, so Flux's apply of a
-  claim can't pause its source again. A claim it can't restore keeps its Kustomization suspended, and
-  its resume command is printed with the rest.
+- `jarvis drill` holds its claim's backup until its writer has written, so a mover no longer breaks
+  the repository, and fails at once when its namespace goes away mid-wait.
+- `jarvis restore --all` resumes each app's Flux Kustomization only once the rebuild hold and its
+  claims' pauses are lifted, or the run stops short; one it can't restore stays suspended, its resume
+  command printed.
 - `jarvis node update --help` shows `node update`'s options, where it showed `node prep`'s.
-- For about a minute after the API server starts, until it has discovered the App kind, app hosting's
-  `app-file` policy refused pods, workloads, claims and HTTPRoutes in every namespace (`failed to
-  find resource referenced by paramKind`). `app-file` and `app-grants` now select app namespaces in
-  their own match rather than their bindings, so the minute holds only in an app's namespace.
+- For a minute after an API server starts, `app-file` refuses only in app namespaces, where it refused
+  pods, workloads, claims and routes in every namespace.
 
 ### Upgrading
 
