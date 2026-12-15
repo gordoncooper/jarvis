@@ -1,6 +1,6 @@
 # Gateway API only: with the Ingress and CRD providers off, an Ingress or IngressRoute routes nothing; core's Gateway is
-# in gateway/. The chart copies its LoadBalancer Service's address to each Gateway's status.addresses. readTimeout covers
-# a whole request, body included: Traefik's 60 s default cut off uploads, and an hour lets a multi-GB one over a slow LAN.
+# in gateway/. readTimeout covers a whole request, body included: Traefik's 60 s default cut off uploads, and an hour fits
+# a multi-GB one on a slow LAN, yet still bounds the headers, which have no timeout of their own.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:

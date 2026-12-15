@@ -202,17 +202,18 @@ _REPLICA_SET = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-1", 
 
 @pytest.fixture
 def default(cluster: apiserver.Api):
-    """cluster, with the pods and budgets a test leaves in namespace default gone after it."""
+    """cluster, with the pods, DaemonSet and budgets a test leaves in namespace default gone after it."""
     yield cluster
-    for path in ("/api/v1/namespaces/default/pods?gracePeriodSeconds=0", "/apis/policy/v1/namespaces/default/poddisruptionbudgets"):
+    for path in ("/api/v1/namespaces/default/pods?gracePeriodSeconds=0", "/apis/apps/v1/namespaces/default/daemonsets",
+                 "/apis/policy/v1/namespaces/default/poddisruptionbudgets"):
         assert cluster.request("DELETE", path)[0] == 200
 
 
 @pytest.mark.parametrize(("grace", "budgets", "left", "warned"), [
-    pytest.param(0, {}, [], "", id="drains"),
-    pytest.param(30, {}, ["web"], 'pod "web" .*: none', id="a-pod-still-terminating"),
+    pytest.param(0, {}, ["svclb"], "", id="drains"),
+    pytest.param(30, {}, ["svclb", "web"], 'pod "web" .*: none', id="a-pod-still-terminating"),
     # kubectl's error names the timeout it held.
-    pytest.param(0, {"held": 0, "idle": 0, "spare": 1}, ["web"], 'pods/"web" .* 2s.*: default/held default/idle',
+    pytest.param(0, {"held": 0, "idle": 0, "spare": 1}, ["svclb", "web"], 'pods/"web" .* 2s.*: default/held default/idle',
                  id="a-budget-allowing-none"),
 ])
 def test_a_drain_that_does_not_finish_warns_naming_each_budget_that_allows_none_and_goes_on(
@@ -220,10 +221,17 @@ def test_a_drain_that_does_not_finish_warns_naming_each_budget_that_allows_none_
 ) -> None:
     """A drain gives up before its whole update_drain_timeout or leaves another pod on the node, stops the node's update, or goes on without naming each PodDisruptionBudget that allows no disruption."""
     require_cli("kubectl")
-    for name, seconds in (("web", grace), ("worker", 0)):
+    daemon_set = {"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": {"name": "svclb"}, "spec": {
+        "selector": {"matchLabels": {"app": "svclb"}},
+        "template": {"metadata": {"labels": {"app": "svclb"}}, "spec": {"containers": [{"name": "c", "image": "x"}]}}}}
+    uid = _write(default, "POST", "/apis/apps/v1/namespaces/default/daemonsets", daemon_set)["metadata"]["uid"]
+    # A DaemonSet's pod and emptyDir volumes, which kubectl drain refuses without its flags.
+    for name, seconds, owner in (("web", grace, _REPLICA_SET), ("worker", 0, _REPLICA_SET),
+                                 ("svclb", 0, {**_REPLICA_SET, "kind": "DaemonSet", "name": "svclb", "uid": uid})):
         pod = _write(default, "POST", "/api/v1/namespaces/default/pods", {
-            "apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "labels": {"app": name}, "ownerReferences": [_REPLICA_SET]},
-            "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": seconds, "containers": [{"name": "c", "image": "x"}]}})
+            "apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "labels": {"app": name}, "ownerReferences": [owner]},
+            "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": seconds, "volumes": [{"name": "v", "emptyDir": {}}],
+                     "containers": [{"name": "c", "image": "x"}]}})
         # A Pending pod's eviction passes whatever its budget says.
         pod["status"] = {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}
         _write(default, "PUT", f"/api/v1/namespaces/default/pods/{name}/status", pod)

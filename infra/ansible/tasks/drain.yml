@@ -1,6 +1,7 @@
 ---
-# A PodDisruptionBudget can refuse an eviction for good. kubectl drain evicts every other pod and retries that one
-# until its --timeout; kubernetes.core's k8s_drain stops at the first refusal and has no bound of its own.
+# A PodDisruptionBudget can refuse an eviction for good. kubectl drain evicts the node's other pods and retries that one
+# until its --timeout, where kubernetes.core's k8s_drain stops at the first refusal and has no bound of its own. A pod
+# with no controller stops the drain before any eviction.
 - name: Drain this node
   block:
     - name: Evict this node's pods

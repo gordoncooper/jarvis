@@ -14,11 +14,11 @@ the upgrade.
   instance's CI caller by commit too.
 - The instance preset takes core releases from published GitHub releases, one PR per minor, oldest first.
 - Flux checks the Flux Operator chart's signature.
-- `jarvis node update`'s drain runs for its whole `update_drain_timeout` (300 s), where it gave up at half,
-  and evicts every pod no budget holds. Held past it, the run warns, naming each budget that allows no
-  disruption, and goes on, where it stopped.
-- `REBOOT PENDING` names `jarvis node update`, and `restic-check` the command that removes a repository
-  core's password doesn't open.
+- `jarvis node update`'s drain runs for its whole `update_drain_timeout` (300 s), where it gave up at about
+  half, and a pod a budget holds no longer keeps others on the node. Held past it, the run warns, naming
+  each budget that allows no disruption, and goes on with that pod still there, where it stopped.
+- `REBOOT PENDING` names `jarvis node update`, and `restic-check` the command that removes a repository a
+  retired app or feature left.
 
 ### Fixed
 

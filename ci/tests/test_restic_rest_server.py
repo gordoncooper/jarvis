@@ -84,8 +84,8 @@ case "$2" in */pvc-bad) exit 1 ;; */pvc-other) exit 12 ;; esac
             "PASS host-etcd-snapshots",
             "PASS ns-a/pvc-ok",
             "FAIL ns-b/pvc-bad: restic check exited 1",
-            "FAIL ns-c/pvc-other: core's password does not open it; once its data is not needed, on the backup node:"
-            " sudo rm -r /backups/restic/ns-c/pvc-other",
+            "FAIL ns-c/pvc-other: core's password does not open it. If a retired app or feature left it and its data is not needed,"
+            " on the backup node: sudo rm -r /backups/restic/ns-c/pvc-other",
         ], id="broken-and-foreign"),
         pytest.param(["host-etcd-snapshots"], 0, ["PASS host-etcd-snapshots"], id="no-pvc-repository"),
         pytest.param([], 1, ["FAIL host-etcd-snapshots: restic check exited 10"], id="no-etcd-repository"),
