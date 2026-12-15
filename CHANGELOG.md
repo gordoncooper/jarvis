@@ -28,7 +28,8 @@ the upgrade.
 - Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
   cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
 - `jarvis node update`'s drain, held past its bound, warns, naming each budget that allows no
-  disruption, and goes on, where it stopped the run.
+  disruption, and goes on, where it stopped the run: the node then reboots, or restarts k3s, with the
+  held pods still on it.
 
 ### Upgrading
 

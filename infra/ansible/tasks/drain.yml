@@ -29,7 +29,7 @@
     - name: Warn of a node that did not drain
       ansible.builtin.debug:
         msg: >-
-          WARN {{ inventory_hostname }} did not drain in {{ update_drain_timeout }} s:
+          WARN {{ inventory_hostname }} did not drain:
           {{ (ansible_failed_result.warnings | default([]) | join(' ')) or ansible_failed_result.msg | default('') }}
           PodDisruptionBudgets that allow no disruption:
           {% for budget in update_budgets.resources | default([]) if budget.status.disruptionsAllowed | default(0) == 0 %}{{ ' ' if not loop.first }}{{ budget.metadata.namespace }}/{{ budget.metadata.name }}{% else %}none{% endfor %}.
