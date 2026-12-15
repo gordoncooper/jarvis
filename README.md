@@ -1,6 +1,6 @@
 # Jarvis
 
-A cluster foundation you clone and run on day 1. Each cluster lives in a git repository you own and pins one core release; it moves when you merge the pull request that bumps the pin.
+A cluster foundation you run on day 1. Each cluster lives in a git repository you own and pins one core release; it moves when you merge the pull request that bumps the pin.
 
 - **The platform:** k3s on Ubuntu Server nodes, with Flux applying everything from your repository; a Gateway API front door with certificates from the cluster's own CA; admission policies; sealed secrets (SOPS and age); and backups of every volume, with restore and a drill that proves it.
 - **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, and an off-host copy of the backups.
@@ -8,19 +8,21 @@ A cluster foundation you clone and run on day 1. Each cluster lives in a git rep
 
 It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says what a cluster must do to move to it.
 
-- **Start here:** [Quickstart](docs/quickstart.md), one node to a verified cluster.
-- **How it fits together:** [Concepts](docs/concepts.md).
-- **Everything else:** [docs/README.md](docs/README.md).
-
 ## Requirements
 
-- Nodes: Ubuntu Server 26.04, amd64, with one control-plane host (no high-availability control plane yet).
-- GPUs: not yet; a `gpu` host is labelled, with nothing to run on it.
-- A controller: macOS or Linux, with `curl` and `git`.
-- GitHub for the instance repository's CI and Renovate.
+- Nodes: as [docs/nodes.md](docs/nodes.md) says, with one control-plane node: there is no high-availability control plane.
+- GPUs: a `gpu` node is labelled; nothing in core uses its GPU.
+- A controller: macOS or Linux, amd64 or arm64, with `curl` and `git`.
+- GitHub, for the instance repository's CI and Renovate.
 
-What a node needs: [docs/nodes.md](docs/nodes.md).
+## Start
+
+- **Run a cluster:** the [Quickstart](docs/quickstart.md), one node to a verified cluster.
+- **Write an app:** [Add a hosted app](docs/add-a-hosted-app.md).
+- **Change core:** [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Every doc, by reader: [docs/README.md](docs/README.md).
 
 ## License
 
-[Apache License 2.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+[Apache License 2.0](LICENSE). Security reports: [SECURITY.md](SECURITY.md).

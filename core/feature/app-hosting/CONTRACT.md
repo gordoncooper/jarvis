@@ -1,74 +1,102 @@
 # CONTRACT: app-hosting
 
-Hosted apps are untrusted: one folder each in the apps repository, deployed into `app-<name>` and held there by admission. A feature, off until `app-hosting` is listed under `features` in `values/switches.yaml`; with it off, the env renders none of the objects below. Its own objects are on the env's `features` stage; `patches/`, on `platform-configs`, adds the apps door to core's Gateway, an exception for each app's `lan-*` LoadBalancer to `load-balancers`, and `OWN_PASSWORD_REPOSITORIES=ns-app-*/*` to `restic-check`, so each app's repository opens only with its own password. The env's settings are `values/apps.yaml` (`values.schema.json` here): the apps `repository`, the LAN's `lan_cidrs`, and under `apps` each app it runs, with its pinned version, its grants and whether its backups are on. How to write and turn on an app: [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md).
+Hosted apps, each a folder in an apps repository, run in `app-<name>` and held there by admission. A feature, `app-hosting`, whose settings are `values/apps.yaml` ([reference](../../../docs/reference.md)). The how-to: [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md).
+
+## The app file
+
+`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1alpha1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`.
+
+| Field | Meaning |
+| --- | --- |
+| `network.web[]` | `service`, `port` (plain HTTP) and an optional `name`: route `app-web[-<name>]` at `<app>[-<name>].apps.<dns_suffix>`, TLS from core. With `ownRoute: true` the app ships it: `hostnames: [${app_host}]`, `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]` |
+| `network.ports[]` | Named ports: `name`, `service` (with a selector), `port`, `protocol` |
+| `network.needs[]` | What the app must reach, by names it picks |
+| `network.egress` | `internet`, `lan`; default false |
+| `volumes[]` (required) | Every PVC or claim template: `name`, `backup` |
+| `resources` | `cpu`, `memory` for the namespace; default 500m, 512Mi |
+| `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
+| `chart` | `url` (`oci://`), `version`, `values`: an upstream chart in place of `deploy/` |
+
+A `deploy/` app may read only these, with a default (`${name:=value}`) where an env may not set one; a chart reads none.
+
+| Variable | Value |
+| --- | --- |
+| `${app_host}` | `<app>.apps.<dns_suffix>`, for an `ownRoute` entry's route |
+| `${need_<need>}` | `<service>.<namespace>.svc.cluster.local:<port>` of the named port providing it; unset from a LAN address |
+| `${lan_port_<port>}` | The named port's LAN number |
+
+A name's dashes are underscores in its variable.
+
+## Grants
+
+Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at its tag.
+
+| Grant | Asked by | Opens |
+| --- | --- | --- |
+| `internet` | `egress.internet` | NetworkPolicy `env-internet`: any port to public addresses, never RFC 1918, `100.64.0.0/10`, link-local or the env's ranges |
+| `lan-all` | `egress.lan` | `env-lan-all`: the env's `lan_cidrs` |
+| `lan-port <port> <number>` | a named port | LoadBalancer and NetworkPolicy `lan-<port>` at that number on each edge node, named `<app>.apps.<dns_suffix>`; selector and targetPort copied from the port's Service |
+| `provide <need> <app>:<port>` | a need | `env-need-<need>` in the caller and `env-from-<caller>-<need>` in the provider, to that port only |
+| `provide <need> <cidr> <port>/<protocol>` | a need | `env-need-<need>` to that range and port, inside `lan_cidrs` |
+| `privileged`, `root`, `host-network`, `host-path` | its `risky` item | Admission passes it |
+
+## What admission holds
+
+ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labelled `hosting.jarvis.io/app`; `python -m jarvis.apps.check` runs `app-tenant` and `app-file` offline.
+
+| Rule | Policy |
+| --- | --- |
+| Namespace `app-<name>` exactly when labelled `<name>`; an App only in its own namespace | `app-identity` |
+| The tenant writes only in `app-<name>`, and only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes, PodDisruptionBudgets, HorizontalPodAutoscalers and its App | `app-tenant` |
+| Services are ClusterIP (headless included), with no `externalIPs`, hostname annotation (`coredns.io/hostname`, external-dns) or Traefik annotation; no Job owner, and no added finalizer | `app-tenant` |
+| Pod Security `restricted`, and no root, host network, host port or `hostPath`, unless the App asks and the env grants the `risky` item | `app-file`, `app-grants` |
+| Volumes only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi or ephemeral | `app-file` |
+| Each container's memory request equals its limit (or a limit alone) | `app-file` |
+| PriorityClass `hosted-app` only, which MutatingPolicy `app-priority` sets on every workload | `app-file` |
+| Each PVC is a declared volume (a StatefulSet's `<volume>-<set>-<n>`), annotated `backup: none` exactly when declared `backup: false`, with no `volumeName`, `dataSource` or `dataSourceRef` | `app-file` |
+| Each HTTPRoute hostname is a web entry's, and the tenant ships one only for an `ownRoute` entry | `app-file`, `app-grants` |
+| A labelled namespace with no App refuses pods, claims, workloads and routes | `app-file`, `app-grants` |
+
+VolSync's own Jobs, claims and movers pass.
 
 ## Offers
 
 | What | Detail |
 | --- | --- |
-| The app file | `<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1alpha1`). Its fields, defaults and meaning are the CRD's, `crd/app-crd.yaml`. `python -m jarvis.apps.check <folder>…` (`--repo <dir>`) holds the App to the CRD with kubeconform, unknown keys refused, each named port to a Service in the folder's objects with a selector and that port, `deploy/` to the variables its file declares (Flux's strict substitution), and the folder's objects to `app-tenant` and `app-file` with the Kyverno CLI, as the app's tenant applies them; `app-grants` (the env's grants) is the cluster's. The app-check Action (`.github/actions/app-check@<tag>`) runs it in the apps repository's CI. |
-| Web names | Each web entry: `<name>.apps.<dns_suffix>` for the one with no name, `<name>-<entry>.apps.<dns_suffix>` for a named one, on 443 through the apps door: listener `apps` of Gateway `platform-gateway/jarvis`, with Certificate `wildcard-apps` (`*.apps.<dns_suffix>`, internal CA), which admits routes only from labelled app namespaces ([traefik](../../platform/traefik/CONTRACT.md)). An app ships no route; one marked `ownRoute` ships its entry's HTTPRoute, naming `${app_host}`. |
-| Per listed app, applied as the platform account by `app-<name>-wiring` from the env's `flux/apps/<name>/` (core's `app/`, or `app-deploy/` for an app with no `chart`) | Namespace `app-<name>` (label `hosting.jarvis.io/app: <name>`; annotations: `hosting.jarvis.io/apps-domain` (`apps.<dns_suffix>`), one `hosting.jarvis.io/<grant>` per risky grant, `volsync.backube/privileged-movers: "true"`; Pod Security `warn`/`audit` `restricted`); tenant `flux-system/app-<name>` with Role `app`; NetworkPolicies `default-deny` (`prune: disabled`), `same-namespace`, `cluster-dns`; LimitRange `app` (default 100m/128Mi limits, 50m/128Mi requests); Kustomization `app-<name>-file`, reading only `<name>/app.yaml` at the pinned tag; RoleBinding `app-grant-revoke`. An app with no `chart` also gets Kustomization `app-<name>`, reading only `<name>/deploy/` there, after the app file, substituting `${app_host}` and its network ConfigMap (required). |
-| Per listed app with a `chart`, rendered into `flux/generated/apps.yaml` from its app file at the pinned tag | In `flux-system`: chart source OCIRepository `app-<name>` (the app file's `oci://` chart; `prune: disabled`), ConfigMap `app-<name>-values` (the app file's values; label `reconcile.fluxcd.io/watch: Enabled`, so a change upgrades the release at once), and HelmRelease `app-<name>`: as the tenant, release `<name>` installed into and stored in `app-<name>`, `valuesFrom` that ConfigMap with the env entry's `values` inline on top, no wait, a failed install or upgrade retried each minute. Both carry `substitute: disabled`, so values reach Helm as written. The HelmRelease keeps prune on: dropping the app uninstalls it. An image-only app names a generic chart such as bjw-s app-template. |
-| Derived from the App (GeneratingPolicy `app-derive`) | ResourceQuota `app` (`resources`, `services.nodeports: 0`). Per web entry but an `ownRoute` one: HTTPRoute `app-web[-<entry>]` on listener `apps` to its `service` and `port`. Once it has a web entry, `app-web` (Traefik to the app's pods). An allow the App stops asking for goes on its next update. Kyverno's rights for it are ClusterRole `kyverno:app-derive` (aggregated): read Apps, manage NetworkPolicies, HTTPRoutes and ResourceQuotas. |
-| Opened by the env (the render's `flux/apps/<name>/network.yaml`, applied with the wiring) | Each only where the app's file asks and the env grants. Egress NetworkPolicies: `env-internet` (any port to public addresses; never RFC 1918, `100.64.0.0/10`, link-local or the env's ranges), `env-lan-all`, `env-need-<need>` (to what its `provide` lines name), `env-backups` (to `restic-apps:8000`, once the app's backup credential is registered). In the provider's namespace, `env-from-<caller>-<need>` lets the caller in. Per `lan-port`: LoadBalancer `lan-<named port>` at the env's number, `allocateLoadBalancerNodePorts: false`, `coredns.io/hostname: <name>.apps.<dns_suffix>`, and NetworkPolicy `lan-<named port>` from any address. Selector and targetPort are copied from the named port's Service at the provider's tag, or in a feature's folder build, and each copy carries `hosting.jarvis.io/copied-from`. For a `deploy/` app, ConfigMap `flux-system/app-<name>-network`: `need_<need>` (`<service>.<namespace>.svc.cluster.local:<port>`) per need from inside the cluster and `lan_port_<named port>` per `lan-port`, dashes as underscores; empty when neither. A grant added or removed opens or closes on Flux's next reconcile, with no new app tag. |
-| Backups (`backups/`) | `backups` in the app's entry (default on). With them on and a `backup: true` volume in its file, the app needs its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`: `jarvis secrets --env <env>` mints it while app hosting is listed, validate requires it there and in namespace `platform-backups`, and the render registers it; [Recovery](../../../docs/secrets.md#recovery) reseals it. Secret `platform-backups/backups-restic-app-<name>`: the app's own password and login `ns-app-<name>`, and the server `rest:http://restic-apps.platform-backups.svc.cluster.local:8000/`, to which `pvc-backup-app` appends `ns-app-<name>/pvc-<pvc>` in each `restic-<pvc>`. GeneratingPolicy `pvc-backup-app` gives each PVC in a labelled app namespace Secret `restic-<pvc>` from that credential only and, once bound, ReplicationSource `<pvc>`, as core's `pvc-backup` makes them ([backups](../../platform/backups/CONTRACT.md)); with no credential, neither. |
-| Apps rest-server | Service `platform-backups/restic-apps`, port 8000: core's image and hostPath, `--private-repos`, so user `ns-app-<name>` works only under `ns-app-<name>/`. Its htpasswd is built at start from each registered credential's `htpasswd` key; the user name comes from the folder, not the sealed line. It logs `app users: <n>` as it starts. Never mounts `backups-restic`. |
-| Admission (`policies/admission.yaml`, ValidatingAdmissionPolicies, `failurePolicy: Fail`) | `app-identity`: `app-<name>` exactly when labelled `<name>`, but a namespace being deleted may lose its label; an App only in its own namespace. `app-tenant`: the tenant writes only in `app-<name>`, only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes, PDBs, HPAs and its App; its Services are ClusterIP (headless included), with no `externalIPs`, no `coredns.io/hostname` or external-dns hostname and no Traefik annotation. `app-file` and `app-grants` (one binding each on every labelled namespace): Pod Security `restricted`; volumes only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi, ephemeral; PriorityClass `hosted-app`; memory request equal to limit; PVCs only declared volumes (`backup: none` exactly when `backup: false`), no `volumeName`/`dataSource`/`dataSourceRef`; an HTTPRoute names its hostnames, each a web entry's (one label under `apps.<dns_suffix>`); the tenant's own HTTPRoute serves only an `ownRoute` entry. A risky item passes only when the App asks **and** the env grants it. A labelled namespace with no App refuses its pods, claims, workloads and routes. |
-| VolSync carve-out | Jobs and claims the VolSync controller creates, and Pods the job controller creates for them, pass. The scheduler's and binder's UPDATE of a VolSync-owned PVC passes; CREATE does not. Removing only `kubernetes.io/pvc-protection` from a terminating VolSync-owned PVC passes. |
-| Lowest priority | PriorityClass `hosted-app` (`-1000`, `preemptionPolicy: Never`), set on every workload in a labelled app namespace by MutatingPolicy `app-priority` (`failurePolicy: Ignore`); `app-file` refuses any other class, so an unmutated workload is refused, not promoted. |
-| Dropping an app | Taking its entry out of `values/apps.yaml` prunes the app's Kustomizations or uninstalls its chart, which stops it, and keeps its namespace, its volumes (`kustomize.toolkit.fluxcd.io/prune: disabled` on each claim of a `deploy/` app, `helm.sh/resource-policy: keep` on a chart's), tenant account, sources and credential. `jarvis app remove <name>` deletes those, the volumes with their namespace, and never the app's backups. It refuses while the env lists the app or provides another app's need from it, its App exists or its namespace lacks the label `hosting.jarvis.io/app=<name>`, and, without `--force`, while a volume backups cover has no backup `jarvis verify` judges fresh |
-| Revoke stops what runs | CronJob `platform-app-hosting/app-grant-revoke` (namespace layer `feature`, Pod Security `restricted`), every five minutes: in each listed app's namespace, dry-run re-admits every Pod, unfinished Job and HTTPRoute, and deletes those refused by a rule marked `grant: ` (pods get 30 seconds). A gone App stops all of its objects. PVCs, data, backups, Services and VolSync movers stay. Its account reads Apps, lists namespaces, and patches or deletes pods, Jobs and HTTPRoutes in app namespaces; no Secret, PVC or core namespace. |
-| Grants (the app's `grants` in `values/apps.yaml`; each kind's form in `values.schema.json`) | `privileged`, `root`, `host-network`, `host-path` (its `risky` field), `internet` (`egress.internet`), `lan-all` (`egress.lan`), `lan-port` (a `network.ports` name), `provide` (a `network.needs` name). Each matches an ask in the app's file at its tag. No blanket grant. LAN addresses and numbers live only in the env's repository. |
+| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (default limits 100m and 128Mi, requests 50m and 128Mi); ResourceQuota `app` |
+| Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder |
+| Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits |
+| Dropping an app | Unlisting stops it and keeps its namespace, volumes, tenant, sources and credential; `jarvis app remove <name>` deletes those, never its backups |
 
 ## Expects
 
 | What | From |
 | --- | --- |
-| The apps repository at `repository`, https, no credential; each app at its tag `<name>/v<x.y.z>` (its `version`), never a branch, with `<name>/app.yaml` that passes core's app rules | the env; `jarvis validate` reads each from `APPS_REPO` (a git checkout) or the tags of `repository` (env-schema, render) |
-| The app's objects meet admission; a variable they read has a default (`${name:=default}`) where the env may not set it; no Service of theirs is named `lan-<named port>`; image and probes are the app's; no two listed apps make one web name | the app, checked at its pinned tag by `jarvis validate` |
-| A chart's host, reachable with no credential; its output, with the app's and the env's values, meets admission as `deploy/` does (no ServiceAccount, CRD or Ingress, its Services ClusterIP); the env's `values` give it a need's address or a LAN number where it needs one | the app, checked by `helm template` in `jarvis validate` and the app-check Action |
-| The app's entry in `values/apps.yaml` and the render (`flux/generated/apps.yaml`, `flux/apps/<name>/`) committed | [schema](../../../schema/CONTRACT.md), `jarvis render` |
-| Every grant matches an ask in the app's file at its tag, and every risky ask has its grant; an internet, LAN or need ask with no grant stays closed, with a `WARN` | the env, checked by `jarvis validate` (env-schema, render) |
-| Each grant is one known item, in its kind's form (`values.schema.json`); a need comes from one place; a `lan-port`'s named port is a Service with a selector in the app's objects, at a number no port core or the node holds and one app's only; a `provide` from `<provider>:<named port>` names a listed app or feature, not both, with that port's Service | the env, checked by `jarvis validate` (env-schema, render) |
-| `lan_cidrs`, IPv4 CIDRs inside RFC 1918 and clear of the cluster's ranges, once a line grants `lan-all` or provides a need from a LAN address; a `provide`'s range sits inside them | `values/apps.yaml`, checked by `jarvis validate` (env-schema) |
-| A `backup: true` volume's credential, sealed by the env, for each app with `backups` on | [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md#backups-and-app-credentials), checked by `jarvis validate` (env-schema) |
-| Kyverno, cert-manager (`platform-controllers`); Traefik in `kube-system` | core |
+| The apps repository at `repository`, https with no credential; each app at tag `<name>/v<x.y.z>` | the env |
+| Its objects meet admission at its tag; a chart's host needs no credential; no Service named `lan-<port>`; no two listed apps make one web name | the app, checked by `jarvis validate` and the app-check Action (`.github/actions/app-check`) |
+| Every grant matches an ask, and every risky ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN; a sealed credential for each app whose backups need one | the env, checked by `jarvis validate` |
+| The render, `flux/generated/apps.yaml` and `flux/apps/<name>/`, committed | `jarvis render` |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
-| `app-<name>-wiring`, `app-<name>-file`, `app-<name>` (its Kustomization, or its chart's HelmRelease) | Ready (`jarvis up` waits on them and `jarvis verify` checks them; an app with no valid app file fails) |
-| `jarvis verify`, while app hosting is listed (`hosted app baseline`, `hosted app volumes`) | bindings `app-file` and `app-grants` exist; each app namespace has its label, `default-deny`, `cluster-dns`, `same-namespace`, LimitRange `app`, and annotations equal to the env's risky grants; each web entry but an `ownRoute` one has its `app-web[-<entry>]` route; HTTPRoute hostnames are a web entry's; a declared `backup: false` volume in a listed app's namespace is reported, any other `backup: none` there fails; a labelled namespace whose app the env dropped is reported |
-| `jarvis verify`, `hosted app LAN ports and needs` | each LoadBalancer and allow carrying `hosting.jarvis.io/copied-from` selects what that Service selects on the cluster, on its target port; a LoadBalancer with no address yet warns |
-| `jarvis verify`, `hosted app backups` | with the app's backups on, each bound app volume not `backup: none` has a ReplicationSource (core's `backups` checks its freshness); with them off, nothing is checked |
-| Certificate `wildcard-apps` | Ready, chaining to `envs/<env>/ca.crt` |
-| e2e | an app answers through the apps door; `http://` to an app's name answers 302 to `https://`; an app's route on listener `http` is not accepted |
-| `jarvis verify --smoke` | a dry-run copy of a listed app's running pod is admitted and refused with a risky item the env doesn't grant; the first app's tenant is admitted a ClusterIP Service and refused a LoadBalancer |
-| `app-grant-revoke` | last Job succeeded (not in `jarvis verify` yet); a probe with no policy answer fails the run |
-| Isolation, on a cluster (e2e, each example app) | acting as the tenant: its rights are the shipped kinds and its App in `app-<name>`, and in `flux-system`, `platform-backups`, `kube-system` and another app's namespace (where any ClusterRoleBinding shows), nothing beyond what an unbound service account holds; `app-tenant` refuses a NetworkPolicy and a RoleBinding in `app-<name>` and a ConfigMap in another app's, though RBAC allows them; its Kustomizations and release run as it, into `app-<name>`, from its own sources, decrypting nothing and substituting only `app_host` and, for `deploy/`, its network ConfigMap; a tenant LoadBalancer is refused (also `jarvis verify --smoke`); each source holds only `<name>/app.yaml` or `<name>/deploy/`; `app-identity`, `app-tenant`, `app-file` and `app-grants` are bound with `Deny` |
+| `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready; `jarvis up` waits on them |
+| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline, risky grants, routes, LAN ports, needs and backups match the env; a namespace whose app the env dropped is reported |
+| `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so is a tenant's LoadBalancer |
 
 ## Limits
 
-- Traefik reaches an app's pods on any port once it has a web entry: a route names a Service's port, not a pod's. Only core's routes and the ones admission holds pick where Traefik sends.
-- An `ownRoute` entry's route reads only `${app_host}`, so a named `ownRoute` entry has no name it can route. A chart's values read no variable; the env's `values` name the app's host where it needs it.
-- source-controller pulls the `oci://` chart an app file names from `flux-system`, outside the app's egress policy: a new chart address arrives with the app's pin, and nothing but its reader checks where it points.
-- Kyverno derives the quota and allows after admission; until then the app has the baseline's deny and the LimitRange defaults only.
-- Memory is contained, not guaranteed: a core pod over its requests can still be evicted first, and the kernel's OOM killer goes by QoS, not priority.
-- A revoke takes effect within the wiring's interval plus five minutes, stops the whole object, and leaves finished Jobs.
-- A LoadBalancer or allow copies its Service's selector and targetPort at render: a chart that renders another selector on the cluster fails `jarvis verify`, not the render. ServiceLB binds one LoadBalancer per number and protocol, so while an old one holds a number, `lan-<named port>` waits with no address.
-- Cluster DNS forwards any name, so an app with no `internet` grant can still send data out, or take commands, through lookups of a domain its author runs.
-- `host-network` voids every NetworkPolicy on the app's node: k3s's network policy controller accepts any packet from a node-local address, so the app reaches every pod there on any port, other apps' included, and the node's API, kubelet and etcd ports.
-- Egress is by address and port, never hostname. No LAN discovery, no internet-facing app, LAN ranges IPv4 inside RFC 1918.
-- `lan-all`, or a need's LAN range holding a node, reaches node-side endpoints (the API, kubelet, Traefik) as any LAN device can. A need from a LAN address gets no variable: the env's `values` give a chart app the address.
-- Movers in app namespaces run privileged.
-- Both doors share Traefik and its address: a busy app can slow core, and an app cannot use a port core holds.
-- App isolation is at the rest-server login. Both rest-servers run as root on one hostPath, and core's login can delete `ns-app-*` files, though it cannot decrypt them.
-- A retired app's repositories left on disk make `restic-check` fail until they are removed ([Retire an app](../../../docs/add-a-hosted-app.md#backups-and-app-credentials)).
+- Traefik reaches an app's pods on any port once it has a web entry.
+- source-controller pulls an app's chart outside the app's egress policy.
+- ServiceLB binds one LoadBalancer per number and protocol: `lan-<port>` waits while an old one holds its number.
+- Cluster DNS forwards any name, so an app with no `internet` grant can still send data out, or take commands, through lookups.
+- `host-network` voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports.
+- `lan-all`, or a LAN range holding a node, reaches the node's own ports as any LAN device can.
+- Movers in app namespaces run privileged, and core's backup login can delete an app's repository, not read it.
+- A busy app can slow core: both doors share Traefik.
 
 ## Turn it off
 
-1. Remove each app, as [docs/add-a-hosted-app.md](../../../docs/add-a-hosted-app.md) says: take it out of `values/apps.yaml`, which must list none while app hosting is off, and once Flux has pruned its App, `jarvis app remove <name>` deletes what Flux kept.
-2. Take `app-hosting` out of `features`, render and push. Its policies, bindings, roles, PriorityClass, `platform-app-hosting`, `restic-apps`, the certificate and the revoker prune.
-3. The App CRD stays (`prune: disabled`): deleting it deletes every App. Once no App is left, delete it by hand.
+1. [Turn off](../../../docs/add-a-hosted-app.md#turn-it-off) each app.
+2. Take `app-hosting` out of `features`, render and push. Its objects prune but the App CRD (`prune: disabled`), since deleting it deletes every App: delete it by hand once none is left.

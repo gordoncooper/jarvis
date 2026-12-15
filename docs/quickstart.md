@@ -1,6 +1,6 @@
 # Quickstart
 
-From nothing to a verified cluster on one node. Every command below runs on your controller, the machine you work from. CI runs these commands as written on every release (`.github/workflows/quickstart.yml`), so if one fails for you, it is a bug: please report it.
+From nothing to a verified cluster on one node. Every command runs on your controller, the machine you work from. CI runs them as written on every release, so if one fails for you, it is a bug: please report it.
 
 ## You need
 
@@ -10,7 +10,7 @@ From nothing to a verified cluster on one node. Every command below runs on your
 
 ## 1. Your choices
 
-Set these once in your shell. Every command after uses them.
+Set these once in your shell, with your GitHub account for `<you>`. Every command after uses them.
 
 ```bash
 # Your choices: every command below reads them.
@@ -23,7 +23,7 @@ LOGIN=ubuntu                                     # the user you log in to the no
 
 ## 2. Install the tools
 
-mise runs uv, which installs the jarvis CLI; jarvis installs the rest on first use, at the versions your core release pins.
+mise runs uv, which installs the jarvis CLI; jarvis installs the rest on first use.
 
 ```bash
 curl -fsSL https://mise.run | sh
@@ -40,12 +40,12 @@ jarvis init my-clusters --env home --domain home.lan --repo-url "$REPO_URL" --br
 cd my-clusters
 ```
 
-This writes a repository for one cluster, `home`, whose services are named under `home.lan`: its values, inventory, sealed secrets and Flux wiring, with CI and Renovate. It also makes two age keys, which open the secrets: a working key on this machine, and a **recovery key**.
+This writes a repository for one cluster, `home`, whose names end in `home.lan`, and makes two age keys that open its secrets: a working key on this machine, and a **recovery key**.
 
-- The recovery key's private half is printed **once**. Store it offline now (on paper, or in a password manager entry you don't use day to day): it opens every secret of this cluster if this machine is lost.
+- The recovery key's private half is printed **once**. Store it offline now ([how](secrets.md#age-key-custody)): it opens every secret of this cluster if this machine is lost.
 - A **deploy key** is printed for an `ssh://` repository. Add it on GitHub: the repository's **Settings → Deploy keys → Add deploy key**, with **Allow write access** off.
 
-`jarvis init --help` lists the rest: more nodes, features, the example apps and the agent kit.
+More nodes: [nodes.md](nodes.md#shapes). The rest of init's options: `jarvis init --help`.
 
 ## 4. Prepare the node
 
@@ -53,7 +53,7 @@ This writes a repository for one cluster, `home`, whose services are named under
 jarvis node prep "$NODE" --login-user "$LOGIN"
 ```
 
-It gives `$LOGIN`, the user Ansible uses too, your SSH key and passwordless `sudo`, and installs `python3` if missing. It asks four things:
+It gives `$LOGIN` your SSH key and passwordless `sudo`. It asks four things:
 
 1. Whether to use the recorded Ansible user: press Enter.
 2. Whether to add the node's SSH host key: check the fingerprint against the node's console, then `y`.
@@ -71,8 +71,6 @@ git remote add origin "$REPO_URL"
 git push -u origin "$BRANCH"
 ```
 
-The commit runs the pre-commit hook `jarvis init` installed: `jarvis validate`.
-
 ## 6. Bring it up
 
 ```bash
@@ -80,7 +78,7 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` checks this machine, the values and the render, installs k3s and Flux on the node, waits for Flux to be Ready, and ends with `jarvis verify`: `PASS` on every line, with a note in brackets for scheduled jobs that haven't run yet. It takes three to ten minutes. `jarvis verify --smoke` then uses each capability once and cleans up after itself.
+`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then uses each capability once.
 
 ## 7. Reach it
 
@@ -90,7 +88,7 @@ jarvis verify --smoke
 
 ## Next
 
-- **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, which prints lab's own recovery key and deploy key (as in step 3). Then `jarvis node prep <host> --env lab --login-user "$LOGIN"`, commit and push, and `jarvis up --env lab`.
-- **Day 2:** install Renovate's GitHub App on the repository, and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)). Renovate opens a pull request for each new core or app release, which CI renders and checks; merge it, then `git pull` and `jarvis up`. The whole routine: [operations.md](operations.md).
-- **A hosted app, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [backups.md](backups.md), [secrets.md](secrets.md).
-- **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`), which installs the same tools and mounts the age keys, kubeconfigs and SSH keys of the machine it runs on.
+- **Day 2:** install Renovate's GitHub App on the repository and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)), then keep the cluster current as [operations.md](operations.md) says.
+- **More nodes or clusters:** [nodes.md](nodes.md), [deploy.md](deploy.md).
+- **A hosted app:** [add-a-hosted-app.md](add-a-hosted-app.md).
+- **When something breaks:** [backups.md](backups.md), [secrets.md](secrets.md).
