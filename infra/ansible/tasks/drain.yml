@@ -1,6 +1,6 @@
 ---
-# A PodDisruptionBudget can refuse an eviction for good, so the drain is retried until update_drain_timeout
-# (each try waits 10 s), a pod still terminating counting too since k8s_drain only warns; then it warns and goes on.
+# A PodDisruptionBudget can refuse an eviction for good, so the drain is retried to a bound;
+# k8s_drain only warns of a pod still terminating, so failed_when counts that too.
 - name: Drain this node
   block:
     - name: Evict this node's pods
