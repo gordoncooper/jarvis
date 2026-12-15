@@ -26,7 +26,6 @@ ALWAYS = [
     *_names(load_ansible("tasks/assert-gpu.yml")),
     *_names(load_ansible("roles/k3s/tasks/refuse.yml"), "k3s"),
     *_names(load_ansible("tasks/flux-files.yml")),
-    *_names(load_ansible("roles/node-disk/tasks/main.yml"), "node-disk"),
     *_names(FLUX_OPERATOR_PLAY["pre_tasks"]),
 ]
 # The k3s install downloads k3s and decrypts the sealed tokens with the age private key. A task anywhere that does one

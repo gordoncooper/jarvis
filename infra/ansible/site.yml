@@ -30,10 +30,6 @@
     - name: Check the Flux files a new cluster's bootstrap applies
       ansible.builtin.import_tasks: tasks/flux-files.yml
 
-    - name: Check a declared data disk
-      ansible.builtin.import_role:
-        name: node-disk
-
 - name: Base OS
   hosts: all
   become: true

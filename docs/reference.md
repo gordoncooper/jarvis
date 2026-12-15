@@ -29,7 +29,7 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `k3s_kubelet_system_reserved` | yes | string |  | kubelet system-reserved, without the system-reserved= prefix. A host may override it. |
 | `k3s_sha256` | no; yes with k3s_version | string |  | SHA-256 of that release's amd64 k3s binary, checked on install. |
 | `k3s_version` | no; yes with k3s_sha256 | string |  | A k3s release in place of core's (v&lt;major&gt;.&lt;minor&gt;.&lt;patch&gt;+k3s&lt;n&gt;). Set with k3s_sha256, or neither. |
-| `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: an absolute path. On a data_disk host, a subdirectory of the data mount, which node-disk checks. |
+| `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: an absolute path. |
 | `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible). |
 | `ntp_pools` | yes | array |  | Chrony pool hostnames for the nodes, one pool line each (with nts while chrony_nts is on). |
 | `pod_cidr` | yes | string |  | The pod network, set once per env. |
@@ -51,7 +51,6 @@ An env's hosts and their roles. jarvis validate also checks one control_plane an
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `data_disk` | no | `true` |  | true when a filesystem of its own is mounted at /var/lib/jarvis; omit it otherwise. node-disk checks the mount before any change. |
 | `k3s_kubelet_eviction_hard` | no | string |  | This host's kubelet eviction-hard, in place of the env's. The env's node memory reserve still applies. |
 | `k3s_kubelet_kube_reserved` | no | string |  | This host's kubelet kube-reserved, in place of the env's. |
 | `k3s_kubelet_system_reserved` | no | string |  | This host's kubelet system-reserved, in place of the env's. |

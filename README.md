@@ -15,11 +15,11 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 ## Requirements
 
 - Nodes: Ubuntu Server 26.04, amd64, with one control-plane host (no high-availability control plane yet).
-- GPUs: NVIDIA only, and only on a host with the `gpu` role.
+- GPUs: not yet; a `gpu` host is labelled, with nothing to run on it.
 - A controller: macOS or Linux, with `curl` and `git`.
-- GitHub for the repository Flux reads.
+- GitHub for the instance repository's CI and Renovate.
 
-`site.yml` checks the node requirements in its opening play, before it changes a node ([infra/ansible/README.md](infra/ansible/README.md)).
+What a node needs: [docs/nodes.md](docs/nodes.md).
 
 ## License
 

@@ -54,7 +54,7 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
     inventory.write_text(json.dumps({"all": {"hosts": hosts}}), encoding="utf-8")
     log = fake_systemctl(tmp_path / "bin", running=running, fail=fail, is_active_rc=is_active_rc)
     paths = {"k3s_binary_path": "missing-k3s", "k3s_data_dir": "missing-data", "jarvis_marker_path": "missing-marker",
-             "node_disk_mount": "missing-mount", "sops_age_key_file": "missing-age-key"}
+             "sops_age_key_file": "missing-age-key"}
     site = site_vars_file(tmp_path / "vars.json", **{"ansible_connection": "local", "ansible_become": False, "ansible_facts": _UBUNTU,
                                                      **{key: str(tmp_path / name) for key, name in paths.items()}, **values})
     run = playbook("site.yml", "-i", inventory, "-i", roles_inventory_path(), "-e", f"@{site}", "--tags", "always", *flags,
@@ -100,14 +100,12 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
         pytest.param({"k3s_data_dir": "/"}, _UNMARKED, _BOTH, _PROBES, id="unmarked-k3s-data"),
         pytest.param({"fail": "is-active"}, ("Probe whether k3s service is active", "The command exited with a non-zero return code."),
                      _BOTH, _PROBES, id="probe-error"),
-        pytest.param({"host_vars": {"cp-1": {"data_disk": True}}}, ("Refuse a missing data path", "data path {tmp}/missing-mount does"
-                     " not exist or is not a directory."), ("cp-1",), _PROBES, id="one-bad-data-disk"),
     ],
 )
 def test_a_refused_host_stops_every_host_before_any_change(
     tmp_path: Path, knobs: dict[str, object], refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
 ) -> None:
-    """A refusal of the opening play (arch, control plane count, memory.available, instance, Flux files, an unmarked k3s, a probe, a data disk) lets a host reach Base OS, change something or write a marker."""
+    """A refusal of the opening play (arch, control plane count, memory.available, instance, Flux files, an unmarked k3s, a probe) lets a host reach Base OS, change something or write a marker."""
     task, message = refusal
     expected = {host: (task, message.format(host=host, tmp=tmp_path)) for host in hosts}
     run, calls = _site(tmp_path, "--check", **knobs)
