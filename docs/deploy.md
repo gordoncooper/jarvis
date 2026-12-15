@@ -8,7 +8,7 @@ What lies beyond the [Quickstart](quickstart.md). Commands run from the instance
 - Internet on the controller and on the nodes.
 - Beyond the nodes' own ports ([nodes.md](nodes.md#what-a-node-needs)): the controller reaches every node on 22, the control plane on 6443 by its inventory name, and edge nodes on 443 for `jarvis verify`; LAN clients reach edge nodes on 80, 443 and each port a listed feature or app opens.
 - An instance repository Flux reads over `ssh://` with a read-only deploy key (`flux_git_repo_url`), and core over `https://`. The controller pushes with your own credentials and reads `flux_git_repo_url` too: one that reaches the forge only over HTTPS rewrites the URL for itself, `git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
-- A listed feature's own needs are in its contract ([features](../core/feature/CONTRACT.md)).
+- A listed feature's own needs are in its contract ([the index](README.md#reference)).
 
 ## jarvis up
 

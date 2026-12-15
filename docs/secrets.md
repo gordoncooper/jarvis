@@ -35,7 +35,6 @@ Keep these where a lost controller can't take them:
 1. Each env's recovery key's private half.
 2. With the [off-host copy](../core/feature/offsite-backup-copy/CONTRACT.md): the target's login and its restic password (`backups-offsite`).
 
-
 ## Changing recipients and rotating keys
 
 | Command | What it does |

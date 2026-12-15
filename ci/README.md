@@ -8,7 +8,7 @@ Before you push: `bash ci/run-checks`, `bash ci/lint` and the tests near your ch
 
 CI picks the tests by the files a pull request changes (`ci/select-tests`): a docs-only PR runs the rule checks and no pytest; a Renovate PR (`renovate/*`) runs `make deps`, the rule checks, and the tests that name its changed files, or every test when it can't place one; any other PR, and every push to `main`, runs the whole suite.
 
-The suite runs in three jobs side by side: `suite (checks)` (the rule checks, lint, and every test but the Ansible role proofs), and the role proofs (`-m roles`, the files in `ROLE_PROOFS` in `ci/tests/conftest.py`) in two halves, `suite (roles_k3s)` and `suite (roles_others)`. The `ci` check passes only when all three do. pytest runs on every CPU (`-n auto`); `-n 0` runs serially, for a debugger. Each test gets its own `tmp_path`, so tests never share a fixed path; where the temp dir must sit inside a worktree, use `pytest --basetemp=.scratch/tmp`.
+The suite runs in three jobs side by side: `suite (checks)` (the rule checks, lint, and every test but the Ansible role proofs), and the role proofs (`-m roles`, the files in `ROLE_PROOFS` in `ci/tests/conftest.py`) in two halves, `suite (roles_k3s)` and `suite (roles_others)`. The `ci` check passes only when all three do. pytest runs on every CPU (`-n auto`). Each test gets its own `tmp_path`, so tests never share a fixed path; where the temp dir must sit inside a worktree, use `pytest --basetemp=.scratch/tmp`.
 
 A command that reads an app file fetches the env's apps `repository`'s tags (`jarvis/apps/checkout.py`); `APPS_REPO`, a checkout with the tags, stands in for it, and the tests tag a copy of the fixture apps repository.
 

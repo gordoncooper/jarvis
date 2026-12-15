@@ -58,7 +58,7 @@ lsblk -o NAME,SIZE,MODEL,SERIAL /dev/disk/by-id/<disk-id>
 sudo mkfs.ext4 -L jarvis-data /dev/disk/by-id/<disk-id>
 sudo mkdir -p /var/lib/jarvis
 echo 'LABEL=jarvis-data /var/lib/jarvis ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
-sudo systemctl daemon-reload && sudo udevadm settle && sudo mount /var/lib/jarvis
+sudo systemctl daemon-reload && sudo mount /var/lib/jarvis
 findmnt /var/lib/jarvis
 ```
 

@@ -1,8 +1,8 @@
 # Backups: runbooks
 
-What backs up and how: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, and `<backup_path>` its `backup_path` on the backup node. Merge no core release during a restore.
+What backs up: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, and `<backup_path>` its `backup_path` on the backup node. Merge no core release during a restore.
 
-Run `sops` and `restic` from the pinned core on the controller, `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: the controller's binary from a Linux amd64 controller, otherwise restic's `linux_amd64` release binary checked against its `SHA256SUMS`.
+Run `sops` and `restic` from the pinned core on the controller, `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
 
 ## Restore one namespace
 
@@ -52,7 +52,7 @@ As root on the server node.
 2. `systemctl stop k3s`, then once `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<file>`, then `systemctl start k3s`.
 3. From the controller, `jarvis up --env <env>`: Flux applies what Git holds now.
 
-Done: `jarvis up` exits 0. Then delete `/var/lib/rancher/k3s/server/db/etcd-old-<time>`, the replaced datastore. Step 2 without the restore path fixes a server whose address changed.
+Done: `jarvis up` exits 0. Then delete the replaced datastore, `/var/lib/rancher/k3s/server/db/etcd-old-<time>`. Step 2 without the restore path fixes a server whose address changed.
 
 ## Roll back k3s
 
