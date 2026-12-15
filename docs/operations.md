@@ -9,7 +9,7 @@ What keeps a running env current; `<env>` is its name. Restoring and rebuilding:
 | Monthly | `jarvis node update --env <env>`, then `jarvis drill --env <env>` | [Nodes](#nodes), and a proven restore |
 | Yearly | `jarvis age-key-check --env <env> --key-file <the offline recovery key>` | Proof the recovery key still opens the env |
 | Before the nodes' Ubuntu release leaves standard support (26.04: 2031) | Rebuild each node onto a newer release in `ubuntu_releases` ([Rebuild a dead node](backups.md#rebuild-a-dead-node)), never `do-release-upgrade` under a running k3s | The OS release |
-| Any time | `jarvis verify --env <env>`, or with `--smoke` | Nothing: it names what's wrong and the next step |
+| Any time | `jarvis verify --env <env>`, or with `--smoke` | Nothing: it only reads, and exits 1 on any `FAIL` |
 
 ## Updates
 

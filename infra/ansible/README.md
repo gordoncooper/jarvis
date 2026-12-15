@@ -23,7 +23,7 @@ A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts 
 | `flux-operator` | The kubeconfig, then the Flux Operator, `sops-age` (the working key alone), the deploy key, and FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` every run |
 | `kubeconfig` | `~/.kube/jarvis-<env>.yaml` (mode `0600`) |
 | `time`, `apt-policy`, `journald` | Those parts of `base-os` |
-| `feature-hosts` | Each feature's `host.yml`, run on every host and told `feature_listed`, so switching the feature off undoes it |
+| `feature-hosts` | Each feature's `host.yml`, run on every host and told `feature_listed`, so switching the feature off undoes it ([features](../../core/feature/CONTRACT.md)) |
 | `resolved` | The same play, for App DNS's resolved stub on edge hosts |
 
 In a role: a `#` comment in a host template reaches the node, so rewording it restarts the service (explain in a Jinja `{# #}` comment); and `jarvis site` prints a failed task's message even under `no_log`, so no assert or `fail` names a variable a `no_log` task sets.
@@ -34,7 +34,7 @@ In a role: a `#` comment in a host template reaches the node, so rewording it re
 
 ## Patching and reboots
 
-`update.yml`: `jarvis node update` takes one node at a time, agents first, stopping at a failure: the release's pending updates (`apt upgrade: safe`); where a reboot is pending, a drain (with more than one node; held past `update_drain_timeout`, it warns and goes on), the reboot, a wait for `Ready` and an uncordon; where none is, a k3s restart if a certificate is due for renewal; then `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no new `FAIL`. Last, it copies the kubeconfig again.
+`update.yml`: `jarvis node update` takes one node at a time, agents first, stopping at a failure: the release's pending updates (`apt upgrade: safe`); where a reboot is pending or `k3s certificate check` shows a certificate due: a drain (with more than one node; held past `update_drain_timeout`, it warns and goes on), the reboot or a k3s restart, a wait for `Ready` and an uncordon; after either, `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no new `FAIL`. Last, it copies the kubeconfig again.
 
 ## Recovery
 

@@ -29,7 +29,7 @@ The push includes the instance's CI caller, which a workflow's token may not pus
 
 ## Coding-agent deny lists
 
-`.claude/settings.json` and `.cursor/cli.json` link to the agent kit's deny lists (`jarvis/kit/agents/`, [agents/README.md](../agents/README.md)), one list in each client's syntax: nothing that reaches a host, a cluster or a secret (`ssh`, `kubectl`, `helm`, `flux`, the jarvis commands that do), no reads of the age key, kubeconfigs or SSH keys, and no force-push or merge. They are a speed bump, not the guard: a coding agent never holds those keys. Keep the two files in step by hand.
+`.claude/settings.json` and `.cursor/cli.json` link to the agent kit's deny lists (`jarvis/kit/agents/`), one list in each client's syntax. What they block, and why they are a speed bump: [agents/README.md](../agents/README.md#what-the-kit-relies-on). Keep the two files in step by hand.
 
 ## Known weak spots
 

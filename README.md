@@ -10,7 +10,7 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 
 ## Requirements
 
-- Nodes: Ubuntu Server 26.04, amd64. One control-plane node: there is no high-availability control plane. What a node needs: [docs/nodes.md](docs/nodes.md).
+- Nodes: as [docs/nodes.md](docs/nodes.md) says, with one control-plane node: there is no high-availability control plane.
 - GPUs: a `gpu` node is labelled; nothing in core uses its GPU.
 - A controller: macOS or Linux, amd64 or arm64, with `curl` and `git`.
 - GitHub, for the instance repository's CI and Renovate.

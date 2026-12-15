@@ -2,7 +2,7 @@
 
 What backs up and how: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, and `<backup_path>` its `backup_path` on the backup node. Merge no core release during a restore.
 
-Run `sops` and `restic` from the pinned core on the controller, `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: the controller's binary, or restic's release checked against its `SHA256SUMS`.
+Run `sops` and `restic` from the pinned core on the controller, `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: the controller's binary from a Linux amd64 controller, otherwise restic's `linux_amd64` release binary checked against its `SHA256SUMS`.
 
 ## Restore one namespace
 

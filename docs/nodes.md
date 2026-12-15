@@ -55,8 +55,6 @@ Optional. Volumes and backups live under `/var/lib/jarvis`; to give them their o
 
 ```bash
 lsblk -o NAME,SIZE,MODEL,SERIAL /dev/disk/by-id/<disk-id>
-sudo wipefs -a /dev/disk/by-id/<disk-id>
-sudo blockdev --rereadpt /dev/disk/by-id/<disk-id>
 sudo mkfs.ext4 -L jarvis-data /dev/disk/by-id/<disk-id>
 sudo mkdir -p /var/lib/jarvis
 echo 'LABEL=jarvis-data /var/lib/jarvis ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
