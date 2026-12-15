@@ -187,9 +187,10 @@ def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypa
 
 def test_every_command_names_a_module_that_has_its_entry(tmp_path: Path) -> None:
     """Each command's module exists and has the entry the CLI calls."""
-    for name, command in cli.COMMANDS.items():
-        module = importlib.import_module(command.module)
-        assert hasattr(module, "main" if command.takes_options else "run"), name
+    for name, top in cli.COMMANDS.items():
+        for command in (top, *top.subcommands.values()):
+            module = importlib.import_module(command.module)
+            assert hasattr(module, command.entry if command.takes_options else "run"), name
 
 
 def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
