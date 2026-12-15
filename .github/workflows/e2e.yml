@@ -766,7 +766,7 @@ jobs:
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # docs/backups.md's Rebuild a dead node, from "Data disk lost"; the runner is the backup node.
+      # offsite-backup-copy's contract, Restore every repository onto a new disk; the runner is the backup node.
       - name: The cluster rebuilt from the off-host copy, its backup folder lost
         if: matrix.features == 'all'
         run: |
@@ -794,15 +794,15 @@ jobs:
             [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
             sleep 1
           done
-          # The runbook's step 1, with this checkout's sops.
+          # Its step 1, with this checkout's sops.
           umask 077
           sealed() { SOPS_AGE_KEY_FILE="${RUNNER_TEMP}/age/keys.txt" "$(mise which sops)" -d --extract "[\"stringData\"][\"$2\"]" "${env_dir}/secrets/$1"; }
           sealed backups-restic.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-local"
           sealed backups-offsite.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-off-host"
-          # The runbook's <target>, through the port-forward.
+          # Its <target>, through the port-forward.
           target="$(sealed backups-offsite.sops.yaml RESTIC_REPOSITORY)"
           target="rest:http://127.0.0.1:18000/${target#rest:http://*/}"
-          # The runbook's step 2; an app's repository has its own password.
+          # Its step 2; an app's repository has its own password.
           restic="$(mise which restic)"
           for repo in ${repos}; do
             local_password="${RUNNER_TEMP}/password-local" off_host_password="${RUNNER_TEMP}/password-off-host"
