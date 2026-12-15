@@ -1,6 +1,6 @@
 ---
-# A PodDisruptionBudget can refuse an eviction for good, so the drain is retried until update_drain_timeout
-# (each try waits 10 s), a pod still terminating counting too since k8s_drain only warns; then it warns and goes on.
+# A PodDisruptionBudget can refuse an eviction for good, so the drain is retried to a bound;
+# k8s_drain only warns of a pod still terminating, so failed_when counts that too.
 - name: Drain this node
   block:
     - name: Evict this node's pods
@@ -29,7 +29,7 @@
     - name: Warn of a node that did not drain
       ansible.builtin.debug:
         msg: >-
-          WARN {{ inventory_hostname }} did not drain in {{ update_drain_timeout }} s:
+          WARN {{ inventory_hostname }} did not drain:
           {{ (ansible_failed_result.warnings | default([]) | join(' ')) or ansible_failed_result.msg | default('') }}
           PodDisruptionBudgets that allow no disruption:
           {% for budget in update_budgets.resources | default([]) if budget.status.disruptionsAllowed | default(0) == 0 %}{{ ' ' if not loop.first }}{{ budget.metadata.namespace }}/{{ budget.metadata.name }}{% else %}none{% endfor %}.
