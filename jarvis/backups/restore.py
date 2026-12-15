@@ -50,7 +50,6 @@ _FLUX_NS = "kustomize.toolkit.fluxcd.io/namespace"
 HOLD_NAMESPACE = "kube-system"
 HOLD_NAME = "backup-rebuild-hold"
 _DONE_PHASES = {"Succeeded", "Failed"}
-# local-path is WaitForFirstConsumer: an unbound claim's volume is made on its restore mover's node.
 _NODE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
 
 Kubectl = Callable[..., CompletedProcess[str]]
