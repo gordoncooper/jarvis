@@ -84,7 +84,8 @@ case "$2" in */pvc-bad) exit 1 ;; */pvc-other) exit 12 ;; esac
             "PASS host-etcd-snapshots",
             "PASS ns-a/pvc-ok",
             "FAIL ns-b/pvc-bad: restic check exited 1",
-            "FAIL ns-c/pvc-other: core's password does not open it; remove it once its data is not needed (docs/backups.md)",
+            "FAIL ns-c/pvc-other: core's password does not open it; once its data is not needed, on the backup node:"
+            " sudo rm -r /backups/restic/ns-c/pvc-other",
         ], id="broken-and-foreign"),
         pytest.param(["host-etcd-snapshots"], 0, ["PASS host-etcd-snapshots"], id="no-pvc-repository"),
         pytest.param([], 1, ["FAIL host-etcd-snapshots: restic check exited 10"], id="no-etcd-repository"),
@@ -99,7 +100,8 @@ def test_restic_check_script_checks_every_repository_and_prints_only_results(
     # A date in week 5 since the epoch, so the slice the week picks is known: 5 % READ_DATA_SLICES + 1.
     (tmp_path / "bin" / "date").write_text(f"#!/bin/sh\necho {5 * 604800}\n", encoding="utf-8")
     (tmp_path / "bin" / "date").chmod(0o755)
-    proc, calls = _run(tmp_path, container, _FAKE_CHECK, repos)
+    # Flux substitutes backup_path; here the shell does.
+    proc, calls = _run(tmp_path, container, _FAKE_CHECK, repos, backup_path="/backups")
     assert (proc.returncode, proc.stdout.splitlines()) == (code, lines)
     assert "private-file-name" not in proc.stdout + proc.stderr
     slices = int(next(item["value"] for item in container["env"] if item["name"] == "READ_DATA_SLICES"))

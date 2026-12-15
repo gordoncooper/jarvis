@@ -7,11 +7,8 @@ metadata:
   labels:
     app.kubernetes.io/name: restic-check
 spec:
-  # backup_check_schedule (default Wednesday 06:30): hours away from the nightly
-  # backup_schedule runs and from the etcd copy's prunes, which follow each k3s snapshot
-  # (00:00 and 12:00 by default).
-  # --no-lock takes no repository lock, so a run that does overlap blocks nothing;
-  # it can only fail and be retried.
+  # By default hours away from the nightly backups and from the etcd copy's prunes, which follow each k3s snapshot
+  # (00:00 and 12:00). --no-lock: a run that does overlap one blocks nothing; it can only fail and be retried.
   schedule: "${backup_check_schedule}"
   timeZone: ${time_zone}
   concurrencyPolicy: Forbid
@@ -58,11 +55,9 @@ spec:
                 capabilities:
                   drop: ["ALL"]
               env:
-                # Credential source: core's one password, but for repositories that match
-                # OWN_PASSWORD_REPOSITORIES (one glob, none by default). Each of those opens only with
-                # its own password, mounted at /credentials/<namespace>/RESTIC_PASSWORD, and core's
-                # never reaches its command. A feature that keeps such repositories sets the glob
-                # from its own Component.
+                # Core's one password opens every repository but those OWN_PASSWORD_REPOSITORIES (one glob, set by a
+                # feature's Component) matches: each of those opens only with its own, mounted at
+                # /credentials/<namespace>/RESTIC_PASSWORD, and core's never reaches its command.
                 - name: RESTIC_PASSWORD
                   valueFrom:
                     secretKeyRef:
@@ -111,7 +106,7 @@ spec:
                       code=$?
                       # 12 is restic's wrong password: a repository another credential wrote.
                       if [ "$code" = 12 ] && [ -z "$key" ]; then
-                        echo "FAIL $repo: core's password does not open it; remove it once its data is not needed (docs/backups.md)"
+                        echo "FAIL $repo: core's password does not open it; once its data is not needed, on the backup node: sudo rm -r ${backup_path}/restic/$repo"
                       else
                         echo "FAIL $repo: restic check exited $code"
                       fi
