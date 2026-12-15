@@ -1,10 +1,6 @@
-# Routes are Gateway API only: without the Ingress and CRD providers, an Ingress or a Traefik
-# IngressRoute routes nothing. The chart reads the Service type from service.spec.type, and copies
-# its LoadBalancer Service's address to each Gateway's status.addresses. The chart's own Gateway is
-# off: core's is in gateway/.
-# websecure's readTimeout: Traefik 3's 60 s default covers the whole request body, so it cut off
-# any upload that took longer. An hour is room for a multi-GB upload on a slow LAN link, and
-# still bounds a request's headers, which Traefik gives no timeout of their own.
+# Gateway API only: with the Ingress and CRD providers off, an Ingress or IngressRoute routes nothing; core's Gateway is
+# in gateway/. readTimeout covers a whole request, body included: Traefik's 60 s default cut off uploads, and an hour fits
+# a multi-GB one on a slow LAN, yet still bounds the headers, which have no timeout of their own.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -14,8 +10,8 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  # k3s's own value for the chart. A HelmChartConfig defaults it to reinstall, which overrides the
-  # chart's: a failed upgrade would uninstall Traefik, and every route with it, before reinstalling it.
+  # k3s's own value for the chart, which a HelmChartConfig's default, reinstall, would override: a failed upgrade
+  # would then uninstall Traefik, and every route with it, before installing it again.
   failurePolicy: retry
   valuesContent: |-
     ingressClass:

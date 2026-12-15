@@ -902,8 +902,7 @@ jobs:
           kubectl -n kyverno logs deploy/kyverno-background-controller --tail=100 || true
           kubectl get replicationsources.volsync.backube,persistentvolumeclaims -A -o yaml || true
 
-  # The newest release below this commit, on its own code and tools, moved as this commit's CHANGELOG
-  # Upgrading says. Not on pull requests; a release PR dispatches it (docs/releasing.md).
+  # A move from the last release, on all but pull requests (ci/README.md, End to end).
   upgrade:
     if: github.event_name != 'pull_request'
     name: upgrade (from the last release)
@@ -978,8 +977,8 @@ jobs:
           done
           cat "${RUNNER_TEMP}/verify.log"
 
-      # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a
-      # step adds it here.
+      # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a step adds it
+      # here, and the next release's PR takes it out.
       - name: The env moved to this commit, as its CHANGELOG's Upgrading says
         run: |
           set -euo pipefail
@@ -989,6 +988,7 @@ jobs:
           grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git diff --no-index --stat "${E2E_RELEASE_DIR}/envs/${E2E_ENV}" "envs/${E2E_ENV}" | tee -a "${GITHUB_STEP_SUMMARY}" || true
+          .venv/bin/jarvis --env "${E2E_ENV}" validate
           ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
