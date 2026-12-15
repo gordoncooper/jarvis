@@ -31,6 +31,17 @@ the upgrade.
   disruption, and goes on, where it stopped the run: the node then reboots, or restarts k3s, with the
   held pods still on it.
 
+### Fixed
+
+- `jarvis drill` holds its claim's backup until its writer has written, so a mover no longer breaks
+  the repository, and fails at once when its namespace goes away mid-wait.
+- `jarvis restore --all` resumes each app's Flux Kustomization only once the rebuild hold and its
+  claims' pauses are lifted, or the run stops short; one it can't restore stays suspended, its resume
+  command printed.
+- `jarvis node update --help` shows `node update`'s options, where it showed `node prep`'s.
+- For a minute after an API server starts, `app-file` refuses only in app namespaces, where it refused
+  pods, workloads, claims and routes in every namespace.
+
 ### Upgrading
 
 An env on v0.8.9 needs only the pin and a render (`docs/releasing.md`, "Move an env to a release");

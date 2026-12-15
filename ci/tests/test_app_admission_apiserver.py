@@ -207,6 +207,30 @@ def test_a_labelled_namespace_with_no_app_refuses_what_a_wired_one_admits(api: A
     assert api.refusal(_deployment("wired")) == ""
 
 
+def test_while_the_app_kind_is_not_served_app_file_refuses_only_in_an_apps_namespace(api: Api) -> None:
+    """While the API server can't resolve app-file's App kind, as for a minute after it starts, a pod outside an app's namespace is refused, or one in it admitted."""
+    shipped = {doc["kind"]: doc for doc in yaml_docs(POLICIES / "admission.yaml") if doc["metadata"]["name"] == "app-file"}
+    policy, binding = shipped["ValidatingAdmissionPolicy"], shipped["ValidatingAdmissionPolicyBinding"]
+    # app-file as the API server holds it before discovery: a param kind it can't find.
+    unserved = {**policy, "metadata": {"name": "app-file-unserved"},
+                "spec": {**policy["spec"], "paramKind": {"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "Unserved"}}}
+    bound = {**binding, "metadata": {"name": "app-file-unserved"}, "spec": {**binding["spec"], "policyName": "app-file-unserved"}}
+    core = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "platform-unserved", "labels": {"jarvis.io/layer": "platform"}}}
+    probe = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "probe", "namespace": "platform-unserved"},
+             "spec": {"containers": [{"name": "c", "image": "x"}]}}
+    unresolved = "failed to find resource referenced by paramKind"
+    api.create(core)
+    api.create(unserved)
+    api.create(bound)
+    try:
+        eventually(lambda: unresolved in api.refusal(_deployment("wired")), "app-file-unserved to be in effect")
+        assert api.refusal(probe) == ""
+    finally:
+        api.delete(bound)
+        api.delete(unserved)
+        eventually(lambda: api.refusal(_deployment("wired")) == "", "app-file-unserved to be gone")
+
+
 def test_a_risky_item_needs_the_namespace_annotation(api: Api) -> None:
     """A risky item the App asks for is admitted without the namespace's grant annotation, or refused with it."""
     assert api.refusal(_deployment("annotation-gone", **PRIVILEGED)) == _denied("app-grants", GRANT)
