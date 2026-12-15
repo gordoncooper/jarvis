@@ -789,7 +789,7 @@ def _restore_one(
 
 def _hold_back(state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None:
     if held_back is not None:
-        held_back.extend(ref for ref in state.kustomizations if ref not in held_back)
+        held_back.extend(state.kustomizations)
         state.kustomizations.clear()
 
 
