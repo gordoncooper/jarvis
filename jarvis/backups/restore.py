@@ -202,7 +202,6 @@ def _replication_source(kubectl: Kubectl, namespace: str, pvc: str) -> dict | No
 
 
 def _source_unpaused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    """Missing is not ready. A missing source is not an unpaused source."""
     body = _replication_source(kubectl, namespace, pvc)
     if body is None:
         return False
