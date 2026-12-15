@@ -78,17 +78,7 @@ A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secr
 2. `jarvis site --env <env>`: with repositories there and no Flux yet, it makes the rebuild hold.
 3. Once Flux has reconciled: `jarvis restore --all --env <env>`.
 
-**Data disk lost: restore the repositories from the off-host copy first**, before `jarvis site`, which holds only the repositories already in `<backup_path>/restic`.
-
-1. On the controller, read each password with the env's working key, `SOPS_AGE_KEY_FILE=<age_key_file> sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>`: core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its login and `RESTIC_REPOSITORY`, the `<target>` below) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
-2. As root there, with the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has that isn't `backup: none` (not the drill's or a retired app's, or `restore --all` keeps the hold):
-
-   ```bash
-   restic --repo <backup_path>/restic/<repo> init --from-repo <target><repo> --copy-chunker-params --password-file <local> --from-password-file <off-host>
-   restic --repo <backup_path>/restic/<repo> copy --from-repo <target><repo> --password-file <local> --from-password-file <off-host>
-   ```
-
-   `<local>` is core's password and `<off-host>` the copy's; for an `ns-app-*` repository both are that app's own. Then delete the password files.
+**Data disk lost:** before `jarvis site`, which holds only the repositories already in `<backup_path>/restic`, restore them all from the off-host copy ([its contract](../core/feature/offsite-backup-copy/CONTRACT.md#restore-every-repository-onto-a-new-disk)).
 
 **Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>` first, then `jarvis site --env <env> --limit <control plane>,<host>`. Volumes it held come back empty under the same claims: `jarvis restore --namespace <namespace> --as-of <time before the loss>` for each.
 
