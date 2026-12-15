@@ -1,44 +1,41 @@
 # Operations
 
-What keeps an env current once it runs. Bringing one up is [deploy.md](deploy.md); restoring and rebuilding are [backups.md](backups.md) and [secrets.md](secrets.md).
+What keeps a running env current. Restoring and rebuilding: [backups.md](backups.md) and [secrets.md](secrets.md).
 
 | When | Run | What it keeps current |
 | --- | --- | --- |
-| A Renovate PR on the instance repository | Read its notes and merge it once green, then on the controller `git pull` and `jarvis up --env <env>` for each env it moved ([releasing.md](releasing.md#move-an-env-to-a-release)) | Core, Flux, charts, images, k3s, the hosts' config, hosted apps |
-| An env with its own `k3s_version` | Tick its k3s update in the Dependency Dashboard; Renovate then opens the PR, as above | That env's k3s |
-| Monthly | `jarvis node update --env <env>`, then `jarvis drill --env <env>` | OS updates and reboots, k3s's certificates and the controller's kubeconfig; the drill proves a restore |
-| Yearly | `jarvis age-key-check --env <env> --key-file <the offline recovery key>` | Proof that the recovery key still opens the env |
-| Before the nodes' Ubuntu release leaves standard support (26.04: 2031) | Rebuild each node onto a newer release core supports (below) | The OS release |
-| Any time | `jarvis verify --env <env>`, with `--smoke` to use each capability once | Nothing: it says what is wrong, and names the next step |
+| A Renovate PR on the instance repository | [Updates](#updates) | Core, Flux, charts, images, k3s, the hosts' config, hosted apps |
+| An env with its own `k3s_version` | Tick its k3s update in the Dependency Dashboard; Renovate then opens the PR | That env's k3s |
+| Monthly | `jarvis node update --env <env>`, then `jarvis drill --env <env>` | [Nodes](#nodes); the drill proves a restore |
+| Yearly | `jarvis age-key-check --env <env> --key-file <the offline recovery key>` | Proof the recovery key still opens the env |
+| Before the nodes' Ubuntu release leaves standard support (26.04: 2031) | Rebuild each node onto a newer release in `ubuntu_releases` ([Rebuild a dead node](backups.md#rebuild-a-dead-node)), never `do-release-upgrade` under a running k3s | The OS release |
+| Any time | `jarvis verify --env <env>`, with `--smoke` to use each capability once | Nothing: it names what's wrong and the next step |
 
 ## Updates
 
-Each env moves on its own PR. Core tests moving one release at a time; skipping releases means applying each skipped release's **Upgrading** in order ([releasing.md](releasing.md#move-an-env-to-a-release)).
+Each env moves on its own PR, one release at a time.
+
+1. Read the release's **Upgrading** in `CHANGELOG.md`, and do its steps that come before the move.
+2. Merge the PR once green. Renovate's core PR sets `core_git_ref` and renders; by hand, set `core_git_ref` to `refs/tags/<tag>` and run `jarvis render`.
+3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It applies the hosts' side, asks Flux to apply the new core at once, and verifies. **Upgrading**'s steps on the cluster come after it.
+
+Skipping releases means applying each skipped release's **Upgrading**, oldest first, and k3s one minor at a time. A release that moves k3s takes an etcd snapshot first, so `jarvis drill` fails its etcd check until the next hourly copy ([Drill](backups.md#drill)). A release that adds a command needs that release's CLI installed (the Quickstart's `uv tool install` at the tag).
 
 ## Nodes
 
-`jarvis node update` installs each node's pending updates one node at a time, reboots where needed, restarts k3s to renew a certificate, and waits for `jarvis verify` between nodes ([details](../infra/ansible/README.md#patching-and-reboots)).
+Nodes install security updates on their own and never reboot on their own; `jarvis site` prints `REBOOT PENDING on <host>` where one is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do.
 
 ### While a node reboots
 
-`jarvis node update` drains a node first and waits for `jarvis verify` after; a reboot by hand does neither.
+A reboot by hand neither drains the node nor waits for `jarvis verify`.
 
 - **A workers or edge node:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge nodes go on serving the LAN, if its DNS points at each.
 - **The control plane:** the API is out until it's back, so `kubectl` and the `jarvis` commands that read the cluster fail; running pods go on serving.
-
-Right after either, `jarvis verify` fails until the cluster is back, naming what it waits on.
 
 ## What ages
 
 - k3s's certificates last a year; k3s renews one when it starts within 120 days of expiry, which `jarvis node update` sees to.
 - The controller's kubeconfig, `~/.kube/jarvis-<env>.yaml`, holds a copy of k3s's admin certificate. `jarvis verify` warns once it has under 30 days left; `jarvis node update` copies it again.
-- k3s's own CAs and the env's CA (`envs/<env>/ca.crt`) last ten years, and nothing renews them. The env's CA: [Rotate the CA](secrets.md#rotate-the-ca).
-- Age keys, the deploy key, restic passwords and k3s tokens don't expire. Their rotations: [secrets.md](secrets.md#changing-recipients-and-rotating-keys).
-
-## A new Ubuntu release
-
-Moving a node to a newer release in `ubuntu_releases` is a rebuild onto it ([Rebuild a dead node](backups.md#rebuild-a-dead-node)), not `do-release-upgrade` under a running k3s. Reinstalling the backup node takes its local backups with it, unless they're on a data disk or in the off-host copy.
-
-## The controller
-
-Each command runs its env's pinned core from `~/.cache/jarvis/core/<tag>-<commit>`, a few hundred MB each. Nothing prunes it: delete the folder of a release no env on this controller pins. When a release adds a command the installed CLI doesn't know, install that release's CLI ([releasing.md](releasing.md#move-an-env-to-a-release)).
+- k3s's own CAs and the env's CA (`envs/<env>/ca.crt`) last ten years, and nothing renews them: [Rotate the CA](secrets.md#rotate-the-ca).
+- Age keys, the deploy key, restic passwords and k3s tokens don't expire: [secrets.md](secrets.md#changing-recipients-and-rotating-keys).
+- Each env's pinned core is cached in `~/.cache/jarvis/core/<tag>-<commit>`, a few hundred MB each. Nothing prunes it: delete the folder of a release no env on this controller pins.

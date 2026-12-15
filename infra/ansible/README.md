@@ -1,59 +1,42 @@
-# Ansible (node bootstrap)
+# Ansible
 
-`jarvis site --env <env>` runs `site.yml` from the instance repository once the env schema passes. Its settings are the env's `cluster-vars.yaml` as validation resolves it, passed as one extra-vars file; its inventory is the env's hosts file, then core's `infra/inventory/roles`, which makes each `node_roles` entry a group.
+The playbooks behind `jarvis site`, `jarvis node prep` and `jarvis node update`, run once the env schema passes, with the env's resolved `cluster-vars.yaml` as one extra-vars file. The inventory is the env's hosts file, then `infra/inventory/roles`, which makes each `node_roles` entry a group.
 
-1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, no foreign or unmarked k3s, and on a new cluster core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. It warns and goes on for an age key file not mode `0600` and yours, an Ubuntu release outside `ubuntu_releases`, a `gpu` host with no NVIDIA device, and a running cluster's missing Flux file.
+## site.yml
+
+1. The opening play (tag `always`) checks every host before any change: one control-plane host, amd64, no foreign or unmarked k3s, and on a new cluster core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`.
 2. `base-os` on every host.
-3. The k3s server on `control_plane`, then each other host as an agent, one at a time; node role labels and the dedicated taint.
+3. The k3s server on `control_plane`, then each other host as an agent, one at a time; then the role labels and the dedicated taint.
 4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is installed from the controller's Helm, by the digest core pins.
 
-Before a run, `ssh_user` has key login and passwordless sudo on each node, and `known_hosts` is seeded: `jarvis node prep` does that, and checks that the node's name resolves. A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts `secrets/k3s-token.sops.yaml`, so it needs the age key file (`age_key_file`, or `SOPS_AGE_KEY_FILE`); `--tags labels` doesn't.
+A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts `secrets/k3s-token.sops.yaml`, so it needs the age key; `--tags labels` doesn't. The k3s role creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700`, with a `RequiresMountsFor=` drop-in on its unit, and restarts k3s only when it was running and its config, binary or unit changed. A server whose token differs from the sealed one stops before its config changes.
 
-## Prepare a node
+## Tags
 
-```bash
-jarvis node prep <hostname> --env <env> --login-user <user>
-```
-
-The hostname must be an inventory key that resolves on the controller. A recorded Ansible user is kept, and a different one refused. prep asks before recording a node's host keys, replacing one, or renaming the host, and gives the login user your public key (asking its password once). Then `prep.yml` runs as that user: `python3`, the hostname, the Ansible user with your key and passwordless sudo, and the node's address, with a warning when DHCP set it. prep checks key login, can turn off password login, warns on an unsynced clock, and shows `git diff` without committing.
-
-## Operator tags
-
-Run one with `jarvis site --env <env> --tags <tag>`. The opening play checks every host, so a narrow run while a node is down needs `--limit` with the control plane or the target hosts.
+`jarvis site --tags <tag>`; the opening play still checks every host, so a node that is down needs `--limit`.
 
 | Tag | Runs |
 | --- | --- |
 | `base-os` | Packages, journald, chrony, apt policy, timezone |
-| `k3s` | k3s server, agents, node role labels, the dedicated taint |
-| `labels` | Only the node role labels and the taint; reads no sealed token |
-| `flux-operator` | The kubeconfig, then the Flux Operator, `sops-age` (the working key alone), the deploy key, FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` every run |
-| `kubeconfig` | `~/.kube/jarvis-<env>.yaml` (mode `0600`); `~/.kube/config` is never touched |
-| `time` | Chrony and timezone |
-| `apt-policy` | Apt refresh, upgrade timers, security-only unattended-upgrades |
-| `journald` | journald drop-in and restart |
-| `feature-hosts` | Each feature's host step, told whether the env lists it |
-| `resolved` | The same play: App DNS's resolved stub change on edge hosts |
+| `k3s` | k3s server, agents, role labels, the dedicated taint |
+| `labels` | Only the role labels and the taint |
+| `flux-operator` | The kubeconfig, then the Flux Operator, `sops-age` (the working key alone), the deploy key, and FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` every run |
+| `kubeconfig` | `~/.kube/jarvis-<env>.yaml` (mode `0600`) |
+| `time`, `apt-policy`, `journald` | Those parts of `base-os` |
+| `feature-hosts` | Each feature's `host.yml`, run on every host and told `feature_listed`, so switching the feature off undoes it |
+| `resolved` | The same play, for App DNS's resolved stub on edge hosts |
 
-**k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700`, with a `RequiresMountsFor=` drop-in on its unit ([a data disk](../../docs/nodes.md#a-data-disk)). It restarts k3s only when it was running and its config, binary or unit changed. A server whose token differs from the sealed one stops before its config changes.
+In a role: a `#` comment in a host template reaches the node, so rewording it restarts the service (explain in a Jinja `{# #}` comment); and `jarvis site` prints a failed task's message even under `no_log`, so no assert or `fail` names a variable a `no_log` task sets.
 
-**Feature host steps:** each feature's `host.yml` runs on every host, told `feature_listed`, so switching the feature off undoes it ([features](../../core/feature/CONTRACT.md)).
+## prep.yml
 
-In a role: a `#` comment in a host template reaches the node, so rewording it restarts the service (explain in a Jinja `{# #}` comment); and `jarvis site` prints a failed task's message even under `no_log`, so no assert or `fail` sets `no_log` or names a variable a `no_log` task sets.
+`jarvis node prep` records the node's host keys and Ansible user, asking first, and gives the login user your public key. Then `prep.yml` runs as that user: `python3`, the hostname, the Ansible user with your key and passwordless sudo, and a warning when DHCP set the address. prep can turn off password login, and shows `git diff` without committing.
 
-## Patching and reboots
+## update.yml
 
-Nodes install security updates on their own, remove nothing but unused kernels, and never reboot on their own; `jarvis site` prints `REBOOT PENDING on <host>` where one is due. Monthly, `jarvis node update --env <env>` (`update.yml`) takes one node at a time, agents first, stopping at the first failure:
-
-1. the release's pending updates (`apt upgrade: safe`; nothing is removed);
-2. where a reboot is pending, a drain (with more than one node; held up to `update_drain_timeout`, it warns and goes on), the reboot, a wait for the node to be `Ready`, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate due for renewal;
-3. `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no `FAIL` it didn't print before the first node; an old `FAIL` only warns.
-
-A node that is also the controller can't wait for its own reboot; the run says what to do. The run then copies `~/.kube/jarvis-<env>.yaml` again. `--check` lists each node's pending updates and reboot, and changes nothing.
+`jarvis node update` takes one node at a time, agents first, stopping at a failure: the release's pending updates (`apt upgrade: safe`); where a reboot is pending, a drain (with more than one node; held past `update_drain_timeout`, it warns and goes on), the reboot, a wait for `Ready` and an uncordon; where none is, a k3s restart if a certificate is due for renewal; then `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no new `FAIL`. Last, it copies the kubeconfig again.
 
 ## Recovery
 
-- **The node's address changed** (etcd member URL mismatch): `systemctl stop k3s`, `/usr/local/bin/k3s server --cluster-reset` once, `systemctl start k3s`.
-- **Flux rollback:** revert the commit; the root Kustomization runs as kustomize-controller itself, so it applies even when a Kustomization's identity is broken. If the FluxInstance, sources or operator are broken, `kubectl apply -f` core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml` (and `core/flux/identities.yaml` if the accounts are gone) with `KUBECONFIG=~/.kube/jarvis-<env>.yaml`. An unusable operator Deployment: delete it and run `jarvis site --env <env> --tags flux-operator`.
-- **Age keys:** [secrets.md](../../docs/secrets.md#recovery).
-- **Flux stuck fetching git with a working network:** check `timedatectl`; set `chrony_nts: false` for a LAN time source without NTS.
-- **A rebuilt backup host:** [backups.md](../../docs/backups.md#rebuild-a-dead-node).
+- **Flux rollback:** revert the commit; the root Kustomization applies even when a Kustomization's identity is broken. If the FluxInstance or sources are broken, `kubectl apply -f` core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml` with `~/.kube/jarvis-<env>.yaml`.
+- **An unusable Flux Operator Deployment:** delete it and run `jarvis site --env <env> --tags flux-operator`.

@@ -6,7 +6,7 @@ What core needs from the code host, so core depends on this file and not on a ve
 
 | Capability | GitHub surface |
 | --- | --- |
-| Repo hosting: the Git remotes Flux reads | Repositories for `jarvis`, the instance and `jarvis-apps` |
+| Repo hosting: the Git remotes Flux reads | Repositories for `jarvis`, the instance and the apps |
 | CI: a required green `ci` check on the default branch | GitHub Actions (`.github/workflows/ci.yml`) |
 | Pull requests for every change; the owner merges | GitHub Pull Requests |
 

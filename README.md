@@ -8,19 +8,21 @@ A cluster foundation you clone and run on day 1. Each cluster lives in a git rep
 
 It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says what a cluster must do to move to it.
 
-- **Start here:** [Quickstart](docs/quickstart.md), one node to a verified cluster.
-- **How it fits together:** [Concepts](docs/concepts.md).
-- **Everything else:** [docs/README.md](docs/README.md).
-
 ## Requirements
 
-- Nodes: Ubuntu Server 26.04, amd64, with one control-plane host (no high-availability control plane yet).
-- GPUs: not yet; a `gpu` host is labelled, with nothing to run on it.
+- Nodes: Ubuntu Server 26.04, amd64. One control-plane node: there is no high-availability control plane. What a node needs: [docs/nodes.md](docs/nodes.md).
+- GPUs: a `gpu` node is labelled, and nothing runs on it.
 - A controller: macOS or Linux, with `curl` and `git`.
-- GitHub for the instance repository's CI and Renovate.
+- GitHub, for the instance repository's CI and Renovate.
 
-What a node needs: [docs/nodes.md](docs/nodes.md).
+## Start
+
+- **Run a cluster:** the [Quickstart](docs/quickstart.md), one node to a verified cluster.
+- **Write an app:** [Add a hosted app](docs/add-a-hosted-app.md).
+- **Change core:** [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Every doc, by reader: [docs/README.md](docs/README.md).
 
 ## License
 
-[Apache License 2.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+[Apache License 2.0](LICENSE). Security reports: [SECURITY.md](SECURITY.md).
