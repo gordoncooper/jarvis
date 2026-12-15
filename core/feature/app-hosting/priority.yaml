@@ -11,8 +11,8 @@ preemptionPolicy: Never
 description: Hosted apps; below every core pod, never preempts.
 ---
 # Sets hosted-app on every workload an app ships. Its failurePolicy is Ignore, so core's requests never wait on it: with
-# Kyverno down, app-file and app-grants, which refuse any other class, refuse the app's workloads. The VolSync
-# controller's movers keep core's priority.
+# Kyverno down, app-file, which refuses any other class, refuses the app's workloads. The VolSync controller's movers
+# keep core's priority.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:

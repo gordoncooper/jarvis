@@ -170,7 +170,7 @@ def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypa
     usage = cli.__doc__ + "\n"
     assert "Exit codes" in usage
     # Most of these words are in the usage too, so each form must print the command's own help, and both the same.
-    for command, words in ((["restore"], "--as-of"), (["site"], "--tags"), (["node", "update"], "--check"),
+    for command, words in ((["restore"], "--as-of"), (["site"], "--tags"), (["node", "update"], "usage: jarvis node update"),
                            (["node", "prep"], "--login-user"), (["up"], "doctor, validate")):
         assert cli.main([*command, "--help"]) == 0
         own = capsys.readouterr()

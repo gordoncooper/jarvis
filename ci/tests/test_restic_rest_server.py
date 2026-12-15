@@ -85,7 +85,7 @@ case "$2" in */pvc-bad) exit 1 ;; */pvc-other) exit 12 ;; esac
             "PASS ns-a/pvc-ok",
             "FAIL ns-b/pvc-bad: restic check exited 1",
             "FAIL ns-c/pvc-other: core's password does not open it. If a retired app or feature left it and its data is not needed,"
-            " on the backup node: sudo rm -r /backups/restic/ns-c/pvc-other",
+            " on the backup node: sudo rm -r '/backups/restic/ns-c/pvc-other'",
         ], id="broken-and-foreign"),
         pytest.param(["host-etcd-snapshots"], 0, ["PASS host-etcd-snapshots"], id="no-pvc-repository"),
         pytest.param([], 1, ["FAIL host-etcd-snapshots: restic check exited 10"], id="no-etcd-repository"),
@@ -118,7 +118,8 @@ case "$3" in cat) [ -e "$2/config" ] || exit 10 ;; init) mkdir -p "$2"; touch "$
 @pytest.mark.parametrize(
     ("name", "env", "missing"),
     [
-        pytest.param("restic-check", {}, "no backup credential registered for it", id="restic-check"),
+        pytest.param("restic-check", {}, "no backup credential registered for it. If a retired app or feature left it and its data is"
+                     " not needed, on the backup node: sudo rm -r '/var/lib/jarvis/backup/restic/ns-app-gone/pvc-db'", id="restic-check"),
         pytest.param("restic-offsite", {"RESTIC_FROM_PASSWORD": "core-local"}, "no backup credential registered for its app",
                      id="restic-offsite"),
     ],
