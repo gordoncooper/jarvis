@@ -241,4 +241,4 @@ def test_a_drain_that_does_not_finish_warns_naming_each_budget_that_allows_none_
     run = _on_cp_1(tmp_path, default, tasks, {"update_drain_timeout": 0})
     assert (run.returncode, said(run, "The rest of this node's update")) == (0, {"cp-1": "went on"}), run.output
     assert said(run, "Warn of a node that did not drain") == ({"cp-1": (
-        f"WARN cp-1 did not drain in 0 s: {warned} Going on with its update.")} if warned else {}), run.output
+        f"WARN cp-1 did not drain: {warned} Going on with its update.")} if warned else {}), run.output

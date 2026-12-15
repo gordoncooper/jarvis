@@ -50,7 +50,6 @@ _FLUX_NS = "kustomize.toolkit.fluxcd.io/namespace"
 HOLD_NAMESPACE = "kube-system"
 HOLD_NAME = "backup-rebuild-hold"
 _DONE_PHASES = {"Succeeded", "Failed"}
-# local-path is WaitForFirstConsumer: an unbound claim's volume is made on its restore mover's node.
 _NODE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
 
 Kubectl = Callable[..., CompletedProcess[str]]
@@ -202,7 +201,6 @@ def _replication_source(kubectl: Kubectl, namespace: str, pvc: str) -> dict | No
 
 
 def _source_unpaused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    """Missing is not ready. A missing source is not an unpaused source."""
     body = _replication_source(kubectl, namespace, pvc)
     if body is None:
         return False
@@ -336,10 +334,7 @@ def _suspend(kubectl: Kubectl, owners: list[dict], state: _Quiesce, held_back: l
         ref = _flux_ref(obj)
         if ref is not None and ref not in refs:
             refs.append(ref)
-    known = set(state.kustomizations)
     for ref_ns, ref_name in refs:
-        if (ref_ns, ref_name) in known:
-            continue
         if held_back is not None and (ref_ns, ref_name) in held_back:
             # An earlier PVC of this run left it suspended: it is this PVC's to resume or print now.
             held_back.remove((ref_ns, ref_name))
@@ -703,7 +698,7 @@ def _restore_one(
     now: Callable[[], float],
     pause_budget_s: float,
     restore_budget_s: float,
-    held_back: list[tuple[str, str]] | None = None,
+    held_back: list[tuple[str, str]] | None,
 ) -> None:
     """Restore one PVC; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
     state = _Quiesce()
@@ -789,7 +784,7 @@ def _restore_one(
 
 def _hold_back(state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None:
     if held_back is not None:
-        held_back.extend(ref for ref in state.kustomizations if ref not in held_back)
+        held_back.extend(state.kustomizations)
         state.kustomizations.clear()
 
 

@@ -1,6 +1,6 @@
 # Native admission for hosted apps, run by the API server with no webhook.
-# app-identity: a namespace being deleted may lose its label, so it leaves the app bindings and a
-# removed app's claims can drop their finalizer (app-file decides before any match condition).
+# app-identity: a namespace being deleted may drop its label, leaving app-file's and app-grants' match,
+# so a removed app's claims can drop their finalizer (with no App, app-file refuses before its match conditions run).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

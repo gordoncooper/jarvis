@@ -654,7 +654,7 @@ def _run(
             "create drill namespace",
         )
         started = True
-        # Paused until the writer has written, so no mover starts restic init on an image still pulling.
+        # Paused until the writer has written, so the source's first backup holds the payload.
         _apply(kubectl, _pvc(), "create paused drill PVC")
         _apply(
             kubectl,
@@ -676,7 +676,7 @@ def _run(
             raise DrillError("writer checksum mismatch")
         _line(f"ORIGINAL volume checksum {original}")
 
-        # A source that has never synced syncs as soon as it is not paused, so its first backup holds the payload.
+        # A source that has never synced syncs as soon as it is not paused.
         _ok(kubectl(["annotate", "pvc", PVC, "-n", NAMESPACE, "backup-"]), "lift the drill PVC's pause")
 
         def source() -> dict | None:
