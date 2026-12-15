@@ -74,9 +74,8 @@ spec:
                 # forget groups by host. The pod name changes every run.
                 - name: RESTIC_HOST
                   value: etcd-snapshots
-              # cat config exits 10 for a missing repository; it takes no lock, as a config never changes.
-              # Runs at once wait on each other's lock (--retry-lock), but two inits on a new repository
-              # race: a manual first run starts while none runs (docs/backups.md, Drill).
+              # cat config exits 10 for a missing repository; --no-lock, since a config never changes.
+              # Runs at once wait on each other's lock (--retry-lock); two first runs race on init (CONTRACT.md, Limits).
               command:
                 - /bin/sh
                 - -c
