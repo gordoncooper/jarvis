@@ -334,10 +334,7 @@ def _suspend(kubectl: Kubectl, owners: list[dict], state: _Quiesce, held_back: l
         ref = _flux_ref(obj)
         if ref is not None and ref not in refs:
             refs.append(ref)
-    known = set(state.kustomizations)
     for ref_ns, ref_name in refs:
-        if (ref_ns, ref_name) in known:
-            continue
         if held_back is not None and (ref_ns, ref_name) in held_back:
             # An earlier PVC of this run left it suspended: it is this PVC's to resume or print now.
             held_back.remove((ref_ns, ref_name))
@@ -701,7 +698,7 @@ def _restore_one(
     now: Callable[[], float],
     pause_budget_s: float,
     restore_budget_s: float,
-    held_back: list[tuple[str, str]] | None = None,
+    held_back: list[tuple[str, str]] | None,
 ) -> None:
     """Restore one PVC; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
     state = _Quiesce()

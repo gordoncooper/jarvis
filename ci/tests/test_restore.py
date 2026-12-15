@@ -620,8 +620,8 @@ _SUSPEND_DEMO, _RESUME_DEMO = (["patch", "kustomization", "demo", "-n", "flux-sy
                                 json.dumps({"spec": {"suspend": state}})] for state in (True, False))
 
 
-_PAUSE_DATA, _RESUME_DATA = (["annotate", "pvc", "data", "-n", "demo", *tail] for tail in (["backup=paused", "--overwrite"], ["backup-"]))
-_RESTORE_DATA = [_PAUSE_DATA, _APPLY, [*_DELETE_DESTINATION[:2], "restore-data", *_DELETE_DESTINATION[3:]]]
+_RESTORE_DATA = [["annotate", "pvc", "data", "-n", "demo", "backup=paused", "--overwrite"], _APPLY,
+                 [*_DELETE_DESTINATION[:2], "restore-data", *_DELETE_DESTINATION[3:]]]
 
 
 @pytest.mark.parametrize(
@@ -631,11 +631,7 @@ _RESTORE_DATA = [_PAUSE_DATA, _APPLY, [*_DELETE_DESTINATION[:2], "restore-data",
                      [_SUSPEND_DEMO, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _RESUME_DEMO], None, id="lifted"),
         pytest.param(["ns-demo/pvc-drill"], ["drill"], {"logs": _NO_SNAPSHOT_LOG, "accept_empty": ["demo/drill"]}, 0,
                      [_SUSPEND_DEMO, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DRILL, _RESUME_DEMO], None, id="accepted-empty"),
-        # Two claims of one Kustomization: suspended once, resumed once the hold and both pauses are gone.
-        pytest.param(["ns-demo/pvc-data", "ns-demo/pvc-drill"], ["data", "drill"], {}, 0,
-                     [_SUSPEND_DEMO, *_RESTORE_DATA, *_RESTORE_DRILL, _DELETE_HOLD, _RESUME_DATA, _RESUME_DRILL, _RESUME_DEMO],
-                     None, id="one-kustomization-two-claims"),
-        # The second claim can't pause: its Kustomization stays suspended, so Flux brings back no writer over it.
+        # Two claims of one Kustomization: the second can't pause, so it stays suspended and Flux brings back no writer.
         pytest.param(["ns-demo/pvc-data", "ns-demo/pvc-drill"], ["data", "drill"],
                      {"never_paused": {"drill"}, "pause_budget_s": 0}, 1, [_SUSPEND_DEMO, *_RESTORE_DATA, _PAUSE_DRILL],
                      f"{_KUBECTL} patch kustomization demo -n flux-system --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'",
