@@ -13,18 +13,20 @@ What keeps an env current once it runs. Bringing one up is [deploy.md](deploy.md
 
 ## Updates
 
-Each env moves on its own PR. Core tests moving one release at a time; skipping releases means applying each skipped release's **Upgrading** in order ([releasing.md](releasing.md#move-an-env-to-a-release)). Kubernetes moves one minor at a time, and `jarvis site` warns of a k3s pin that skips one or goes back.
+Each env moves on its own PR. Core tests moving one release at a time; skipping releases means applying each skipped release's **Upgrading** in order ([releasing.md](releasing.md#move-an-env-to-a-release)).
 
 ## Nodes
 
-Nodes install security updates on their own and never reboot on their own. `jarvis node update` installs the rest one node at a time, reboots where needed, restarts k3s to renew a certificate, and waits for `jarvis verify` between nodes ([details](../infra/ansible/README.md#patching-and-reboots)).
+`jarvis node update` installs each node's pending updates one node at a time, reboots where needed, restarts k3s to renew a certificate, and waits for `jarvis verify` between nodes ([details](../infra/ansible/README.md#patching-and-reboots)).
 
 ### While a node reboots
 
 `jarvis node update` drains a node first and waits for `jarvis verify` after; a reboot by hand does neither.
 
-- **A workers or edge node:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge nodes go on serving the LAN, if its DNS points at each. If it ran a Flux controller, `verify` can fail `Flux Ready` for a minute or two after it's back.
-- **The control plane:** the API is out until it's back, so `kubectl` and the `jarvis` commands that read the cluster fail; running pods go on serving. For about a minute after, `verify` can fail `nodes Ready` and `pod health`, and app hosting refuses new pods and routes in app namespaces, which their controllers retry.
+- **A workers or edge node:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge nodes go on serving the LAN, if its DNS points at each.
+- **The control plane:** the API is out until it's back, so `kubectl` and the `jarvis` commands that read the cluster fail; running pods go on serving.
+
+Right after either, `jarvis verify` fails until the cluster is back, naming what it waits on.
 
 ## What ages
 
@@ -35,7 +37,7 @@ Nodes install security updates on their own and never reboot on their own. `jarv
 
 ## A new Ubuntu release
 
-Core supports the releases in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`); `jarvis site` warns of any other. Moving a node to a new release is a rebuild onto it ([Rebuild a dead node](backups.md#rebuild-a-dead-node)), not `do-release-upgrade` under a running k3s. A single node whose backups share its OS disk needs the off-host copy, or a data disk, first: the reinstall takes the local backups with it.
+Moving a node to a newer release in `ubuntu_releases` is a rebuild onto it ([Rebuild a dead node](backups.md#rebuild-a-dead-node)), not `do-release-upgrade` under a running k3s. Reinstalling the backup node takes its local backups with it, unless they're on a data disk or in the off-host copy.
 
 ## The controller
 

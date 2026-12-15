@@ -163,13 +163,13 @@ An app's backups are on unless its entry in `values/apps.yaml` sets `backups: fa
 
 1. `jarvis secrets --env <env>` seals each credential an app needs and lacks, while app hosting is listed. A second run changes nothing; a recorded file that has gone missing is refused, since its repositories open only with the first password.
 2. `jarvis render --env <env>` registers it. Commit and push.
-3. `restic-apps` restarts with the new user. A PVC that existed before: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-<name> <pvc> backup-credential=registered --overwrite`.
+3. `restic-apps` restarts with the new user. A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-<name> <pvc> backup-credential=registered --overwrite`.
 4. `jarvis verify --env <env>` passes; the next `restic-check` prints `PASS ns-app-<name>/pvc-<pvc>`.
 
 **Retire an app.**
 
 1. To keep data written since the last scheduled backup, back it up first, as [Back up a volume now](backups.md#back-up-a-volume-now) says.
-2. Take it out of `apps` in `values/apps.yaml` and delete `secrets/app-<name>/` (`jarvis validate` fails a sealed file nothing reads), re-render, commit and push. Once Flux has pruned its App, `jarvis app remove <name>` deletes its credential's Secret with the rest of the app ([Turn it off](#turn-it-off)). To keep the app with its backups off, set its `backups: false` instead, and delete the Secret yourself: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups delete secret backups-restic-app-<name>` (Flux does not prune it). Git history keeps the credential: restore the file before listing the name again, and its repositories open again.
+2. Take it out of `apps` in `values/apps.yaml` and delete `secrets/app-<name>/` (`jarvis validate` fails a sealed file nothing reads), re-render, commit and push. Once Flux has pruned its App, `jarvis app remove <name>` deletes its credential's Secret with the rest of the app ([Turn it off](#turn-it-off)). To keep the app with its backups off, set its `backups: false` instead, delete `secrets/app-<name>/`, and delete the Secret yourself: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups delete secret backups-restic-app-<name>` (Flux does not prune it). Git history keeps the credential: restore the file before listing the name again, and its repositories open again.
 3. Once the data is not needed, remove `<backup_path>/restic/ns-app-<name>` as root on the backup node. Until then `restic-check` and `restic-offsite` print a `FAIL` for it.
 
 With the off-host copy, an app's repositories are copied off-host with its own password. Reading one back into the drill namespace: [the off-host copy's contract](../core/feature/offsite-backup-copy/CONTRACT.md#restore-from-it-into-the-drill-namespace); onto a new disk with the rest: [Data disk lost](backups.md#rebuild-a-dead-node).

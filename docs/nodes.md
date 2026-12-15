@@ -4,7 +4,7 @@ A node, ready for [`jarvis node prep`](deploy.md#prepare-a-node).
 
 ## What a node needs
 
-- **amd64.** `jarvis site` refuses any other architecture; the controller may be arm64.
+- **amd64.** `jarvis site` refuses any other architecture.
 - **Ubuntu Server** at a release in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`; `jarvis site` warns of any other), with the OpenSSH server and a login that can `sudo`.
 - **One network interface up:** k3s registers the default route's address and carries pod traffic between nodes on it.
 - **A fixed address,** by a DHCP reservation or a static one: k3s breaks when a node's address changes.
@@ -26,15 +26,15 @@ sudo systemctl daemon-reload && sudo udevadm settle && sudo mount /var/lib/jarvi
 findmnt /var/lib/jarvis
 ```
 
-If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk. A replacement disk starts empty: on the backup node, follow [Data disk lost](backups.md#rebuild-a-dead-node) before `jarvis site`.
+If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).
 
 ## Three nodes
 
 A control plane that keeps the backups, and two nodes that run the apps and serve the LAN:
 
 ```bash
-jarvis init my-clusters --env home --domain home.lan --repo-url "$REPO_URL" \
+jarvis init my-clusters --env home --domain home.lan --repo-url <url> \
   --node node1.home.lan:control_plane,backup --node node2.home.lan:workers,edge --node node3.home.lan:workers,edge
 ```
 
-Then `jarvis node prep` each host, and `jarvis up`. Apps and their volumes run on node2 and node3, and the LAN's DNS points `home.lan` at both ([roles](concepts.md#nodes-and-roles)). The one control plane's reboot is an API outage ([while a node reboots](operations.md#while-a-node-reboots)).
+Then go on as [New env](deploy.md#new-env) says. Apps and their volumes run on node2 and node3, and `*.home.lan` (or, with App DNS, the forward of `home.lan`) points at both ([roles](concepts.md#nodes-and-roles)). While one reboots: [operations.md](operations.md#while-a-node-reboots).

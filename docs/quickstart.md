@@ -31,7 +31,7 @@ export PATH="$HOME/.local/bin:$PATH"
 mise exec uv -- uv tool install "git+https://github.com/gordoncooper/jarvis@$JARVIS_VERSION"
 ```
 
-Both live in `~/.local/bin`, which Ubuntu puts on your `PATH` at login; on macOS, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`.
+Both live in `~/.local/bin`, which new shells need on their `PATH` too (on macOS, add the `export` line to `~/.zshrc`).
 
 ## 3. Write your repository
 
@@ -91,6 +91,6 @@ jarvis verify --smoke
 ## Next
 
 - **Another cluster in the same repository:** `jarvis env add lab --domain lab.lan --node <host>`, which prints lab's own recovery key and deploy key (as in step 3). Then `jarvis node prep <host> --env lab --login-user "$LOGIN"`, commit and push, and `jarvis up --env lab`.
-- **Day 2:** install Renovate's GitHub App on the repository. It opens a pull request for each new core or app release, which CI renders and checks; merge it, then `git pull` and `jarvis up`. The whole routine: [operations.md](operations.md).
+- **Day 2:** install Renovate's GitHub App on the repository, and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)). Renovate opens a pull request for each new core or app release, which CI renders and checks; merge it, then `git pull` and `jarvis up`. The whole routine: [operations.md](operations.md).
 - **A hosted app, or recovery:** [deploy.md](deploy.md), [add-a-hosted-app.md](add-a-hosted-app.md), [backups.md](backups.md), [secrets.md](secrets.md).
-- **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`), which installs the same tools and mounts your age keys, kubeconfigs and SSH keys.
+- **Another machine, or a teammate:** open the repository in its devcontainer (`.devcontainer/`), which installs the same tools and mounts the age keys, kubeconfigs and SSH keys of the machine it runs on.
