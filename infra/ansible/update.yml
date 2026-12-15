@@ -25,10 +25,11 @@
     - name: Update this node
       ansible.builtin.import_tasks: tasks/update-node.yml
 
-- name: Update the control plane
+- name: Update the control plane, one at a time
   hosts: control_plane
   become: true
   gather_facts: false
+  serial: 1
   any_errors_fatal: true
   tasks:
     - name: Update this node

@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Make the e2e job's throwaway env in this checkout, as jarvis init writes one.
-
-The env is written by jarvis init's own code (jarvis/env/scaffold.py) with its secrets sealed to
---key-file, a throwaway age key it makes as jarvis init does, which lives only on the runner. It is
-core only, or with --every-feature every feature core holds, edited as an owner would: the example
-apps (jarvis/kit/examples-apps.yaml), and alerts and the off-host copy sealed to the sample's
-in-cluster targets. Its root source is --repo-url at --ref, until the job points it at the env's
-own repository on the runner (ci/e2e/env-repo), and its core source the same URL at --core-ref
-(default --ref): the commit under test. Nothing here talks to a cluster. The render reads the app
-files at their tags from APPS_REPO, or the apps repository.
-
-  ci/e2e/make-env --env e2e --repo-url https://github.com/<owner>/<repo> --ref refs/heads/<branch> \\
-    --key-file <path> --node <node>
-"""
+"""Make the e2e job's throwaway env in this checkout with jarvis init's code, sealed to --key-file."""
 
 from __future__ import annotations
 
@@ -38,7 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--core-ref", help="The core source's ref (default: --ref)")
     parser.add_argument("--every-feature", action="store_true", help="Turn every feature on; core only by default")
     parser.add_argument("--key-file", required=True, type=Path)
-    parser.add_argument("--node", required=True, help="The cluster's one node name, the env's one host")
+    parser.add_argument("--node", required=True, action="append",
+                        help="A k3d node's name and its roles, <name>:<role>,<role>: one inventory host each")
     args = parser.parse_args(argv)
     if (ROOT / "envs" / args.env).exists():
         raise SystemExit(f"envs/{args.env} exists")
@@ -50,8 +38,8 @@ def main(argv: list[str] | None = None) -> int:
         core_url=args.repo_url,
         core_tag="",
         core_ref=args.core_ref or args.ref,
-        # The one k3d node, with the roles the job labels it with.
-        nodes=[scaffold.Node.parse(f"{args.node}:control_plane,backup,edge", only=True)],
+        # A lone bare node gets every role but gpu, as jarvis init gives it.
+        nodes=[scaffold.Node.parse(node, only=len(args.node) == 1) for node in args.node],
         ssh_user="e2e",
         features=list(sample.ALL_FEATURES) if args.every_feature else [],
         age_key_file=str(args.key_file),
