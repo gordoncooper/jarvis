@@ -14,14 +14,11 @@ the upgrade.
 - `jarvis render` writes, beside a tag pin, the commit that tag names in the core it runs from, as the
   core source's `ref.commit` in `flux/sync.yaml`, and Flux checks that commit out: a tag moved after a
   render reaches no cluster until a render pins its new commit. That source reads hourly, where it
-  read every minute; a move still applies at once. A `--core` checkout at another commit renders the
-  same commit while it has the tag; a branch pin, or a core without the tag, names no commit.
+  read every minute; a move still applies at once.
 - Each command runs its core from `~/.cache/jarvis/core/<tag>-<commit>`, one checkout per commit,
   where it used `~/.cache/jarvis/core/<tag>`: the commit the env's render pins, with no fetch once
   cached, or else the tag's commit now, with a `WARN` naming both when they differ; where that can't
   be read, the tag's newest cached checkout, with a `WARN`. The runbooks name the new folder.
-- After a core tag moves upstream, an instance PR's env job fails its render check, since it renders
-  the tag's new commit, while the controller goes on running the commit the env's render pins.
 - `jarvis init` pins the instance's CI caller by the commit its tag names in the core it runs from,
   with its tag in a comment (`instance.yml@<commit> # <tag>`), which Renovate moves together. The
   preset stays pinned by tag, since Renovate can't move a preset pinned by commit.
