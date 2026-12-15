@@ -7,6 +7,8 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.10
+
 ### Changed
 
 - `jarvis render` pins core by the commit its tag names, beside the tag (`commit:` in `flux/sync.yaml`),
@@ -16,7 +18,7 @@ the upgrade.
 - Flux checks the Flux Operator chart's signature.
 - `jarvis node update`'s drain runs for its whole `update_drain_timeout` (300 s), where it gave up at about
   half, and a pod a budget holds no longer keeps others on the node. Held past it, the run warns, naming
-  each budget that allows no disruption, and goes on with that pod still there, where it stopped.
+  each budget that allows no disruption, and goes on with that pod still there.
 - `REBOOT PENDING` names `jarvis node update`; `restic-check` the command that removes a repository a
   retired app or feature left; and `jarvis verify`'s `App DNS names` every edge node's address.
 
@@ -33,11 +35,9 @@ the upgrade.
 ### Upgrading
 
 An env on v0.8.9 needs the pin and a render ([docs/operations.md](docs/operations.md#updates)), and
-`data_disk` removed from each host in `inventory/hosts.yml`, which `jarvis validate` now refuses. To pin
-an older instance's CI caller by commit, write `instance.yml@<commit> # <tag>` for `instance.yml@<tag>` in
-`.github/workflows/ci.yml`. Install this release's CLI (the Quickstart's `uv tool install`): an older one
-caches core in `~/.cache/jarvis/core/<tag>`, not where the runbooks look. Then delete those folders:
-nothing reads them.
+before them `data_disk` removed from each host in `inventory/hosts.yml`, which `jarvis validate` now
+refuses. Install this release's CLI (the Quickstart's `uv tool install`): an older one caches core in
+`~/.cache/jarvis/core/<tag>`, not where the runbooks look.
 
 ## v0.8.9
 
