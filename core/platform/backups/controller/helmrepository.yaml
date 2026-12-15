@@ -8,4 +8,5 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 30m
+  # Flux checks no signature on a Helm repository's chart; backube publishes only PGP provenance.
   url: https://backube.github.io/helm-charts

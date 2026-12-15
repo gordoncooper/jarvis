@@ -654,9 +654,8 @@ def _run(
             "create drill namespace",
         )
         started = True
-        claim = _pvc()
-        claim["metadata"]["annotations"] = {}
-        _apply(kubectl, claim, "create drill PVC")
+        # Paused until the writer has written, so the source's first backup holds the payload.
+        _apply(kubectl, _pvc(), "create paused drill PVC")
         _apply(
             kubectl,
             _volume_pod(
@@ -677,16 +676,26 @@ def _run(
             raise DrillError("writer checksum mismatch")
         _line(f"ORIGINAL volume checksum {original}")
 
-        _delete(kubectl, "replicationsource", PVC, NAMESPACE)
+        # A source that has never synced syncs as soon as it is not paused.
+        _ok(kubectl(["annotate", "pvc", PVC, "-n", NAMESPACE, "backup-"]), "lift the drill PVC's pause")
 
         def source() -> dict | None:
             proc = kubectl(
                 ["get", "replicationsource", PVC, "-n", NAMESPACE, "-o", "json"]
             )
             if proc.returncode:
-                if not_found(proc):
-                    return None
-                raise DrillError(f"read ReplicationSource: {reason(proc)}")
+                if not not_found(proc):
+                    raise DrillError(f"read ReplicationSource: {reason(proc)}")
+                # Kyverno makes it once the claim binds, unless something deleted the namespace under the drill.
+                namespace = kubectl(["get", "namespace", NAMESPACE, "-o", "json"])
+                if not not_found(namespace):
+                    try:
+                        metadata = json_object(namespace, f"read namespace {NAMESPACE}").get("metadata") or {}
+                    except EnvError as exc:
+                        raise DrillError(str(exc)) from exc
+                    if not metadata.get("deletionTimestamp"):
+                        return None
+                raise DrillError(f"namespace {NAMESPACE} went away while the drill waited for its backup")
             try:
                 return json_object(proc, "read ReplicationSource")
             except EnvError as exc:

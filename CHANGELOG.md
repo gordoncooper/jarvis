@@ -7,6 +7,59 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node), when the data disk is lost, copies
+  back the repository of each claim that backs up: one annotated `backup: none` has none to copy.
+- `jarvis render` writes, beside a tag pin, the commit that tag names in the core it runs from, as the
+  core source's `ref.commit` in `flux/sync.yaml`, and Flux checks that commit out: a tag moved after a
+  render reaches no cluster until a render pins its new commit. That source reads hourly, where it
+  read every minute; a move still applies at once.
+- Each command runs its core from `~/.cache/jarvis/core/<tag>-<commit>`, one checkout per commit,
+  where it used `~/.cache/jarvis/core/<tag>`: the commit the env's render pins, with no fetch once
+  cached, or else the tag's commit now, with a `WARN` naming both when they differ; where that can't
+  be read, the tag's newest cached checkout, with a `WARN`. The runbooks name the new folder.
+- `jarvis init` pins the instance's CI caller by the commit its tag names in the core it runs from,
+  with its tag in a comment (`instance.yml@<commit> # <tag>`), which Renovate moves together. The
+  preset stays pinned by tag, since Renovate can't move a preset pinned by commit.
+- The instance preset (`renovate/instance.json`) takes core releases from the repository's
+  published GitHub releases, not its tags, so a stray tag opens no PR, and opens one PR per minor for
+  an env more than a minor behind, merged oldest first.
+- Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
+  cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
+- `jarvis node update`'s drain, held past its bound, warns, naming each budget that allows no
+  disruption, and goes on, where it stopped the run: the node then reboots, or restarts k3s, with the
+  held pods still on it.
+
+### Fixed
+
+- `jarvis drill` holds its claim's backup until its writer has written, so a mover no longer breaks
+  the repository, and fails at once when its namespace goes away mid-wait.
+- `jarvis restore --all` resumes each app's Flux Kustomization only once the rebuild hold and its
+  claims' pauses are lifted, or the run stops short; one it can't restore stays suspended, its resume
+  command printed.
+- `jarvis node update --help` shows `node update`'s options, where it showed `node prep`'s.
+- For a minute after an API server starts, `app-file` refuses only in app namespaces, where it refused
+  pods, workloads, claims and routes in every namespace.
+
+### Removed
+
+- The host flag `data_disk` and the `node-disk` role and tag: `jarvis site` checks no data disk, and
+  k3s still stays down on a host whose data disk didn't mount ([docs/nodes.md](docs/nodes.md)).
+
+### Upgrading
+
+An env on v0.8.9 needs the pin and a render (`docs/releasing.md`, "Move an env to a release");
+the render adds `commit:` under the core source in `flux/sync.yaml`. Remove `data_disk` from
+each host in `inventory/hosts.yml`, with the pin or before it: this release's
+`jarvis validate` refuses it. An instance made by an older
+`jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
+replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
+commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,
+on a branch of its own. The cache's new folders come with this release's installed CLI (`uv tool
+install`, as the Quickstart's step 2 does); with an older one, commands still run, from
+`~/.cache/jarvis/core/<tag>`. Once it is installed, delete those `<tag>` folders: nothing reads them.
+
 ## v0.8.9
 
 ### Changed
@@ -1414,7 +1467,7 @@ Kustomizations on the new App schema; move the app pins, or rebuild it.
   `make verify` now expects a successful copy within about two hours.
 - The instance preset makes a core release one PR: every env's `core_git_ref`, the instance
   workflow and the preset's own ref (group `jarvis core`). An app release still opens one PR
-  per env, now named after the env (`renovate/env-01-notes-0.x`), not its `values` folder.
+  per env, now named after the env (`renovate/<env>-notes-0.x`), not its `values` folder.
 - The instance workflow's header adds `workflow_dispatch:` to the caller, to re-check on
   demand.
 
@@ -1432,7 +1485,7 @@ In this order, on the controller, for each instance repository:
    `mise use -g uv`, then
    `mise exec -- uv tool install "git+https://github.com/<owner>/jarvis@v0.5.0"`.
    From then on run `jarvis` from inside the instance repository, in place of
-   `make … ENV=… INSTANCE=…` from a core checkout: `make site ENV=env-01 INSTANCE=<path>` is
+   `make … ENV=… INSTANCE=…` from a core checkout: `make site ENV=<env> INSTANCE=<path>` is
    `jarvis site`, `make restore APP=<ns>` is `jarvis restore --app <ns>`, `make bootstrap-secrets`
    is `jarvis secrets`, and so on (`jarvis --help`). The core checkout on the controller is no
    longer needed for operating an env.

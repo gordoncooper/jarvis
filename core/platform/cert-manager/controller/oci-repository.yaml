@@ -12,6 +12,7 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
+  # No spec.verify: cert-manager signs its chart with its own key over SHA-512, which Flux's key check (SHA-256) can't verify.
   url: oci://quay.io/jetstack/charts/cert-manager
   ref:
     tag: "v1.21.3"

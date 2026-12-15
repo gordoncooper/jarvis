@@ -6,13 +6,14 @@
   "gitIgnoredAuthors": ["jarvis-render@noreply.invalid"],
   "packageRules": [
     {
-      "description": "A core release is one PR per env: its core_git_ref. Core's instance workflow renders that env's flux/ at the new tag and pushes it to the PR.",
+      "description": "A core release is one PR per env and per minor: its core_git_ref, so an env more than one minor behind gets one PR per minor, merged oldest first, each with its own Upgrading. Core's instance workflow renders that env's flux/ at the new tag, with its commit, and pushes it to the PR.",
       "groupName": "jarvis core",
       "matchDepTypes": ["jarvis-core"],
+      "separateMultipleMinor": true,
       "prBodyNotes": ["Follow this release's **Upgrading** notes in core's `CHANGELOG.md`."]
     },
     {
-      "description": "The instance workflow (uses: <owner>/jarvis/.github/workflows/instance.yml@<tag>) and this preset's own ref move together, in a PR of their own: the workflow checks each env with the core that env pins, so it may move before or after any env. Merge it first when a release's Upgrading says so.",
+      "description": "The instance workflow (uses: <owner>/jarvis/.github/workflows/instance.yml@<commit> # <tag>, or @<tag> from an older jarvis init) and this preset's own ref move together, in a PR of their own: the workflow checks each env with the core that env pins, so it may move before or after any env. Merge it first when a release's Upgrading says so.",
       "groupName": "jarvis core workflow and preset",
       "matchManagers": ["github-actions", "renovate-config"],
       "matchDepNames": ["/^[^/]+/jarvis$/"]
@@ -42,13 +43,13 @@
   "customManagers": [
     {
       "customType": "jsonata",
-      "description": "The core tag an env pins: core_git_ref in values/cluster-vars.yaml, from core_git_repo_url on GitHub. Renovate reads the file as YAML, so key order and layout don't matter.",
+      "description": "The core tag an env pins: core_git_ref in values/cluster-vars.yaml, from core_git_repo_url on GitHub, among core's published releases, so a stray tag opens no PR. Renovate reads the file as YAML, so key order and layout don't matter.",
       "fileFormat": "yaml",
       "managerFilePatterns": ["/^envs\\/[^/]+\\/values\\/cluster-vars\\.yaml$/"],
       "matchStrings": [
         "$[$contains(core_git_repo_url, /^https:\\/\\/github\\.com\\/[^\\/\\s]+\\/[^\\/\\s]+$/) and $contains(core_git_ref, /^refs\\/tags\\/v\\d+\\.\\d+\\.\\d+$/)].{\"depName\": $replace(core_git_repo_url, /^https:\\/\\/github\\.com\\/|\\.git$/, \"\"), \"currentValue\": $substringAfter(core_git_ref, \"refs/tags/\")}"
       ],
-      "datasourceTemplate": "github-tags",
+      "datasourceTemplate": "github-releases",
       "depTypeTemplate": "jarvis-core"
     },
     {

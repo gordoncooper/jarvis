@@ -108,6 +108,6 @@
     fail_msg: >-
       The k3s server token on {{ inventory_hostname }} differs from the sealed token in
       {{ k3s_token_file | basename }}. Nothing was changed. Seal this node's token, or follow
-      the rebuild steps in core/platform/backups/CONTRACT.md.
+      docs/backups.md, Rebuild a dead node.
     quiet: true
   when: k3s_mode == 'server'

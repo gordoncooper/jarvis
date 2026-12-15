@@ -1,20 +1,15 @@
-"""The constructed inventory: data_disk stays a host var with no group, and site.yml refuses the env hosts file alone."""
+"""The constructed inventory: site.yml refuses the env hosts file alone."""
 
 from __future__ import annotations
 
-import json
-import subprocess
 from pathlib import Path
 
 import yaml
 from ansible_role_proof import (
-    ANSIBLE_DIR,
     changed,
     failed_task,
     inventory_path,
     playbook,
-    role_groups,
-    roles_inventory_path,
     site_vars_file,
 )
 from conftest import require_cli
@@ -38,14 +33,3 @@ def test_env_hosts_file_alone_fails_before_any_change(tmp_path: Path) -> None:
     assert changed(run) == dict.fromkeys(yaml.safe_load(hosts.read_text(encoding="utf-8"))["all"]["hosts"], 0)
     assert "roles.yml" not in run.output
 
-
-def test_data_disk_is_a_host_var_with_no_group(tmp_path: Path) -> None:
-    """A host's data_disk: true reaches node-disk as a host var, and no group is made from it."""
-    require_cli("ansible-inventory")
-    hosts = tmp_path / "hosts.yml"
-    hosts.write_text("all:\n  hosts:\n    n1:\n      node_roles: [control_plane]\n      data_disk: true\n", encoding="utf-8")
-    assert role_groups(hosts, roles_inventory_path()) == {"control_plane": {"n1"}}
-    host = subprocess.run(["ansible-inventory", "--host", "n1", "-i", str(hosts), "-i", str(roles_inventory_path())],
-                          cwd=ANSIBLE_DIR, capture_output=True, text=True, check=False)
-    assert host.returncode == 0, host.stderr
-    assert json.loads(host.stdout)["data_disk"] is True

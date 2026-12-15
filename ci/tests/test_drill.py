@@ -81,7 +81,7 @@ class Cluster:
     forbidden: str | None = None  # the name of an object no get may read
     probe_log: str = "ABSENT\n"
     writer_sum: str = SUM
-    synced: bool | None = True  # None: Kyverno hasn't made the drill's ReplicationSource again
+    synced: bool | None = True  # None: Kyverno hasn't made the drill's ReplicationSource
     pending: str | None = None  # the name of a pod that stays Pending, its container not ready
     restore_fails: str | None = None  # jarvis restore exits 1, saying this on stderr ("": nothing)
     reader_sum: str = SUM
@@ -90,6 +90,11 @@ class Cluster:
     cleanup_signal: int | None = None  # a signal while cleanup deletes the namespace
     cleanup_fails: bool = False
     stuck: str | None = None  # the name of an object whose delete times out
+    writer_reads: int = 0  # how many reads of the writer pod show it still running, its image pulling
+    namespace_goes: str | None = None  # "deleted" or "terminating": platform-drill, once the drill waits for its backup
+    claim_paused: bool | None = None
+    raced: bool = False  # a mover ran restic init while the writer ran, so the repository holds keys and no config
+    source_reads: int = 0
     calls: list[list[str]] = field(default_factory=list)
     changes: list[str] = field(default_factory=list)
     applied: list[dict] = field(default_factory=list)
@@ -104,16 +109,25 @@ class Cluster:
             failing = {"conditions": [{"type": "Synchronizing", "status": "True", "reason": "SyncInProgress",
                                        "message": "Synchronization in-progress"}],
                        "latestMoverStatus": {"result": "Failed", "logs": "open repository\nFatal: unable to open config file\n"}}
-            synced = {"lastSyncTime": "2026-10-31T00:00:00Z"} if self.synced else failing
+            if self.raced:
+                failing["latestMoverStatus"]["logs"] = "Fatal: create key in repository failed: repository already contains keys\n"
+            # A paused source never syncs.
+            synced = {"lastSyncTime": "2026-10-31T00:00:00Z"} if self.synced and not self.raced and not self.claim_paused else failing
             objects[("replicationsource", "platform-drill", "drill")] = {"status": synced}
         if self.hold:
             objects[("configmap", "kube-system", drill_tool.HOLD_NAME)] = {"data": {"repos": "ns-demo/pvc-data\n"}}
         if self.namespace:
-            objects[("namespace", None, "platform-drill")] = {"metadata": {"name": "platform-drill"}}
+            gone = {"deletionTimestamp": "2026-10-31T00:00:00Z"} if self.namespace_goes == "terminating" else {}
+            objects[("namespace", None, "platform-drill")] = {"metadata": {"name": "platform-drill", **gone}}
         for namespace, name in self.pods:
             failed = (name == "jarvis-drill-repo-cleanup" and self.cleanup_fails) or (
                 name == "drill-etcd-restore" and not self.etcd_log.startswith("ETCD "))
             status = {"phase": "Failed" if failed else "Succeeded"}
+            if name == "drill-writer" and self.writer_reads:
+                self.writer_reads -= 1
+                status = {"phase": "Running"}
+                # Kyverno made the claim's source when the writer bound it; a source not paused runs its mover now.
+                self.raced = self.raced or not self.claim_paused
             if name == self.pending:
                 status = {"phase": "Pending", "conditions": [{"type": "PodScheduled", "status": "True"}, {
                     "type": "Ready", "status": "False", "reason": "ContainersNotReady",
@@ -133,6 +147,8 @@ class Cluster:
             self.changes.append(f"{argv[0]} {doc['kind']} {where}")
             if doc["kind"] == "Namespace":
                 self.namespace = True
+            elif doc["kind"] == "PersistentVolumeClaim":
+                self.claim_paused = (meta.get("annotations") or {}).get("backup") == "paused"
             elif doc["kind"] == "Pod":
                 if argv[0] == "create" and (meta["namespace"], meta["name"]) in self.pods:
                     return completed(argv, returncode=1, stderr=f'pod "{meta["name"]}" already exists')
@@ -151,11 +167,18 @@ class Cluster:
                 self.pods = {pod for pod in self.pods if pod[0] != "platform-drill"}
             elif argv[:2] == ["delete", "pod"]:
                 self.pods = self.pods - {(namespace, argv[2])}
+            if argv[:2] == ["annotate", "pvc"]:
+                self.claim_paused = "backup=paused" in argv
             if argv[0] in ("annotate", "delete"):
                 return completed(argv, "done\n")
             return completed(argv, returncode=1, stderr=f"unexpected kubectl: {argv}")
         if self.interrupt and argv[:3] == ["get", "pod", "drill-reader"] and (namespace, argv[2]) in self.pods:
             signal.getsignal(self.interrupt)(self.interrupt, None)
+        if argv[:2] == ["get", "replicationsource"]:
+            self.source_reads += 1
+            assert self.source_reads < 5, "drill keeps waiting on a backup that cannot come"
+            if self.namespace_goes:
+                self.namespace, self.synced = self.namespace_goes == "terminating", None
         if argv[0] == "get" and argv[2] == self.forbidden:
             return completed(argv, returncode=1, stderr=_FORBIDDEN)
         if argv[0] == "logs":
@@ -175,8 +198,8 @@ class Cluster:
 
 
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: Cluster, *, repo_marker: str = "env-test",
-         instance_marker: str | None = None, **flags: bool) -> int:
-    """Run drill (cleanup-only, by flags) for env-test on cluster from a checkout and an optional INSTANCE with the given markers; its waits give up at once."""
+         instance_marker: str | None = None, wait: float = 0, **flags: bool) -> int:
+    """Run drill (cleanup-only, by flags) for env-test on cluster from a checkout and an optional INSTANCE with the given markers; its waits poll at once and give up after wait seconds."""
     write_env_marker(tmp_path, "env-test", repo_marker)
     monkeypatch.setattr(drill_tool, "REPO_ROOT", tmp_path)
     if instance_marker is None:
@@ -184,7 +207,8 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: Cluster, *, r
     else:
         write_env_marker(tmp_path / "instance", "env-test", instance_marker)
         monkeypatch.setenv("INSTANCE", str(tmp_path / "instance"))
-    monkeypatch.setattr(drill_tool, "WAIT_SECONDS", 0)
+    monkeypatch.setattr(drill_tool, "WAIT_SECONDS", wait)
+    monkeypatch.setattr(drill_tool, "POLL_SECONDS", 0)
     # drill leaves SIGINT to Python's default handler, which a run started in the background inherits as ignored.
     previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
@@ -208,7 +232,7 @@ _PROBE = ["create Pod platform-backups/jarvis-drill-repo-probe",
           f"delete pod jarvis-drill-repo-probe -n platform-backups {_BOUNDED}"]
 _TO_WRITER = [*_PROBE, "apply Namespace platform-drill", "apply PersistentVolumeClaim platform-drill/drill",
               "apply Pod platform-drill/drill-writer"]
-_TO_SYNC = [*_TO_WRITER, f"delete replicationsource drill -n platform-drill {_WAIT}"]
+_TO_SYNC = [*_TO_WRITER, "annotate pvc drill -n platform-drill backup-"]
 _TO_RESTORE = [*_TO_SYNC, "annotate pvc drill -n platform-drill backup=paused --overwrite",
                f"delete pod drill-writer -n platform-drill {_WAIT}", f"delete pvc drill -n platform-drill {_WAIT}",
                "apply PersistentVolumeClaim platform-drill/drill",
@@ -237,8 +261,30 @@ def test_drill_restores_a_scratch_volume_and_the_etcd_copy_then_cleans_up(
         "configmap", "cronjob", "deployment", "namespace", "pod", "replicationsource"}
     assert [doc["metadata"] for doc in cluster.applied if doc["kind"] != "Pod"] == [
         {"name": "platform-drill", "labels": {"jarvis.io/layer": "platform"}},
-        {"name": "drill", "namespace": "platform-drill", "annotations": {}},
+        {"name": "drill", "namespace": "platform-drill", "annotations": {"backup": "paused"}},
         {"name": "drill", "namespace": "platform-drill", "annotations": {"backup": "paused"}}]
+
+
+def test_drill_keeps_its_claim_paused_until_a_slow_writer_has_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A mover starts restic init while the writer's image still pulls, leaving keys and no config, so no backup ever finishes."""
+    cluster = Cluster(writer_reads=3)
+    assert _run(tmp_path, monkeypatch, cluster, wait=60) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "PASS drill cleanup complete"
+    assert (cluster.writer_reads, cluster.raced, cluster.changes) == (0, False, [*_TO_ETCD, *_CLEANUP])
+
+
+@pytest.mark.parametrize("goes", ["deleted", "terminating"])
+def test_drill_fails_at_once_when_its_namespace_goes(
+    goes: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A drill whose namespace something else deleted, or is deleting, waits out its backup's timeout for a source that can't come back."""
+    cluster = Cluster(namespace_goes=goes)
+    assert _run(tmp_path, monkeypatch, cluster, wait=600) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        _RESTORING[0], "FAIL drill: namespace platform-drill went away while the drill waited for its backup"]
+    assert (cluster.source_reads, cluster.changes) == (1, [*_TO_SYNC, *_CLEANUP])
 
 
 _IMAGE = _pod_spec(_CRONJOB)["containers"][0]["image"]
@@ -308,7 +354,7 @@ def test_drill_pods_run_cores_image_placed_as_the_live_templates(
                      "platform-drill/drill: Synchronizing True: Synchronization in-progress; latest mover Failed: Fatal: "
                      "unable to open config file"], [*_TO_SYNC, *_CLEANUP], id="no-fresh-backup"),
         pytest.param({"synced": None}, 1, [_RESTORING[0], "FAIL drill: fresh volume backup: timed out; ReplicationSource "
-                     "platform-drill/drill: it does not exist"], [*_TO_SYNC, *_CLEANUP], id="source-not-made-again"),
+                     "platform-drill/drill: it does not exist"], [*_TO_SYNC, *_CLEANUP], id="source-not-made"),
         pytest.param({"restore_fails": ""}, 1, [*_RESTORED, "FAIL drill: jarvis restore failed"],
                      [*_TO_RESTORE, *_CLEANUP], id="restore-fails"),
         pytest.param({"reader_sum": OTHER}, 1, [*_RESTORED, "FAIL drill: restored volume checksum mismatch"],

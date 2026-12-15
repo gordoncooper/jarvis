@@ -50,7 +50,6 @@ _FLUX_NS = "kustomize.toolkit.fluxcd.io/namespace"
 HOLD_NAMESPACE = "kube-system"
 HOLD_NAME = "backup-rebuild-hold"
 _DONE_PHASES = {"Succeeded", "Failed"}
-# local-path is WaitForFirstConsumer: an unbound claim's volume is made on its restore mover's node.
 _NODE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
 
 Kubectl = Callable[..., CompletedProcess[str]]
@@ -202,7 +201,6 @@ def _replication_source(kubectl: Kubectl, namespace: str, pvc: str) -> dict | No
 
 
 def _source_unpaused(kubectl: Kubectl, namespace: str, pvc: str) -> bool:
-    """Missing is not ready. A missing source is not an unpaused source."""
     body = _replication_source(kubectl, namespace, pvc)
     if body is None:
         return False
@@ -330,15 +328,17 @@ def _cronjob_owns(cronjob: dict, pvc: str) -> bool:
     return _claim_in_pod_spec(template, pvc)
 
 
-def _suspend(kubectl: Kubectl, owners: list[dict], state: _Quiesce) -> None:
+def _suspend(kubectl: Kubectl, owners: list[dict], state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None:
     refs: list[tuple[str, str]] = []
     for obj in owners:
         ref = _flux_ref(obj)
         if ref is not None and ref not in refs:
             refs.append(ref)
-    known = set(state.kustomizations)
     for ref_ns, ref_name in refs:
-        if (ref_ns, ref_name) in known:
+        if held_back is not None and (ref_ns, ref_name) in held_back:
+            # An earlier PVC of this run left it suspended: it is this PVC's to resume or print now.
+            held_back.remove((ref_ns, ref_name))
+            state.kustomizations.append((ref_ns, ref_name))
             continue
         body = _load_if_present(
             kubectl(["get", "kustomization", ref_name, "-n", ref_ns, "-o", "json"]),
@@ -418,7 +418,9 @@ def _scale_kind(
         )
 
 
-def _quiesce(kubectl: Kubectl, namespace: str, pvc: str, pvc_body: dict, state: _Quiesce) -> None:
+def _quiesce(
+    kubectl: Kubectl, namespace: str, pvc: str, pvc_body: dict, state: _Quiesce, held_back: list[tuple[str, str]] | None
+) -> None:
     deployments = _items(kubectl, "deployment", namespace)
     statefulsets = _items(kubectl, "statefulset", namespace)
     cronjobs = _items(kubectl, "cronjob", namespace)
@@ -426,7 +428,7 @@ def _quiesce(kubectl: Kubectl, namespace: str, pvc: str, pvc_body: dict, state: 
         cronjob for cronjob in cronjobs if _cronjob_owns(cronjob, pvc)
     ]
     owners = [pvc_body, *deployments, *statefulsets, *mounting_cronjobs]
-    _suspend(kubectl, owners, state)
+    _suspend(kubectl, owners, state, held_back)
     _suspend_cronjobs(kubectl, namespace, mounting_cronjobs, pvc, state)
     _scale_kind(
         kubectl,
@@ -475,26 +477,30 @@ def _unquiesce(kubectl: Kubectl, namespace: str, state: _Quiesce) -> None:
             f"resume cronjob {namespace}/{name}",
         )
     for ref_ns, ref_name in state.kustomizations:
-        _ok(
-            kubectl(
-                [
-                    "patch",
-                    "kustomization",
-                    ref_name,
-                    "-n",
-                    ref_ns,
-                    "--type",
-                    "merge",
-                    "-p",
-                    json.dumps({"spec": {"suspend": False}}),
-                ]
-            ),
-            f"resume kustomization {ref_ns}/{ref_name}",
-        )
+        _ok(kubectl(_resume_kustomization(ref_ns, ref_name)), f"resume kustomization {ref_ns}/{ref_name}")
     state.deployments.clear()
     state.statefulsets.clear()
     state.cronjobs.clear()
     state.kustomizations.clear()
+
+
+def _resume_kustomization(ref_ns: str, ref_name: str) -> list[str]:
+    return ["patch", "kustomization", ref_name, "-n", ref_ns, "--type", "merge", "-p", json.dumps({"spec": {"suspend": False}})]
+
+
+def _resume_line(kubeconfig: Path, ref_ns: str, ref_name: str) -> str:
+    """The printed command that resumes a Flux Kustomization."""
+    return f"{kubectl_command(kubeconfig)} patch kustomization {ref_name} -n {ref_ns} --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'"
+
+
+def _resume_kustomizations(kubectl: Kubectl, refs: list[tuple[str, str]], *, kubeconfig: Path) -> bool:
+    """Resume each Flux Kustomization, printing the command for each that would not."""
+    resumed = True
+    for ref_ns, ref_name in refs:
+        if kubectl(_resume_kustomization(ref_ns, ref_name)).returncode:
+            resumed = False
+            _line(_resume_line(kubeconfig, ref_ns, ref_name))
+    return resumed
 
 
 def kubectl_command(kubeconfig: Path) -> str:
@@ -522,10 +528,7 @@ def _print_left(
             " --type merge -p '{\"spec\":{\"suspend\":false}}'"
         )
     for ref_ns, ref_name in state.kustomizations:
-        _line(
-            f"{command} patch kustomization {ref_name} -n {ref_ns}"
-            " --type merge -p '{\"spec\":{\"suspend\":false}}'"
-        )
+        _line(_resume_line(kubeconfig, ref_ns, ref_name))
     if state.destination:
         _line(
             f"{command} delete replicationdestination restore-{pvc}"
@@ -695,11 +698,13 @@ def _restore_one(
     now: Callable[[], float],
     pause_budget_s: float,
     restore_budget_s: float,
+    held_back: list[tuple[str, str]] | None,
 ) -> None:
+    """Restore one PVC; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
     state = _Quiesce()
     try:
         current = _pvc_body(kubectl, namespace, pvc)
-        _quiesce(kubectl, namespace, pvc, current, state)
+        _quiesce(kubectl, namespace, pvc, current, state, held_back)
         _line(f"pause {namespace}/{pvc}")
         _ok(
             kubectl(["annotate", "pvc", pvc, "-n", namespace, "backup=paused", "--overwrite"]),
@@ -752,6 +757,7 @@ def _restore_one(
             if resume:
                 _resume(kubectl, namespace, pvc)
                 state.paused = False
+            _hold_back(state, held_back)
             _unquiesce(kubectl, namespace, state)
             raise NoSnapshot(namespace, pvc)
         _delete_destination(kubectl, namespace, pvc)
@@ -766,6 +772,7 @@ def _restore_one(
         if resume:
             _resume(kubectl, namespace, pvc)
             state.paused = False
+        _hold_back(state, held_back)
         _unquiesce(kubectl, namespace, state)
         _line(f"PASS restore {namespace}/{pvc} snapshot {_snapshot_id(logs)}")
     except NoSnapshot:
@@ -773,6 +780,12 @@ def _restore_one(
     except BaseException:
         _print_left(namespace, pvc, state, kubeconfig=kubeconfig)
         raise
+
+
+def _hold_back(state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None:
+    if held_back is not None:
+        held_back.extend(state.kustomizations)
+        state.kustomizations.clear()
 
 
 def _select(
@@ -1017,44 +1030,53 @@ def run(
         if node is not None and not placements:
             _line(f"node {node}: no PVC needed it")
         done: list[tuple[str, str]] = []
-        for namespace, pvc, created in chosen:
-            try:
-                _restore_one(
+        # A resumed Kustomization re-applies its claim, and Kyverno pauses the claim's source while the hold or the
+        # claim's pause is there: under a hold this run lifts, each resumes after the lift, or once the run stops short.
+        held_back: list[tuple[str, str]] = []
+        try:
+            for namespace, pvc, created in chosen:
+                try:
+                    _restore_one(
+                        kubectl,
+                        namespace,
+                        pvc,
+                        created,
+                        placement=placements.get((namespace, pvc)),
+                        as_of=override,
+                        resume=hold is None,
+                        accept_empty=f"{namespace}/{pvc}" in accepted_names,
+                        kubeconfig=kubeconfig,
+                        monotonic=clock,
+                        sleep=pause,
+                        now=stamp,
+                        pause_budget_s=pause_budget_s,
+                        restore_budget_s=restore_budget_s,
+                        held_back=held_back if all_pvcs and hold is not None else None,
+                    )
+                except NoSnapshot:
+                    accepted.append((namespace, pvc))
+                    _line(f"ACCEPT empty {namespace}/{pvc}")
+                else:
+                    restored.append((namespace, pvc))
+                done.append((namespace, pvc))
+            if hold is not None and not all_pvcs:
+                _line("HOLD still set; backup=paused remains until jarvis restore --all lifts it")
+            if all_pvcs and hold is not None:
+                retired_count = _lift_hold(
                     kubectl,
-                    namespace,
-                    pvc,
-                    created,
-                    placement=placements.get((namespace, pvc)),
-                    as_of=override,
-                    resume=hold is None,
-                    accept_empty=f"{namespace}/{pvc}" in accepted_names,
+                    hold,
+                    present,
+                    done,
+                    retired,
                     kubeconfig=kubeconfig,
                     monotonic=clock,
                     sleep=pause,
-                    now=stamp,
                     pause_budget_s=pause_budget_s,
-                    restore_budget_s=restore_budget_s,
                 )
-            except NoSnapshot:
-                accepted.append((namespace, pvc))
-                _line(f"ACCEPT empty {namespace}/{pvc}")
-            else:
-                restored.append((namespace, pvc))
-            done.append((namespace, pvc))
-        if hold is not None and not all_pvcs:
-            _line("HOLD still set; backup=paused remains until jarvis restore --all lifts it")
-        if all_pvcs and hold is not None:
-            retired_count = _lift_hold(
-                kubectl,
-                hold,
-                present,
-                done,
-                retired,
-                kubeconfig=kubeconfig,
-                monotonic=clock,
-                sleep=pause,
-                pause_budget_s=pause_budget_s,
-            )
+        finally:
+            resumed = _resume_kustomizations(kubectl, held_back, kubeconfig=kubeconfig)
+        if not resumed:
+            raise Fail("a Flux Kustomization the restore suspended did not resume")
     except Fail as exc:
         _line(
             f"SUMMARY restored={len(restored)} accepted={len(accepted)}"

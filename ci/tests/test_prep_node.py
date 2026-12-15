@@ -19,7 +19,7 @@ all:
   hosts:
     cp-1: # primary
       node_roles: [control_plane]
-      data_disk: true
+      k3s_kubelet_kube_reserved: cpu=500m
     wk-1:
       # leave this comment
       node_roles: [workers, edge]
@@ -31,7 +31,7 @@ all:
   hosts:
     node-a: # primary
       node_roles: [control_plane]
-      data_disk: true
+      k3s_kubelet_kube_reserved: cpu=500m
     wk-1:
       # leave this comment
       node_roles: [workers, edge]
@@ -337,10 +337,10 @@ def test_env_schema_checks_only_the_env_it_prepares(tmp_path: Path) -> None:
     """prep fails on another env's problems, such as its apps repository out of reach."""
     module = _load()
     shutil.copytree(sample_root(), tmp_path, dirs_exist_ok=True)
-    shutil.copytree(tmp_path / "envs" / "env-00", tmp_path / "envs" / "env-01")
+    shutil.copytree(tmp_path / "envs" / "env-00", tmp_path / "envs" / "other")
     module.run_env_schema(tmp_path, "env-00")
     with pytest.raises(module.PrepError, match="jarvis_env must match the env directory name"):
-        module.run_env_schema(tmp_path, "env-01")
+        module.run_env_schema(tmp_path, "other")
 
 
 def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:

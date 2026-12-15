@@ -14,7 +14,8 @@ from pathlib import Path
 import yaml
 
 from jarvis import features as _features
-from jarvis.paths import git_env
+from jarvis.env.pin import TAG_PREFIX, tag_commit
+from jarvis.paths import core_root, git_env
 from jarvis.schema import values as _values
 from jarvis.schema.values import env_name_ok
 from jarvis.secrets import age as _age
@@ -84,8 +85,8 @@ class EnvSpec:
     age_key_file: str = DEFAULT_KEY_FILE
     # The example hosted apps (jarvis/kit/examples-apps.yaml) on, for a first-run tour.
     examples: bool = False
-    # The full core_git_ref when it is not refs/tags/<core_tag> (e2e pins the commit under test by
-    # branch); every jarvis command runs a branch's tip, with a warning.
+    # The full core_git_ref when it is not refs/tags/<core_tag> (e2e pins the commit under test by a
+    # branch or pull request ref); every jarvis command runs a branch's tip, with a warning.
     core_ref: str = ""
 
     def check(self) -> None:
@@ -187,6 +188,9 @@ def renovate_json(spec: EnvSpec) -> str:
 
 def ci_workflow(spec: EnvSpec) -> str:
     core = _github(spec.core_url)
+    # The tag's commit in the core init runs, with the tag beside it, which Renovate moves together: a moved tag changes no instance's CI.
+    commit = tag_commit(core_root(), TAG_PREFIX + spec.core_tag)
+    caller = f"{core}/.github/workflows/instance.yml@" + (f"{commit} # {spec.core_tag}" if commit else spec.core_tag)
     return f"""name: ci
 
 # Core's instance workflow runs jarvis validate for each env with the core it pins, and renders
@@ -205,7 +209,7 @@ permissions:
 
 jobs:
   checks:
-    uses: {core}/.github/workflows/instance.yml@{spec.core_tag}
+    uses: {caller}
     with:
       render-client-id: ${{{{ vars.RENDER_CLIENT_ID }}}}
     secrets:

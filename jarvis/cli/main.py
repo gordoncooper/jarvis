@@ -6,7 +6,8 @@
 Run it from inside an instance repo (the git repository that holds envs/). --env is needed only when
 the repo holds more than one env; it may come before or after the command. A command runs at
 the core release its env pins (core_git_ref): this checkout when it is that tag, otherwise a
-checkout of the tag cached under ~/.cache/jarvis/core/, set up from that release's own lockfiles.
+checkout of the commit the env's render pins for it (the tag's own, when none is cached), cached
+under ~/.cache/jarvis/core/<tag>-<commit> and set up from that release's own lockfiles.
 An env that follows a branch runs the branch's tip the same way, with a warning. --core <path>
 runs a local core checkout instead, whatever the env pins (core development).
 
@@ -48,7 +49,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # Only what deciding which core runs needs: an installed CLI that is not the env's pin holds no
@@ -138,6 +139,8 @@ class Command:
     run: Callable[[Path, str, list[str]], int]
     # Options of its own (jarvis <command> --help shows them); otherwise its docstring is the help.
     takes_options: bool = True
+    # A subcommand whose options another function parses: "<module>:<function>", the help of jarvis <command> <name>.
+    subcommands: dict[str, str] = field(default_factory=dict)
 
 
 def _module_main(module: str) -> Command:
@@ -201,7 +204,7 @@ COMMANDS: dict[str, Command] = {
     "secrets": _module_main("jarvis.secrets.mint"),
     "encrypt": _module_main("jarvis.secrets.encrypt"),
     "age-key-check": _module_main("jarvis.secrets.age_key_check"),
-    "node": Command("jarvis.node.prep", _node),
+    "node": Command("jarvis.node.prep", _node, subcommands={"update": "jarvis.node.site:update_main"}),
     "site": _module_main("jarvis.node.site"),
     "up": _plain("jarvis.cli.up", _up),
     "verify": _module_main("jarvis.verify.run"),
@@ -209,10 +212,11 @@ COMMANDS: dict[str, Command] = {
     "restore": _module_main("jarvis.backups.restore"),
     "app": Command("jarvis.apps.remove", _app),
 }
-def _help(name: str, command: Command) -> int:
-    """A command's own help: its options, or its docstring when it takes none."""
+def _help(name: str, command: Command, args: list[str]) -> int:
+    """A command's own help, or its subcommand's: its options, or its docstring when it takes none."""
+    module_name, _, function = command.subcommands.get(args[0] if args else "", f"{command.module}:main").partition(":")
     try:
-        module = importlib.import_module(command.module)
+        module = importlib.import_module(module_name)
     except (ImportError, OSError):
         # An installed CLI holds no core trees (schema/, core/): only the release an env pins can
         # load this command. Inside an instance repo, help is handed off to it first.
@@ -225,7 +229,7 @@ def _help(name: str, command: Command) -> int:
         print(module.__doc__)
         return 0
     try:
-        module.main(["--help"])
+        getattr(module, function)(["--help"])
     except SystemExit as exc:
         return int(exc.code or 0)
     return 0
@@ -339,7 +343,7 @@ def _main(argv: list[str]) -> int:
             instance = find_instance(Path.cwd())
         except UsageError:
             # Outside an instance repo: this CLI's own help, where it can load the command.
-            return _help(command, COMMANDS[command])
+            return _help(command, COMMANDS[command], args)
         if env_name is None:
             # Any env's release shows the options; with several, the first stands in for --env.
             envs = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
@@ -364,7 +368,7 @@ def _main(argv: list[str]) -> int:
         if problem:
             print(f"WARN jarvis: unpinned run with --core: {problem}", file=sys.stderr)
     if wants_help:
-        return _help(command, COMMANDS[command])
+        return _help(command, COMMANDS[command], args)
     activate_toolchain(PRODUCT_ROOT)
     if instance != PRODUCT_ROOT:
         os.environ[INSTANCE_VAR] = str(instance)
