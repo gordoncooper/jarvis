@@ -30,8 +30,8 @@ NAME = "env-00"
 ALERTS_TARGET = "http://testapp.platform-testapp.svc.cluster.local:8080/alerts-e2e"
 # The off-host copy's sealed target: a rest-server in the cluster, which e2e runs at this address.
 OFFSITE_TARGET = "rest:http://offsite.e2e-offsite.svc.cluster.local:8000/"
-# Every role, and a worker that is no edge, in as few hosts as cover them: each Ansible proof
-# runs on every host, so each host here costs every proof time.
+# Every role, a worker that is no edge, and a dedicated backup host: each Ansible proof runs on
+# every host, so each host here costs every proof time.
 HOSTS = """# Host names only; each must resolve from the controller and every node.
 all:
   hosts:
