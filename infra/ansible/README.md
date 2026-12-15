@@ -7,7 +7,7 @@
 3. The k3s server on `control_plane`, then each other host as an agent, one at a time; node role labels and the dedicated taint.
 4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is installed from the controller's Helm, by the digest core pins.
 
-Before a run, every inventory hostname resolves on the controller and every node, `ssh_user` has key login and passwordless sudo, and `known_hosts` is seeded: `jarvis node prep` does that. A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts `secrets/k3s-token.sops.yaml`, so it needs the age key file (`age_key_file`, or `SOPS_AGE_KEY_FILE`); `--tags labels` doesn't.
+Before a run, `ssh_user` has key login and passwordless sudo on each node, and `known_hosts` is seeded: `jarvis node prep` does that, and checks that the node's name resolves. A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts `secrets/k3s-token.sops.yaml`, so it needs the age key file (`age_key_file`, or `SOPS_AGE_KEY_FILE`); `--tags labels` doesn't.
 
 ## Prepare a node
 
@@ -15,7 +15,7 @@ Before a run, every inventory hostname resolves on the controller and every node
 jarvis node prep <hostname> --env <env> --login-user <user>
 ```
 
-The hostname must be an inventory key that resolves on the controller. A recorded Ansible user is kept, and a different one refused. prep asks before recording a node's host keys, replacing one, or renaming the host, and gives the login user your public key (asking its password once). Then `prep.yml` runs as that user: `python3`, the hostname, the Ansible user with your key and passwordless sudo, and the node's address, with a warning when DHCP set it, since k3s breaks when it changes. prep checks key login, can turn off password login, warns on an unsynced clock, and shows `git diff` without committing.
+The hostname must be an inventory key that resolves on the controller. A recorded Ansible user is kept, and a different one refused. prep asks before recording a node's host keys, replacing one, or renaming the host, and gives the login user your public key (asking its password once). Then `prep.yml` runs as that user: `python3`, the hostname, the Ansible user with your key and passwordless sudo, and the node's address, with a warning when DHCP set it. prep checks key login, can turn off password login, warns on an unsynced clock, and shows `git diff` without committing.
 
 ## Operator tags
 
@@ -34,9 +34,9 @@ Run one with `jarvis site --env <env> --tags <tag>`. The opening play checks eve
 | `feature-hosts` | Each feature's host step, told whether the env lists it |
 | `resolved` | The same play: App DNS's resolved stub change on edge hosts |
 
-**k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700`, with a `RequiresMountsFor=` drop-in on its unit, so k3s stays down on a host whose [data disk](../../docs/nodes.md#a-data-disk) didn't mount. It restarts k3s only when it was running and its config, binary or unit changed. A server whose token differs from the sealed one stops before its config changes.
+**k3s** creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700`, with a `RequiresMountsFor=` drop-in on its unit ([a data disk](../../docs/nodes.md#a-data-disk)). It restarts k3s only when it was running and its config, binary or unit changed. A server whose token differs from the sealed one stops before its config changes.
 
-**Feature host steps:** a feature that changes hosts keeps its tasks in its folder's `host.yml`, which `jarvis site` runs on every host with `feature_listed`, so switching the feature off undoes them. App DNS's turns edge hosts' resolved stub listener off; [its contract](../../core/feature/app-dns/CONTRACT.md) gives the order to switch it on and off.
+**Feature host steps:** each feature's `host.yml` runs on every host, told `feature_listed`, so switching the feature off undoes it ([features](../../core/feature/CONTRACT.md)).
 
 In a role: a `#` comment in a host template reaches the node, so rewording it restarts the service (explain in a Jinja `{# #}` comment); and `jarvis site` prints a failed task's message even under `no_log`, so no assert or `fail` sets `no_log` or names a variable a `no_log` task sets.
 
@@ -45,10 +45,10 @@ In a role: a `#` comment in a host template reaches the node, so rewording it re
 Nodes install security updates on their own, remove nothing but unused kernels, and never reboot on their own; `jarvis site` prints `REBOOT PENDING on <host>` where one is due. Monthly, `jarvis node update --env <env>` (`update.yml`) takes one node at a time, agents first, stopping at the first failure:
 
 1. the release's pending updates (`apt upgrade: safe`; nothing is removed);
-2. where a reboot is pending, a drain (with more than one node; one that a PodDisruptionBudget or a terminating pod holds up to `update_drain_timeout` warns, naming each budget that allows no disruption, and goes on), the reboot, a wait for the node to be `Ready`, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate due for renewal;
+2. where a reboot is pending, a drain (with more than one node; held up to `update_drain_timeout`, it warns and goes on), the reboot, a wait for the node to be `Ready`, and an uncordon; where none is, a k3s restart if `k3s certificate check` shows a certificate due for renewal;
 3. `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no `FAIL` it didn't print before the first node; an old `FAIL` only warns.
 
-A node that is also the controller can't wait for its own reboot. Alone, it reboots a minute after the run, and you run `jarvis verify` once it's back; among other nodes, it gets its updates but no drain or reboot, with a `WARN`: reboot it after the run, or update from a machine that isn't a node. The run then copies `~/.kube/jarvis-<env>.yaml` again, with any certificate k3s renewed; `jarvis verify` warns when it has under 30 days left. `--check` lists each node's pending updates and reboot, and changes nothing. A single control plane's reboot is an API outage.
+A node that is also the controller can't wait for its own reboot; the run says what to do. The run then copies `~/.kube/jarvis-<env>.yaml` again. `--check` lists each node's pending updates and reboot, and changes nothing.
 
 ## Recovery
 

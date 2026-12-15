@@ -59,7 +59,7 @@ each host in `inventory/hosts.yml`, with the pin or before it: this release's
 replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
 commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,
 on a branch of its own. The cache's new folders come with this release's installed CLI (`uv tool
-install`, as the Quickstart's step 1 does); with an older one, commands still run, from
+install`, as the Quickstart's step 2 does); with an older one, commands still run, from
 `~/.cache/jarvis/core/<tag>`. Once it is installed, delete those `<tag>` folders: nothing reads them.
 
 ## v0.8.9
