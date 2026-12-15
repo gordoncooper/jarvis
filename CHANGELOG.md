@@ -34,7 +34,7 @@ the upgrade.
 
 ### Upgrading
 
-An env on v0.8.9 installs this release's CLI first (the Quickstart's `uv tool install`): an older one
+An env on v0.8.9 installs this release's CLI first (the Quickstart's `uv tool install` at `v0.8.10`): an older one
 caches core in `~/.cache/jarvis/core/<tag>`, not where the runbooks look. Then `data_disk` comes off each
 host in `inventory/hosts.yml`, since `jarvis validate` now refuses it, before the pin and a render
 ([docs/operations.md](docs/operations.md#updates)).
