@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# The e2e env's own repository, Flux's root source: a bare repository on the runner, which the runner's sshd serves
-# read-only (a forced git-upload-pack) to the env's sealed deploy key, as an instance's ssh:// root is read. The job
-# pushes no branch to GitHub, so it needs no write token and a fork's pull request runs it. Core stays on GitHub.
-#
-#   ci/e2e/env-repo serve [<checkout>]            the env's root moved here, a deploy key sealed, rendered and pushed
-#   ci/e2e/env-repo push <message> [<checkout>]   the env (envs/$E2E_ENV and .sops.yaml) committed and pushed; prints the commit
-#
-# <checkout> holds the env and runs its CLI: this one by default, or a release's own (the upgrade job).
+# The e2e env's own repository, Flux's root source: a bare one on the runner, which its sshd serves read-only to the env's
+# sealed deploy key, so the job pushes nothing to GitHub. serve moves the env's root here and pushes it; push commits the
+# env and prints the commit. <checkout> holds the env and runs its CLI: this one, or a release's own (the upgrade job).
 set -euo pipefail
 
 repo="${RUNNER_TEMP:?}/env.git"
@@ -33,6 +28,7 @@ serve() {
   local from="${1:-${here}}" env_dir address host_key deploy own key
   env_dir="${from}/envs/${E2E_ENV:?}"
   git init -q --bare "${repo}"
+  sudo apt-get update -qq
   sudo apt-get install -y -qq openssh-server >/dev/null
   sudo systemctl start ssh
   # The runner's own address, which the cluster's pods reach, and its host key, which Flux trusts for it.
@@ -62,7 +58,7 @@ serve() {
   chmod 600 ~/.ssh/authorized_keys
   rm -f "${deploy}"
   (cd "${from}" && .venv/bin/jarvis --env "${E2E_ENV}" render)
-  push "e2e env for run ${GITHUB_RUN_ID:-local}" "${from}" >/dev/null
+  push "e2e env for run ${GITHUB_RUN_ID}" "${from}" >/dev/null
   git ls-remote "ssh://$(id -un)@${address}${repo}" "refs/heads/${E2E_BRANCH}"
 }
 

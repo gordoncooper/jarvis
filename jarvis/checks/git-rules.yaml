@@ -1,9 +1,6 @@
-# Core's rules for what Git carries. jarvis validate applies them with the Kyverno CLI beside
-# core/platform/kyverno/rules/rules.yaml; they are not installed for admission.
+# Core's rules for what Git carries, which jarvis validate applies with the Kyverno CLI; none is installed for admission.
 #
-# backups: what the cluster's own controllers still write. The pvc-backup GeneratingPolicies
-# (core/platform/backups/enrollment.yaml) make every ReplicationSource, and a PVC opts out of
-# backups only by hand.
+# backups: the pvc-backup GeneratingPolicies make every ReplicationSource, and a PVC opts out of backups only by hand.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -23,10 +20,9 @@ spec:
         .all(m, m.?annotations['backup'].orValue('') != 'none')
       message: "a PVC in Git does not opt out of backups (backup: none)"
 ---
-# kustomize-controller skips garbage collection for an object annotated prune: disabled, so a bad
-# commit or a path a core release moves cannot delete these kinds. It holds for what Flux's
-# Kustomizations apply (each carries Flux's own name label), not a chart's objects, which Helm owns,
-# and not a feature's: switching one off removes it (core/feature/CONTRACT.md).
+# flux-prune: Flux never deletes an object annotated prune: disabled, so a bad commit or a moved path can't delete these
+# kinds. It holds what a Kustomization applies (Flux's name label), not a chart's objects, nor a feature's: switching one
+# off removes it.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -64,12 +60,9 @@ spec:
     - expression: object.metadata.?annotations['kustomize.toolkit.fluxcd.io/prune'].orValue('') == 'disabled'
       message: "Flux keeps this kind: it carries kustomize.toolkit.fluxcd.io/prune: disabled, so a bad commit or a moved path cannot delete it"
 ---
-# flux-identity: under multi-tenancy lockdown (the FluxInstance turns it on), Flux runs each
-# Kustomization and HelmRelease as the account it names, in its own namespace. The Kustomizations
-# the root applies (its tree is jarvis render's output, which render --check holds to the env's
-# values: the stages and each hosted app's wiring) and what the stages apply run as flux-platform,
-# which holds cluster-admin; only the root runs as a Flux controller. A tenant (any other account in
-# flux-system, or a group that holds one) is bound only to a narrow role outside flux-system.
+# flux-identity: under multi-tenancy lockdown, Flux runs each Kustomization and HelmRelease as the account it names. What
+# the root and the stages apply runs as flux-platform, which holds cluster-admin; only the root runs as a Flux controller.
+# A tenant (any other account in flux-system, or a group that holds one) is bound only to a narrow role elsewhere.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:

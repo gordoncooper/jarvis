@@ -139,13 +139,26 @@ class Command:
     run: Callable[[Path, str, list[str]], int]
     # Options of its own (jarvis <command> --help shows them); otherwise its docstring is the help.
     takes_options: bool = True
-    # A subcommand whose options another function parses: "<module>:<function>", the help of jarvis <command> <name>.
-    subcommands: dict[str, str] = field(default_factory=dict)
+    # The module's function that parses them.
+    entry: str = "main"
+    subcommands: dict[str, Command] = field(default_factory=dict)
 
 
-def _module_main(module: str) -> Command:
-    """A command that is the module's own main(), given the env."""
-    return Command(module, lambda instance, env, args: importlib.import_module(module).main(["--env", env, *args]))
+def _module_main(module: str, entry: str = "main") -> Command:
+    """A command that is its module's entry, given the env."""
+    return Command(module, lambda instance, env, args: getattr(importlib.import_module(module), entry)(["--env", env, *args]),
+                   entry=entry)  # fmt: skip
+
+
+def _group(usage: str, **subcommands: Command) -> Command:
+    """A command that is only its subcommands; its help is the first one's."""
+
+    def command(instance: Path, env: str, args: list[str]) -> int:
+        if not args or args[0] not in subcommands:
+            raise UsageError(f"usage: {usage}")
+        return subcommands[args[0]].run(instance, env, args[1:])
+
+    return Command(next(iter(subcommands.values())).module, command, subcommands=subcommands)
 
 
 def _plain(module: str, run: Callable[[Path, str], int]) -> Command:
@@ -157,26 +170,6 @@ def _plain(module: str, run: Callable[[Path, str], int]) -> Command:
         return run(instance, env)
 
     return Command(module, command, takes_options=False)
-
-
-def _node(instance: Path, env: str, args: list[str]) -> int:
-    if args[:1] == ["update"]:
-        from jarvis.node import site
-
-        return site.update_main(["--env", env, *args[1:]])
-    if len(args) < 2 or args[0] != "prep" or args[1].startswith("-"):
-        raise UsageError("usage: jarvis node prep <host> [--login-user <user>], or jarvis node update [--limit <hosts>] [--check]")
-    from jarvis.node import prep
-
-    return prep.main(["--env", env, *args[1:]])
-
-
-def _app(instance: Path, env: str, args: list[str]) -> int:
-    if args[:1] != ["remove"]:
-        raise UsageError("usage: jarvis app remove <name> [--force]")
-    from jarvis.apps import remove
-
-    return remove.main(["--env", env, *args[1:]])
 
 
 def _doctor(instance: Path, env: str) -> int:
@@ -204,19 +197,22 @@ COMMANDS: dict[str, Command] = {
     "secrets": _module_main("jarvis.secrets.mint"),
     "encrypt": _module_main("jarvis.secrets.encrypt"),
     "age-key-check": _module_main("jarvis.secrets.age_key_check"),
-    "node": Command("jarvis.node.prep", _node, subcommands={"update": "jarvis.node.site:update_main"}),
+    "node": _group("jarvis node prep <host> [--login-user <user>], or jarvis node update [--limit <hosts>] [--check]",
+                   prep=_module_main("jarvis.node.prep"), update=_module_main("jarvis.node.site", "update_main")),
     "site": _module_main("jarvis.node.site"),
     "up": _plain("jarvis.cli.up", _up),
     "verify": _module_main("jarvis.verify.run"),
     "drill": _module_main("jarvis.backups.drill"),
     "restore": _module_main("jarvis.backups.restore"),
-    "app": Command("jarvis.apps.remove", _app),
+    "app": _group("jarvis app remove <name> [--force]", remove=_module_main("jarvis.apps.remove")),
 }
+
+
 def _help(name: str, command: Command, args: list[str]) -> int:
     """A command's own help, or its subcommand's: its options, or its docstring when it takes none."""
-    module_name, _, function = command.subcommands.get(args[0] if args else "", f"{command.module}:main").partition(":")
+    command = command.subcommands.get(args[0] if args else "", command)
     try:
-        module = importlib.import_module(module_name)
+        module = importlib.import_module(command.module)
     except (ImportError, OSError):
         # An installed CLI holds no core trees (schema/, core/): only the release an env pins can
         # load this command. Inside an instance repo, help is handed off to it first.
@@ -229,7 +225,7 @@ def _help(name: str, command: Command, args: list[str]) -> int:
         print(module.__doc__)
         return 0
     try:
-        getattr(module, function)(["--help"])
+        getattr(module, command.entry)(["--help"])
     except SystemExit as exc:
         return int(exc.code or 0)
     return 0
