@@ -48,7 +48,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
          backup: true
    ```
 
-   An app never names another app, a LAN address or a LAN port number. A `deploy/` app reads a need another app provides as `${need_db}` (`<host>:<port>`), and a named port's LAN number as `${lan_port_mqtt}`; give a default, `${need_db:=db.invalid}`, where an env may not provide it. A chart app reads no variable: the env's `values` give it addresses and numbers. Optional: `resources` (default 500m CPU and 512Mi memory for the whole app) and `risky`.
+   An app never names another app, a LAN address or a LAN port number. A `deploy/` app reads where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default; a chart app gets them from the env's `values`. Optional: `resources` and `risky`.
 2. Put its objects in `myapp/deploy/`, plain manifests or a kustomization, with no `metadata.namespace`. Or ship no `deploy/` and name an upstream chart, which core installs as it is:
 
    ```yaml
@@ -60,7 +60,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
    ```
 
    Either way, the objects meet admission ([the contract's table](../core/feature/app-hosting/CONTRACT.md#what-admission-holds)): Pod Security `restricted`, each container's memory request equal to its limit, PVCs only the declared volumes, Services ClusterIP only, and no `priorityClassName`.
-3. Check it from your apps repository, with a core checkout at the env's tag after `make deps`: `<core checkout>/.venv/bin/python -m jarvis.apps.check myapp`. Your apps repository's CI can run the same check with `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`.
+3. Check it from your apps repository, with a core checkout at the env's tag after `make deps`: `mise -C <core checkout> exec -- <core checkout>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`. Your apps repository's CI can run the same check with `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`.
 4. Release it as the tag `myapp/v0.1.0`. An env runs a tag, never a branch.
 
 ## Turn it on in an env
@@ -95,7 +95,7 @@ A `backup: true` volume is backed up with the app's own credential while its ent
 ## Turn it off
 
 1. Take its entry out of `values/apps.yaml`, render, commit and push. Flux stops the app and keeps its namespace and volumes.
-2. Once Flux has pruned its App, `jarvis app remove myapp --env <env>` deletes the namespace with its volumes, its tenant account, its sources and its credential, never its backups. It refuses without a fresh backup of each backed-up volume, unless `--force`, so run it soon: about two backup intervals after the app goes, its last backup counts as stale.
+2. Once Flux has pruned its App, `jarvis app remove myapp --env <env>` deletes what Flux kept, volumes included, never its backups. It refuses without a fresh backup of each backed-up volume, unless `--force`, so run it soon: about two backup intervals after the app goes, its last backup counts as stale.
 
 ### Retire an app
 
@@ -108,5 +108,4 @@ To keep its data, back up each volume first ([Back up a volume now](backups.md#b
 - Pods don't get the env's CA: reach another app through a need, not its web name.
 - No GPU, no NAS share as a volume (reach a NAS's API as a LAN device), and no sealed secrets of the app's own: an env's chart `values` are plaintext.
 - An app runs once per env.
-- A need provided from a LAN address gets no variable: only a chart app learns the address, from the env's `values`.
 - What the network policies can't hold: [the contract's Limits](../core/feature/app-hosting/CONTRACT.md#limits).

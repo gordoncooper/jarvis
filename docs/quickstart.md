@@ -10,7 +10,7 @@ From nothing to a verified cluster on one node. Every command runs on your contr
 
 ## 1. Your choices
 
-Set these once in your shell. Every command after uses them.
+Set these once in your shell, with your GitHub account for `<you>`. Every command after uses them.
 
 ```bash
 # Your choices: every command below reads them.
@@ -42,7 +42,7 @@ cd my-clusters
 
 This writes a repository for one cluster, `home`, whose names end in `home.lan`, and makes two age keys that open its secrets: a working key on this machine, and a **recovery key**.
 
-- The recovery key's private half is printed **once**. Store it offline now (on paper, or in a password manager entry you don't use day to day): it opens every secret of this cluster if this machine is lost.
+- The recovery key's private half is printed **once**. Store it offline now ([how](secrets.md#age-key-custody)): it opens every secret of this cluster if this machine is lost.
 - A **deploy key** is printed for an `ssh://` repository. Add it on GitHub: the repository's **Settings → Deploy keys → Add deploy key**, with **Allow write access** off.
 
 More nodes: [nodes.md](nodes.md#shapes). The rest of init's options: `jarvis init --help`.
@@ -71,8 +71,6 @@ git remote add origin "$REPO_URL"
 git push -u origin "$BRANCH"
 ```
 
-The commit runs the pre-commit hook `jarvis init` installed: `jarvis validate`.
-
 ## 6. Bring it up
 
 ```bash
@@ -80,7 +78,7 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`: `PASS` on every line, with a note in brackets for scheduled jobs that haven't run yet. It takes three to ten minutes. `jarvis verify --smoke` then uses each capability once.
+`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then uses each capability once.
 
 ## 7. Reach it
 
@@ -90,7 +88,7 @@ jarvis verify --smoke
 
 ## Next
 
-- **Day 2:** install Renovate's GitHub App on the repository, and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)). Renovate opens a pull request for each new core or app release; merge it, then `git pull` and `jarvis up`. The routine: [operations.md](operations.md).
+- **Day 2:** install Renovate's GitHub App on the repository and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)), then keep the cluster current as [operations.md](operations.md) says.
 - **More nodes or clusters:** [nodes.md](nodes.md), [deploy.md](deploy.md).
 - **A hosted app:** [add-a-hosted-app.md](add-a-hosted-app.md).
 - **When something breaks:** [backups.md](backups.md), [secrets.md](secrets.md).

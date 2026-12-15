@@ -1,6 +1,6 @@
 # CI
 
-Before you push: `bash ci/run-checks`, `bash ci/lint` and the tests near your change. CI at the head commit is the record.
+Before you push: `bash ci/run-checks`, `bash ci/lint` and the tests near your change (`.venv/bin/pytest ci/tests/<file>`). CI at the head commit is the record.
 
 ## The checks and the suite
 

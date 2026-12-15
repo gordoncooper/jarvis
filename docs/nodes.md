@@ -13,7 +13,7 @@ What a node needs, a cluster's shapes, adding a node, and a data disk. What each
 
 ## Shapes
 
-A shape is the `--node` flags you give `jarvis init` or `jarvis env add`, one per node: `<host>:<role>,<role>`. Across the nodes there is exactly one `control_plane` and one `backup`, and at least one `edge`.
+A shape is the `--node` flags you give `jarvis init` or `jarvis env add`, one per node: `<host>:<role>,<role>`, with each role as many times as [concepts](concepts.md#nodes-and-roles) says.
 
 **One node with every role,** the minimum and the [Quickstart](quickstart.md)'s. A lone `--node` gets every role but `gpu`:
 
@@ -33,11 +33,11 @@ A shape is the `--node` flags you give `jarvis init` or `jarvis env add`, one pe
 --node node1.home.lan:control_plane --node node2.home.lan:backup --node node3.home.lan:workers,edge
 ```
 
-A node with neither `workers` nor `edge` runs only the core pods its roles need. Every edge node answers for the env's names, so point `*.home.lan` (or, with App DNS, the forward of `home.lan`) at each. While one reboots: [operations.md](operations.md#while-a-node-reboots).
+Every edge node answers for the env's names, so point `*.home.lan` (or, with App DNS, the forward of `home.lan`) at each. While one reboots: [operations.md](operations.md#while-a-node-reboots).
 
 ## Add a node
 
-1. Add it to `envs/<env>/inventory/hosts.yml` with its roles:
+1. Add it to `envs/<env>/inventory/hosts.yml`, where `<env>` is the env's name, with its roles:
 
    ```yaml
    all:
@@ -46,7 +46,7 @@ A node with neither `workers` nor `edge` runs only the core pods its roles need.
          node_roles: [workers, edge]
    ```
 
-2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<env>` is the env's name and `<user>` the node's login that can `sudo`.
+2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`.
 3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node.
 
 ## A data disk

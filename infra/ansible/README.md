@@ -32,11 +32,10 @@ In a role: a `#` comment in a host template reaches the node, so rewording it re
 
 `jarvis node prep` records the node's host keys and Ansible user, asking first, and gives the login user your public key. Then `prep.yml` runs as that user: `python3`, the hostname, the Ansible user with your key and passwordless sudo, and a warning when DHCP set the address. prep can turn off password login, and shows `git diff` without committing.
 
-## update.yml
+## Patching and reboots
 
-`jarvis node update` takes one node at a time, agents first, stopping at a failure: the release's pending updates (`apt upgrade: safe`); where a reboot is pending, a drain (with more than one node; held past `update_drain_timeout`, it warns and goes on), the reboot, a wait for `Ready` and an uncordon; where none is, a k3s restart if a certificate is due for renewal; then `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no new `FAIL`. Last, it copies the kubeconfig again.
+`update.yml`: `jarvis node update` takes one node at a time, agents first, stopping at a failure: the release's pending updates (`apt upgrade: safe`); where a reboot is pending, a drain (with more than one node; held past `update_drain_timeout`, it warns and goes on), the reboot, a wait for `Ready` and an uncordon; where none is, a k3s restart if a certificate is due for renewal; then `jarvis verify` every 15 s, up to `update_verify_timeout`, until it prints no new `FAIL`. Last, it copies the kubeconfig again.
 
 ## Recovery
 
-- **Flux rollback:** revert the commit; the root Kustomization applies even when a Kustomization's identity is broken. If the FluxInstance or sources are broken, `kubectl apply -f` core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml` with `~/.kube/jarvis-<env>.yaml`.
-- **An unusable Flux Operator Deployment:** delete it and run `jarvis site --env <env> --tags flux-operator`.
+A broken cluster's runbooks are the operator's: [backups.md](../../docs/backups.md).

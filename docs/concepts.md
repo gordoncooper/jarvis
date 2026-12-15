@@ -32,7 +32,7 @@ Each host in `inventory/hosts.yml` takes one or more roles; no role implies anot
 | `backup` | exactly one | Keeps every restic repository on its disk, served by the backup servers |
 | `edge` | at least one | Answers on its own address for every LoadBalancer: Traefik's 80 and 443, App DNS, each app's LAN port |
 | `workers` | any | Runs pods: core's and the apps' |
-| `gpu` | any | Labels the node; `jarvis site` warns when it has no NVIDIA device. Nothing in core schedules on it |
+| `gpu` | any | Labels the node; `jarvis site` warns when it has no NVIDIA device. Nothing in core uses its GPU |
 
 A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need run there.
 

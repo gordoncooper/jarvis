@@ -17,13 +17,7 @@ Changes come as pull requests against `main`. The repository owner reviews and m
 
 ## Before you push
 
-```bash
-bash ci/run-checks
-bash ci/lint
-.venv/bin/pytest ci/tests/<the tests near your change>
-```
-
-Fill in the pull request template, starting with its net lines.
+Run the checks and the tests near your change, as [ci/README.md](ci/README.md) says. Then fill in the pull request template, starting with its net lines, which [agents/coding-agents.md](agents/coding-agents.md#subtract-first) prints.
 
 ## Review and CI
 
