@@ -149,7 +149,7 @@ def probe_app_dns(ctx: Context) -> None:
     expected = _platform.traefik_addresses(ctx.kubectl)
     for server in _platform.app_dns_addresses(ctx.kubectl):
         _until(f"App DNS at {server} did not answer {host} with Traefik's {', '.join(expected)}",
-               lambda server=server: bool(set(expected) & set(_platform.resolve(server, host))))
+               lambda server=server: bool(set(expected) & set(_platform.resolve(server, host) or [])))
 
 
 # One risky item each, and the env exception that grants it (core/feature/app-hosting, Config).

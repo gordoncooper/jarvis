@@ -25,7 +25,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | Check | Pass |
 | --- | --- |
 | Deployment `k8s-gateway` | Ready (`/health` on 8080, `/ready` on 8181) |
-| `jarvis verify` | `App DNS names`: App DNS answers `testapp.${dns_suffix}` with Traefik's addresses at every edge address; a note where the controller's own DNS doesn't |
+| `jarvis verify` | `App DNS names`: App DNS answers `testapp.${dns_suffix}` with Traefik's addresses at every edge address; a `WARN` when none answers, which a network that keeps the controller from port 53 looks like too; a note where the controller's own DNS doesn't |
 | `jarvis verify --smoke` | a new HTTPRoute that the core door reads `Accepted` is answered at every edge address |
 
 ## Turn it on

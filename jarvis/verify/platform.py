@@ -344,10 +344,10 @@ def _unmade(workload: dict, now: datetime) -> str | None:
     meta, spec, status = (workload.get(key) or {} for key in ("metadata", "spec", "status"))
     refused = next((c for c in status.get("conditions") or [] if c.get("type") == "ReplicaFailure" and c.get("status") == "True"), None)
     if refused:
-        return str(refused.get("message"))
+        return " ".join(str(refused.get("message")).split())
     wanted, made = spec.get("replicas", 1), status.get("replicas") or 0
     if workload.get("kind") == "StatefulSet" and made < wanted and _older_than(meta.get("creationTimestamp"), now, NOT_READY_SECONDS):
-        return f"{made} of {wanted} pods made, and its events say why"
+        return f"{made} of {wanted} pods made; its events say whether one was refused"
     return None
 
 
@@ -421,8 +421,8 @@ def check_https(repo_root: Path, env: str, dns_suffix: str, fetch: Fetch, issuer
     return cert_issuer
 
 
-def _answers(server: str, name: str) -> list[str]:
-    """The A records server gives for name; empty when it has none (yet)."""
+def _answers(server: str, name: str) -> list[str] | None:
+    """The A records server gives for name, empty when it answers with none (yet); None when nothing answers."""
     import dns.exception
     import dns.resolver
 
@@ -431,12 +431,17 @@ def _answers(server: str, name: str) -> list[str]:
     resolver.lifetime = 5
     try:
         return sorted(record.address for record in resolver.resolve(name, "A"))
+    except dns.exception.Timeout:
+        return None
+    except dns.resolver.NoNameservers as exc:
+        # Raised for an answer such as SERVFAIL, and with no route to server: only an answer carries a response.
+        return [] if any(response is not None for *_, response in exc.kwargs["errors"]) else None
     except dns.exception.DNSException:
         return []
 
 
 # Kept as a module name so the tests can replace it.
-resolve: Callable[[str, str], list[str]] = _answers
+resolve: Callable[[str, str], list[str] | None] = _answers
 
 
 def _addresses(host: str) -> set[str]:
@@ -448,16 +453,18 @@ def _addresses(host: str) -> set[str]:
 
 
 def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> str | None:
-    """App DNS answers testapp with Traefik's addresses at every edge address; a note when this machine's own DNS doesn't."""
+    """App DNS answers testapp with Traefik's addresses at every edge address; no answer at any warns, and a note says when this machine's own DNS doesn't."""
     host, expected, found = f"testapp.{dns_suffix}", traefik_addresses(kubectl), _addresses(f"testapp.{dns_suffix}")
     answers = {server: resolve(server, host) for server in app_dns_addresses(kubectl)}
-    problems = [f"at {server}, {host} is {', '.join(given)}, not Traefik's {', '.join(expected)}"
-                for server, given in answers.items() if set(given) - set(expected)]
-    if silent := [server for server, given in answers.items() if not given]:
-        unanswered = f"no answer for {host} at {', '.join(silent)}"
-        if len(silent) == len(answers) and found & set(expected):
-            raise CheckWarning(f"{unanswered}, though this machine's own DNS knows it: check that it reaches port 53 there")
-        problems.append(f"{unanswered}: check the pods in {APP_DNS_NAMESPACE}, and that this machine reaches port 53 there")
+    problems = [f"at {server}, {host} is {', '.join(given) or 'nothing'}, not Traefik's {', '.join(expected)}"
+                for server, given in answers.items() if given is not None and (not given or set(given) - set(expected))]
+    if silent := [server for server, given in answers.items() if given is None]:
+        unanswered = (f"no answer for {host} at {', '.join(silent)}: check the pods in {APP_DNS_NAMESPACE}, and that this machine"
+                      " reaches port 53 there")
+        if len(silent) == len(answers):
+            # The network between looks the same from here, and App DNS's pods have their own checks.
+            raise CheckWarning(unanswered)
+        problems.append(unanswered)
     if problems:
         raise CheckError("; ".join(problems))
     if found & set(expected):

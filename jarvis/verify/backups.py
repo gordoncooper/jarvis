@@ -141,7 +141,9 @@ def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now: d
     # A run in progress counts from its own start: a cluster that was off makes up the run it missed.
     if _two_due(spec, _when(scheduled if active and scheduled else last or made, what), now):
         raise CheckError(f"{what}: no run has succeeded since {last or f'it was made at {made}'}, and two were due since:"
-                         f" {kubectl_line} describe cronjob {name} -n {BACKUP_NAMESPACE} shows its runs")
+                         f" {kubectl_line} describe cronjob {name} -n {BACKUP_NAMESPACE} shows its runs. A schedule made more"
+                         " frequent reads so until its next run; to run it now, if none is running or due:"
+                         f" {kubectl_line} -n {BACKUP_NAMESPACE} create job --from=cronjob/{name} {name}-$(date +%s)")
     if last:
         return None
     return f"{what} first run in progress" if active else f"{what} first run due at {spec.get('schedule')} ({spec.get('timeZone')})"

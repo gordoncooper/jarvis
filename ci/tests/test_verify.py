@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
 import subprocess
@@ -11,7 +12,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
+import dns.exception
+import dns.message
+import dns.query
+import dns.rcode
+import dns.resolver
+import dns.rrset
 import pytest
 import yaml
 
@@ -70,13 +78,13 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None, name: str = "
 
 
 def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str | None = None, *, namespace: str = "kyverno",
-         unready: str | None = None, deleted: str | None = None, init: str | None = None) -> dict:
-    """A pod of one of core's namespaces unless namespace says otherwise; waiting and init: what its container and init container wait on; unready: since when its Ready condition is False."""
+         unready: str | None = None, deleted: str | None = None, init: str | None = None, ready: str | None = None) -> dict:
+    """A pod of one of core's namespaces unless namespace says otherwise; waiting and init: what its container and init container wait on; ready and unready: since when its Ready condition is True or False."""
     metadata = {"namespace": namespace, "name": "web", **({"creationTimestamp": created} if created else {}),
                 **({"deletionTimestamp": deleted} if deleted else {})}
     status: dict = {"phase": phase}
-    if unready:
-        status["conditions"] = [{"type": "Ready", "status": "False", "lastTransitionTime": unready}]
+    if since := ready or unready:
+        status["conditions"] = [{"type": "Ready", "status": "True" if ready else "False", "lastTransitionTime": since}]
     if waiting:
         status["containerStatuses"] = [{"state": {"waiting": {"reason": waiting}}}]
     if init:
@@ -195,8 +203,10 @@ class Cluster:
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
     # The edge nodes' addresses, where ServiceLB publishes Traefik and App DNS.
     edges: list[str] = field(default_factory=lambda: ["192.0.2.10", "192.0.2.11"])
-    # What App DNS answers for testapp at each address, and what this controller's own resolver gives for each name.
-    app_dns: dict[str, list[str]] = field(default_factory=lambda: dict.fromkeys(("192.0.2.10", "192.0.2.11"), ["192.0.2.10", "192.0.2.11"]))
+    traefik_rc: int = 0
+    # What App DNS answers for testapp at each address (None: nothing answers), and what this controller's own resolver
+    # gives for each name.
+    app_dns: dict[str, list[str] | None] = field(default_factory=lambda: dict.fromkeys(("192.0.2.10", "192.0.2.11"), ["192.0.2.10", "192.0.2.11"]))
     lan_dns: dict[str, set[str]] = field(default_factory=lambda: {"testapp.test.example": {"192.0.2.10"}})
     # The canary's answer and its certificate's issuer, and the address that gives them (None: every one).
     canary: tuple[int, str] = (0, "testapp\n")
@@ -220,7 +230,7 @@ class Cluster:
             return completed(argv, {"data": {"jarvis_env": self.marker}})
         published = {"loadBalancer": {"ingress": [{"ip": address} for address in self.edges]}}
         if read == "get service -n kube-system traefik -o json":
-            return completed(argv, {"status": published})
+            return completed(argv, {"status": published}, returncode=self.traefik_rc, stderr="forbidden" if self.traefik_rc else "")
         if read == "get services -n platform-app-dns -o json":
             return completed(argv, {"items": [{"spec": {"type": "ClusterIP"}}, {"spec": {"type": "LoadBalancer"}, "status": published}]})
         if read in (f"get {flux_state.SOURCES} -A -o json", "get gitrepositories.source.toolkit.fluxcd.io -A -o json"):
@@ -538,6 +548,7 @@ _STATES = {
     "not-ready-past-grace": ({"pods": [_pod("Running", unready="2026-10-31T11:54:59Z")]},
                              _out(pods="FAIL pod health: kyverno/web: not Ready since 2026-10-31T11:54:59Z")),
     "not-ready-in-grace": ({"pods": [_pod("Running", "2026-10-30T11:00:00Z", unready="2026-10-31T11:56:00Z")]}, _out()),
+    "ready-for-a-day": ({"pods": [_pod("Running", "2026-10-30T11:00:00Z", ready="2026-10-30T11:01:00Z")]}, _out()),
     # A finished Job's pod is never Ready again, and a deleted one is on its way out.
     "finished-or-going": ({"pods": [_pod("Succeeded", unready="2026-10-31T09:00:00Z"), _pod("Failed", unready="2026-10-31T09:00:00Z"),
                                     _pod("Running", unready="2026-10-31T09:00:00Z", deleted="2026-10-31T09:00:00Z")]}, _out()),
@@ -546,10 +557,10 @@ _STATES = {
     "app-pods": ({"pods": [_pod("Running", waiting="CrashLoopBackOff", namespace="app-shop"),
                            _pod("Running", unready="2026-10-31T11:54:59Z", namespace="by-hand")]},
                  _out(pods="WARN pod health: app-shop/web: CrashLoopBackOff; by-hand/web: not Ready since 2026-10-31T11:54:59Z")),
-    "app-pods-refused": ({"app_workloads": [_workload("Deployment", 1, 1, 'pods "web-1" is forbidden: exceeded quota: app')]},
+    "app-pods-refused": ({"app_workloads": [_workload("Deployment", 1, 1, 'pods "web-1" is forbidden:\n  exceeded quota: app')]},
                          _out(pods='WARN pod health: Deployment app-shop/web: pods "web-1" is forbidden: exceeded quota: app')),
     "app-set-without-its-pods": ({"app_workloads": [_workload("StatefulSet", 2, 1)]}, _out(
-                                 pods="WARN pod health: StatefulSet app-shop/web: 1 of 2 pods made, and its events say why")),
+                                 pods="WARN pod health: StatefulSet app-shop/web: 1 of 2 pods made; its events say whether one was refused")),
     "app-workloads-sound": ({"app_workloads": [_workload("StatefulSet", 1, 1), _workload("Deployment", 2, 1),
                                                _workload("StatefulSet", 3, 1, created="2026-10-31T11:59:00Z")]}, _out()),
     # kubectl rollout status judges core's labelled namespaces; nothing else reads a refusal in the other two.
@@ -621,17 +632,18 @@ _STATES = {
                                 _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource",
                                      baseline="PASS hosted app baseline", volumes="PASS hosted app volumes",
                                      app_backups="PASS hosted app backups", app_copies="PASS hosted app LAN ports and needs")),
-    # App DNS's check asks App DNS itself at every edge address: one that doesn't answer, or answers elsewhere, fails.
-    "app-dns-silent-at-one-edge": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": ["192.0.2.10"], "192.0.2.11": []}},
+    # App DNS's check asks App DNS itself at every edge address: one that answers with no address or another one, or is
+    # silent beside one that answers, fails. Silence at each only warns: a network that keeps this machine from port 53
+    # looks the same.
+    "app-dns-silent-at-one-edge": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": ["192.0.2.10"], "192.0.2.11": None}},
                                    _out(app_dns="FAIL App DNS names: no answer for testapp.test.example at 192.0.2.11: check the pods "
                                         "in platform-app-dns, and that this machine reaches port 53 there")),
-    "app-dns-silent": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": [], "192.0.2.11": []}, "lan_dns": {}},
-                       _out(app_dns="FAIL App DNS names: no answer for testapp.test.example at 192.0.2.10, 192.0.2.11: check the pods "
+    "app-dns-silent": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": None, "192.0.2.11": None}, "lan_dns": {}},
+                       _out(app_dns="WARN App DNS names: no answer for testapp.test.example at 192.0.2.10, 192.0.2.11: check the pods "
                             "in platform-app-dns, and that this machine reaches port 53 there")),
-    # A network that keeps this machine from port 53, while its own DNS knows the names, isn't App DNS's failure.
-    "app-dns-out-of-reach": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": [], "192.0.2.11": []}},
-                             _out(app_dns="WARN App DNS names: no answer for testapp.test.example at 192.0.2.10, 192.0.2.11, though "
-                                  "this machine's own DNS knows it: check that it reaches port 53 there")),
+    "app-dns-knows-no-name": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": [], "192.0.2.11": []}},
+                              _out(app_dns="FAIL App DNS names: at 192.0.2.10, testapp.test.example is nothing, not Traefik's 192.0.2.10, "
+                                   "192.0.2.11; at 192.0.2.11, testapp.test.example is nothing, not Traefik's 192.0.2.10, 192.0.2.11")),
     "app-dns-answers-elsewhere": ({"switches": "features: [app-dns]\n", "app_dns": {
                                    "192.0.2.10": ["192.0.2.10", "198.51.100.7"], "192.0.2.11": ["192.0.2.11"]}},
                                   _out(app_dns="FAIL App DNS names: at 192.0.2.10, testapp.test.example is 192.0.2.10, 198.51.100.7, "
@@ -658,6 +670,7 @@ _STATES = {
                               "error:num=19:self signed certificate")),
     "wrong-canary": ({"canary": (0, "not-the-canary\n"), "broken": "192.0.2.10"},
                      _out(https="FAIL LAN HTTPS and certificate: testapp.test.example at 192.0.2.10: unexpected body")),
+    "traefik-unreadable": ({"traefik_rc": 1}, _out(https="FAIL LAN HTTPS and certificate: Service kube-system/traefik: forbidden")),
     "no-edge-address": ({"edges": []}, _out(https="FAIL LAN HTTPS and certificate: Service kube-system/traefik has no LoadBalancer address")),
 }
 
@@ -669,6 +682,37 @@ def test_each_standing_state_prints_its_line(tmp_path, monkeypatch, capsys, knob
     assert _run(tmp_path, cluster, monkeypatch) == int("FAIL " in out)
     assert capsys.readouterr().out == out
     assert _verbs(cluster.calls) <= {"get", "rollout status"}
+
+
+@pytest.mark.parametrize(
+    ("server", "answers"),
+    [
+        pytest.param("192.0.2.10", ["192.0.2.10"], id="an-address"),
+        pytest.param(dns.rcode.NXDOMAIN, [], id="no-such-name"),
+        pytest.param(dns.rcode.SERVFAIL, [], id="server-failure"),
+        pytest.param(dns.rcode.REFUSED, [], id="refused"),
+        pytest.param(dns.exception.Timeout(), None, id="nothing-answers"),
+        pytest.param(OSError(errno.ENETUNREACH, "Network is unreachable"), None, id="no-route"),
+    ],
+)
+def test_app_dns_that_answers_is_told_from_silence(monkeypatch, server, answers: list[str] | None) -> None:
+    """An App DNS that answers without an address reads as a network that keeps this machine from it, or the other way round."""
+    clock = [0.0]
+    monkeypatch.setattr(dns.resolver, "time", SimpleNamespace(time=lambda: clock[0], sleep=lambda seconds: None))
+
+    def udp(query, _where, timeout: float, **_kwargs):
+        if isinstance(server, Exception):
+            clock[0] += timeout
+            raise server
+        response = dns.message.make_response(query)
+        if isinstance(server, str):
+            response.answer.append(dns.rrset.from_text(query.question[0].name, 30, "IN", "A", server))
+        else:
+            response.set_rcode(server)
+        return dns.message.from_wire(response.to_wire())
+
+    monkeypatch.setattr(dns.query, "udp", udp)
+    assert verify_platform._answers("192.0.2.10", "testapp.test.example") == answers
 
 
 @pytest.mark.parametrize(("checks", "label", "pvc", "annotations", "outcome"), [
@@ -747,6 +791,9 @@ def test_a_backup_job_is_judged_by_its_cronjob_status(monkeypatch, last, schedul
         # A cluster that was off runs what it missed once it is back.
         pytest.param("15 * * * *", "Etc/UTC", "2026-10-30T20:16:00Z", "2026-10-31T11:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
                      None, id="catching-up"),
+        # Weekly until today: the daily schedule had runs due that Kubernetes never planned.
+        pytest.param("0 4 * * *", "Etc/UTC", "2026-10-28T04:10:00Z", "2026-10-28T04:00:00Z", None, "2026-10-01T00:00:00Z",
+                     "2026-10-28T04:10:00Z", id="schedule-made-more-frequent"),
         pytest.param("15 * * * *", "Etc/UTC", None, None, None, "2026-10-31T10:14:00Z", "it was made at 2026-10-31T10:14:00Z",
                      id="never-scheduled"),
         # 04:00 in Tokyo is 19:00 UTC, so the second run after this success is due at 19:00 today.
@@ -760,7 +807,7 @@ def test_a_backup_job_is_judged_by_its_cronjob_status(monkeypatch, last, schedul
 )  # fmt: skip
 def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(monkeypatch, schedule: str, zone: str, last, scheduled,
                                                                               active, created: str, since: str | None) -> None:
-    """A backup CronJob that stopped being scheduled, or whose run hangs, passes for good, or one a single run behind or catching up fails."""
+    """A backup CronJob that stopped being scheduled, or whose run hangs, passes, or one a single run behind or catching up fails."""
     monkeypatch.setenv("HOME", "/home/op")
     cluster = Cluster(etcd=_cronjob(schedule, last, scheduled, active, created=created, zone=zone))
 
@@ -773,7 +820,9 @@ def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(m
     with pytest.raises(CheckError) as raised:
         judged()
     assert str(raised.value) == (f"etcd snapshot copy: no run has succeeded since {since}, and two were due since: {_KUBECTL} "
-                                 "describe cronjob etcd-snapshots -n platform-backups shows its runs")
+                                 "describe cronjob etcd-snapshots -n platform-backups shows its runs. A schedule made more frequent reads "
+                                 f"so until its next run; to run it now, if none is running or due: {_KUBECTL} -n platform-backups create "
+                                 "job --from=cronjob/etcd-snapshots etcd-snapshots-$(date +%s)")
 
 
 # Each backup CronJob verify reads: its key in _LINES, its line's label, its name in the line, its Cluster field and
