@@ -1,6 +1,6 @@
 # CONTRACT: offsite-backup-copy
 
-A copy of every local backup repository on a target off the backup host. A feature: `offsite-backup-copy` under `features`. Restoring every repository onto a new disk: [Rebuild a dead node](../../../docs/backups.md#rebuild-a-dead-node).
+A copy of every local backup repository on a target off the backup host. A feature: `offsite-backup-copy` under `features`.
 
 ## Offers
 
@@ -32,6 +32,20 @@ Needs the age public key only.
 5. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository. A target that does not answer fails every repository at once with `off-host target not reachable`.
 
 Put the off-host restic password on the offline keep-safe list ([secrets.md](../../../docs/secrets.md#keep-safe-list)).
+
+## Restore every repository onto a new disk
+
+Part of [Rebuild a dead node](../../../docs/backups.md#rebuild-a-dead-node), with `sops` and `restic` from the pinned core ([backups.md](../../../docs/backups.md)).
+
+1. On the controller, read each password with the env's working key, `SOPS_AGE_KEY_FILE=<age_key_file> sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>`: core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its login and `RESTIC_REPOSITORY`, the `<target>` below) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
+2. As root there, with the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has that isn't `backup: none` (not the drill's or a retired app's, or `restore --all` keeps the hold):
+
+   ```bash
+   restic --repo <backup_path>/restic/<repo> init --from-repo <target><repo> --copy-chunker-params --password-file <local> --from-password-file <off-host>
+   restic --repo <backup_path>/restic/<repo> copy --from-repo <target><repo> --password-file <local> --from-password-file <off-host>
+   ```
+
+   `<local>` is core's password and `<off-host>` the copy's; for an `ns-app-*` repository both are that app's own. Then delete the password files.
 
 ## Restore from it into the drill namespace
 

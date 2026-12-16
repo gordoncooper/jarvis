@@ -560,10 +560,10 @@ _STATES = {
     # App DNS's check fails unless testapp's name resolves here to Traefik's address (its PASS: the HTTPS test's app-dns).
     "app-dns-names-unresolved": ({"switches": "features: [app-dns]\n", "lan_dns": {}}, _out(app_dns="FAIL App DNS names: "
                                  "testapp.test.example resolves here to nothing, not Traefik's 192.0.2.10: make the LAN's DNS "
-                                 "forward test.example to App DNS at that address")),
+                                 "forward test.example to App DNS at every edge node's address")),
     "app-dns-names-elsewhere": ({"switches": "features: [app-dns]\n", "lan_dns": {"testapp.test.example": {"198.51.100.7"}}},
                                 _out(app_dns="FAIL App DNS names: testapp.test.example resolves here to 198.51.100.7, not "
-                                     "Traefik's 192.0.2.10: make the LAN's DNS forward test.example to App DNS at that address")),
+                                     "Traefik's 192.0.2.10: make the LAN's DNS forward test.example to App DNS at every edge node's address")),
     # Every note in the check's one line.
     "notes-together": ({"source_status": {}, "source_created": "2026-10-30T12:01:00Z", "etcd": _cronjob("15 * * * *", None)},
                        _out(freshness="PASS backup freshness "

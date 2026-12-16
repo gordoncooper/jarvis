@@ -15,7 +15,7 @@ age = "1.4.0"
 # Cluster access and manifest checks. flux is the CLI for the Flux version core's FluxInstance
 # runs (core/flux/flux-instance.yaml); Renovate moves both in one PR.
 kubectl = "1.37.4"
-flux2 = "2.10.1"
+flux2 = "2.10.2"
 kustomize = "5.8.3"
 # Renders each HelmRelease's chart for the env checks (jarvis validate); installs a new cluster's Flux Operator (jarvis site).
 helm = "4.3.3"

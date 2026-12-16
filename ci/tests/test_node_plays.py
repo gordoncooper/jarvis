@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 import apiserver
 import pytest
-from ansible_role_proof import LOCALHOST, failed_task, load_ansible, local_play, playbook, said
+from ansible_role_proof import LOCALHOST, failed_task, fake_tool, load_ansible, local_play, playbook, said
 from conftest import require_cli
 
 
@@ -195,39 +196,45 @@ def test_a_node_is_back_only_when_ready_from_this_boot_or_on_the_pinned_release(
 
 
 _DRAIN = load_ansible("tasks/drain.yml")
-_DRAIN[0]["block"][0]["delay"] = 0
-_DRAIN[0]["block"][0]["kubernetes.core.k8s_drain"]["delete_options"]["wait_timeout"] = 1
 _REPLICA_SET = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-1", "uid": "a1111111-1111-1111-1111-111111111111",
                 "controller": True}
 
 
 @pytest.fixture
 def default(cluster: apiserver.Api):
-    """cluster, with the pods and budgets a test leaves in namespace default gone after it."""
+    """cluster, with the pods, DaemonSet and budgets a test leaves in namespace default gone after it."""
     yield cluster
-    for path in ("/api/v1/namespaces/default/pods?gracePeriodSeconds=0", "/apis/policy/v1/namespaces/default/poddisruptionbudgets"):
+    for path in ("/api/v1/namespaces/default/pods?gracePeriodSeconds=0", "/apis/apps/v1/namespaces/default/daemonsets",
+                 "/apis/policy/v1/namespaces/default/poddisruptionbudgets"):
         assert cluster.request("DELETE", path)[0] == 200
 
 
-@pytest.mark.parametrize(("grace", "running", "budgets", "warned"), [
-    pytest.param(0, False, {}, "", id="drains"),
-    pytest.param(30, False, {}, "timeout reached while pods were still running. PodDisruptionBudgets that allow no disruption:"
-                 " none.", id="a-pod-still-terminating"),
-    pytest.param(0, True, {"held": 0, "idle": 0, "spare": 1}, "Failed to delete pod default/web due to: Cannot evict pod as it"
-                 " would violate the pod's disruption budget. PodDisruptionBudgets that allow no disruption: default/held"
-                 " default/idle.", id="a-budget-allowing-none"),
+@pytest.mark.parametrize(("grace", "budgets", "left", "warned"), [
+    pytest.param(0, {}, ["svclb"], "", id="drains"),
+    pytest.param(30, {}, ["svclb", "web"], 'pod "web" .*: none', id="a-pod-still-terminating"),
+    # kubectl's error names the timeout it held.
+    pytest.param(0, {"held": 0, "idle": 0, "spare": 1}, ["svclb", "web"], 'pods/"web" .* 2s.*: default/held default/idle',
+                 id="a-budget-allowing-none"),
 ])
 def test_a_drain_that_does_not_finish_warns_naming_each_budget_that_allows_none_and_goes_on(
-    default: apiserver.Api, tmp_path: Path, grace: int, running: bool, budgets: dict[str, int], warned: str
+    default: apiserver.Api, tmp_path: Path, grace: int, budgets: dict[str, int], left: list[str], warned: str
 ) -> None:
-    """A drain that doesn't finish stops the node's update, or goes on without naming each PodDisruptionBudget that allows no disruption."""
-    pod = _write(default, "POST", "/api/v1/namespaces/default/pods", {
-        "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web", "labels": {"app": "web"}, "ownerReferences": [_REPLICA_SET]},
-        "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": grace, "containers": [{"name": "c", "image": "x"}]}})
-    if running:
+    """A drain gives up before its whole update_drain_timeout or leaves another pod on the node, stops the node's update, or goes on without naming each PodDisruptionBudget that allows no disruption."""
+    require_cli("kubectl")
+    daemon_set = {"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": {"name": "svclb"}, "spec": {
+        "selector": {"matchLabels": {"app": "svclb"}},
+        "template": {"metadata": {"labels": {"app": "svclb"}}, "spec": {"containers": [{"name": "c", "image": "x"}]}}}}
+    uid = _write(default, "POST", "/apis/apps/v1/namespaces/default/daemonsets", daemon_set)["metadata"]["uid"]
+    # A DaemonSet's pod and emptyDir volumes, which kubectl drain refuses without its flags.
+    for name, seconds, owner in (("web", grace, _REPLICA_SET), ("worker", 0, _REPLICA_SET),
+                                 ("svclb", 0, {**_REPLICA_SET, "kind": "DaemonSet", "name": "svclb", "uid": uid})):
+        pod = _write(default, "POST", "/api/v1/namespaces/default/pods", {
+            "apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "labels": {"app": name}, "ownerReferences": [owner]},
+            "spec": {"nodeName": "cp-1", "terminationGracePeriodSeconds": seconds, "volumes": [{"name": "v", "emptyDir": {}}],
+                     "containers": [{"name": "c", "image": "x"}]}})
         # A Pending pod's eviction passes whatever its budget says.
         pod["status"] = {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}
-        _write(default, "PUT", "/api/v1/namespaces/default/pods/web/status", pod)
+        _write(default, "PUT", f"/api/v1/namespaces/default/pods/{name}/status", pod)
     for name, allowed in budgets.items():
         budget = _write(default, "POST", "/apis/policy/v1/namespaces/default/poddisruptionbudgets", {
             "apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": {"name": name},
@@ -236,9 +243,11 @@ def test_a_drain_that_does_not_finish_warns_naming_each_budget_that_allows_none_
         budget["status"] = {"observedGeneration": budget["metadata"]["generation"], "disruptionsAllowed": allowed,
                             "currentHealthy": 1, "desiredHealthy": 1 - allowed, "expectedPods": 1}
         _write(default, "PUT", f"/apis/policy/v1/namespaces/default/poddisruptionbudgets/{name}/status", budget)
-    # No retries left: ansible-core runs the task once, and does not read its until.
     tasks = [*_DRAIN, {"name": "The rest of this node's update", "ansible.builtin.debug": {"msg": "went on"}}]
-    run = _on_cp_1(tmp_path, default, tasks, {"update_drain_timeout": 0})
+    k3s = fake_tool(tmp_path / "bin", "k3s", '#!/bin/sh\nexec "$@"\n')
+    run = _on_cp_1(tmp_path, default, tasks, {"update_drain_timeout": 2, "k3s_binary_path": str(k3s)})
     assert (run.returncode, said(run, "The rest of this node's update")) == (0, {"cp-1": "went on"}), run.output
-    assert said(run, "Warn of a node that did not drain") == ({"cp-1": (
-        f"WARN cp-1 did not drain: {warned} Going on with its update.")} if warned else {}), run.output
+    pods = json.loads(default.request("GET", "/api/v1/namespaces/default/pods")[1])["items"]
+    assert [pod["metadata"]["name"] for pod in pods] == left, run.output
+    warning = said(run, "Warn of a node that did not drain").get("cp-1", "")
+    assert re.fullmatch(f"WARN cp-1 did not drain: .*{warned}[.] Going on with its update[.]" if warned else "", warning), run.output
