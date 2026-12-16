@@ -72,7 +72,7 @@
       - {op: test, path: "{{ _manager }}", value: OpenAPI-Generator}
       - {op: replace, path: "{{ _manager }}", value: kustomize-controller}
   vars:
-    _managers: "{{ item.metadata.managedFields | map(attribute='manager') }}"
+    _managers: "{{ item.metadata.managedFields | default([]) | map(attribute='manager') }}"
     _manager: "/metadata/managedFields/{{ _managers.index('OpenAPI-Generator') }}/manager"
   loop: "{{ flux_owned.results | map(attribute='resources') | flatten }}"
   loop_control:
