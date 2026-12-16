@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import os
 import subprocess
@@ -502,10 +503,15 @@ def _instance_extra(kubeconfig: Path, tmp_path: Path, *repos: str) -> list[str]:
     ]
 
 
+def _path(doc: dict) -> str:
+    meta = doc["metadata"]
+    return f"/apis/{doc['apiVersion']}/namespaces/{meta['namespace']}/{_PLURALS[doc['kind']]}/{meta['name']}"
+
+
 def _as_applied(api: apiserver.Api, doc: dict) -> dict | None:
     """The API's copy of a Flux object, with only the fields doc sets."""
     meta = doc["metadata"]
-    found = _get(api, f"/apis/{doc['apiVersion']}/namespaces/{meta['namespace']}/{_PLURALS[doc['kind']]}/{meta['name']}")
+    found = _get(api, _path(doc))
     return found and {**{key: found[key] for key in doc}, "metadata": {key: found["metadata"].get(key) for key in meta}}
 
 
@@ -532,6 +538,58 @@ def test_fresh_cluster_over_a_backup_host_without_restic_data_sets_no_hold(api: 
     run = _role(tmp_path, api.config, *_instance_extra(api.config, tmp_path), tasks_from=("instance.yml",))
     assert run.returncode == 0, run.output
     assert (_get(api, HOLD), _get(api, ROOT) is not None) == (None, True)
+
+
+_FLUX = "kustomize-controller"
+
+
+def _union(one: dict, other: dict) -> dict:
+    return {key: _union(one.get(key, {}), other.get(key, {})) for key in one.keys() | other.keys()}
+
+
+def _flux_applies(api: apiserver.Api, docs: list[dict]) -> None:
+    """What kustomize-controller does with each doc (fluxcd/pkg/ssa): the fields its name holds by Update join those it applied, then it applies."""
+    for doc in docs:
+        owners = _get(api, _path(doc))["metadata"]["managedFields"]
+        own = [owner for owner in owners if owner["manager"] == _FLUX]
+        if "Update" in [owner["operation"] for owner in own]:
+            joined = {**own[0], "operation": "Apply", "fieldsV1": functools.reduce(_union, [owner["fieldsV1"] for owner in own])}
+            patch = [{"op": "replace", "path": "/metadata/managedFields", "value": [*[o for o in owners if o not in own], joined]}]
+            status, answer = api.request("PATCH", _path(doc), patch, content_type="application/json-patch+json")
+            assert status == 200, answer
+        labelled = {**doc, "metadata": {**doc["metadata"], "labels": {"kustomize.toolkit.fluxcd.io/name": "flux-system"}}}
+        status, answer = api.request("PATCH", f"{_path(doc)}?fieldManager={_FLUX}&force=true", labelled,
+                                     content_type="application/apply-patch+yaml")
+        assert status == 200, answer
+
+
+@pytest.mark.parametrize("made_before", [pytest.param(False, id="new-cluster"), pytest.param(True, id="env-made-before")])
+def test_a_field_the_render_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path, made_before: bool) -> None:
+    """A field dropped from the FluxInstance or sync.yaml stays in the cluster, on a new one or one whose objects Ansible's client created."""
+    docs = [*yaml_docs(FLUX_INSTANCE), *yaml_docs(_sync_file())]
+    older = [{**doc, "spec": {**doc["spec"], "dropped": "yes"}} for doc in docs]
+
+    def holding() -> list[str]:
+        return [doc["kind"] for doc in docs if "dropped" in _get(api, _path(doc))["spec"]]
+
+    if made_before:
+        for doc in older:
+            _post(api, f"{_path(doc).rsplit('/', 1)[0]}?fieldManager=OpenAPI-Generator", doc)
+        _flux_applies(api, older)
+        # Pushed before jarvis up runs, so Flux has applied it already.
+        _flux_applies(api, docs)
+    instance, sync = tmp_path / "flux-instance.yaml", tmp_path / "sync.yaml"
+    instance.write_text(yaml.safe_dump(older[0]), encoding="utf-8")
+    sync.write_text(yaml.safe_dump_all(older[1:]), encoding="utf-8")
+    args = (*_instance_extra(api.config, tmp_path), "-e", f"flux_instance_file={instance}", "-e", f"flux_sync_file={sync}")
+    run = _role(tmp_path, api.config, *args, tasks_from=("instance.yml",))
+    assert run.returncode == 0 and holding() == [doc["kind"] for doc in docs], run.output
+    # Flux is asked to take the fields over now; on a new cluster there are none to take.
+    assert ("reconcile.fluxcd.io/requestedAt" in _get(api, ROOT)["metadata"]["annotations"]) is made_before
+    _flux_applies(api, docs)
+    assert holding() == []
+    again = _role(tmp_path, api.config, *args, tasks_from=("instance.yml",))
+    assert again.returncode == 0 and changed(again) == {"localhost": 0}, again.output
 
 
 def test_root_source_lookup_error_does_not_set_the_hold(tmp_path: Path) -> None:
