@@ -2,7 +2,7 @@
 
 What backs up: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, and `<backup_path>` its `backup_path` on the backup node. Merge no core release during a restore.
 
-Run `sops` and `restic` from the pinned core on the controller, `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
+On the controller, core's own `sops`, `restic` or `kubectl` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
 
 ## Restore one namespace
 
@@ -42,7 +42,7 @@ kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> delete replication
 kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get replicationsource <pvc> -o jsonpath='{.status.lastSyncTime}'
 ```
 
-Done when the last prints a time.
+Repeat the last until it prints a time: at first the new source isn't there, or hasn't synced.
 
 ## etcd cluster reset
 
@@ -74,7 +74,7 @@ A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secr
 
 **Server.**
 
-1. Reinstall the node, mount the surviving data disk ([nodes.md](nodes.md#a-data-disk)), and run `jarvis node prep`. A reinstall erases backups on the OS disk, so with the OS sound, rebuild in place instead: as root, fetch k3s's `install.sh` at the env's `k3s_version` (`https://raw.githubusercontent.com/k3s-io/k3s/<k3s_version>/install.sh`, `+` as `%2B`), run `INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true INSTALL_K3S_BIN_DIR=/usr/local/bin sh install.sh` for its uninstall script, then `/usr/local/bin/k3s-uninstall.sh`, which leaves `<backup_path>` alone.
+1. Reinstall the node, mount the surviving data disk ([nodes.md](nodes.md#a-data-disk)), and run `jarvis node prep`. A reinstall erases backups on the OS disk, so with the OS sound, rebuild in place instead: as root, fetch k3s's `install.sh` at the release `k3s --version` prints (`https://raw.githubusercontent.com/k3s-io/k3s/<release>/install.sh`, `+` as `%2B`), run `INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true INSTALL_K3S_BIN_DIR=/usr/local/bin sh install.sh` for its uninstall script, then `/usr/local/bin/k3s-uninstall.sh`, which leaves `<backup_path>` alone.
 2. `jarvis site --env <env>`: with repositories there and no Flux yet, it makes the rebuild hold.
 3. Once Flux has reconciled: `jarvis restore --all --env <env>`.
 

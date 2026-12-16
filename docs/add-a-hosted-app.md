@@ -1,12 +1,12 @@
 # Add a hosted app
 
-A hosted app is one folder in your apps repository, released by tag, and untrusted: the env grants what it may reach, and admission holds it there. This guide packages a made-up app, `myapp`; the rules in full are [app hosting's contract](../core/feature/app-hosting/CONTRACT.md).
+A hosted app is one folder at the root of your apps repository, released by tag. The cluster reads that repository over `https` with no credential, so on GitHub it is public. The app is untrusted: the env grants what it may reach, and admission holds it there. This guide packages a made-up `myapp`; the full rules are [app hosting's contract](../core/feature/app-hosting/CONTRACT.md).
 
 ## What fits
 
 | If your app needs | Here's how |
 | --- | --- |
-| Its own manifests | `deploy/`: Deployments, StatefulSets, Jobs, CronJobs, ClusterIP Services, ConfigMaps, Secrets, PVCs, PodDisruptionBudgets, HorizontalPodAutoscalers |
+| Its own manifests | `deploy/`: Deployments, StatefulSets, Jobs, CronJobs, ClusterIP Services, ConfigMaps, Secrets (as public as the repository), PVCs, PodDisruptionBudgets, HorizontalPodAutoscalers |
 | An upstream Helm chart at an `oci://` address | `chart` in `app.yaml`, with the chart's ServiceAccount, Ingress, route and CRDs off |
 | Only an image | A generic chart, such as [bjw-s app-template](https://bjw-s-labs.github.io/helm-charts/docs/app-template/) |
 | Web pages over HTTPS | A web entry: `https://myapp.apps.<dns suffix>`, under the env's DNS suffix, or `myapp-<entry>.apps.<dns suffix>` for one named `<entry>` |
@@ -48,7 +48,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
          backup: true
    ```
 
-   An app never names another app, a LAN address or a LAN port number. A `deploy/` app reads where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default; a chart app gets them from the env's `values`. Optional: `resources` and `risky`.
+   An app never names another app, a LAN address or a LAN port number. A `deploy/` app reads where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default; a chart app gets them from the env's `values`. Optional: `risky`, and `resources`, which caps all its pods together.
 2. Put its objects in `myapp/deploy/`, plain manifests or a kustomization, with no `metadata.namespace`. Or ship no `deploy/` and name an upstream chart, which core installs as it is:
 
    ```yaml
@@ -60,8 +60,8 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
    ```
 
    Either way, the objects meet admission ([the contract's table](../core/feature/app-hosting/CONTRACT.md#what-admission-holds)): Pod Security `restricted`, each container's memory request equal to its limit, PVCs only the declared volumes, Services ClusterIP only, and no `priorityClassName`.
-3. Check it from your apps repository, with a core checkout at the env's tag after `make deps`: `mise -C <core checkout> exec -- <core checkout>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`. Your apps repository's CI can run the same check with `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`.
-4. Release it as the tag `myapp/v0.1.0`. An env runs a tag, never a branch.
+3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder under `~/.cache/jarvis/core/` named after the env's core tag. CI runs it with no env: `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; an object's misspelt field, or a web entry with no such Service, shows only in the cluster.
+4. Release it as the tag an env runs, `myapp/v0.1.0`.
 
 ## Turn it on in an env
 
@@ -83,8 +83,8 @@ In the instance repository (`<env>` is the env's name):
          - provide db mydb:sql        # need db from mydb's named port sql
    ```
 
-   Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too. A grant opens or closes on Flux's next pass, with no new tag.
-3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis verify --env <env>` then checks the app.
+   Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
+3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` then waits for the app and checks it.
 
 A new release is a new tag, which the env runs once the entry's `version` moves.
 
@@ -106,6 +106,6 @@ To keep its data, back up each volume first ([Back up a volume now](backups.md#b
 - A volume lives on the node that made it, so the app stays there.
 - Web names answer on the LAN only, and web entries are plain HTTP to the app.
 - Pods don't get the env's CA: reach another app through a need, not its web name.
-- No GPU, no NAS share as a volume (reach a NAS's API as a LAN device), and no sealed secrets of the app's own: an env's chart `values` are plaintext.
+- No GPU, no NAS share as a volume (reach a NAS's API as a LAN device), and no sealed secrets of the app's own (chart `values` are plaintext), so apps trust the path a `provide` opens, not a password.
 - An app runs once per env.
 - What the network policies can't hold: [the contract's Limits](../core/feature/app-hosting/CONTRACT.md#limits).

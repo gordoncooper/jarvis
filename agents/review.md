@@ -5,7 +5,7 @@ For a session that did not build the PR. Read the brief or charter you were give
 1. **Size.** Does it add more lines than it removes in tests, docs, tooling or Python? If yes, does the body tie the growth to something a user gets?
 2. **Second home.** Does any fact now live in two places, kept equal by a check, a test or a regex?
 3. **Upstream copy.** Does it re-implement or wrap what git or one of the tools under "Upstream first" in coding-agents.md already does, without a reason in the body that holds? Name the code.
-4. **Control.** Does it refuse, or check the user's git state, where "Inform, don't control" in coding-agents.md says to warn and go on?
+4. **Control.** Does it refuse, or check the user's git state, where "Inform, don't control" in coding-agents.md says to warn and go on? Does it take a choice from the operator that the cluster doesn't need, or rely on how their DNS or network is set up, beyond what the docs say must be true?
 5. **Text tests.** Does a new or changed test check wording, file names, config shape or CI layout instead of behaviour?
 6. **Vacuous tests.** For each new or changed test, undo what it covers: does it still pass? Name the breaks you seeded and what failed. CI has run the whole suite at the head: when it is green there, run the tests the PR touches and your seeded breaks, not the whole suite again.
 7. **Gate moved.** Does it change a required check, the CI job layout, a time limit, a phase gate, or what a check covers?

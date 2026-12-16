@@ -14,11 +14,11 @@ How an env's secrets are made, kept, rotated and recovered. Commands run from th
 | `flux-deploy-key` | The read-only deploy key of an `ssh://` repository | `jarvis secrets --rotate deploy-key` |
 | A feature's own | What its contract's Expects names, sealed with `jarvis encrypt` or minted (an app's backup credential, under `app-<name>/`) | Its contract |
 
-`jarvis validate` fails a sealed file nothing reads.
+`jarvis validate` fails a sealed file nothing reads; a feature's own counts as read, listed or not.
 
 ## Age-key custody
 
-Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. `jarvis doctor` warns while an env has only one key; `jarvis secrets --add-recovery-key` adds one.
+Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. `jarvis doctor` warns while an env has only one key; `jarvis secrets --add-recovery-key` adds one. To replace one, say after a missed print: delete its public key, the second on the env's rule, run `jarvis secrets --add-recovery-key`, then commit and push.
 
 Prove a copy of either key (the recovery key yearly):
 
@@ -68,4 +68,4 @@ cert-manager does not reissue a leaf when its CA changes.
 2. **A copy survives**, including Secret `flux-system/sops-age` key `age.agekey`: put it back at `age_key_file`, mode `0600`, and prove it with `jarvis age-key-check`. Don't delete sealed files or run `jarvis secrets`.
 3. **The cluster is up and every key is gone:** make a new key with the pinned core's `age-keygen -pq=false -o <file>`, put its public key on the env's rule in place of the lost ones, and reseal each live Secret from a mode `0600` manifest you hold: `jarvis encrypt --env <env> [--folder <folder>] --name <name> --force <file>`, as each file sits under `secrets/`. Prove the key with `jarvis age-key-check`, then replace `flux-system/sops-age`. Don't run `jarvis secrets`.
 4. **The cluster is gone too:** `jarvis secrets` mints new values; rotate restic and the CA before treating them as live.
-5. **`jarvis site` warns of a `sops-age` that holds another key too:** the recovery key has been in etcd and its snapshots. Make the Secret again (step 2 after `--rotate age`, above), then replace the recovery key: take its public key off the env's rule, run `jarvis secrets --update-recipients`, then `--add-recovery-key`, and commit and push.
+5. **`jarvis site` warns of a `sops-age` that holds another key too:** the recovery key has been in etcd and its snapshots. Make the Secret again (step 2 after `--rotate age`, above), then [replace the recovery key](#age-key-custody).

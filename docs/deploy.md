@@ -12,9 +12,9 @@ What lies beyond the [Quickstart](quickstart.md). Commands run from the instance
 
 ## jarvis up
 
-`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. Each step must pass before the next; running it again is safe.
+`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. Each step must pass before the next; running it again is safe. Flux also applies a push on its own within minutes: `jarvis up` is how to wait for it and check it.
 
-`jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to tidy. Right after a boot or a move it fails until the cluster is there, naming what it waits on. Each listed feature adds its own checks, as its contract's Health says.
+`jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to look at, such as an app's pod that isn't Ready. Right after a boot or a move it fails until the cluster is there, naming what it waits on. A listed feature's checks are in its contract's Health.
 
 ## More envs
 

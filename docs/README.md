@@ -8,7 +8,7 @@
 | [concepts.md](concepts.md) | How it fits together |
 | [nodes.md](nodes.md) | What a node needs, shapes, adding a node, a data disk |
 | [deploy.md](deploy.md) | Beyond the quickstart: more envs, Renovate and CI, address ranges |
-| [operations.md](operations.md) | Updates, the monthly and yearly routine, reboots, what ages |
+| [operations.md](operations.md) | Updates, the monthly and yearly routine, reboots, starting over, what ages |
 | [backups.md](backups.md) | Restore, drill, reset, roll back, rebuild, rotate |
 | [secrets.md](secrets.md) | The two keys, rotating, recovering |
 

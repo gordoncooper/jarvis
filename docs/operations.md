@@ -29,8 +29,16 @@ Nodes install security updates and never reboot on their own; `jarvis site` prin
 
 A reboot by hand neither drains the node nor waits for `jarvis verify`.
 
-- **A workers or edge node:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge nodes go on serving the LAN, if its DNS points at each.
+- **A workers or edge node:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge nodes go on serving the LAN, with one gap: Traefik and App DNS run one replica each, so with the node that holds one down, HTTPS or App DNS stops for the whole env until the node is back, or for about six minutes, when the pod starts elsewhere. `jarvis node update` drains the node first.
 - **The control plane:** the API is out until it's back, so `kubectl` and the `jarvis` commands that read the cluster fail; running pods go on serving.
+
+## Start over
+
+To build an env from nothing on the same nodes, or to retire it:
+
+1. As root on each agent, then on the server, get k3s's uninstall script as [Rebuild a dead node](backups.md#rebuild-a-dead-node) does, adding `INSTALL_K3S_EXEC=agent` on an agent, and run it: `/usr/local/bin/k3s-agent-uninstall.sh`, or `k3s-uninstall.sh` on the server.
+2. Empty the env's `local_path_data` and `backup_path` on every node, backups and all: with repositories left there, `jarvis site` takes the new cluster for a rebuild and holds its backups until a restore.
+3. `jarvis up --env <env>` builds it again. To retire it, stop before this.
 
 ## What ages
 
