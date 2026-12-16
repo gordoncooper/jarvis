@@ -60,8 +60,8 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
    ```
 
    Either way, the objects meet admission ([the contract's table](../core/feature/app-hosting/CONTRACT.md#what-admission-holds)): Pod Security `restricted`, each container's memory request equal to its limit, PVCs only the declared volumes, Services ClusterIP only, and no `priorityClassName`.
-3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder jarvis keeps for the env's core, `~/.cache/jarvis/core/<tag>-<commit>`. CI can run the same check, `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at that core tag. It holds `app.yaml` to its schema and the objects to admission; an object's misspelt field, or a web entry with no such Service, shows only in the cluster.
-4. Release it as the tag `myapp/v0.1.0`. An env runs a tag.
+3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder under `~/.cache/jarvis/core/` named after the env's core tag. CI runs it with no env: `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; an object's misspelt field, or a web entry with no such Service, shows only in the cluster.
+4. Release it as the tag an env runs, `myapp/v0.1.0`.
 
 ## Turn it on in an env
 
