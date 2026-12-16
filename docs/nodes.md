@@ -65,4 +65,4 @@ sudo systemctl daemon-reload && sudo udevadm settle && sudo mount /var/lib/jarvi
 findmnt /var/lib/jarvis
 ```
 
-`<disk-id>` is a whole disk's name in that list, with no `-part` at its end. Reusing a disk, unmount it and take its old line out of `/etc/fstab` first. If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk, because `jarvis site` makes its unit require the mount. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).
+`<disk-id>` is a whole disk's name in that list, with no `-part<n>` at its end. Reusing a disk, unmount it and take its old line out of `/etc/fstab` first. If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk, because `jarvis site` makes its unit require the mount. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).

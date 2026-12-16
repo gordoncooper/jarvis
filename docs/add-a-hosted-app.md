@@ -60,7 +60,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
    ```
 
    Either way, the objects meet admission ([the contract's table](../core/feature/app-hosting/CONTRACT.md#what-admission-holds)): Pod Security `restricted`, each container's memory request equal to its limit, PVCs only the declared volumes, Services ClusterIP only, and no `priorityClassName`.
-3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder jarvis keeps for the env's core, `~/.cache/jarvis/core/<tag>-<commit>`. CI can run the same check, `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at that core tag. It holds `app.yaml` to its schema and the objects to admission; a misspelt field, or a web entry with no such Service, shows only in the cluster.
+3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder jarvis keeps for the env's core, `~/.cache/jarvis/core/<tag>-<commit>`. CI can run the same check, `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at that core tag. It holds `app.yaml` to its schema and the objects to admission; an object's misspelt field, or a web entry with no such Service, shows only in the cluster.
 4. Release it as the tag `myapp/v0.1.0`. An env runs a tag.
 
 ## Turn it on in an env
@@ -106,6 +106,6 @@ To keep its data, back up each volume first ([Back up a volume now](backups.md#b
 - A volume lives on the node that made it, so the app stays there.
 - Web names answer on the LAN only, and web entries are plain HTTP to the app.
 - Pods don't get the env's CA: reach another app through a need, not its web name.
-- No GPU, no NAS share as a volume (reach a NAS's API as a LAN device), and no sealed secrets of the app's own (chart `values` are plaintext): two apps trust the path a `provide` opens, not a password.
+- No GPU, no NAS share as a volume (reach a NAS's API as a LAN device), and no sealed secrets of the app's own (chart `values` are plaintext), so apps trust the path a `provide` opens, not a password.
 - An app runs once per env.
 - What the network policies can't hold: [the contract's Limits](../core/feature/app-hosting/CONTRACT.md#limits).
