@@ -993,6 +993,8 @@ jobs:
           git diff --no-index --stat "${E2E_RELEASE_DIR}/envs/${E2E_ENV}" "envs/${E2E_ENV}" | tee -a "${GITHUB_STEP_SUMMARY}" || true
           .venv/bin/jarvis --env "${E2E_ENV}" validate
           ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
+          # PROBE only: the tag pin's commit stays in the live core source when the move is to a branch.
+          kubectl -n flux-system patch gitrepository core --type=json -p '[{"op":"remove","path":"/spec/ref/commit"}]'
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
           revision="$(kubectl -n flux-system get gitrepository core -o jsonpath='{.status.artifact.revision}')"
