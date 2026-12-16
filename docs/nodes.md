@@ -8,7 +8,7 @@ What a node needs, a cluster's shapes, adding a node, and a data disk. What each
 - **Ubuntu Server** at a release in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`; `jarvis site` warns of any other), with the OpenSSH server and a login that can `sudo`.
 - **One network interface up:** k3s registers the default route's address and carries pod traffic between nodes on it.
 - **A fixed address,** by a DHCP reservation or a static one: k3s breaks when a node's address changes.
-- **A name that resolves,** its inventory host name, from the controller and from every node.
+- **A name that resolves,** its inventory host name: each node's on the controller, and the control plane's on every other node.
 - **Ports:** 8472/udp and 10250/tcp between nodes, 6443/tcp from agents to the control plane, and out to NTP on 123/udp, plus 4460/tcp for NTS (`chrony_nts: false` where that's blocked). Core sets up no host firewall; the controller's and the LAN's ports are in [deploy.md](deploy.md#prerequisites).
 
 ## Shapes
@@ -33,7 +33,9 @@ A shape is the `--node` flags you give `jarvis init` or `jarvis env add`, one pe
 --node node1.home.lan:control_plane --node node2.home.lan:backup --node node3.home.lan:workers,edge
 ```
 
-Every edge node answers for the env's names, so point `*.home.lan` (or, with App DNS, the forward of `home.lan`) at each. While one reboots: [operations.md](operations.md#while-a-node-reboots).
+Every edge node answers for the env's names, so `*.home.lan` should resolve to each. While one reboots: [operations.md](operations.md#while-a-node-reboots).
+
+Run `jarvis node prep` once for each node before the first `jarvis up`.
 
 ## Add a node
 
@@ -54,6 +56,7 @@ Every edge node answers for the env's names, so point `*.home.lan` (or, with App
 Optional. Volumes and backups live under `/var/lib/jarvis`; to give them their own disk, mount it there by label. These commands erase the disk: check its `lsblk` line first.
 
 ```bash
+ls /dev/disk/by-id/
 lsblk -o NAME,SIZE,MODEL,SERIAL /dev/disk/by-id/<disk-id>
 sudo mkfs.ext4 -L jarvis-data /dev/disk/by-id/<disk-id>
 sudo mkdir -p /var/lib/jarvis
@@ -62,4 +65,4 @@ sudo systemctl daemon-reload && sudo udevadm settle && sudo mount /var/lib/jarvi
 findmnt /var/lib/jarvis
 ```
 
-`<disk-id>` is the disk's name under `/dev/disk/by-id/`. If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).
+`<disk-id>` is a whole disk's name in that list, with no `-part` at its end. Reusing a disk, unmount it and take its old line out of `/etc/fstab` first. If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk, because `jarvis site` makes its unit require the mount. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).

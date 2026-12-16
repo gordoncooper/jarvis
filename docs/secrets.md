@@ -14,11 +14,11 @@ How an env's secrets are made, kept, rotated and recovered. Commands run from th
 | `flux-deploy-key` | The read-only deploy key of an `ssh://` repository | `jarvis secrets --rotate deploy-key` |
 | A feature's own | What its contract's Expects names, sealed with `jarvis encrypt` or minted (an app's backup credential, under `app-<name>/`) | Its contract |
 
-`jarvis validate` fails a sealed file nothing reads.
+`jarvis validate` fails a sealed file nothing reads; a feature's own counts as read, listed or not.
 
 ## Age-key custody
 
-Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. `jarvis doctor` warns while an env has only one key; `jarvis secrets --add-recovery-key` adds one.
+Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. `jarvis doctor` warns while an env has only one key; `jarvis secrets --add-recovery-key` adds one. Missed the print? Before the first push, delete the folder and run `jarvis init` again, which keeps the working key; after it, replace the recovery key as [Recovery](#recovery)'s last step does.
 
 Prove a copy of either key (the recovery key yearly):
 

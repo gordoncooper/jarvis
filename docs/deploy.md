@@ -6,15 +6,15 @@ What lies beyond the [Quickstart](quickstart.md). Commands run from the instance
 
 - Nodes ready as [nodes.md](nodes.md) says.
 - Internet on the controller and on the nodes.
-- Beyond the nodes' own ports ([nodes.md](nodes.md#what-a-node-needs)): the controller reaches every node on 22, the control plane on 6443 by its inventory name, and edge nodes on 443 for `jarvis verify`; LAN clients reach edge nodes on 80, 443 and each port a listed feature or app opens.
+- Beyond the nodes' own ports ([nodes.md](nodes.md#what-a-node-needs)): the controller reaches every node on 22, the control plane on 6443 by its inventory name, and edge nodes on 443, and 53 with App DNS, for `jarvis verify`; LAN clients reach edge nodes on 80, 443 and each port a listed feature or app opens.
 - An instance repository Flux reads over `ssh://` with a read-only deploy key (`flux_git_repo_url`), and core over `https://`. The controller pushes with your own credentials and reads `flux_git_repo_url` too: one that reaches the forge only over HTTPS rewrites the URL for itself, `git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"`.
 - A listed feature's own needs are in its contract ([the index](README.md#reference)).
 
 ## jarvis up
 
-`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. Each step must pass before the next; running it again is safe.
+`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. Each step must pass before the next; running it again is safe. Flux also applies a push on its own within minutes: `jarvis up` is how to wait for it and check it.
 
-`jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to tidy. Right after a boot or a move it fails until the cluster is there, naming what it waits on. Each listed feature adds its own checks, as its contract's Health says.
+`jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to look at, such as an app's pod that isn't Ready. Right after a boot or a move it fails until the cluster is there, naming what it waits on. A listed feature's checks are in its contract's Health.
 
 ## More envs
 

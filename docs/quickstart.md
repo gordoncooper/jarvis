@@ -4,7 +4,7 @@ From nothing to a verified cluster on one node. Every command runs on your contr
 
 ## You need
 
-- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that your DNS resolves, from the controller and from the node itself. The rest it needs: [nodes.md](nodes.md).
+- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that resolves on your controller. The rest it needs: [nodes.md](nodes.md).
 - **A controller:** macOS or Linux, with `curl` and `git`, and git set up to push to GitHub as you.
 - **An empty private repository on GitHub** for your clusters. Flux reads it with a read-only deploy key that `jarvis init` makes; you push with your own access. A controller that reaches GitHub only over HTTPS: [deploy.md](deploy.md#prerequisites).
 
@@ -17,13 +17,13 @@ Set these once in your shell, with your GitHub account for `<you>`. Every comman
 JARVIS_VERSION=v0.8.10                           # the core release to start from
 REPO_URL=ssh://git@github.com/<you>/my-clusters  # your new, empty, private repository
 BRANCH=main                                      # the branch Flux follows
-NODE=node1.home.lan                              # your node's name; your DNS resolves it
+NODE=node1.home.lan                              # your node's name, as your controller resolves it
 LOGIN=ubuntu                                     # the user you log in to the node as
 ```
 
 ## 2. Install the tools
 
-mise runs uv, which installs the jarvis CLI; jarvis installs the rest on first use.
+mise runs uv, which installs the jarvis CLI. The first `jarvis` command downloads the rest, for a few minutes.
 
 ```bash
 curl -fsSL https://mise.run | sh
@@ -42,8 +42,9 @@ cd my-clusters
 
 This writes a repository for one cluster, `home`, whose names end in `home.lan`, and makes two age keys that open its secrets: a working key on this machine, and a **recovery key**.
 
-- The recovery key's private half is printed **once**. Store it offline now ([how](secrets.md#age-key-custody)): it opens every secret of this cluster if this machine is lost.
-- A **deploy key** is printed for an `ssh://` repository. Add it on GitHub: the repository's **Settings → Deploy keys → Add deploy key**, with **Allow write access** off.
+- The recovery key's private half is printed **once**. Store it offline now and prove your copy ([how](secrets.md#age-key-custody)): it opens every secret of this cluster if this machine is lost.
+- A **deploy key** is printed for an `ssh://` repository, first in the **Next** list. Add it on GitHub before `jarvis up`, or Flux can't read the repository: **Settings → Deploy keys → Add deploy key**, with **Allow write access** off.
+- The cluster takes the ranges `10.42.0.0/16` and `10.43.0.0/16`. If your network uses either, change them now: a running cluster keeps its own ([how](deploy.md#address-ranges)).
 
 More nodes: [nodes.md](nodes.md#shapes). The rest of init's options: `jarvis init --help`.
 
@@ -71,6 +72,8 @@ git remote add origin "$REPO_URL"
 git push -u origin "$BRANCH"
 ```
 
+The commit runs `jarvis validate` first, which downloads charts the first time, and stops on a `FAIL`.
+
 ## 6. Bring it up
 
 ```bash
@@ -78,12 +81,12 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then uses each capability once.
+`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then uses each capability once. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
 
 ## 7. Reach it
 
 - Trust `envs/home/ca.crt` on your devices: it is the root of every certificate the cluster issues.
-- Point `*.home.lan` at the node in your DNS (a wildcard record). Or turn App DNS on ([its steps](../core/feature/app-dns/CONTRACT.md#turn-it-on)), and once `jarvis up` has passed with it, have your router forward `home.lan` to the node.
+- `*.home.lan` must resolve to the node wherever you use it. App DNS, a feature, can answer those names from the node ([turn it on](../core/feature/app-dns/CONTRACT.md#turn-it-on)).
 - `https://testapp.home.lan`, the cluster's canary, then answers.
 
 ## Next

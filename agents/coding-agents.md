@@ -30,6 +30,7 @@ The deny lists, `jarvis validate` (env schema, Flux identities, committed render
 - **One home per fact.** Derive a value in code. Never keep two copies equal with a check, a test or a regex, and never keep an old message alive so old tests pass.
 - **Tests check behaviour.** No tests on wording, file names, config shape, CI layout or docs. A guard that protects data, a host or a secret gets a seeded test that makes it fail; other guards don't need one. A test goes with the code it covers.
 - **No vacuous passes.** Each new or changed test fails when what it covers is undone. Before calling it done, undo the fix or the guard, watch the test fail, put it back, and name the seeded break in the PR. A check that something is absent or unchanged sits beside a case where it would be present or changed.
+- **A health check proves the effect:** it ran recently, it answers, it's enforced, not that a setting or an object exists.
 - **Build for what exists.** Nothing for a consumer, adopter or feature that isn't here yet, unless the brief says it's planned. Hardening ideas and edge cases go in the PR body as notes.
 - **Prefer deleting.** The PR body says what you deleted and what else you looked at deleting.
 - **Contracts are tables.** A component's `CONTRACT.md` says what it offers, what it expects and how its health is checked, and changes with the component in the same PR. Rationale goes in a code comment or the PR, not the contract.
