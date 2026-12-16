@@ -183,6 +183,7 @@ def setup(core: Path) -> None:
         raise CoreError("mise is not installed: https://mise.jdx.dev/getting-started.html")
     if not (core / "jarvis" / "cli").is_dir():
         raise CoreError(f"{core} predates the jarvis CLI (v0.5.0); pin core_git_ref to v0.5.0 or later")
+    print(f"jarvis: setting up core in {core}, once: this downloads for a few minutes", file=sys.stderr, flush=True)
     _run(["mise", "trust", "--quiet", str(core / "mise.toml")], f"{core}: mise cannot trust its mise.toml")
     # The venv belongs in the checkout whatever the caller's environment says: hand_off runs it.
     _run(["mise", "-C", str(core), "run", "deps"], f"{core}: its pinned CLIs and packages did not install (mise run deps)",

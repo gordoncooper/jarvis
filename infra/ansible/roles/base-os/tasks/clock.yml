@@ -1,0 +1,22 @@
+---
+# A pool that never answers leaves a node's clock running free, and nothing else says so.
+- name: Wait up to 30 s for chrony to sync
+  ansible.builtin.command:
+    argv: [chronyc, waitsync, "15", "0", "0", "2"]
+  register: base_os_clock
+  changed_when: false
+  failed_when: false
+  tags:
+    - base-os
+    - time
+
+- name: Warn where chrony synced to no pool
+  ansible.builtin.debug:
+    msg: >-
+      WARN chrony on {{ inventory_hostname }} synced to none of ntp_pools
+      ({{ ntp_pools | join(', ') }}){{ ' with NTS, which each must speak while chrony_nts is on' if chrony_nts | bool else '' }}.
+      chronyc -N sources -a on the host shows each. Going on.
+  when: base_os_clock.rc != 0
+  tags:
+    - base-os
+    - time

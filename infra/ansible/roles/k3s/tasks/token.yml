@@ -16,8 +16,8 @@
     that:
       - k3s_control_plane_lookup.rc == 0
     fail_msg: >-
-      {{ groups['control_plane'] | first }} does not resolve on {{ inventory_hostname }}.
-      Every inventory hostname must resolve on this node before the agent starts.
+      {{ groups['control_plane'] | first }} does not resolve on {{ inventory_hostname }}, whose agent
+      joins the control plane by that name.
   when: k3s_mode == 'agent'
 
 - name: Set the join URL

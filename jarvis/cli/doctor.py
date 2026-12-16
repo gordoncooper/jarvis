@@ -106,7 +106,7 @@ def check_hosts(env_dir: Path) -> list[tuple[str, str]]:
         try:
             socket.getaddrinfo(host, None)
         except OSError:
-            results.append(("FAIL", f"{host} does not resolve; add it on the router or in your DNS"))
+            results.append(("FAIL", f"{host} does not resolve on this machine, which reaches the node by that name"))
         else:
             results.append(("PASS", f"{host} resolves"))
     return results or [("WARN", "the inventory lists no host")]

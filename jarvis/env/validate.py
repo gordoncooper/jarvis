@@ -40,7 +40,8 @@ def _render_check(instance: Path) -> list[str]:
     problems = []
     for env_dir in env_dirs(instance):
         try:
-            problems += [f"envs/{env_dir.name}/{line}" for line in _render.stale(env_dir, instance)]
+            if stale := _render.stale(env_dir, instance):
+                problems += [*(f"envs/{env_dir.name}/{line}" for line in stale), f"re-render with jarvis render --env {env_dir.name}"]
         except SystemExit as exc:
             problems.append(str(exc))  # a refusal names the env's own file
     return problems

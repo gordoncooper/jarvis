@@ -82,6 +82,27 @@ def test_seal_writes_each_secret_where_the_env_reads_it(
 
 
 @pytest.mark.parametrize(
+    ("name", "namespace", "warns"),
+    [
+        pytest.param("alerts-notify", None, True, id="a-features"),
+        pytest.param("alerts-notify", "flux-system", False, id="a-features-in-its-namespace"),
+        # Ansible reads the k3s token; Flux never applies it.
+        pytest.param("k3s-token", None, False, id="not-applied"),
+    ],
+)
+def test_a_features_secret_without_a_namespace_is_sealed_with_a_warning(root: Path, capsys, name: str, namespace: str | None,
+                                                                        warns: bool) -> None:
+    """encrypt seals a feature's Secret that Flux can't apply, and says nothing."""
+    plain = root / "plain.yaml"
+    plain.write_text(_secret(name, namespace), encoding="utf-8")
+    assert encrypt.main(["--env", "env-test", "--name", name, str(plain)]) == 0
+    printed = capsys.readouterr()
+    assert printed.out == f"envs/env-test/secrets/{name}.sops.yaml\n"
+    assert printed.err == (f"WARN encrypt: {name} has no metadata.namespace, and Flux can't apply it without: its feature's"
+                           " CONTRACT.md names it; add it, then seal it again with --force\n" if warns else "")
+
+
+@pytest.mark.parametrize(
     ("seal", "env", "name", "plaintext", "message"),
     [
         pytest.param(encrypt.seal, "Not-valid", "sample-secret", _secret("sample-secret"), SEGMENTS, id="env-not-a-name"),

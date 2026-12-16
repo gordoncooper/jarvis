@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import shlex
 import shutil
@@ -75,7 +76,7 @@ def assert_host_resolves(host: str, *, unchanged: bool) -> None:
     try:
         socket.getaddrinfo(host, None)
     except OSError as exc:
-        message = f"{host} does not resolve. Add it on the router."
+        message = f"{host} does not resolve on this machine, which reaches the node by that name."
         if unchanged:
             message += " Nothing was changed."
         raise PrepError(message) from exc
@@ -368,15 +369,21 @@ def run_prep_play(login: str, host: str, *, user: str, pubkey: str, hostname: st
             raise PrepError(f"{PREP_PLAY.name} failed on {host}")
 
 
-def proof(user: str, host: str) -> None:
+def control_plane(repo: Path, env: str, host: str) -> str | None:
+    """The control plane host joins, by its inventory name; None when it is host itself."""
+    hosts = yaml.safe_load((repo / "envs" / env / "inventory" / "hosts.yml").read_text(encoding="utf-8"))["all"]["hosts"]
+    return next((name for name, each in hosts.items() if name != host and "control_plane" in ((each or {}).get("node_roles") or [])), None)
+
+
+def proof(user: str, host: str, server: str | None) -> None:
+    """The host is ready for jarvis site. server: the control plane an agent joins by name; None on the control plane itself."""
     login = batch_ssh(user, host, "true")
     sudo = batch_ssh(user, host, "sudo -n true")
-    dns = batch_ssh(user, host, "getent hosts " + shlex.quote(host))
-    checks = (
-        ("key login works", login.returncode == 0, login),
-        ("passwordless sudo", sudo.returncode == 0, sudo),
-        ("inventory name resolves on the node", dns.returncode == 0 and bool(dns.stdout.strip()), dns),
-    )
+    checks = [("key login works", login.returncode == 0, login), ("passwordless sudo", sudo.returncode == 0, sudo)]
+    if server:
+        found = batch_ssh(user, host, "getent ahosts " + shlex.quote(server))
+        elsewhere = any(not ipaddress.ip_address(line.split()[0]).is_loopback for line in found.stdout.splitlines() if line.strip())
+        checks.append((f"{server} resolves on the node, and not to itself", elsewhere, found))
     failed = False
     for label, ok, result in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {label}")
@@ -399,8 +406,8 @@ def _sudo_script(user: str, host: str, script: str) -> subprocess.CompletedProce
 
 
 def offer_ssh_passwords_off(user: str, host: str) -> None:
-    probe = "sudo -n sshd -T | grep -i '^passwordauthentication no'"
-    if batch_ssh(user, host, probe).returncode == 0:
+    probe = "sudo -n sshd -T | grep -ciE '^(password|kbdinteractive)authentication no$'"
+    if batch_ssh(user, host, probe).stdout.strip() == "2":
         print("SSH password login is already off.")
         return
     if not confirm("Turn off SSH password login?"):
@@ -562,7 +569,7 @@ def run(argv: list[str] | None = None) -> None:
         description="Prepare a fresh Ubuntu Server node for site.yml and record it in the env.",
     )
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
-    parser.add_argument("host", help="inventory hostname; must resolve in DNS")
+    parser.add_argument("host", help="inventory hostname; must resolve on this machine")
     parser.add_argument("--login-user", help="existing user on the node")
     env, host, login = _fill_args(parser.parse_args(argv))
 
@@ -580,10 +587,11 @@ def run(argv: list[str] | None = None) -> None:
     pubkey = public_key_text(public)
     ensure_host_key(host)
     copy_login_key(login, host, public)
+    server = control_plane(repo, env, host)
     inventory_host, hostname = choose_hostname(login, host)
     run_prep_play(login, host, user=ansible_user, pubkey=pubkey, hostname=hostname, fqdn=inventory_host)
 
-    proof(ansible_user, inventory_host)
+    proof(ansible_user, inventory_host, server)
     offer_ssh_passwords_off(ansible_user, inventory_host)
     check_clock(ansible_user, inventory_host)
     apply_env_edits(repo, env, host, inventory_host, ansible_user)

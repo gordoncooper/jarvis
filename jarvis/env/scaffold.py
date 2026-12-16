@@ -147,8 +147,9 @@ def cluster_vars(spec: EnvSpec) -> str:
         "k3s_kubelet_system_reserved: cpu=250m,memory=512Mi",
         "k3s_kubelet_eviction_hard: memory.available<500Mi,nodefs.available<10%",
         "",
+        "# Ubuntu's pools that speak NTS, as chrony_nts (on by default) needs; ntp.ubuntu.com doesn't.",
         "ntp_pools:",
-        "  - ntp.ubuntu.com",
+        *(f"  - {number}.ntp.ubuntu.com" for number in range(1, 5)),
         "",
         "# Flux reads this repo (the root source) and core at the release it pins.",
         f"flux_git_repo_url: {spec.repo_url}",
@@ -169,7 +170,7 @@ def switches(spec: EnvSpec) -> str:
 
 def hosts(spec: EnvSpec) -> str:
     body = "".join(f"    {node.name}:\n      node_roles: [{', '.join(node.roles)}]\n" for node in spec.nodes)
-    return "# Host names only; each must resolve from the controller and every node.\nall:\n  hosts:\n" + body
+    return "# Host names only; each must resolve from the controller, and the control plane's from every other node.\nall:\n  hosts:\n" + body
 
 
 def _github(core_url: str) -> str | None:

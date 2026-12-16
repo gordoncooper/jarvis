@@ -1,6 +1,7 @@
 {# Server config, not the k3s install script. #}
 # Managed by Ansible (k3s role).
 node-name: {{ inventory_hostname }}
+write-kubeconfig-name: {{ jarvis_env }}
 cluster-init: true
 secrets-encryption: true
 token: {{ k3s_server_token | to_json }}

@@ -73,7 +73,7 @@
       "pattern": "^\\s*\\S+(\\s+\\S+){4}\\s*$"
     },
     "chrony_nts": {
-      "description": "Whether chrony asks the pools for NTS. false for a LAN or router time source that does not speak it. Host-only (Ansible).",
+      "description": "Whether chrony asks the pools for NTS, over 4460/tcp. false where that is blocked, or for a pool or LAN time source that does not speak it. Host-only (Ansible).",
       "default": true,
       "type": "boolean"
     },
@@ -161,7 +161,7 @@
       "maximum": 50
     },
     "ntp_pools": {
-      "description": "Chrony pool hostnames for the nodes, one pool line each (with nts while chrony_nts is on).",
+      "description": "Chrony pool hostnames for the nodes, one pool line each. Each must speak NTS while chrony_nts is on: 1.ntp.ubuntu.com to 4.ntp.ubuntu.com do, ntp.ubuntu.com does not.",
       "type": "array",
       "minItems": 1,
       "items": {

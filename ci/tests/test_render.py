@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis.env import validate
 from jarvis.render import env as render
 from support import copy_sample
 
@@ -23,7 +24,7 @@ def _files(flux: Path) -> dict[Path, bytes]:
 
 
 def test_check_passes_a_rendered_env_and_names_each_stale_file(tmp_path: Path, monkeypatch, capsys) -> None:
-    """--check writes nothing, passes a rendered env, and names an edited, a missing and an extra file."""
+    """--check writes nothing, passes a rendered env, and names an edited, a missing and an extra file; jarvis validate doesn't say what fixes one."""
     flux = _flux(tmp_path, monkeypatch)
     assert render.main(["--env", "env-00", "--check"]) == 0
     sync = flux / "sync.yaml"
@@ -41,6 +42,8 @@ def test_check_passes_a_rendered_env_and_names_each_stale_file(tmp_path: Path, m
         "sync.yaml: differs from the render",
     )) + "render: re-render with jarvis render --env env-00\n"))  # fmt: skip
     assert _files(flux) == stale
+    found = validate.CHECKS["render"](tmp_path)
+    assert (len(found), found[-1]) == (4, "re-render with jarvis render --env env-00")
 
 
 def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
