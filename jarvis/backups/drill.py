@@ -600,7 +600,7 @@ def _raise_for_etcd_pod(kubectl: Kubectl, env: str) -> None:
         if len(parts) == 2 and parts[0] == NOT_COPIED:
             raise DrillError(
                 f"newest etcd snapshot {parts[1]} is not yet in the restic copy, which is made hourly. Run the drill again once the"
-                f" next copy is done, or make one now, if none is running: {kubectl_command(kubeconfig_for(env))} -n {BACKUP_NAMESPACE}"
+                f" next copy is done, or make one now, if none is running or due: {kubectl_command(kubeconfig_for(env))} -n {BACKUP_NAMESPACE}"
                 " create job --from=cronjob/etcd-snapshots etcd-snapshots-$(date +%s)"
             )
     for line in proc.stdout.splitlines()[-20:]:

@@ -71,7 +71,7 @@ ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labell
 | --- | --- |
 | The apps repository at `repository`, https with no credential; each app at tag `<name>/v<x.y.z>` | the env |
 | Its objects meet admission at its tag; a chart's host needs no credential; no Service named `lan-<port>`; no two listed apps make one web name | the app, checked by `jarvis validate` and the app-check Action (`.github/actions/app-check`) |
-| Every risky ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN; a sealed credential for each app whose backups need one | the env, checked by `jarvis validate` |
+| Every risky ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN | the env, checked by `jarvis validate` |
 
 ## Health
 
@@ -85,6 +85,7 @@ ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labell
 
 - A new pod can connect anywhere for a fraction of a second, before k3s's network policies reach it.
 - Traefik reaches an app's pods on any port once it has a web entry.
+- source-controller pulls an app's chart outside the app's egress policy.
 - ServiceLB binds one LoadBalancer per number and protocol: `lan-<port>` waits while an old one holds its number.
 - Cluster DNS forwards any name, so an app with no `internet` grant can still send data out, or take commands, through lookups.
 - `host-network` voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports; `lan-all`, or a LAN range holding a node, reaches those ports as any LAN device can.

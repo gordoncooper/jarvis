@@ -40,7 +40,7 @@ the upgrade.
 - `jarvis init` wrote `ntp_pools: [ntp.ubuntu.com]`, which doesn't speak the NTS that `chrony_nts` (on by default)
   asks for, so those nodes' clocks run free. In `values/cluster-vars.yaml` set `ntp_pools` to `1.ntp.ubuntu.com`,
   `2.ntp.ubuntu.com`, `3.ntp.ubuntu.com` and `4.ntp.ubuntu.com`, or to pools of your own that speak NTS; or keep
-  the pool and set `chrony_nts: false`.
+  the pool and set `chrony_nts: false`. It needs no render: the next `jarvis up` applies it.
 - `jarvis up` restarts k3s on the control plane once, and names the env's kubeconfig after it: a script that
   passes `--context default` uses the env's name. An env with its own `k3s_version` below 1.37 keeps `default`.
 

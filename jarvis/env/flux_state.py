@@ -44,9 +44,10 @@ def unfetched(item: dict, sources: dict[tuple[str, str, str], dict], env: str) -
         conditions = ((repository or {}).get("status") or {}).get("conditions") or []
         failed = next((c for c in conditions if c.get("type") == "FetchFailed" and c.get("status") == "True"), None)
         if repository and failed:
-            # Only an env's own repository is read over ssh, with the deploy key jarvis init printed.
+            # Only an env's own repository is read over ssh, with the deploy key jarvis init printed; one fetched before has had it.
             hint = (f"; is its deploy key on the repository? jarvis secrets --env {env} --rotate deploy-key prints a new one"
-                    if str((repository.get("spec") or {}).get("url")).startswith("ssh://") else "")  # fmt: skip
+                    if str((repository.get("spec") or {}).get("url")).startswith("ssh://")
+                    and not (repository.get("status") or {}).get("artifact") else "")  # fmt: skip
             return f"{name} can't be fetched: {' '.join(str(failed.get('message')).split())}{hint}"
     return None
 

@@ -743,13 +743,14 @@ def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.M
     )
 
 
-def _repository(name: str, url: str, ready: str, message: str, *, failed: bool = False, include: str = "") -> dict:
-    """A GitRepository with no artifact yet; failed: source-controller couldn't fetch it."""
+def _repository(name: str, url: str, ready: str, message: str, *, failed: bool = False, include: str = "", fetched: str = "") -> dict:
+    """A GitRepository, with an artifact only of the revision fetched; failed: source-controller couldn't fetch it now."""
     conditions = [{"type": "Ready", "status": ready, "message": message}]
     if failed:
         conditions.append({"type": "FetchFailed", "status": "True", "message": message})
     return {"kind": "GitRepository", "metadata": {"name": name, "namespace": "flux-system", "generation": 1},
-            "spec": {"url": url, **({"include": [{"repository": {"name": include}}]} if include else {})}, "status": {"conditions": conditions}}
+            "spec": {"url": url, **({"include": [{"repository": {"name": include}}]} if include else {})},
+            "status": {"conditions": conditions, **({"artifact": {"revision": fetched}} if fetched else {})}}
 
 
 _SSH, _HTTPS = "ssh://git@forge.example/me/lab", "https://forge.example/them/core"
@@ -763,6 +764,9 @@ _NO_INCLUDE = "no artifact available for include 'core'"
         pytest.param((_repository("flux-system", _SSH, "False", _REFUSED_FETCH, failed=True),),
                      f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}; is its deploy key on the repository?"
                      " jarvis secrets --env home --rotate deploy-key prints a new one", id="no-deploy-key"),
+        # It was fetched before, so its deploy key works.
+        pytest.param((_repository("flux-system", _SSH, "False", _REFUSED_FETCH, failed=True, fetched=f"refs/heads/main@sha1:{'f' * 40}"),),
+                     f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}", id="fetched-before"),
         pytest.param((_repository("flux-system", _HTTPS, "False", _REFUSED_FETCH, failed=True),),
                      f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}", id="private-over-https"),
         # The root source includes core: it has no artifact until core's is fetched, whatever its deploy key.
@@ -778,6 +782,18 @@ def test_up_says_at_once_what_flux_cannot_fetch(monkeypatch: pytest.MonkeyPatch,
     assert _wait(monkeypatch, {"flux-system": True}, _listing(("flux-system", False, 2, "f" * 40), sources=sources)) == 1
     assert capsys.readouterr().out == ("up: waiting on flux-system\n" + (f"up: {said}\n" if said else "")
                                        + f"FAIL up: Flux is not Ready after 20 minutes: flux-system: {said or 'not yet at 0123456789ab'}\n")
+
+
+def test_up_passes_once_a_failed_fetch_recovers(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """up holds back why a repository can't be fetched until its wait runs out, or fails on a fetch that a later one mends."""
+    failed = _repository("flux-system", _HTTPS, "False", _REFUSED_FETCH, failed=True)
+    assert _wait(monkeypatch, {"flux-system": True}, _listing(("flux-system", False, 2, "f" * 40), sources=(failed,)),
+                 _listing(("flux-system", True, 2, _SHA))) == 0  # fmt: skip
+    assert capsys.readouterr().out == (
+        "up: waiting on flux-system\n"
+        f"up: GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}\n"
+        "PASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (1)\n"
+    )
 
 
 @pytest.mark.parametrize(

@@ -43,7 +43,7 @@ Flux's notification-controller posts each failed reconcile to one target the env
 
 ## Turn it off
 
-Take `alerts` out of `features`, render, commit and push, then `jarvis up --env <env>`: the Provider, the Alert and Secret `alerts-notify` are gone once it ends. `secrets/alerts-notify.sops.yaml` and `values/alerts.yaml` stay in Git, not applied.
+Take `alerts` out of `features`, render, commit and push, then `jarvis up --env <env>`: the Provider, the Alert and Secret `alerts-notify` are gone once it ends; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/alerts-notify.sops.yaml` and `values/alerts.yaml` stay in Git, not applied.
 
 ## Limits
 

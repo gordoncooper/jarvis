@@ -126,7 +126,7 @@ To read one repository back, only while no drill runs:
 
 ## Turn it off
 
-Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`: CronJob `restic-offsite` and Secret `backups-offsite` are gone once it ends. `secrets/backups-offsite.sops.yaml` stays in Git, not applied, and the off-host repositories stay where they are.
+Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`: CronJob `restic-offsite` and Secret `backups-offsite` are gone once it ends; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/backups-offsite.sops.yaml` stays in Git, not applied, and the off-host repositories stay where they are.
 
 ## Limits
 

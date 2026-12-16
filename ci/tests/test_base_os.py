@@ -72,7 +72,8 @@ def test_chrony_template_notifies_restart_only_when_changed(tmp_path: Path) -> N
     assert log.read_text(encoding="utf-8").splitlines() == calls
 
 
-def test_a_clock_with_no_time_source_warns_and_goes_on(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("flags", "lost"), [pytest.param((), "ok", id="apply"), pytest.param(("--check",), "skipped", id="check")])
+def test_a_host_whose_chrony_syncs_to_no_pool_warns_and_goes_on(tmp_path: Path, flags: tuple[str, ...], lost: str) -> None:
     """jarvis site's base-os play says nothing of a node whose chrony reaches no pool, warns of a synced one, or stops."""
     require_cli("ansible-playbook")
     # chronyc waitsync's exit: 0 once synced, 1 when it gives up.
@@ -83,10 +84,10 @@ def test_a_clock_with_no_time_source_warns_and_goes_on(tmp_path: Path) -> None:
                     for task in base_os["post_tasks"])
     play = local_play(tmp_path, tasks, hosts="all", bin_dir=tmp_path / "bin", vars={"ntp_pools": ["time.example"], "chrony_nts": True})
 
-    run = playbook(play, "-i", "lost-node,synced-node,", "-e", "ansible_connection=local", json=True)
+    run = playbook(play, "-i", "lost-node,synced-node,", "-e", "ansible_connection=local", *flags, json=True)
     assert run.returncode == 0, run.output
-    assert ran(run, "Warn of a clock with no time source") == {"lost-node": "ok", "synced-node": "skipped"}
-    assert "WARN lost-node's clock has no time source" in run.output and "time.example" in run.output, run.output
+    assert ran(run, "Warn where chrony synced to no pool") == {"lost-node": lost, "synced-node": "skipped"}
+    assert ("WARN chrony on lost-node synced to none of ntp_pools (time.example)" in run.output) == (lost == "ok"), run.output
 
 
 @pytest.mark.parametrize("flags", [pytest.param((), id="apply"), pytest.param(("--check",), id="check")])

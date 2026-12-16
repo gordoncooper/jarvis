@@ -6,18 +6,17 @@
   register: base_os_clock
   changed_when: false
   failed_when: false
-  when: not ansible_check_mode
   tags:
     - base-os
     - time
 
-- name: Warn of a clock with no time source
+- name: Warn where chrony synced to no pool
   ansible.builtin.debug:
     msg: >-
-      WARN {{ inventory_hostname }}'s clock has no time source: chrony synced to none of ntp_pools
+      WARN chrony on {{ inventory_hostname }} synced to none of ntp_pools
       ({{ ntp_pools | join(', ') }}){{ ' with NTS, which each must speak while chrony_nts is on' if chrony_nts | bool else '' }}.
-      chronyc -N sources on the host shows each. Going on.
-  when: not ansible_check_mode and base_os_clock.rc != 0
+      chronyc -N sources -a on the host shows each. Going on.
+  when: base_os_clock.rc != 0
   tags:
     - base-os
     - time
