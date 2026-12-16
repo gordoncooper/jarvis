@@ -31,7 +31,7 @@ NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
 
 def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, suspend: bool = False,
-             created: str = "2026-10-31T11:00:00Z") -> dict:
+             created: str = "2026-10-31T11:00:00Z", zone: str = "Etc/UTC") -> dict:
     """A backup CronJob as Kubernetes keeps its status: its last success, its latest scheduled run, a running Job."""
     status: dict = {}
     if last is not None:
@@ -41,7 +41,7 @@ def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, sus
     if active:
         status["active"] = [{"kind": "Job", "name": f"{active}-1"}]
     return {"metadata": {"creationTimestamp": created},
-            "spec": {"schedule": schedule, "timeZone": "Etc/UTC", "suspend": suspend}, "status": status}
+            "spec": {"schedule": schedule, "timeZone": zone, "suspend": suspend}, "status": status}
 
 
 def _job(cronjob: str, name: str, created: str) -> dict:
@@ -70,8 +70,8 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None, name: str = "
 
 
 def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str | None = None, *, namespace: str = "kyverno",
-         unready: str | None = None, deleted: str | None = None) -> dict:
-    """A pod of one of core's namespaces unless namespace says otherwise; unready: since when its Ready condition is False."""
+         unready: str | None = None, deleted: str | None = None, init: str | None = None) -> dict:
+    """A pod of one of core's namespaces unless namespace says otherwise; waiting and init: what its container and init container wait on; unready: since when its Ready condition is False."""
     metadata = {"namespace": namespace, "name": "web", **({"creationTimestamp": created} if created else {}),
                 **({"deletionTimestamp": deleted} if deleted else {})}
     status: dict = {"phase": phase}
@@ -79,16 +79,20 @@ def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str 
         status["conditions"] = [{"type": "Ready", "status": "False", "lastTransitionTime": unready}]
     if waiting:
         status["containerStatuses"] = [{"state": {"waiting": {"reason": waiting}}}]
+    if init:
+        status["initContainerStatuses"] = [{"state": {"waiting": {"reason": init}}}]
     return {"metadata": metadata, "status": status}
 
 
-def _workload(kind: str, wanted: int, made: int, refused: str = "") -> dict:
+def _workload(kind: str, wanted: int, made: int, refused: str = "", *, namespace: str = "app-shop",
+              created: str = "2026-10-31T11:00:00Z") -> dict:
     """An app's Deployment or StatefulSet: the pods it asks for, the ones it has, and why the API server refuses the rest."""
     status: dict = {"replicas": made}
     if refused:
         status["conditions"] = [{"type": "Available", "status": "False"},
                                 {"type": "ReplicaFailure", "status": "True", "message": refused}]
-    return {"kind": kind, "metadata": {"namespace": "app-shop", "name": "web"}, "spec": {"replicas": wanted}, "status": status}
+    metadata = {"namespace": namespace, "name": "web", "creationTimestamp": created}
+    return {"kind": kind, "metadata": metadata, "spec": {"replicas": wanted}, "status": status}
 
 
 # Core's workloads and the one outside its layers, each with kubectl rollout status's exit status, stdout and stderr
@@ -517,14 +521,17 @@ _STATES = {
     "workloads-unreadable": ({"workloads_rc": 1}, _out(workloads="FAIL core workloads available: list deployments,statefulsets,daemonsets: forbidden",
                                                        pods="FAIL pod health: list deployments,statefulsets,daemonsets: forbidden")),
     "pods-error": ({"pods_rc": 1}, _out(pods="FAIL pod health: list pods: forbidden")),
-    # A pod that can't start, or that hasn't been Ready for five minutes, fails in core's namespaces, k3s's and Flux's
-    # among them. Its spec is never printed.
+    # A crash loop, or a pod not Ready for five minutes, fails in core's namespaces, k3s's and Flux's among them, and says
+    # what its container waits on; a pull that failed a moment ago is tried again. Its spec is never printed.
     "crashloop": ({"pods": [_pod("Running", waiting="CrashLoopBackOff")]}, _out(pods="FAIL pod health: kyverno/web: CrashLoopBackOff")),
-    "image-pull": ({"pods": [_pod("Pending", waiting="ImagePullBackOff", namespace="kube-system")]},
+    "image-pull": ({"pods": [_pod("Pending", "2026-10-31T11:54:59Z", "ImagePullBackOff", namespace="kube-system")]},
                    _out(pods="FAIL pod health: kube-system/web: ImagePullBackOff")),
-    "container-config": ({"pods": [_pod("Pending", waiting="CreateContainerConfigError", namespace="flux-system")]},
+    "image-pull-just-failed": ({"pods": [_pod("Pending", waiting="ErrImagePull")]}, _out()),
+    "container-config": ({"pods": [_pod("Pending", "2026-10-31T11:54:59Z", "CreateContainerConfigError", namespace="flux-system")]},
                          _out(pods="FAIL pod health: flux-system/web: CreateContainerConfigError")),
-    "starting": ({"pods": [_pod("Pending", waiting="ContainerCreating"), _pod("Pending", waiting="PodInitializing")]}, _out()),
+    # While an init container is stuck, the pod's own container only waits for it.
+    "init-container": ({"pods": [_pod("Pending", "2026-10-31T11:54:59Z", "PodInitializing", init="ImagePullBackOff")]},
+                       _out(pods="FAIL pod health: kyverno/web: ImagePullBackOff")),
     "pending-past-grace": ({"pods": [_pod("Pending", "2026-10-31T11:54:59Z")]}, _out(pods="FAIL pod health: kyverno/web: Pending")),
     "pending-in-grace": ({"pods": [_pod("Pending", "2026-10-31T11:56:00Z")]}, _out()),
     "pending-no-timestamp": ({"pods": [_pod("Pending", None)]}, _out(pods="FAIL pod health: kyverno/web: Pending")),
@@ -543,7 +550,11 @@ _STATES = {
                          _out(pods='WARN pod health: Deployment app-shop/web: pods "web-1" is forbidden: exceeded quota: app')),
     "app-set-without-its-pods": ({"app_workloads": [_workload("StatefulSet", 2, 1)]}, _out(
                                  pods="WARN pod health: StatefulSet app-shop/web: 1 of 2 pods made, and its events say why")),
-    "app-workloads-sound": ({"app_workloads": [_workload("StatefulSet", 1, 1), _workload("Deployment", 2, 1)]}, _out()),
+    "app-workloads-sound": ({"app_workloads": [_workload("StatefulSet", 1, 1), _workload("Deployment", 2, 1),
+                                               _workload("StatefulSet", 3, 1, created="2026-10-31T11:59:00Z")]}, _out()),
+    # kubectl rollout status judges core's labelled namespaces; nothing else reads a refusal in the other two.
+    "core-pods-refused": ({"app_workloads": [_workload("Deployment", 1, 0, "denied", namespace="flux-system")]},
+                          _out(pods="FAIL pod health: Deployment flux-system/web: denied")),
     # Core's own problem is the line: an app's never turns into a FAIL beside it.
     "core-and-app-pods": ({"pods": [_pod("Running", waiting="CrashLoopBackOff", namespace="app-shop"),
                                     _pod("Running", waiting="CrashLoopBackOff")]},
@@ -612,12 +623,19 @@ _STATES = {
                                      app_backups="PASS hosted app backups", app_copies="PASS hosted app LAN ports and needs")),
     # App DNS's check asks App DNS itself at every edge address: one that doesn't answer, or answers elsewhere, fails.
     "app-dns-silent-at-one-edge": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": ["192.0.2.10"], "192.0.2.11": []}},
-                                   _out(app_dns="FAIL App DNS names: at 192.0.2.11, testapp.test.example is nothing, not Traefik's "
-                                        "192.0.2.10, 192.0.2.11")),
+                                   _out(app_dns="FAIL App DNS names: no answer for testapp.test.example at 192.0.2.11: check the pods "
+                                        "in platform-app-dns, and that this machine reaches port 53 there")),
+    "app-dns-silent": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": [], "192.0.2.11": []}, "lan_dns": {}},
+                       _out(app_dns="FAIL App DNS names: no answer for testapp.test.example at 192.0.2.10, 192.0.2.11: check the pods "
+                            "in platform-app-dns, and that this machine reaches port 53 there")),
+    # A network that keeps this machine from port 53, while its own DNS knows the names, isn't App DNS's failure.
+    "app-dns-out-of-reach": ({"switches": "features: [app-dns]\n", "app_dns": {"192.0.2.10": [], "192.0.2.11": []}},
+                             _out(app_dns="WARN App DNS names: no answer for testapp.test.example at 192.0.2.10, 192.0.2.11, though "
+                                  "this machine's own DNS knows it: check that it reaches port 53 there")),
     "app-dns-answers-elsewhere": ({"switches": "features: [app-dns]\n", "app_dns": {
-                                   "192.0.2.10": ["198.51.100.7"], "192.0.2.11": ["192.0.2.11"]}},
-                                  _out(app_dns="FAIL App DNS names: at 192.0.2.10, testapp.test.example is 198.51.100.7, not "
-                                       "Traefik's 192.0.2.10, 192.0.2.11")),
+                                   "192.0.2.10": ["192.0.2.10", "198.51.100.7"], "192.0.2.11": ["192.0.2.11"]}},
+                                  _out(app_dns="FAIL App DNS names: at 192.0.2.10, testapp.test.example is 192.0.2.10, 198.51.100.7, "
+                                       "not Traefik's 192.0.2.10, 192.0.2.11")),
     # What this controller's own resolver says is the network's, so it is a note: nothing yet, or another address.
     "app-dns-not-asked-from-here": ({"switches": "features: [app-dns]\n", "lan_dns": {}}, _out(app_dns="PASS App DNS names "
                                     "(testapp.test.example resolves to nothing on this machine, whose DNS doesn't ask App DNS)")),
@@ -635,8 +653,8 @@ _STATES = {
     # A second edge node that doesn't answer fails, whatever the first does.
     "one-edge-silent": ({"canary": (1, "timed out"), "broken": "192.0.2.11"},
                         _out(https="FAIL LAN HTTPS and certificate: testapp.test.example at 192.0.2.11: timed out")),
-    "chain-unverified": ({"issued": (1, "verify error:num=19:self signed certificate"), "broken": "192.0.2.10"},
-                         _out(https="FAIL LAN HTTPS and certificate: testapp.test.example at 192.0.2.10: certificate chain: verify "
+    "chain-unverified": ({"issued": (1, "verify error:num=19:self signed certificate"), "broken": "192.0.2.11"},
+                         _out(https="FAIL LAN HTTPS and certificate: testapp.test.example at 192.0.2.11: certificate chain: verify "
                               "error:num=19:self signed certificate")),
     "wrong-canary": ({"canary": (0, "not-the-canary\n"), "broken": "192.0.2.10"},
                      _out(https="FAIL LAN HTTPS and certificate: testapp.test.example at 192.0.2.10: unexpected body")),
@@ -717,26 +735,34 @@ def test_a_backup_job_is_judged_by_its_cronjob_status(monkeypatch, last, schedul
 
 
 @pytest.mark.parametrize(
-    ("schedule", "last", "scheduled", "active", "created", "since"),
+    ("schedule", "zone", "last", "scheduled", "active", "created", "since"),
     [
         # Hourly at :15, now 12:00. A success at 10:16 has one run due after it, and one at 09:16 two.
-        pytest.param("15 * * * *", "2026-10-31T10:16:00Z", "2026-10-31T10:15:00Z", None, "2026-10-01T00:00:00Z", None, id="one-run-due"),
-        pytest.param("15 * * * *", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
+        pytest.param("15 * * * *", "Etc/UTC", "2026-10-31T10:16:00Z", "2026-10-31T10:15:00Z", None, "2026-10-01T00:00:00Z", None,
+                     id="one-run-due"),
+        pytest.param("15 * * * *", "Etc/UTC", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
                      "2026-10-31T09:16:00Z", id="no-longer-scheduled"),
-        pytest.param("15 * * * *", "2026-10-31T09:16:00Z", "2026-10-31T11:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
-                     "2026-10-31T09:16:00Z", id="a-run-that-hangs"),
-        pytest.param("15 * * * *", None, None, None, "2026-10-31T10:14:00Z", "it was made at 2026-10-31T10:14:00Z", id="never-scheduled"),
+        pytest.param("15 * * * *", "Etc/UTC", "2026-10-31T08:16:00Z", "2026-10-31T09:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
+                     "2026-10-31T08:16:00Z", id="a-run-that-hangs"),
+        # A cluster that was off runs what it missed once it is back.
+        pytest.param("15 * * * *", "Etc/UTC", "2026-10-30T20:16:00Z", "2026-10-31T11:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
+                     None, id="catching-up"),
+        pytest.param("15 * * * *", "Etc/UTC", None, None, None, "2026-10-31T10:14:00Z", "it was made at 2026-10-31T10:14:00Z",
+                     id="never-scheduled"),
+        # 04:00 in Tokyo is 19:00 UTC, so the second run after this success is due at 19:00 today.
+        pytest.param("0 4 * * *", "Asia/Tokyo", "2026-10-29T19:10:00Z", "2026-10-29T19:00:00Z", None, "2026-10-01T00:00:00Z", None,
+                     id="its-own-time-zone"),
         # Kubernetes reads ? as *, and names; 31 February never comes, so only its last run can be judged.
-        pytest.param("15 * ? * SUN-SAT", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
+        pytest.param("15 * ? * SUN-SAT", "Etc/UTC", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
                      "2026-10-31T09:16:00Z", id="kubernetes-spelling"),
-        pytest.param("0 0 31 2 *", "2026-01-01T00:00:00Z", None, None, "2025-10-01T00:00:00Z", None, id="never-due"),
+        pytest.param("0 0 31 2 *", "Etc/UTC", "2026-01-01T00:00:00Z", None, None, "2025-10-01T00:00:00Z", None, id="never-due"),
     ],
 )  # fmt: skip
-def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(monkeypatch, schedule: str, last, scheduled, active,
-                                                                              created: str, since: str | None) -> None:
-    """A backup CronJob that stopped being scheduled, or whose run hangs, passes for good, or one a single run behind fails."""
+def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(monkeypatch, schedule: str, zone: str, last, scheduled,
+                                                                              active, created: str, since: str | None) -> None:
+    """A backup CronJob that stopped being scheduled, or whose run hangs, passes for good, or one a single run behind or catching up fails."""
     monkeypatch.setenv("HOME", "/home/op")
-    cluster = Cluster(etcd=_cronjob(schedule, last, scheduled, active, created=created))
+    cluster = Cluster(etcd=_cronjob(schedule, last, scheduled, active, created=created, zone=zone))
 
     def judged() -> str | None:
         return verify_backups._scheduled(cluster.kubectl, "etcd-snapshots", "etcd snapshot copy", _KUBECTL, NOW)

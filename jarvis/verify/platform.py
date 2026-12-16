@@ -32,10 +32,8 @@ HTTP_TIMEOUT_SECONDS = 30
 TRAEFIK_NAMESPACE = "kube-system"
 TRAEFIK_SERVICE = "traefik"
 APP_DNS_NAMESPACE = "platform-app-dns"
-# How long a pod may go without being Ready.
+# How long a pod may go without being Ready, or a new StatefulSet without its pods.
 NOT_READY_SECONDS = 300
-# What a container waits for while it starts; it leaves any other reason only once something is fixed.
-STARTING = ("ContainerCreating", "PodInitializing")
 # Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
 CORE_LAYERS = "jarvis.io/layer in (platform,feature)"
 # The two core runs on and doesn't label.
@@ -326,47 +324,50 @@ def _older_than(stamp: object, now: datetime, seconds: int) -> bool:
 
 
 def _pod_problem(pod: dict, now: datetime) -> str | None:
-    """Why a pod that should be running isn't: a container that can't start, or too long without being Ready."""
+    """Why a pod that should be running isn't: a crash loop, or too long without being Ready, with what its container waits on."""
     meta, status = pod.get("metadata") or {}, pod.get("status") or {}
     if meta.get("deletionTimestamp") or status.get("phase") in ("Succeeded", "Failed"):
         return None
-    for container in [*(status.get("initContainerStatuses") or []), *(status.get("containerStatuses") or [])]:
-        waiting = ((container.get("state") or {}).get("waiting") or {}).get("reason")
-        if waiting and waiting not in STARTING:
-            return str(waiting)
+    containers = [*(status.get("initContainerStatuses") or []), *(status.get("containerStatuses") or [])]
+    waits = [str(reason) for each in containers if (reason := ((each.get("state") or {}).get("waiting") or {}).get("reason"))]
+    if "CrashLoopBackOff" in waits:
+        return "CrashLoopBackOff"
     ready = next((c for c in status.get("conditions") or [] if c.get("type") == "Ready"), {})
     since = ready.get("lastTransitionTime") or meta.get("creationTimestamp")
     if ready.get("status") == "True" or not _older_than(since, now, NOT_READY_SECONDS):
         return None
-    return "Pending" if status.get("phase") == "Pending" else f"not Ready since {since}"
+    return waits[0] if waits else "Pending" if status.get("phase") == "Pending" else f"not Ready since {since}"
 
 
-def _unmade(workload: dict) -> str | None:
+def _unmade(workload: dict, now: datetime) -> str | None:
     """Why a Deployment or StatefulSet can't make its pods (a quota, admission), which leaves no pod to read."""
-    spec, status = workload.get("spec") or {}, workload.get("status") or {}
+    meta, spec, status = (workload.get(key) or {} for key in ("metadata", "spec", "status"))
     refused = next((c for c in status.get("conditions") or [] if c.get("type") == "ReplicaFailure" and c.get("status") == "True"), None)
     if refused:
         return str(refused.get("message"))
     wanted, made = spec.get("replicas", 1), status.get("replicas") or 0
-    if workload.get("kind") == "StatefulSet" and made < wanted:
+    if workload.get("kind") == "StatefulSet" and made < wanted and _older_than(meta.get("creationTimestamp"), now, NOT_READY_SECONDS):
         return f"{made} of {wanted} pods made, and its events say why"
     return None
 
 
 def check_pods(kubectl: Kubectl, now: datetime) -> None:
-    """Every pod runs: one of core's that doesn't fails, and any other, or a workload that can't make its pods, warns."""
-    core = _core_namespaces(kubectl) | UNLABELLED_CORE
+    """Every pod runs and every workload can make its pods: core's that don't fail, and any other's warn."""
+    labelled = _core_namespaces(kubectl)
+    core = labelled | UNLABELLED_CORE
     ours, others = [], []
     for pod in items(kubectl(["get", "pods", "-A", "-o", "json"]), "list pods"):
         meta = pod.get("metadata") or {}
         if why := _pod_problem(pod, now):
             (ours if meta.get("namespace") in core else others).append(f"{meta.get('namespace')}/{meta.get('name')}: {why}")
-    if ours:
-        raise CheckError("; ".join(sorted(ours)))
     for workload in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
         meta = workload.get("metadata") or {}
-        if meta.get("namespace") not in core and (why := _unmade(workload)):
-            others.append(f"{workload.get('kind')} {meta.get('namespace')}/{meta.get('name')}: {why}")
+        # check_workloads judges the labelled namespaces'.
+        if meta.get("namespace") not in labelled and (why := _unmade(workload, now)):
+            (ours if meta.get("namespace") in core else others).append(
+                f"{workload.get('kind')} {meta.get('namespace')}/{meta.get('name')}: {why}")
+    if ours:
+        raise CheckError("; ".join(sorted(ours)))
     if others:
         raise CheckWarning("; ".join(sorted(others)))
 
@@ -448,15 +449,17 @@ def _addresses(host: str) -> set[str]:
 
 def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> str | None:
     """App DNS answers testapp with Traefik's addresses at every edge address; a note when this machine's own DNS doesn't."""
-    host, expected = f"testapp.{dns_suffix}", traefik_addresses(kubectl)
-    problems = []
-    for server in app_dns_addresses(kubectl):
-        answers = resolve(server, host)
-        if not answers or set(answers) - set(expected):
-            problems.append(f"at {server}, {host} is {', '.join(answers) or 'nothing'}, not Traefik's {', '.join(expected)}")
+    host, expected, found = f"testapp.{dns_suffix}", traefik_addresses(kubectl), _addresses(f"testapp.{dns_suffix}")
+    answers = {server: resolve(server, host) for server in app_dns_addresses(kubectl)}
+    problems = [f"at {server}, {host} is {', '.join(given)}, not Traefik's {', '.join(expected)}"
+                for server, given in answers.items() if set(given) - set(expected)]
+    if silent := [server for server, given in answers.items() if not given]:
+        unanswered = f"no answer for {host} at {', '.join(silent)}"
+        if len(silent) == len(answers) and found & set(expected):
+            raise CheckWarning(f"{unanswered}, though this machine's own DNS knows it: check that it reaches port 53 there")
+        problems.append(f"{unanswered}: check the pods in {APP_DNS_NAMESPACE}, and that this machine reaches port 53 there")
     if problems:
         raise CheckError("; ".join(problems))
-    found = _addresses(host)
     if found & set(expected):
         return None
     # How clients reach App DNS is the network's owner's, so verify only says what this machine sees.
