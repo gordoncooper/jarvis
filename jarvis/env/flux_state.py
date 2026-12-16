@@ -33,16 +33,22 @@ def _source(item: dict, sources: dict[tuple[str, str, str], dict]) -> tuple[str,
     return f"{kind}/{name}", sources.get((kind, namespace, name))
 
 
-def unfetched(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
-    """Why a Kustomization's source can't be fetched, in the source's own words, or None."""
+def unfetched(item: dict, sources: dict[tuple[str, str, str], dict], env: str) -> str | None:
+    """The repository Flux can't fetch for a Kustomization, its source or one that includes, in Flux's own words, or None."""
     named, source = _source(item, sources)
-    ready = next((c for c in ((source or {}).get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"), {})
-    if source is None or ready.get("status") != "False":
-        return None
-    # Only an env's own repository is read over ssh, with the deploy key jarvis init printed.
-    hint = ("; is its deploy key on the repository? jarvis secrets --rotate deploy-key prints a new one"
-            if str((source.get("spec") or {}).get("url")).startswith("ssh://") else "")  # fmt: skip
-    return f"{named} is not Ready: {' '.join(str(ready.get('message')).split())}{hint}"
+    metadata, spec = ((source or {}).get(key) or {} for key in ("metadata", "spec"))
+    included = [str((include.get("repository") or {}).get("name")) for include in spec.get("include") or []]
+    found = [(named, source), *((f"GitRepository/{name}", sources.get(("GitRepository", str(metadata.get("namespace")), name)))
+                                for name in included)]  # fmt: skip
+    for name, repository in found:
+        conditions = ((repository or {}).get("status") or {}).get("conditions") or []
+        failed = next((c for c in conditions if c.get("type") == "FetchFailed" and c.get("status") == "True"), None)
+        if repository and failed:
+            # Only an env's own repository is read over ssh, with the deploy key jarvis init printed.
+            hint = (f"; is its deploy key on the repository? jarvis secrets --env {env} --rotate deploy-key prints a new one"
+                    if str((repository.get("spec") or {}).get("url")).startswith("ssh://") else "")  # fmt: skip
+            return f"{name} can't be fetched: {' '.join(str(failed.get('message')).split())}{hint}"
+    return None
 
 
 def _includes(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:

@@ -242,7 +242,22 @@ def test_the_proof_wants_the_control_planes_name_on_an_agent_alone(node: Path, c
         with pytest.raises(module.PrepError, match="proof failed"):
             module.proof("ops", "wk-1.example", server)
     named = [line for line in capsys.readouterr().out.splitlines() if "cp-1.example" in line]
-    assert named == ([] if server is None else [f"{'PASS' if passes else 'FAIL'}  cp-1.example resolves on the node"])
+    assert named == ([] if server is None else [f"{'PASS' if passes else 'FAIL'}  cp-1.example resolves on the node, and not to itself"])
+
+
+@pytest.mark.parametrize(("host", "server"), [("wk-1", "cp-1"), ("cp-1", None)], ids=["agent", "control-plane"])
+def test_run_proves_the_control_planes_name_on_every_other_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str,
+                                                                server: str | None) -> None:
+    """prep checks no agent for its control plane's name, or asks the control plane for its own."""
+    module = _load()
+    _ssh_user_env(tmp_path, "ops")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    _accept_default_ansible_user(module, monkeypatch)
+    _stub_host_steps(module, monkeypatch, hostname=host)
+    proven: list[tuple] = []
+    monkeypatch.setattr(module, "proof", lambda *args: proven.append(args))
+    module.run(["--env", "env-new", host, "--login-user", "ops"])
+    assert proven == [("ops", host, server)]
 
 
 @pytest.mark.parametrize(

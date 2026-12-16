@@ -83,7 +83,7 @@ ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labell
 
 ## Limits
 
-- A new pod can connect anywhere for about its first 300 ms, before k3s's network policies reach it.
+- A new pod can connect anywhere for a fraction of a second, before k3s's network policies reach it.
 - Traefik reaches an app's pods on any port once it has a web entry.
 - ServiceLB binds one LoadBalancer per number and protocol: `lan-<port>` waits while an old one holds its number.
 - Cluster DNS forwards any name, so an app with no `internet` grant can still send data out, or take commands, through lookups.

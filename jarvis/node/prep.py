@@ -369,10 +369,10 @@ def run_prep_play(login: str, host: str, *, user: str, pubkey: str, hostname: st
             raise PrepError(f"{PREP_PLAY.name} failed on {host}")
 
 
-def control_plane(repo: Path, env: str) -> str | None:
-    """The env's control-plane host, by its inventory name."""
+def control_plane(repo: Path, env: str, host: str) -> str | None:
+    """The control plane host joins, by its inventory name; None when it is host itself."""
     hosts = yaml.safe_load((repo / "envs" / env / "inventory" / "hosts.yml").read_text(encoding="utf-8"))["all"]["hosts"]
-    return next((name for name, host in hosts.items() if "control_plane" in ((host or {}).get("node_roles") or [])), None)
+    return next((name for name, each in hosts.items() if name != host and "control_plane" in ((each or {}).get("node_roles") or [])), None)
 
 
 def proof(user: str, host: str, server: str | None) -> None:
@@ -382,9 +382,8 @@ def proof(user: str, host: str, server: str | None) -> None:
     checks = [("key login works", login.returncode == 0, login), ("passwordless sudo", sudo.returncode == 0, sudo)]
     if server:
         found = batch_ssh(user, host, "getent ahosts " + shlex.quote(server))
-        # A loopback answer is the node's own hosts line, not the control plane.
         elsewhere = any(not ipaddress.ip_address(line.split()[0]).is_loopback for line in found.stdout.splitlines() if line.strip())
-        checks.append((f"{server} resolves on the node", elsewhere, found))
+        checks.append((f"{server} resolves on the node, and not to itself", elsewhere, found))
     failed = False
     for label, ok, result in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {label}")
@@ -588,11 +587,11 @@ def run(argv: list[str] | None = None) -> None:
     pubkey = public_key_text(public)
     ensure_host_key(host)
     copy_login_key(login, host, public)
-    server = control_plane(repo, env)
+    server = control_plane(repo, env, host)
     inventory_host, hostname = choose_hostname(login, host)
     run_prep_play(login, host, user=ansible_user, pubkey=pubkey, hostname=hostname, fqdn=inventory_host)
 
-    proof(ansible_user, inventory_host, None if server == host else server)
+    proof(ansible_user, inventory_host, server)
     offer_ssh_passwords_off(ansible_user, inventory_host)
     check_clock(ansible_user, inventory_host)
     apply_env_edits(repo, env, host, inventory_host, ansible_user)

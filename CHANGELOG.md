@@ -22,9 +22,9 @@ the upgrade.
 - The controller's kubeconfig names its cluster, context and user after the env, not `default`.
 - `jarvis init` gives a new env Ubuntu's time pools that speak NTS, and `jarvis site` warns of a node whose
   clock reaches none of its pools.
-- `jarvis node prep` asks a node only for what an agent needs, its control plane's name, not its own, which a
-  hosts line could answer wrongly. It counts SSH passwords off only once keyboard-interactive login is off too.
-- `jarvis up` says at once why Flux can't read a repository (no deploy key, or an apps repository that isn't
+- `jarvis node prep` checks that an agent resolves its control plane's name, the one it joins by, not its own,
+  which its hosts file may answer. It counts SSH passwords off only once keyboard-interactive login is off too.
+- `jarvis up` says at once why Flux can't fetch a repository (no deploy key, or an apps repository that isn't
   public), where it waited 20 minutes and named only the Kustomization.
 - Messages name the next step: `jarvis init` the first push in full, `jarvis validate` the render, `jarvis drill`
   the etcd copy to make now, `jarvis encrypt` a feature's Secret with no namespace, and the first command on a
@@ -40,8 +40,8 @@ the upgrade.
   asks for, so those nodes' clocks run free. In `values/cluster-vars.yaml` set `ntp_pools` to `1.ntp.ubuntu.com`,
   `2.ntp.ubuntu.com`, `3.ntp.ubuntu.com` and `4.ntp.ubuntu.com`, or to pools of your own that speak NTS; or keep
   the pool and set `chrony_nts: false`.
-- `jarvis up` restarts k3s on the control plane once, to name its kubeconfig after the env. A script that passes
-  `--context default`, or a kubeconfig you merged the old one into, takes the env's name instead.
+- `jarvis up` restarts k3s on the control plane once, and names the env's kubeconfig after it: a script that
+  passes `--context default` uses the env's name. An env with its own `k3s_version` below 1.37 keeps `default`.
 
 ## v0.8.10
 

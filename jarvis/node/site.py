@@ -106,7 +106,7 @@ def update_main(argv: list[str] | None = None) -> int:
     )  # fmt: skip
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--limit", help="Run only on these hosts")
-    parser.add_argument("--check", action="store_true", help="List the pending updates and what each node needs; change nothing")
+    parser.add_argument("--check", action="store_true", help="List the pending updates and what each node needs; change nothing but apt's package lists")
     args = parser.parse_args(argv)
     return run(args.env, name="node update", playbook="update.yml", tags=None, limit=args.limit, check=args.check)
 

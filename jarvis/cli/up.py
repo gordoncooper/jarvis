@@ -75,9 +75,9 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
     return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
-def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool],
-             revision: str) -> tuple[dict[str, str], dict[str, str], list[str]]:
-    """Each expected Kustomization or HelmRelease not yet done, with why; when each due one's artifact was archived; each source that fails."""
+def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str,
+             env: str) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """Each expected Kustomization or HelmRelease not yet done, with why; when each due one's artifact was archived; each repository not fetched."""
     listed = {("" if item.get("kind") == "Kustomization" else f"{item.get('kind')}/") + str(item["metadata"]["name"]): item
               for item in items}
     index = flux_state.source_index(sources)
@@ -86,7 +86,7 @@ def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool],
         item = listed.get(name)
         if item is None:
             waiting[name] = "not created yet"
-        elif item.get("kind") == "Kustomization" and (why := flux_state.unfetched(item, index)):
+        elif item.get("kind") == "Kustomization" and (why := flux_state.unfetched(item, index, env)):
             waiting[name] = why
             unfetched.append(why)
         elif root_source and not str((item.get("status") or {}).get("lastAppliedRevision") or "").endswith(revision):
@@ -144,7 +144,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
         else:
             failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
-            waiting, due, unfetched = _waiting(kustomizations, sources, expected, revision)
+            waiting, due, unfetched = _waiting(kustomizations, sources, expected, revision, env)
             if not waiting:
                 print(f"PASS up: every Flux Kustomization and HelmRelease is Ready at {revision[:12]} ({len(expected)})", flush=True)
                 return 0
