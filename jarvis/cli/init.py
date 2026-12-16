@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -184,7 +185,7 @@ def _deploy_key(instance: Path, spec: scaffold.EnvSpec) -> str | None:
     return public
 
 
-def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, skipped: list[str], *, up: str) -> None:
+def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, skipped: list[str], *, push: str, up: str) -> None:
     from jarvis.render import env as _render
 
     os.environ["INSTANCE"] = str(instance)
@@ -203,7 +204,7 @@ def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, s
     ]
     others = " (and each other node)" if len(spec.nodes) > 1 else ""
     steps.append(f"Prepare the node: jarvis node prep {spec.nodes[0].name}{others}")
-    steps.append(f"Commit and push: git add -A && git commit -m '{spec.name}: first cluster' && git push")
+    steps.append(f"Commit and push: git add -A && git commit -m '{spec.name}: first cluster' && {push}")
     steps.append(up)
     print("\nNext:")
     for number, step in enumerate(steps, start=1):
@@ -247,7 +248,8 @@ def run_init(argv: list[str], core: tuple[str, str]) -> int:
     _secrets(instance, spec)
     deploy_public = _deploy_key(instance, spec)
     print(f"PASS installed the pre-commit hook {scaffold.install_hook(instance).relative_to(instance)}")
-    _finish(instance, spec, deploy_public, skipped, up="jarvis up")
+    push = f"git remote add origin {shlex.quote(spec.repo_url)} && git push -u origin {shlex.quote(spec.branch)}"
+    _finish(instance, spec, deploy_public, skipped, push=push, up="jarvis up")
     return 0
 
 
@@ -273,5 +275,5 @@ def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
     scaffold.write_env(instance, spec)
     scaffold.write_sops_rule(instance, spec.name, [working, recovery])
     _secrets(instance, spec)
-    _finish(instance, spec, _deploy_key(instance, spec), [], up=f"jarvis up --env {spec.name}")
+    _finish(instance, spec, _deploy_key(instance, spec), [], push="git push", up=f"jarvis up --env {spec.name}")
     return 0

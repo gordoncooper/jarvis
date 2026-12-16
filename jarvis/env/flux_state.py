@@ -33,6 +33,25 @@ def _source(item: dict, sources: dict[tuple[str, str, str], dict]) -> tuple[str,
     return f"{kind}/{name}", sources.get((kind, namespace, name))
 
 
+def unfetched(item: dict, sources: dict[tuple[str, str, str], dict], env: str) -> str | None:
+    """The repository Flux can't fetch for a Kustomization, its source or one that includes, in Flux's own words, or None."""
+    named, source = _source(item, sources)
+    metadata, spec = ((source or {}).get(key) or {} for key in ("metadata", "spec"))
+    included = [str((include.get("repository") or {}).get("name")) for include in spec.get("include") or []]
+    found = [(named, source), *((f"GitRepository/{name}", sources.get(("GitRepository", str(metadata.get("namespace")), name)))
+                                for name in included)]  # fmt: skip
+    for name, repository in found:
+        conditions = ((repository or {}).get("status") or {}).get("conditions") or []
+        failed = next((c for c in conditions if c.get("type") == "FetchFailed" and c.get("status") == "True"), None)
+        if repository and failed:
+            # Only an env's own repository is read over ssh, with the deploy key jarvis init printed; one fetched before has had it.
+            hint = (f"; is its deploy key on the repository? jarvis secrets --env {env} --rotate deploy-key prints a new one"
+                    if str((repository.get("spec") or {}).get("url")).startswith("ssh://")
+                    and not (repository.get("status") or {}).get("artifact") else "")  # fmt: skip
+            return f"{name} can't be fetched: {' '.join(str(failed.get('message')).split())}{hint}"
+    return None
+
+
 def _includes(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
     """Why a GitRepository does not hold what each repository it includes has now, or None."""
     namespace = str((item.get("metadata") or {}).get("namespace"))

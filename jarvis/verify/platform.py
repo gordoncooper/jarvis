@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -18,7 +18,7 @@ from jarvis.env import flux_state
 from jarvis.env.k3s import release
 from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.verify.common import Check, CheckError, Context, Fetch, Issuer, Kubectl, items
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Fetch, Issuer, Kubectl, items
 
 REPO_ROOT = PRODUCT_ROOT
 FLUX_RESOURCES = (
@@ -31,9 +31,13 @@ HTTP_TIMEOUT_SECONDS = 30
 # k3s's bundled Traefik, which ServiceLB serves on the edge hosts.
 TRAEFIK_NAMESPACE = "kube-system"
 TRAEFIK_SERVICE = "traefik"
-PENDING_GRACE_SECONDS = 300
+APP_DNS_NAMESPACE = "platform-app-dns"
+# How long a pod may go without being Ready, or a new StatefulSet without its pods.
+NOT_READY_SECONDS = 300
 # Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
 CORE_LAYERS = "jarvis.io/layer in (platform,feature)"
+# The two core runs on and doesn't label.
+UNLABELLED_CORE = {"kube-system", "flux-system"}
 WORKLOADS = "deployments,statefulsets,daemonsets"
 # How long kubectl rollout status waits on a workload that isn't there yet. Verify judges the
 # state now, so only long enough for a busy API server to answer; one there passes at once.
@@ -259,12 +263,14 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
         raise CheckError("; ".join(problems))
 
 
+def _core_namespaces(kubectl: Kubectl) -> set[str]:
+    listed = items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
+    return {str((item.get("metadata") or {}).get("name")) for item in listed}
+
+
 def check_workloads(kubectl: Kubectl) -> None:
     """Every Deployment, StatefulSet and DaemonSet in core's namespaces has rolled out, as kubectl rollout status judges it."""
-    core = {
-        str((item.get("metadata") or {}).get("name"))
-        for item in items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
-    }
+    core = _core_namespaces(kubectl)
     waiting = []
     for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
         meta = item.get("metadata") or {}
@@ -305,17 +311,6 @@ def check_k3s_charts(kubectl: Kubectl, kubectl_line: str) -> None:
         raise CheckError("; ".join(failing))
 
 
-def _crash_loop(status: dict) -> bool:
-    for key in ("containerStatuses", "initContainerStatuses"):
-        for container in status.get(key) or []:
-            if not isinstance(container, dict):
-                continue
-            waiting = (container.get("state") or {}).get("waiting") or {}
-            if waiting.get("reason") == "CrashLoopBackOff":
-                return True
-    return False
-
-
 def _older_than(stamp: object, now: datetime, seconds: int) -> bool:
     if not isinstance(stamp, str):
         return True
@@ -328,36 +323,75 @@ def _older_than(stamp: object, now: datetime, seconds: int) -> bool:
     return (now.astimezone(UTC) - created.astimezone(UTC)).total_seconds() > seconds
 
 
+def _pod_problem(pod: dict, now: datetime) -> str | None:
+    """Why a pod that should be running isn't: a crash loop, or too long without being Ready, with what its container waits on."""
+    meta, status = pod.get("metadata") or {}, pod.get("status") or {}
+    if meta.get("deletionTimestamp") or status.get("phase") in ("Succeeded", "Failed"):
+        return None
+    containers = [*(status.get("initContainerStatuses") or []), *(status.get("containerStatuses") or [])]
+    waits = [str(reason) for each in containers if (reason := ((each.get("state") or {}).get("waiting") or {}).get("reason"))]
+    if "CrashLoopBackOff" in waits:
+        return "CrashLoopBackOff"
+    ready = next((c for c in status.get("conditions") or [] if c.get("type") == "Ready"), {})
+    since = ready.get("lastTransitionTime") or meta.get("creationTimestamp")
+    if ready.get("status") == "True" or not _older_than(since, now, NOT_READY_SECONDS):
+        return None
+    return waits[0] if waits else "Pending" if status.get("phase") == "Pending" else f"not Ready since {since}"
+
+
+def _unmade(workload: dict, now: datetime) -> str | None:
+    """Why a Deployment or StatefulSet can't make its pods (a quota, admission), which leaves no pod to read."""
+    meta, spec, status = (workload.get(key) or {} for key in ("metadata", "spec", "status"))
+    refused = next((c for c in status.get("conditions") or [] if c.get("type") == "ReplicaFailure" and c.get("status") == "True"), None)
+    if refused:
+        return " ".join(str(refused.get("message")).split())
+    wanted, made = spec.get("replicas", 1), status.get("replicas") or 0
+    if workload.get("kind") == "StatefulSet" and made < wanted and _older_than(meta.get("creationTimestamp"), now, NOT_READY_SECONDS):
+        return f"{made} of {wanted} pods made; its events say whether one was refused"
+    return None
+
+
 def check_pods(kubectl: Kubectl, now: datetime) -> None:
-    listed = items(kubectl(["get", "pods", "-A", "-o", "json"]), "list pods")
-    stuck: list[str] = []
-    for pod in listed:
+    """Every pod runs and every workload can make its pods: core's that don't fail, and any other's warn."""
+    labelled = _core_namespaces(kubectl)
+    core = labelled | UNLABELLED_CORE
+    ours, others = [], []
+    for pod in items(kubectl(["get", "pods", "-A", "-o", "json"]), "list pods"):
         meta = pod.get("metadata") or {}
-        namespace, name = meta.get("namespace"), meta.get("name")
-        if not namespace or not name:
-            raise CheckError("pod has no namespace or name")
-        status = pod.get("status") or {}
-        if _crash_loop(status):
-            stuck.append(f"{namespace}/{name}: CrashLoopBackOff")
-            continue
-        if status.get("phase") == "Pending" and _older_than(
-            meta.get("creationTimestamp"), now, PENDING_GRACE_SECONDS
-        ):
-            stuck.append(f"{namespace}/{name}: Pending")
-    if stuck:
-        raise CheckError("; ".join(sorted(stuck)))
+        if why := _pod_problem(pod, now):
+            (ours if meta.get("namespace") in core else others).append(f"{meta.get('namespace')}/{meta.get('name')}: {why}")
+    for workload in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
+        meta = workload.get("metadata") or {}
+        # check_workloads judges the labelled namespaces'.
+        if meta.get("namespace") not in labelled and (why := _unmade(workload, now)):
+            (ours if meta.get("namespace") in core else others).append(
+                f"{workload.get('kind')} {meta.get('namespace')}/{meta.get('name')}: {why}")
+    if ours:
+        raise CheckError("; ".join(sorted(ours)))
+    if others:
+        raise CheckWarning("; ".join(sorted(others)))
 
 
-def traefik_address(kubectl: Kubectl) -> str:
-    """The address ServiceLB gives Traefik: where the LAN reaches every web name."""
-    proc = kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"])
-    if proc.returncode:
-        raise CheckError(f"Traefik Service: {reason(proc)}")
-    ingress = ((json_object(proc, "Traefik Service").get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
-    address = next((item.get("ip") for item in ingress if isinstance(item, dict) and item.get("ip")), None)
-    if not address:
-        raise CheckError("Traefik Service has no LoadBalancer address")
-    return str(address)
+def _published(service: dict, what: str) -> list[str]:
+    """The addresses ServiceLB publishes a LoadBalancer at: each edge node's."""
+    ingress = ((service.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
+    addresses = [str(item["ip"]) for item in ingress if isinstance(item, dict) and item.get("ip")]
+    if not addresses:
+        raise CheckError(f"{what} has no LoadBalancer address")
+    return addresses
+
+
+def traefik_addresses(kubectl: Kubectl) -> list[str]:
+    """Where the LAN reaches every web name."""
+    what = f"Service {TRAEFIK_NAMESPACE}/{TRAEFIK_SERVICE}"
+    return _published(json_object(kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"]), what), what)
+
+
+def app_dns_addresses(kubectl: Kubectl) -> list[str]:
+    """Where App DNS answers on port 53."""
+    listed = items(kubectl(["get", "services", "-n", APP_DNS_NAMESPACE, "-o", "json"]), f"list {APP_DNS_NAMESPACE} services")
+    balancer = next((item for item in listed if (item.get("spec") or {}).get("type") == "LoadBalancer"), {})
+    return _published(balancer, f"App DNS's Service in {APP_DNS_NAMESPACE}")
 
 
 def canary_body() -> str:
@@ -367,21 +401,47 @@ def canary_body() -> str:
     return config["data"]["index.html"]
 
 
-def check_https(repo_root: Path, env: str, dns_suffix: str, fetch: Fetch, issuer: Issuer, *, address: str) -> str:
-    """The canary over HTTPS on the cluster CA, at Traefik's address, whatever names it on the LAN."""
+def check_https(repo_root: Path, env: str, dns_suffix: str, fetch: Fetch, issuer: Issuer, *, addresses: Sequence[str]) -> str:
+    """The canary over HTTPS on the cluster CA, at each of Traefik's addresses, whatever names them on the LAN."""
     host = f"testapp.{dns_suffix}"
     ca_file = repo_root / "envs" / env / "ca.crt"
     if not ca_file.is_file():
         raise CheckError(f"missing envs/{env}/ca.crt")
-    code, body = fetch(host, ca_file, address)
-    if code or not body:
-        raise CheckError(f"LAN HTTPS {host}: {body or 'empty body'}")
-    if body != canary_body():
-        raise CheckError(f"LAN HTTPS {host}: unexpected body")
-    code, cert_issuer = issuer(host, ca_file, address)
-    if code or not cert_issuer:
-        raise CheckError(f"certificate chain {host}: {cert_issuer or 'empty issuer'}")
+    problems, cert_issuer = [], ""
+    for address in addresses:
+        code, body = fetch(host, ca_file, address)
+        if code or body != canary_body():
+            problems.append(f"{host} at {address}: {(code and body) or 'unexpected body'}")
+            continue
+        code, cert_issuer = issuer(host, ca_file, address)
+        if code or not cert_issuer:
+            problems.append(f"{host} at {address}: certificate chain: {cert_issuer or 'empty issuer'}")
+    if problems:
+        raise CheckError("; ".join(problems))
     return cert_issuer
+
+
+def _answers(server: str, name: str) -> list[str] | None:
+    """The A records server gives for name, empty when it answers with none (yet); None when nothing answers."""
+    import dns.exception
+    import dns.resolver
+
+    resolver = dns.resolver.Resolver(configure=False)
+    resolver.nameservers = [server]
+    resolver.lifetime = 5
+    try:
+        return sorted(record.address for record in resolver.resolve(name, "A"))
+    except dns.exception.Timeout:
+        return None
+    except dns.resolver.NoNameservers as exc:
+        # Raised for an answer such as SERVFAIL, and with no route to server: only an answer carries a response.
+        return [] if any(response is not None for *_, response in exc.kwargs["errors"]) else None
+    except dns.exception.DNSException:
+        return []
+
+
+# Kept as a module name so the tests can replace it.
+resolve: Callable[[str, str], list[str] | None] = _answers
 
 
 def _addresses(host: str) -> set[str]:
@@ -392,13 +452,25 @@ def _addresses(host: str) -> set[str]:
         return set()
 
 
-def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> None:
-    """App DNS's half of LAN HTTPS: through the LAN's DNS, testapp resolves to Traefik's address."""
-    host, expected = f"testapp.{dns_suffix}", traefik_address(kubectl)
-    found = _addresses(host)
-    if expected not in found:
-        raise CheckError(f"{host} resolves here to {', '.join(sorted(found)) or 'nothing'}, not Traefik's {expected}:"
-                         f" make the LAN's DNS forward {dns_suffix} to App DNS at every edge node's address")
+def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> str | None:
+    """App DNS answers testapp with Traefik's addresses at every edge address; no answer at any warns, and a note says when this machine's own DNS doesn't."""
+    host, expected, found = f"testapp.{dns_suffix}", traefik_addresses(kubectl), _addresses(f"testapp.{dns_suffix}")
+    answers = {server: resolve(server, host) for server in app_dns_addresses(kubectl)}
+    problems = [f"at {server}, {host} is {', '.join(given) or 'nothing'}, not Traefik's {', '.join(expected)}"
+                for server, given in answers.items() if given is not None and (not given or set(given) - set(expected))]
+    if silent := [server for server, given in answers.items() if given is None]:
+        unanswered = (f"no answer for {host} at {', '.join(silent)}: check the pods in {APP_DNS_NAMESPACE}, and that this machine"
+                      " reaches port 53 there")
+        if len(silent) == len(answers):
+            # The network between looks the same from here, and App DNS's pods have their own checks.
+            raise CheckWarning(unanswered)
+        problems.append(unanswered)
+    if problems:
+        raise CheckError("; ".join(problems))
+    if found & set(expected):
+        return None
+    # How clients reach App DNS is the network's owner's, so verify only says what this machine sees.
+    return f"{host} resolves to {', '.join(sorted(found)) or 'nothing'} on this machine, whose DNS doesn't ask App DNS"
 
 
 def app_dns_checks(ctx: Context) -> list[Check]:

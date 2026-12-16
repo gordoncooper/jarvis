@@ -84,7 +84,7 @@ def test_agent_fails_when_control_plane_name_does_not_resolve(tmp_path: Path) ->
     run = playbook(local_play(tmp_path, role_tasks("k3s", "token.yml"), hosts="wk-1"), "-i", inventory, "-e", "k3s_mode=agent", json=True)
     assert run.returncode != 0 and failed_task(run) == (
         "Fail when the control-plane name does not resolve on this agent",
-        "cp.invalid does not resolve on wk-1. Every inventory hostname must resolve on this node before the agent starts.",
+        "cp.invalid does not resolve on wk-1, whose agent joins the control plane by that name.",
     ), run.output
 
 

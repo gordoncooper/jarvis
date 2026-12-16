@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from jarvis import features as _features
 from jarvis.env.runtime import instance_root
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.secrets import sops as _sops
@@ -91,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
 
     path = seal(args.env, args.name, plaintext, force=args.force, folder=args.folder)
     print(path.relative_to(_repo_root()))
+    if any(path.name in row.sealed for row in _features.ROWS.values()) and _sops.clear_namespace(path) is None:
+        print(f"WARN encrypt: {args.name} has no metadata.namespace, and Flux can't apply it without: its feature's CONTRACT.md"
+              " names it; add it, then seal it again with --force", file=sys.stderr)  # fmt: skip
     return 0
 
 

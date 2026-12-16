@@ -1,9 +1,16 @@
 ---
 # One node of jarvis node update (update.yml).
+# In check mode the apt module skips update_cache, and would name the updates of the lists' last refresh.
+- name: Refresh apt's package lists
+  ansible.builtin.apt:
+    update_cache: true
+    lock_timeout: "{{ apt_lock_timeout }}"
+  changed_when: false
+  check_mode: false
+
 - name: Install the release's pending updates
   ansible.builtin.apt:
     upgrade: safe
-    update_cache: true
     lock_timeout: "{{ apt_lock_timeout }}"
   register: update_apt
 

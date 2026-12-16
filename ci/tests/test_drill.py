@@ -201,6 +201,8 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: Cluster, *, r
          instance_marker: str | None = None, wait: float = 0, **flags: bool) -> int:
     """Run drill (cleanup-only, by flags) for env-test on cluster from a checkout and an optional INSTANCE with the given markers; its waits poll at once and give up after wait seconds."""
     write_env_marker(tmp_path, "env-test", repo_marker)
+    # The kubeconfig a printed next step names is the env's own, under this home.
+    monkeypatch.setenv("HOME", "/home/op")
     monkeypatch.setattr(drill_tool, "REPO_ROOT", tmp_path)
     if instance_marker is None:
         monkeypatch.delenv("INSTANCE", raising=False)
@@ -369,8 +371,10 @@ def test_drill_pods_run_cores_image_placed_as_the_live_templates(
                      [*_READ, "FAIL drill: etcd snapshot checksum mismatch"], [*_TO_ETCD, *_CLEANUP],
                      id="etcd-checksum-mismatch"),
         pytest.param({"etcd_log": f"{drill_tool.NOT_COPIED} etcd-snapshot-fixture\n"}, 1,
-                     [*_READ, "FAIL drill: newest etcd snapshot etcd-snapshot-fixture is not yet in the restic copy;"
-                      " run the drill again after the next etcd-snapshots run"], [*_TO_ETCD, *_CLEANUP],
+                     [*_READ, "FAIL drill: newest etcd snapshot etcd-snapshot-fixture is not yet in the restic copy, which is"
+                      " made hourly. Run the drill again once the next copy is done, or make one now, if none is running or due: kubectl"
+                      " --kubeconfig /home/op/.kube/jarvis-env-test.yaml -n platform-backups create job"
+                      " --from=cronjob/etcd-snapshots etcd-snapshots-$(date +%s)"], [*_TO_ETCD, *_CLEANUP],
                      id="etcd-not-copied"),
         pytest.param({"etcd_log": f"{drill_tool.NO_SNAPSHOT}\n"}, 1,
                      [*_READ, "FAIL drill: k3s has written no etcd snapshot yet; it writes one on its snapshot schedule"

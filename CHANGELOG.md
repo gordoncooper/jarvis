@@ -7,6 +7,43 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- `jarvis verify` proves more of what it reports:
+  - a backup job (`etcd-snapshots`, `restic-check`, the off-host copy) fails once two of its runs were due
+    since its last success, so one Kubernetes no longer runs stops passing;
+  - `pod health` also reads a pod that hasn't been Ready for five minutes, whatever it waits on, and a
+    Deployment or StatefulSet whose pods a quota or admission refuses. Core's fail, in `kube-system` and
+    `flux-system` too. An app's only warn, its crash loop included, which failed before: `jarvis verify` then
+    exits 0, and `jarvis node update` goes on to the next node;
+  - `LAN HTTPS`, `App DNS names` and `--smoke`'s App DNS probe ask every edge node's address, not the first;
+  - `App DNS names` asks App DNS itself, so `jarvis up` passes with App DNS on before any client's DNS asks it.
+    Where the controller's own DNS doesn't, the line says so in brackets. No answer at any edge address
+    warns, since the network between can be the cause.
+- The controller's kubeconfig names its cluster, context and user after the env, not `default`.
+- `jarvis init` gives a new env Ubuntu's time pools that speak NTS, and `jarvis site` warns of a node whose
+  clock reaches none of its pools.
+- `jarvis node prep` checks that an agent resolves its control plane's name, the one it joins by, not its own,
+  which its hosts file may answer. It counts SSH passwords off only once keyboard-interactive login is off too.
+- `jarvis up` says at once why Flux can't fetch a repository (no deploy key, or an apps repository that isn't
+  public), where it waited 20 minutes and named only the Kustomization.
+- Messages name the next step: `jarvis init` the first push in full, `jarvis validate` the render, `jarvis drill`
+  the etcd copy to make now, `jarvis encrypt` a feature's Secret with no namespace, and the first command on a
+  controller that it is setting core up.
+
+### Fixed
+
+- `jarvis node update --check` refreshes apt's lists first, so it names the updates a run would install.
+
+### Upgrading
+
+- `jarvis init` wrote `ntp_pools: [ntp.ubuntu.com]`, which doesn't speak the NTS that `chrony_nts` (on by default)
+  asks for, so those nodes' clocks run free. In `values/cluster-vars.yaml` set `ntp_pools` to `1.ntp.ubuntu.com`,
+  `2.ntp.ubuntu.com`, `3.ntp.ubuntu.com` and `4.ntp.ubuntu.com`, or to pools of your own that speak NTS; or keep
+  the pool and set `chrony_nts: false`. It needs no render: the next `jarvis up` applies it.
+- `jarvis up` restarts k3s on the control plane once, and names the env's kubeconfig after it: a script that
+  passes `--context default` uses the env's name. An env with its own `k3s_version` below 1.37 keeps `default`.
+
 ## v0.8.10
 
 ### Changed

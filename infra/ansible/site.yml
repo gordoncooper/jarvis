@@ -35,6 +35,12 @@
   become: true
   roles:
     - base-os
+  # After the handlers, so a chrony this run restarted is the one asked.
+  post_tasks:
+    - name: Check the clock
+      ansible.builtin.import_role:
+        name: base-os
+        tasks_from: clock.yml
 
 # Each known feature's host step (core/feature/<name>/host.yml), told whether the env lists it, so
 # a step undoes itself once its feature is off. jarvis site passes the list (site_vars).

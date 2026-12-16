@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from ansible_role_proof import fake_tool
 from conftest import require_cli
 
 from support import REPO_ROOT, RUN_MODULE, sample_root
@@ -147,7 +148,7 @@ def _host_state() -> tuple:
 @pytest.mark.parametrize(
     ("host", "message"),
     [
-        ("prep-node-does-not-resolve.invalid", "Add it on the router.\nNothing was changed."),
+        ("prep-node-does-not-resolve.invalid", "does not resolve on this machine\nNothing was changed."),
         ("localhost", "not a host in the inventory"),
     ],
     ids=["does-not-resolve", "not-in-inventory"],
@@ -208,6 +209,70 @@ def test_host_key_is_asked_only_when_new_or_no_longer_offered(tmp_path: Path, mo
     held = module.known_hosts_path().read_text(encoding="utf-8").splitlines() if module.known_hosts_path().exists() else []
     expected = [] if answer is None else ["Add this host key to known_hosts?" if not recorded else "Replace the recorded host key?"]
     assert (asked, sorted(held)) == (expected, sorted(keys[i] for i in kept))
+
+
+@pytest.fixture
+def node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """batch_ssh runs its remote command here, with the fake tools a test puts in the folder returned, sudo among them."""
+    fake_tool(tmp_path / "node", "sudo", '#!/bin/sh\nshift\nexec "$@"\n')
+    env = {"PATH": f"{tmp_path / 'node'}:{os.environ['PATH']}"}
+    monkeypatch.setattr(_load(), "batch_ssh", lambda _user, _host, remote, *, stdin=None: subprocess.run(
+        ["bash", "-c", remote], env=env, input=stdin, capture_output=True, text=True, check=False))
+    return tmp_path / "node"
+
+
+@pytest.mark.parametrize(
+    ("server", "getent", "passes"),
+    [
+        # An agent joins its control plane by name: from DNS or a hosts line, at an address that isn't the agent's own.
+        pytest.param("cp-1.example", "192.0.2.10 STREAM cp-1.example", True, id="resolves"),
+        pytest.param("cp-1.example", "", False, id="does-not-resolve"),
+        pytest.param("cp-1.example", "127.0.1.1 STREAM cp-1.example", False, id="resolves-to-the-node-itself"),
+        # Nothing on the control plane looks its own name up, so a node with no DNS for it passes.
+        pytest.param(None, "", True, id="the-control-plane-itself"),
+    ],
+)
+def test_the_proof_wants_the_control_planes_name_on_an_agent_alone(node: Path, capsys, server: str | None, getent: str, passes: bool) -> None:
+    """prep passes an agent that can't find its control plane, or refuses a control plane whose own name doesn't resolve on it."""
+    module = _load()
+    fake_tool(node, "getent", f'#!/bin/sh\n[ "$1 $2" = "ahosts cp-1.example" ] && [ -n "{getent}" ] && echo "{getent}"\n')
+    if passes:
+        module.proof("ops", "wk-1.example", server)
+    else:
+        with pytest.raises(module.PrepError, match="proof failed"):
+            module.proof("ops", "wk-1.example", server)
+    named = [line for line in capsys.readouterr().out.splitlines() if "cp-1.example" in line]
+    assert named == ([] if server is None else [f"{'PASS' if passes else 'FAIL'}  cp-1.example resolves on the node, and not to itself"])
+
+
+@pytest.mark.parametrize(("host", "server"), [("wk-1", "cp-1"), ("cp-1", None)], ids=["agent", "control-plane"])
+def test_run_proves_the_control_planes_name_on_every_other_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str,
+                                                                server: str | None) -> None:
+    """prep checks no agent for its control plane's name, or asks the control plane for its own."""
+    module = _load()
+    _ssh_user_env(tmp_path, "ops")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    _accept_default_ansible_user(module, monkeypatch)
+    _stub_host_steps(module, monkeypatch, hostname=host)
+    proven: list[tuple] = []
+    monkeypatch.setattr(module, "proof", lambda *args: proven.append(args))
+    module.run(["--env", "env-new", host, "--login-user", "ops"])
+    assert proven == [("ops", host, server)]
+
+
+@pytest.mark.parametrize(
+    ("password", "keyboard", "asks"),
+    [("no", "no", False), ("no", "yes", True), ("yes", "no", True)], ids=["both-off", "keyboard-on", "password-on"],
+)
+def test_ssh_passwords_are_off_only_when_sshd_takes_neither_kind(node: Path, monkeypatch: pytest.MonkeyPatch, password: str,
+                                                                 keyboard: str, asks: bool) -> None:
+    """prep calls SSH password login off while sshd still takes passwords, by either name."""
+    module = _load()
+    fake_tool(node, "sshd", f"#!/bin/sh\necho port 22\necho passwordauthentication {password}\necho kbdinteractiveauthentication {keyboard}\n")
+    asked: list[str] = []
+    monkeypatch.setattr(module, "confirm", lambda question, **_: bool(asked.append(question)))
+    module.offer_ssh_passwords_off("ops", "wk-1.example")
+    assert asked == (["Turn off SSH password login?"] if asks else [])
 
 
 def test_sshd_dropin_turns_off_password_login_only() -> None:
