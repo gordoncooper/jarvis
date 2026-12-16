@@ -7,58 +7,37 @@ the upgrade.
 
 ## Unreleased
 
+## v0.8.10
+
 ### Changed
 
-- [Rebuild a dead node](docs/backups.md#rebuild-a-dead-node), when the data disk is lost, copies
-  back the repository of each claim that backs up: one annotated `backup: none` has none to copy.
-- `jarvis render` writes, beside a tag pin, the commit that tag names in the core it runs from, as the
-  core source's `ref.commit` in `flux/sync.yaml`, and Flux checks that commit out: a tag moved after a
-  render reaches no cluster until a render pins its new commit. That source reads hourly, where it
-  read every minute; a move still applies at once.
-- Each command runs its core from `~/.cache/jarvis/core/<tag>-<commit>`, one checkout per commit,
-  where it used `~/.cache/jarvis/core/<tag>`: the commit the env's render pins, with no fetch once
-  cached, or else the tag's commit now, with a `WARN` naming both when they differ; where that can't
-  be read, the tag's newest cached checkout, with a `WARN`. The runbooks name the new folder.
-- `jarvis init` pins the instance's CI caller by the commit its tag names in the core it runs from,
-  with its tag in a comment (`instance.yml@<commit> # <tag>`), which Renovate moves together. The
-  preset stays pinned by tag, since Renovate can't move a preset pinned by commit.
-- The instance preset (`renovate/instance.json`) takes core releases from the repository's
-  published GitHub releases, not its tags, so a stray tag opens no PR, and opens one PR per minor for
-  an env more than a minor behind, merged oldest first.
-- Flux checks the Flux Operator chart's cosign keyless signature (`spec.verify`). The Kyverno,
-  cert-manager, App DNS and VolSync charts are not checked; each chart source says why.
-- `jarvis node update`'s drain, held past its bound, warns, naming each budget that allows no
-  disruption, and goes on, where it stopped the run: the node then reboots, or restarts k3s, with the
-  held pods still on it.
+- `jarvis render` pins core by the commit its tag names, beside the tag (`commit:` in `flux/sync.yaml`),
+  and each command runs its core from `~/.cache/jarvis/core/<tag>-<commit>`. `jarvis init` pins the
+  instance's CI caller by commit too.
+- The instance preset takes core releases from published GitHub releases, one PR per minor, oldest first.
+- Flux checks the Flux Operator chart's signature.
+- `jarvis node update`'s drain runs for its whole `update_drain_timeout` (300 s), where it gave up at about
+  half, and a pod a budget holds no longer keeps others on the node. Held past it, the run warns, naming
+  each budget that allows no disruption, and goes on with that pod still there.
+- `REBOOT PENDING` names `jarvis node update`; `restic-check` the command that removes a repository a
+  retired app or feature left; and `jarvis verify`'s `App DNS names` every edge node's address.
 
 ### Fixed
 
-- `jarvis drill` holds its claim's backup until its writer has written, so a mover no longer breaks
-  the repository, and fails at once when its namespace goes away mid-wait.
-- `jarvis restore --all` resumes each app's Flux Kustomization only once the rebuild hold and its
-  claims' pauses are lifted, or the run stops short; one it can't restore stays suspended, its resume
-  command printed.
-- `jarvis node update --help` shows `node update`'s options, where it showed `node prep`'s.
-- For a minute after an API server starts, `app-file` refuses only in app namespaces, where it refused
-  pods, workloads, claims and routes in every namespace.
+- `jarvis drill` no longer races its volume's first backup, nor `jarvis restore --all` Flux's resume of an app.
+- For a minute after an API server starts, `app-file` refuses only in app namespaces.
+- `jarvis node update --help` shows its own options.
 
 ### Removed
 
-- The host flag `data_disk` and the `node-disk` role and tag: `jarvis site` checks no data disk, and
-  k3s still stays down on a host whose data disk didn't mount ([docs/nodes.md](docs/nodes.md)).
+- The host flag `data_disk` and the `node-disk` role ([docs/nodes.md](docs/nodes.md)).
 
 ### Upgrading
 
-An env on v0.8.9 needs the pin and a render (`docs/releasing.md`, "Move an env to a release");
-the render adds `commit:` under the core source in `flux/sync.yaml`. Remove `data_disk` from
-each host in `inventory/hosts.yml`, with the pin or before it: this release's
-`jarvis validate` refuses it. An instance made by an older
-`jarvis init` keeps its CI caller pinned by tag, which Renovate keeps moving: to pin it by commit,
-replace `instance.yml@<tag>` in `.github/workflows/ci.yml` with `instance.yml@<commit> # <tag>`, the
-commit the tag names. Renovate's next core PR for an env more than a minor behind comes per minor,
-on a branch of its own. The cache's new folders come with this release's installed CLI (`uv tool
-install`, as the Quickstart's step 2 does); with an older one, commands still run, from
-`~/.cache/jarvis/core/<tag>`. Once it is installed, delete those `<tag>` folders: nothing reads them.
+An env on v0.8.9 installs this release's CLI first (the Quickstart's `uv tool install` at `v0.8.10`): an older one
+caches core in `~/.cache/jarvis/core/<tag>`, not where the runbooks look. Then `data_disk` comes off each
+host in `inventory/hosts.yml`, since `jarvis validate` now refuses it, before the pin and a render
+([docs/operations.md](docs/operations.md#updates)).
 
 ## v0.8.9
 

@@ -1,10 +1,6 @@
-# The label brings it under app-file and app-grants, whose cluster-wide bindings match it. Its
-# annotations hold the env's grants admission reads, since no tenant can edit a Namespace.
-# Prune stays off: removing the app from the env's list keeps the namespace and its volumes
-# until jarvis app remove deletes them.
-# The backup movers run privileged (local-path ignores fsGroup). Pod Security warns and audits at
-# restricted; app-file and app-grants enforce the baseline, because a Pod Security label cannot
-# admit the VolSync mover and refuse a tenant pod alike.
+# Its label brings it under app-file and app-grants, which enforce the Pod Security baseline themselves: an enforce label
+# can't admit the privileged VolSync mover and refuse a tenant pod. Its annotations hold the env's grants, since no tenant
+# can edit a Namespace. Prune stays off: the namespace and its volumes stay until jarvis app remove.
 apiVersion: v1
 kind: Namespace
 metadata:

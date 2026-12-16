@@ -1,7 +1,7 @@
 name: quickstart
 
-# docs/quickstart.md's commands as written (ci/README.md, Quickstart). The node job's runner is
-# both the controller and the node: GitHub's runners cannot reach one another.
+# docs/quickstart.md's commands as written (ci/README.md, Quickstart). The node job's runner is both controller and node:
+# GitHub's runners can't reach one another.
 on:
   push:
     tags:
@@ -86,9 +86,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      # What a fresh node gives you: SSH in as a sudo user with your key, under a name DNS resolves,
-      # and a synced clock. A runner's may still be syncing, and node prep then asks one question more
-      # than the answers below hold.
+      # What docs/nodes.md asks of a node. A runner's clock may still be syncing, and node prep would then ask one
+      # question more than the answers below hold.
       - name: Make this runner the node
         run: |
           set -euo pipefail
@@ -102,9 +101,8 @@ jobs:
           chmod 600 ~/.ssh/authorized_keys
           echo "$(hostname -I | awk '{print $1}') node1.home.lan" | sudo tee -a /etc/hosts >/dev/null
 
-      # The instance repository jarvis init writes holds a workflow (its CI caller), and a workflow's
-      # own token may not push one: the quickstart GitHub App's token can (ci/README.md, Quickstart).
-      # That push also runs the instance's CI on the throwaway branch, as it runs in a real one.
+      # A workflow's own token can't push the instance's CI caller, a workflow itself; the App's can (ci/README.md,
+      # Quickstart).
       - name: The quickstart App is set up
         env:
           CLIENT_ID: ${{ vars.QUICKSTART_CLIENT_ID }}
@@ -158,8 +156,6 @@ jobs:
           python3 "${GITHUB_WORKSPACE}/ci/quickstart/script" --vars choices.sh > quickstart.sh
           QUICKSTART_ANSWERS="${PWD}/answers" bash quickstart.sh
 
-      # What every move runs: jarvis up again, on the cluster the Quickstart made, changes nothing on the node.
-      # jarvis node update --check reads the node as the monthly update would, and changes nothing.
       - name: A second jarvis up changes nothing, and jarvis node update --check runs
         working-directory: ${{ runner.temp }}/my-clusters
         env:
@@ -172,9 +168,8 @@ jobs:
           [[ "${recap}" =~ \ changed=0\  ]] || { echo "::error::the second jarvis up changed the node: ${recap}"; exit 1; }
           jarvis node update --check
 
-      # App DNS's Turn it on, as its contract writes it (step 7 links it): once App DNS holds port 53,
-      # the node still resolves outside names. A line in /etc/hosts stands in for the LAN's DNS forwarding
-      # home.lan to App DNS, which verify's App DNS names reads; --smoke asks App DNS itself.
+      # A line in /etc/hosts stands in for the LAN's DNS forwarding home.lan to App DNS, which verify's App DNS names
+      # reads; --smoke asks App DNS itself.
       - name: App DNS on, as the Quickstart says, and the node still resolves github.com
         working-directory: ${{ runner.temp }}/my-clusters
         env:
@@ -194,9 +189,6 @@ jobs:
           getent hosts github.com || { echo "::error::with App DNS on, the node does not resolve github.com"; exit 1; }
           jarvis verify --smoke
 
-      # App DNS's Turn it off, as its contract writes it: out of the switches and pushed; once its namespace is gone,
-      # ServiceLB no longer holds port 53, and jarvis up puts the node back on the resolved stub, where the node
-      # resolves outside names again.
       - name: App DNS off, as its contract says, and the node goes back on the stub
         working-directory: ${{ runner.temp }}/my-clusters
         env:
@@ -230,8 +222,7 @@ jobs:
           getent hosts github.com || { echo "::error::back on the stub, the node does not resolve github.com"; exit 1; }
           jarvis verify --smoke
 
-      # docs/backups.md's etcd cluster reset, once, on the node as root, to a snapshot taken for it: a ConfigMap made
-      # before the snapshot stays and one made after it goes. jarvis up then waits for the cluster, and verify --smoke passes.
+      # A ConfigMap made before the snapshot stays, and one made after it goes.
       - name: An etcd cluster reset, as docs/backups.md says
         working-directory: ${{ runner.temp }}/my-clusters
         env:

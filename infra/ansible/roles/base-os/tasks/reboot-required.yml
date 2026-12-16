@@ -12,7 +12,7 @@
   ansible.builtin.debug:
     msg: >-
       REBOOT PENDING on {{ inventory_hostname }}: an installed update needs a reboot.
-      Drain and reboot it (infra/ansible/README.md, Patching and reboots).
+      Run jarvis node update --env {{ jarvis_env }}.
   when: base_os_reboot_required.stat.exists
   tags:
     - base-os

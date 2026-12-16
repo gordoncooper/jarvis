@@ -766,7 +766,7 @@ jobs:
       - name: jarvis drill
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # docs/backups.md's Rebuild a dead node, from "Data disk lost"; the runner is the backup node.
+      # offsite-backup-copy's contract, Restore every repository onto a new disk; the runner is the backup node.
       - name: The cluster rebuilt from the off-host copy, its backup folder lost
         if: matrix.features == 'all'
         run: |
@@ -794,15 +794,15 @@ jobs:
             [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
             sleep 1
           done
-          # The runbook's step 1, with this checkout's sops.
+          # Its step 1, with this checkout's sops.
           umask 077
           sealed() { SOPS_AGE_KEY_FILE="${RUNNER_TEMP}/age/keys.txt" "$(mise which sops)" -d --extract "[\"stringData\"][\"$2\"]" "${env_dir}/secrets/$1"; }
           sealed backups-restic.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-local"
           sealed backups-offsite.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-off-host"
-          # The runbook's <target>, through the port-forward.
+          # Its <target>, through the port-forward.
           target="$(sealed backups-offsite.sops.yaml RESTIC_REPOSITORY)"
           target="rest:http://127.0.0.1:18000/${target#rest:http://*/}"
-          # The runbook's step 2; an app's repository has its own password.
+          # Its step 2; an app's repository has its own password.
           restic="$(mise which restic)"
           for repo in ${repos}; do
             local_password="${RUNNER_TEMP}/password-local" off_host_password="${RUNNER_TEMP}/password-off-host"
@@ -902,8 +902,7 @@ jobs:
           kubectl -n kyverno logs deploy/kyverno-background-controller --tail=100 || true
           kubectl get replicationsources.volsync.backube,persistentvolumeclaims -A -o yaml || true
 
-  # The newest release below this commit, on its own code and tools, moved as this commit's CHANGELOG
-  # Upgrading says. Not on pull requests; a release PR dispatches it (docs/releasing.md).
+  # A move from the last release, on all but pull requests (ci/README.md, End to end).
   upgrade:
     if: github.event_name != 'pull_request'
     name: upgrade (from the last release)
@@ -966,6 +965,8 @@ jobs:
             --ref "refs/heads/${E2E_BRANCH}" --core-ref "refs/tags/${E2E_RELEASE}" \
             --key-file "${RUNNER_TEMP}/age/keys.txt" \
             --node "k3d-${E2E_ENV}-server-0" --every-feature
+          # An operator's env may hold a data disk, which v0.8.10's Upgrading takes off; the next release's PR drops this line.
+          sed -i 's/^\( *\)node_roles:.*/&\n\1data_disk: true/' "envs/${E2E_ENV}/inventory/hosts.yml"
           "${GITHUB_WORKSPACE}/ci/e2e/env-repo" serve "${PWD}"
           mise exec -- ci/e2e/cluster create
           mise exec -- ci/e2e/cluster bootstrap
@@ -978,17 +979,20 @@ jobs:
           done
           cat "${RUNNER_TEMP}/verify.log"
 
-      # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a
-      # step adds it here.
+      # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a step adds it
+      # here, and the next release's PR takes it out.
       - name: The env moved to this commit, as its CHANGELOG's Upgrading says
         run: |
           set -euo pipefail
           cp -r "${E2E_RELEASE_DIR}/envs" .
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
+          # v0.8.10's Upgrading: data_disk comes off each host, before the render.
+          sed -i '/^ *data_disk:/d' "envs/${E2E_ENV}/inventory/hosts.yml"
           sed -i "s|^core_git_ref:.*|core_git_ref: ${GITHUB_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git diff --no-index --stat "${E2E_RELEASE_DIR}/envs/${E2E_ENV}" "envs/${E2E_ENV}" | tee -a "${GITHUB_STEP_SUMMARY}" || true
+          .venv/bin/jarvis --env "${E2E_ENV}" validate
           ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"

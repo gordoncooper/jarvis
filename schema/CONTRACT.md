@@ -10,7 +10,7 @@ What each env under `envs/<env>/` may set. Run from an instance repository, the 
 | The rules that span fields or files | `jarvis/schema/env.py`, the `env-schema` check of `jarvis validate` |
 | That the committed `flux/` is the render of the values | `jarvis render --check`, the `render` check of `jarvis validate` |
 | Resolved cluster-vars: the file with each schema `default` filled in | `resolve_cluster_vars` |
-| Node roles: each is an Ansible group (with `infra/inventory/roles` as the second `-i`) and the label `node-role.jarvis.io/<role>=true`, set by the k3s role. A node with neither `workers` nor `edge` gets the taint `node-role.jarvis.io/dedicated=true:NoSchedule`; only `edge` nodes get `svccontroller.k3s.cattle.io/enablelb=true`. A role arrives with the first service that schedules by it. | `hosts.schema.json`, the k3s role |
+| Node roles: each is an Ansible group (with `infra/inventory/roles` as the second `-i`) and the label `node-role.jarvis.io/<role>=true`, set by the k3s role. A node with neither `workers` nor `edge` gets the taint `node-role.jarvis.io/dedicated=true:NoSchedule`; only `edge` nodes get `svccontroller.k3s.cattle.io/enablelb=true`. | `hosts.schema.json`, the k3s role |
 
 ## Expects
 
