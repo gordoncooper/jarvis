@@ -138,7 +138,8 @@ def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now: d
     if not active and scheduled and (not last or _when(last, what) < _when(scheduled, what)):
         raise CheckError(f"{what}: its latest run failed; {_latest_job(kubectl, name, kubectl_line)}")
     made = (cronjob.get("metadata") or {}).get("creationTimestamp")
-    if _two_due(spec, _when(last or made, what), now):
+    # A run in progress counts from its own start: a cluster that was off makes up the run it missed.
+    if _two_due(spec, _when(scheduled if active and scheduled else last or made, what), now):
         raise CheckError(f"{what}: no run has succeeded since {last or f'it was made at {made}'}, and two were due since:"
                          f" {kubectl_line} describe cronjob {name} -n {BACKUP_NAMESPACE} shows its runs")
     if last:

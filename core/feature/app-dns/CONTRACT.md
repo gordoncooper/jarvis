@@ -16,7 +16,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | What | From |
 | --- | --- |
 | `dns_suffix`; `service_cidr` of /22 or larger, so its 53rd address sits in Kubernetes' static ClusterIP band (validate) | `values/cluster-vars.yaml` |
-| Clients' lookups of `${dns_suffix}` reaching App DNS, at every edge node's address so names resolve while one is down | the env's owner |
+| Clients' lookups of `${dns_suffix}` reaching App DNS, at every edge node's address so names resolve while one is down; the controller reaching port 53 there, for `jarvis verify` | the env's owner |
 | Gateway `platform-gateway/jarvis`, whose status carries Traefik's address | [traefik](../../platform/traefik/CONTRACT.md) |
 | Edge nodes off the systemd-resolved stub (`DNSStubListener=no`), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis site` (tags `feature-hosts`, `resolved`); with the feature off, it puts a host back on the stub |
 
