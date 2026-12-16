@@ -1,6 +1,6 @@
 # Add a hosted app
 
-A hosted app is one folder at the root of your apps repository, released by tag. The cluster reads that repository over `https` with no credential, so on GitHub it is public, unlike your clusters'. The app is untrusted: the env grants what it may reach, and admission holds it there. This guide packages a made-up `myapp`; the full rules are [app hosting's contract](../core/feature/app-hosting/CONTRACT.md).
+A hosted app is one folder at the root of your apps repository, released by tag. The cluster reads that repository over `https` with no credential, so on GitHub it is public. The app is untrusted: the env grants what it may reach, and admission holds it there. This guide packages a made-up `myapp`; the full rules are [app hosting's contract](../core/feature/app-hosting/CONTRACT.md).
 
 ## What fits
 
@@ -61,7 +61,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
 
    Either way, the objects meet admission ([the contract's table](../core/feature/app-hosting/CONTRACT.md#what-admission-holds)): Pod Security `restricted`, each container's memory request equal to its limit, PVCs only the declared volumes, Services ClusterIP only, and no `priorityClassName`.
 3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder jarvis keeps for the env's core, `~/.cache/jarvis/core/<tag>-<commit>`. CI can run the same check, `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at that core tag. It holds `app.yaml` to its schema and the objects to admission; a misspelt field, or a web entry with no such Service, shows only in the cluster.
-4. Release it as the tag `myapp/v0.1.0`. An env runs a tag, never a branch.
+4. Release it as the tag `myapp/v0.1.0`. An env runs a tag.
 
 ## Turn it on in an env
 
