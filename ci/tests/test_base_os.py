@@ -72,6 +72,22 @@ def test_chrony_template_notifies_restart_only_when_changed(tmp_path: Path) -> N
     assert log.read_text(encoding="utf-8").splitlines() == calls
 
 
+def test_a_clock_with_no_time_source_warns_and_goes_on(tmp_path: Path) -> None:
+    """A node whose chrony reaches no pool runs on with nothing said, or a synced one warns, or the run stops."""
+    require_cli("ansible-playbook")
+    # chronyc waitsync's exit: 0 once synced, 1 when it gives up.
+    fake_tool(tmp_path / "bin", "chronyc", '#!/bin/sh\n[ "$1" = waitsync ] && [ -e "$CHRONY_SYNCED" ]\n')
+    (tmp_path / "synced-node").touch()
+    tasks = "".join(f"    - {json.dumps({**task, 'environment': {'CHRONY_SYNCED': str(tmp_path / '{{ inventory_hostname }}')}})}\n"
+                    for task in load_ansible("roles/base-os/tasks/clock.yml"))
+    play = local_play(tmp_path, tasks, hosts="all", bin_dir=tmp_path / "bin", vars={"ntp_pools": ["time.example"], "chrony_nts": True})
+
+    run = playbook(play, "-i", "lost-node,synced-node,", "-e", "ansible_connection=local", json=True)
+    assert run.returncode == 0, run.output
+    assert ran(run, "Warn of a clock with no time source") == {"lost-node": "ok", "synced-node": "skipped"}
+    assert "WARN lost-node's clock has no time source" in run.output and "time.example" in run.output, run.output
+
+
 @pytest.mark.parametrize("flags", [pytest.param((), id="apply"), pytest.param(("--check",), id="check")])
 def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags: tuple[str, ...]) -> None:
     """REBOOT PENDING goes missing for a host with the reboot-required file, or shows for one without."""

@@ -12,7 +12,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | What | From |
 | --- | --- |
-| `secrets/backups-offsite.sops.yaml` with `RESTIC_REPOSITORY` (ending `/`; `rest:` or `s3:`, not `sftp:`), `RESTIC_PASSWORD` (not the local one), and the backend's login variables | the owner |
+| `secrets/backups-offsite.sops.yaml` with `RESTIC_REPOSITORY` (ending `/`; `rest:` or `s3:`, not `sftp:`), `RESTIC_PASSWORD` (not the local one), and the backend's login as restic reads it: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for `s3:`, `RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD` for `rest:` | the owner |
 | The local repositories, and a node labelled `node-role.jarvis.io/backup=true` | [backups](../../platform/backups/CONTRACT.md) |
 
 ## Health
@@ -26,9 +26,23 @@ A copy of every local backup repository on a target off the backup host. A featu
 Needs the age public key only.
 
 1. Set up the target: an empty bucket, or a rest-server only this env writes, run without `--private-repos` from a binary its own service owns (not the jarvis CLI's tool copy, whose path moves with each release).
-2. Write a mode `0600` manifest outside the repo: Secret `platform-backups/backups-offsite`, `stringData` `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` (new: `openssl rand -base64 32`), and the backend's login.
+2. Write a mode `0600` manifest outside the repo, with a new password (`openssl rand -base64 32`) and the backend's login:
+
+   ```yaml
+   apiVersion: v1
+   kind: Secret
+   metadata:
+     name: backups-offsite
+     namespace: platform-backups
+   stringData:
+     RESTIC_REPOSITORY: s3:https://<host>/<bucket>/
+     RESTIC_PASSWORD: <password>
+     AWS_ACCESS_KEY_ID: <key id>
+     AWS_SECRET_ACCESS_KEY: <secret key>
+   ```
+
 3. `jarvis encrypt --env <env> --name backups-offsite <manifest>`, then delete the manifest.
-4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push.
+4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
 5. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository. A target that does not answer fails every repository at once with `off-host target not reachable`.
 
 Put the off-host restic password on the offline keep-safe list ([secrets.md](../../../docs/secrets.md#keep-safe-list)).
@@ -112,7 +126,7 @@ To read one repository back, only while no drill runs:
 
 ## Turn it off
 
-Take `offsite-backup-copy` out of `features` and render. CronJob `restic-offsite` and Secret `backups-offsite` prune; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/backups-offsite.sops.yaml` stays in Git, unread. The off-host repositories stay where they are.
+Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`: CronJob `restic-offsite` and Secret `backups-offsite` are gone once it ends. `secrets/backups-offsite.sops.yaml` stays in Git, not applied, and the off-host repositories stay where they are.
 
 ## Limits
 

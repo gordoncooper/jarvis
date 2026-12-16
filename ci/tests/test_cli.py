@@ -265,7 +265,7 @@ def test_doctor_names_a_host_that_does_not_resolve(tmp_path: Path) -> None:
     )
     assert doctor.check_hosts(env_dir) == [
         ("PASS", "localhost resolves"),
-        ("FAIL", "nothing.invalid does not resolve; add it on the router or in your DNS"),
+        ("FAIL", "nothing.invalid does not resolve on this machine, which reaches the node by that name"),
     ]
 
 
@@ -358,9 +358,9 @@ error: Failed to fetch: `https://pypi.org/simple/ruff/`
                      " offline? [deps] ERROR task failed", id="the-packages"),
     ],
 )  # fmt: skip
-def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str,
+def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, output: str,
                                                                   reason: str) -> None:
-    """A cached core whose tools fail to install hides the failing tool's reason behind mise's step echoes."""
+    """A core is set up for minutes with nothing said, or one whose tools fail to install hides the tool's reason behind mise's step echoes."""
     core = tmp_path / "core"
     (core / "jarvis" / "cli").mkdir(parents=True)
     bin_dir = tmp_path / "bin"
@@ -372,6 +372,7 @@ def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path
     with pytest.raises(cli_core.CoreError) as failed:
         cli_core.setup(core)
     assert str(failed.value) == f"{core}: its pinned CLIs and packages did not install (mise run deps): {reason}"
+    assert capsys.readouterr().err == f"jarvis: setting up core in {core}, once: this downloads for a few minutes\n"
 
 
 def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -594,8 +595,8 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:00:00Z",
-             releases: tuple[tuple[str, bool, int], ...] = ()):
-    """up's two kubectl lists for one poll: the Kustomizations and HelmReleases at generation 2, and the root source, Ready at the newest revision."""
+             releases: tuple[tuple[str, bool, int], ...] = (), unfetched: str = "", url: str = "ssh://git@forge.example/me/lab"):
+    """up's two kubectl lists for one poll: the Kustomizations and HelmReleases at generation 2, and the root source from url, Ready at the newest revision or failing as unfetched says."""
 
     def revision(sha: str) -> str:
         return f"refs/heads/main@sha1:{sha}"
@@ -614,7 +615,8 @@ def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:
     ]  # fmt: skip
     newest = revision(_SHA if any(sha == _SHA for *_, sha in items) else items[-1][3])
     source = {"kind": "GitRepository", "metadata": {"name": "flux-system", "namespace": "flux-system", "generation": 1},
-              "status": {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": "True"}],
+              "spec": {"url": url},
+              "status": {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": str(not unfetched), "message": unfetched}],
                          "artifact": {"revision": newest, "lastUpdateTime": archived}}}  # fmt: skip
     return [subprocess.CompletedProcess([], 0, json.dumps({"items": listed}), "") for listed in (body, [source])]
 
@@ -740,6 +742,24 @@ def test_up_names_what_is_not_ready_when_the_wait_runs_out(monkeypatch: pytest.M
         "up: waiting on flux-system, platform-configs\n"
         f"FAIL up: Flux is not Ready after 20 minutes: flux-system: not yet at 0123456789ab; platform-configs: not created yet{last}\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("url", "hint"),
+    [
+        pytest.param("ssh://git@forge.example/me/lab", "; is its deploy key on the repository? jarvis secrets --rotate deploy-key prints a new one",
+                     id="deploy-key"),
+        pytest.param("https://forge.example/me/apps", "", id="no-credential"),
+    ],
+)
+def test_up_says_at_once_what_a_source_cannot_fetch(monkeypatch: pytest.MonkeyPatch, capsys, url: str, hint: str) -> None:
+    """A repository Flux can't read (no deploy key, or a private one) leaves up waiting 20 minutes, then names only the Kustomization."""
+    refused = "failed to checkout and determine revision: unable to clone: no supported methods remain"
+    first = _listing(("flux-system", False, 2, "f" * 40), unfetched=refused, url=url)
+    assert _wait(monkeypatch, {"flux-system": True}, first) == 1
+    why = f"GitRepository/flux-system is not Ready: {refused}{hint}"
+    assert capsys.readouterr().out == (f"up: waiting on flux-system\nup: {why}\n"
+                                       f"FAIL up: Flux is not Ready after 20 minutes: flux-system: {why}\n")
 
 
 @pytest.mark.parametrize(

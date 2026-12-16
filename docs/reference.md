@@ -16,7 +16,7 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `backup_retention_monthly` | yes | integer |  | Monthly snapshots restic keeps, per PVC. |
 | `backup_retention_weekly` | yes | integer |  | Weekly snapshots restic keeps, per PVC. |
 | `backup_schedule` | yes | string |  | Five-field cron for each PVC's backup (its VolSync ReplicationSource), in time_zone. |
-| `chrony_nts` | no | boolean | `true` | Whether chrony asks the pools for NTS. false for a LAN or router time source that does not speak it. Host-only (Ansible). |
+| `chrony_nts` | no | boolean | `true` | Whether chrony asks the pools for NTS, over 4460/tcp. false where that is blocked, or for a pool or LAN time source that does not speak it. Host-only (Ansible). |
 | `core_git_ref` | yes | string |  | The core release the env runs: refs/tags/&lt;tag&gt;. Every jarvis command runs that release; for a branch the env follows, its tip, with a warning. |
 | `core_git_repo_url` | yes | string |  | The public core repository, Flux's core source. https, read with no credential, with no trailing slash. |
 | `dns_suffix` | yes | string |  | The env's internal DNS zone: services are &lt;name&gt;.&lt;dns_suffix&gt;, hosted apps &lt;app&gt;.apps.&lt;dns_suffix&gt;. A lowercase DNS name of two or more labels (the env's CA is constrained to it, so it never covers a whole top-level name), and not under .local, which most clients resolve over mDNS without asking the LAN's DNS. |
@@ -31,7 +31,7 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `k3s_version` | no; yes with k3s_sha256 | string |  | A k3s release in place of core's (v&lt;major&gt;.&lt;minor&gt;.&lt;patch&gt;+k3s&lt;n&gt;). Set with k3s_sha256, or neither. |
 | `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: an absolute path. |
 | `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible). |
-| `ntp_pools` | yes | array |  | Chrony pool hostnames for the nodes, one pool line each (with nts while chrony_nts is on). |
+| `ntp_pools` | yes | array |  | Chrony pool hostnames for the nodes, one pool line each. Each must speak NTS while chrony_nts is on: 1.ntp.ubuntu.com to 4.ntp.ubuntu.com do, ntp.ubuntu.com does not. |
 | `pod_cidr` | yes | string |  | The pod network, set once per env. |
 | `service_cidr` | yes | string |  | The service network, set once per env. |
 | `ssh_user` | no | string | `ubuntu` | The user Ansible logs in to the nodes as; tasks run as root through sudo. jarvis init writes the one it is given or asked for. A host's own ssh_user overrides it. |

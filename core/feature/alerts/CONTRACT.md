@@ -21,15 +21,30 @@ Flux's notification-controller posts each failed reconcile to one target the env
 
 | Check | Pass |
 | --- | --- |
-| Kustomization `features` | Ready: the Provider, the Alert and Secret `alerts-notify` are applied |
+| Kustomization `features` | Ready (`jarvis verify`'s `Flux Ready`): the Provider, the Alert and Secret `alerts-notify` are applied |
 
 ## Turn it on
 
 1. Make the target: a Discord or Slack webhook, a Teams or Google Chat one, or any URL that takes a JSON POST (an ntfy topic, with `alerts_provider` left at `generic`). Set `alerts_provider` in `values/alerts.yaml` to its Flux type.
-2. Write a mode `0600` manifest outside the repo: Secret `flux-system/alerts-notify`, `stringData` `address` set to the webhook URL.
+2. Write a mode `0600` manifest outside the repo:
+
+   ```yaml
+   apiVersion: v1
+   kind: Secret
+   metadata:
+     name: alerts-notify
+     namespace: flux-system
+   stringData:
+     address: <webhook URL>
+   ```
+
 3. `jarvis encrypt --env <env> --name alerts-notify <manifest>`, then delete the manifest.
-4. List `alerts` under `features`, `jarvis render --env <env>`, commit and push.
+4. List `alerts` under `features`, `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
 
 ## Turn it off
 
-Take `alerts` out of `features` and render. The Provider, the Alert and Secret `alerts-notify` prune; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/alerts-notify.sops.yaml` and `values/alerts.yaml` stay in Git, unread.
+Take `alerts` out of `features`, render, commit and push, then `jarvis up --env <env>`: the Provider, the Alert and Secret `alerts-notify` are gone once it ends. `secrets/alerts-notify.sops.yaml` and `values/alerts.yaml` stay in Git, not applied.
+
+## Limits
+
+- Delivery isn't tested: a target that refuses the post, or a wrong `address`, shows nowhere in `jarvis verify`.

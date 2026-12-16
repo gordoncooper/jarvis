@@ -75,23 +75,27 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
     return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
-def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str) -> tuple[dict[str, str], dict[str, str]]:
-    """Each expected Kustomization or HelmRelease not yet done, with why, and when each due one's artifact was archived."""
+def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool],
+             revision: str) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """Each expected Kustomization or HelmRelease not yet done, with why; when each due one's artifact was archived; each source that fails."""
     listed = {("" if item.get("kind") == "Kustomization" else f"{item.get('kind')}/") + str(item["metadata"]["name"]): item
               for item in items}
     index = flux_state.source_index(sources)
-    waiting, due = {}, {}
+    waiting, due, unfetched = {}, {}, []
     for name, root_source in sorted(expected.items()):
         item = listed.get(name)
         if item is None:
             waiting[name] = "not created yet"
+        elif item.get("kind") == "Kustomization" and (why := flux_state.unfetched(item, index)):
+            waiting[name] = why
+            unfetched.append(why)
         elif root_source and not str((item.get("status") or {}).get("lastAppliedRevision") or "").endswith(revision):
             waiting[name] = f"not yet at {revision[:12]}"
         elif why := flux_state.lag(item, index):
             waiting[name] = why
             if archived := flux_state.due(item, index):
                 due[name] = archived
-    return waiting, due
+    return waiting, due, unfetched
 
 
 def _request(env: str, name: str) -> None:
@@ -123,6 +127,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
     waiting = {name: "not created yet" for name in expected}
     shown: set[str] | None = None
     requested: set[tuple[str, str]] = set()
+    told: set[str] = set()
     failures, failure = 0, ""
     while _clock() < deadline:
         listed = [
@@ -139,13 +144,17 @@ def wait_for_flux(instance: Path, env: str) -> int:
         else:
             failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
-            waiting, due = _waiting(kustomizations, sources, expected, revision)
+            waiting, due, unfetched = _waiting(kustomizations, sources, expected, revision)
             if not waiting:
                 print(f"PASS up: every Flux Kustomization and HelmRelease is Ready at {revision[:12]} ({len(expected)})", flush=True)
                 return 0
             if set(waiting) != shown:
                 shown = set(waiting)
                 print(f"up: waiting on {', '.join(sorted(waiting))}", flush=True)
+            for why in unfetched:
+                if why not in told:
+                    told.add(why)
+                    print(f"up: {why}", flush=True)
             # Ready but behind its source's newest artifact (a new core tag): ask once per archive, not wait for its interval.
             for name, archived in sorted(due.items(), key=lambda item: item[0] != ROOT_SOURCE):
                 if (name, archived) not in requested:

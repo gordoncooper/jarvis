@@ -149,7 +149,8 @@ spec:
                       backup:
                         type: boolean
                 resources:
-                  description: The namespace's total limits. Default 500m CPU and 512Mi memory.
+                  description: >-
+                    The cap on the namespace's summed requests, and on its summed limits. Default 500m CPU and 512Mi memory.
                   type: object
                   properties:
                     cpu:

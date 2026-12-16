@@ -18,6 +18,29 @@ the upgrade.
   - `LAN HTTPS`, `App DNS names` and `--smoke`'s App DNS probe ask every edge node's address, not the first;
   - `App DNS names` asks App DNS itself, so `jarvis up` passes with App DNS on before any client's DNS asks it.
     Where the controller's own DNS doesn't, the line says so in brackets.
+- The controller's kubeconfig names its cluster, context and user after the env, not `default`.
+- `jarvis init` gives a new env Ubuntu's time pools that speak NTS, and `jarvis site` warns of a node whose
+  clock reaches none of its pools.
+- `jarvis node prep` asks a node only for what an agent needs, its control plane's name, not its own, which a
+  hosts line could answer wrongly. It counts SSH passwords off only once keyboard-interactive login is off too.
+- `jarvis up` says at once why Flux can't read a repository (no deploy key, or an apps repository that isn't
+  public), where it waited 20 minutes and named only the Kustomization.
+- Messages name the next step: `jarvis init` the first push in full, `jarvis validate` the render, `jarvis drill`
+  the etcd copy to make now, `jarvis encrypt` a feature's Secret with no namespace, and the first command on a
+  controller that it is setting core up.
+
+### Fixed
+
+- `jarvis node update --check` refreshes apt's lists first, so it names the updates a run would install.
+
+### Upgrading
+
+- `jarvis init` wrote `ntp_pools: [ntp.ubuntu.com]`, which doesn't speak the NTS that `chrony_nts` (on by default)
+  asks for, so those nodes' clocks run free. In `values/cluster-vars.yaml` set `ntp_pools` to `1.ntp.ubuntu.com`,
+  `2.ntp.ubuntu.com`, `3.ntp.ubuntu.com` and `4.ntp.ubuntu.com`, or to pools of your own that speak NTS; or keep
+  the pool and set `chrony_nts: false`.
+- `jarvis up` restarts k3s on the control plane once, to name its kubeconfig after the env. A script that passes
+  `--context default`, or a kubeconfig you merged the old one into, takes the env's name instead.
 
 ## v0.8.10
 

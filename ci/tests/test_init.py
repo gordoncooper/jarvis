@@ -76,7 +76,8 @@ def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, 
         "  2. Seal envs/home/secrets/alerts-notify.sops.yaml, as core/feature/alerts/CONTRACT.md says:"
         " jarvis encrypt --env home --name alerts-notify <manifest>",
         "  3. Prepare the node: jarvis node prep node1.home.lan",
-        "  4. Commit and push: git add -A && git commit -m 'home: first cluster' && git push",
+        "  4. Commit and push: git add -A && git commit -m 'home: first cluster'"
+        " && git remote add origin ssh://git@github.com/me/lab && git push -u origin main",
         "  5. jarvis up"]
     assert _validate(dest, "home", charts=False) == 1
     assert [line for line in capsys.readouterr().out.splitlines() if line.startswith("  ")] == [

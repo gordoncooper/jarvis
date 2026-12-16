@@ -16,7 +16,7 @@ from subprocess import CompletedProcess
 import yaml
 
 from jarvis.backups.etcd_image import etcd_snapshot_image
-from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, volsync_status
+from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, kubectl_command, volsync_status
 from jarvis.env.runtime import (
     EnvError,
     instance_root,
@@ -584,7 +584,7 @@ def _restore_command(args: Sequence[str]) -> CompletedProcess[str]:
     )
 
 
-def _raise_for_etcd_pod(kubectl: Kubectl) -> None:
+def _raise_for_etcd_pod(kubectl: Kubectl, env: str) -> None:
     """Explain a failed etcd pod before cleanup deletes it, so the reason outlives the pod."""
     proc = kubectl(["logs", ETCD_POD, "-n", BACKUP_NAMESPACE])
     if proc.returncode:
@@ -599,8 +599,9 @@ def _raise_for_etcd_pod(kubectl: Kubectl) -> None:
             )
         if len(parts) == 2 and parts[0] == NOT_COPIED:
             raise DrillError(
-                f"newest etcd snapshot {parts[1]} is not yet in the restic copy;"
-                " run the drill again after the next etcd-snapshots run"
+                f"newest etcd snapshot {parts[1]} is not yet in the restic copy, which is made hourly. Run the drill again once the"
+                f" next copy is done, or make one now, if none is running: {kubectl_command(kubeconfig_for(env))} -n {BACKUP_NAMESPACE}"
+                " create job --from=cronjob/etcd-snapshots etcd-snapshots-$(date +%s)"
             )
     for line in proc.stdout.splitlines()[-20:]:
         _line(f"LOG {ETCD_POD}: {line}")
@@ -755,7 +756,7 @@ def _run(
                 status=lambda: _pod_status(kubectl, ETCD_POD, BACKUP_NAMESPACE),
             )
         except DrillError:
-            _raise_for_etcd_pod(kubectl)
+            _raise_for_etcd_pod(kubectl, env)
             raise
         etcd = _logs(kubectl, ETCD_POD, BACKUP_NAMESPACE)
         line = next((line for line in etcd.splitlines() if line.startswith("ETCD ")), "")

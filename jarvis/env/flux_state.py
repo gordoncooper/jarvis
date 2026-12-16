@@ -33,6 +33,18 @@ def _source(item: dict, sources: dict[tuple[str, str, str], dict]) -> tuple[str,
     return f"{kind}/{name}", sources.get((kind, namespace, name))
 
 
+def unfetched(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
+    """Why a Kustomization's source can't be fetched, in the source's own words, or None."""
+    named, source = _source(item, sources)
+    ready = next((c for c in ((source or {}).get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"), {})
+    if source is None or ready.get("status") != "False":
+        return None
+    # Only an env's own repository is read over ssh, with the deploy key jarvis init printed.
+    hint = ("; is its deploy key on the repository? jarvis secrets --rotate deploy-key prints a new one"
+            if str((source.get("spec") or {}).get("url")).startswith("ssh://") else "")  # fmt: skip
+    return f"{named} is not Ready: {' '.join(str(ready.get('message')).split())}{hint}"
+
+
 def _includes(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
     """Why a GitRepository does not hold what each repository it includes has now, or None."""
     namespace = str((item.get("metadata") or {}).get("namespace"))
