@@ -13,8 +13,7 @@ from jarvis.verify import run, smoke
 from jarvis.verify.common import CheckError, CheckWarning, Context
 from support import completed
 
-TRAEFIK = "10.43.0.10"
-APP_DNS = "10.43.0.53"
+EDGES = ["192.0.2.10", "192.0.2.11"]
 TOKEN = "abc123"
 IMAGE = "x@sha256:" + "a" * 64
 TENANT = "system:serviceaccount:flux-system:app-hello-web"
@@ -68,9 +67,9 @@ class Cluster:
             parent = {"parentRef": {"name": "jarvis", "namespace": "platform-gateway", "sectionName": "core"}}
             return completed(args, {"status": {"parents": [{**parent, "conditions": [self.route_accepted]}]}})
         if args[:3] == ["get", "service", "-n"]:
-            return completed(args, {"status": {"loadBalancer": {"ingress": [{"ip": TRAEFIK}]}}})
+            return completed(args, {"status": {"loadBalancer": {"ingress": [{"ip": address} for address in EDGES]}}})
         if args[:2] == ["get", "services"]:
-            service = {"spec": {"type": "LoadBalancer"}, "status": {"loadBalancer": {"ingress": [{"ip": APP_DNS}]}}}
+            service = {"spec": {"type": "LoadBalancer"}, "status": {"loadBalancer": {"ingress": [{"ip": address} for address in EDGES]}}}
             return completed(args, {"items": [service]})
         if args[:2] == ["get", "pods"]:
             pod = {
@@ -184,10 +183,10 @@ HOST = f"smoke-{TOKEN}.test.example"
 
 
 def test_the_app_dns_probe_wants_traefiks_address_for_the_new_name(tmp_path: Path, monkeypatch) -> None:
-    """The App DNS probe passes before the new route's name answers with Traefik's address, or stops asking."""
+    """The App DNS probe passes before every edge address answers the new route's name with Traefik's, or stops asking."""
     asked: list[tuple[str, str]] = []
-    answers = [[], [TRAEFIK]]
-    monkeypatch.setattr(smoke, "_resolve", lambda server, name: asked.append((server, name)) or answers.pop(0))
+    answers = [[], EDGES, [], EDGES[:1]]
+    monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: asked.append((server, name)) or answers.pop(0))
     cluster = Cluster()
     smoke.probe_app_dns(_ctx(tmp_path, cluster))
     metadata = {"name": "smoke", "namespace": smoke.NAMESPACE}
@@ -195,17 +194,17 @@ def test_the_app_dns_probe_wants_traefiks_address_for_the_new_name(tmp_path: Pat
     route = {"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute", "metadata": metadata,
              "spec": {"parentRefs": [{"name": "jarvis", "namespace": "platform-gateway", "sectionName": "core"}],
                       "hostnames": [HOST], "rules": [{"backendRefs": [{"name": "smoke", "port": 80}]}]}}
-    assert (cluster.changes, asked) == ([service, route], [(APP_DNS, HOST)] * 2)
-    monkeypatch.setattr(smoke, "_resolve", lambda server, name: ["192.0.2.1"])
+    assert (cluster.changes, asked) == ([service, route], [(server, HOST) for server in EDGES for _ in range(2)])
+    monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: EDGES if server == EDGES[0] else ["192.0.2.1"])
     with pytest.raises(CheckError) as raised:
         smoke.probe_app_dns(_ctx(tmp_path / "again", cluster))
-    assert str(raised.value) == f"App DNS ({APP_DNS}) did not answer {HOST} with Traefik's address {TRAEFIK} within 180 s"
+    assert str(raised.value) == f"App DNS at {EDGES[1]} did not answer {HOST} with Traefik's {', '.join(EDGES)} within 180 s"
 
 
 def test_the_app_dns_probe_refuses_a_route_the_core_door_does_not_accept(tmp_path: Path, monkeypatch) -> None:
     """The App DNS probe asks for a route's name before the core door reads the route Accepted (App DNS answers either way)."""
     asked: list[str] = []
-    monkeypatch.setattr(smoke, "_resolve", lambda server, name: asked.append(name) or [TRAEFIK])
+    monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: asked.append(name) or EDGES)
     cluster = Cluster()
     cluster.route_accepted = {"type": "Accepted", "status": "False", "reason": "NotAllowedByListeners"}
     with pytest.raises(CheckError) as raised:

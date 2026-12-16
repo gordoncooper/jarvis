@@ -19,7 +19,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | Check | Pass |
 | --- | --- |
-| `restic-offsite` | not suspended, and the latest scheduled run succeeded or one is running; before the first run, a pass with a note |
+| `restic-offsite` | as core's own backup jobs ([backups](../../platform/backups/CONTRACT.md#health)) |
 
 ## Turn it on
 

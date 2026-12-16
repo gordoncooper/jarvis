@@ -39,7 +39,7 @@ from jarvis.verify.platform import (
     _issuer,
     check_https,
     platform_checks,
-    traefik_address,
+    traefik_addresses,
 )
 
 REPO_ROOT = PRODUCT_ROOT
@@ -119,8 +119,8 @@ def run(
 
     failed = _report(checks)
     try:
-        cert_issuer = check_https(repo_root, env, str(values["dns_suffix"]), fetch, issuer, address=traefik_address(kubectl))
-    except (CheckError, KeyError, TypeError) as exc:
+        cert_issuer = check_https(repo_root, env, str(values["dns_suffix"]), fetch, issuer, addresses=traefik_addresses(kubectl))
+    except (CheckError, EnvError, KeyError, TypeError) as exc:
         _line(f"FAIL LAN HTTPS and certificate: {exc}")
         failed += 1
     else:

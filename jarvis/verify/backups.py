@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from cronsim import CronSim, CronSimError
 
 from jarvis import features as _features
 from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, kubectl_command, mover_result, volsync_status
@@ -114,21 +117,33 @@ def _latest_job(kubectl: Kubectl, cronjob: str, kubectl_line: str) -> str:
     return f"read its logs: {kubectl_line} logs job/{newest['metadata']['name']} -n {BACKUP_NAMESPACE}"
 
 
-def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str) -> str | None:
-    """A backup CronJob's status: its latest scheduled run succeeded, or one is running; before its first run, a note."""
+def _two_due(spec: dict, since: datetime, now: datetime) -> bool:
+    """Whether the schedule had two runs due between since and now, the deadline VolSync gives a volume's sync."""
+    try:
+        runs = CronSim(str(spec.get("schedule")).replace("?", "*"), since.astimezone(ZoneInfo(str(spec.get("timeZone")))))
+        next(runs)
+        return next(runs) < now
+    except (CronSimError, StopIteration):
+        return False  # a date that never comes
+
+
+def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now: datetime) -> str | None:
+    """A backup CronJob's status: a run succeeded lately, and the latest did not fail; before its first run, a note."""
     cronjob = _cronjob(kubectl, name)
     spec, status = cronjob.get("spec") or {}, cronjob.get("status") or {}
     if spec.get("suspend") is True:
         raise CheckError(f"{what}: CronJob {name} is suspended; resume it: {kubectl_line} patch cronjob {name}"
                          f" -n {BACKUP_NAMESPACE} --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'")
-    last, scheduled = status.get("lastSuccessfulTime"), status.get("lastScheduleTime")
-    if status.get("active"):
-        return None if last else f"{what} first run in progress"
-    if last and (not scheduled or _when(last, what) >= _when(scheduled, what)):
+    last, scheduled, active = status.get("lastSuccessfulTime"), status.get("lastScheduleTime"), status.get("active")
+    if not active and scheduled and (not last or _when(last, what) < _when(scheduled, what)):
+        raise CheckError(f"{what}: its latest run failed; {_latest_job(kubectl, name, kubectl_line)}")
+    made = (cronjob.get("metadata") or {}).get("creationTimestamp")
+    if _two_due(spec, _when(last or made, what), now):
+        raise CheckError(f"{what}: no run has succeeded since {last or f'it was made at {made}'}, and two were due since:"
+                         f" {kubectl_line} describe cronjob {name} -n {BACKUP_NAMESPACE} shows its runs")
+    if last:
         return None
-    if not last and not scheduled:
-        return f"{what} first run due at {spec.get('schedule')} ({spec.get('timeZone')})"
-    raise CheckError(f"{what}: its latest run failed; {_latest_job(kubectl, name, kubectl_line)}")
+    return f"{what} first run in progress" if active else f"{what} first run due at {spec.get('schedule')} ({spec.get('timeZone')})"
 
 
 def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:
@@ -161,17 +176,17 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
         if source is None and namespace in judged:
             continue
         notes.append(freshness(pvc, source, now, kubectl_line))
-    notes.append(_scheduled(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line))
+    notes.append(_scheduled(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line, now))
     return "; ".join(note for note in notes if note) or None
 
 
-def check_repository_integrity(kubectl: Kubectl, *, env: str) -> str | None:
-    return _scheduled(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)))
+def check_repository_integrity(kubectl: Kubectl, *, env: str, now: datetime) -> str | None:
+    return _scheduled(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)), now)
 
 
 def offsite_checks(ctx: Context) -> list[Check]:
     """The off-host copy's standing check (its row in jarvis/features.py)."""
-    return [(66, "off-host copy", lambda: _scheduled(ctx.kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(ctx.env))))]
+    return [(66, "off-host copy", lambda: _scheduled(ctx.kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(ctx.env)), ctx.now))]
 
 
 def backups_checks(ctx: Context) -> list[Check]:
@@ -181,5 +196,5 @@ def backups_checks(ctx: Context) -> list[Check]:
     return [
         (20, "backups-restic present", lambda: check_secret(ctx.kubectl)),
         (60, "backup freshness", lambda: check_backups(ctx.kubectl, env=ctx.env, now=ctx.now, judged=judged)),
-        (65, "repository integrity check", lambda: check_repository_integrity(ctx.kubectl, env=ctx.env)),
+        (65, "repository integrity check", lambda: check_repository_integrity(ctx.kubectl, env=ctx.env, now=ctx.now)),
     ]

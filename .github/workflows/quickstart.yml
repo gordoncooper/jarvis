@@ -168,8 +168,7 @@ jobs:
           [[ "${recap}" =~ \ changed=0\  ]] || { echo "::error::the second jarvis up changed the node: ${recap}"; exit 1; }
           jarvis node update --check
 
-      # A line in /etc/hosts stands in for the LAN's DNS forwarding home.lan to App DNS, which verify's App DNS names
-      # reads; --smoke asks App DNS itself.
+      # Nothing here sends home.lan's lookups to App DNS, so verify asks it directly.
       - name: App DNS on, as the Quickstart says, and the node still resolves github.com
         working-directory: ${{ runner.temp }}/my-clusters
         env:
@@ -178,7 +177,6 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="${HOME}/.local/bin:${PATH}"
-          echo "$(getent hosts node1.home.lan | awk '{print $1}') testapp.home.lan" | sudo tee -a /etc/hosts >/dev/null
           sed -i 's/^features: \[\]$/features: [app-dns]/' envs/home/values/switches.yaml
           grep -qx 'features: \[app-dns\]' envs/home/values/switches.yaml
           jarvis render

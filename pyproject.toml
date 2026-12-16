@@ -19,8 +19,10 @@ dependencies = [
   "bcrypt==5.1.0",
   # The env's internal CA, made the same on every controller.
   "cryptography==51.0.1",
-  # jarvis verify --smoke asks App DNS for a new name directly.
+  # jarvis verify asks App DNS for a name directly.
   "dnspython==2.9.2",
+  # When a backup CronJob's next runs were due (jarvis verify).
+  "cronsim==2.9",
 ]
 
 [project.scripts]

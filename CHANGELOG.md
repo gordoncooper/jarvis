@@ -7,6 +7,18 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- `jarvis verify` proves more of what it reports:
+  - a backup job (`etcd-snapshots`, `restic-check`, the off-host copy) fails once two of its runs were due
+    since its last success, so one that hangs or is no longer scheduled stops passing;
+  - `pod health` also reads a pod that can't pull its image or start its container, or hasn't been Ready for
+    five minutes. It fails one in core's namespaces, `kube-system` or `flux-system`, and warns of any other, a
+    crash loop included, and of a Deployment or StatefulSet whose pods a quota or admission refuses;
+  - `LAN HTTPS`, `App DNS names` and `--smoke`'s App DNS probe ask every edge node's address, not the first;
+  - `App DNS names` asks App DNS itself, so `jarvis up` passes with App DNS on before any client's DNS asks it.
+    Where the controller's own DNS doesn't, the line says so in brackets.
+
 ## v0.8.10
 
 ### Changed

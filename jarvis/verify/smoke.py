@@ -10,14 +10,13 @@ from collections.abc import Callable
 
 from jarvis.apps import values as _apps
 from jarvis.env.runtime import json_object, reason
+from jarvis.verify import platform as _platform
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, items
-from jarvis.verify.platform import traefik_address
 
 NAMESPACE = "platform-smoke"
 OWNER_LABEL = "jarvis.io/owner"
 OWNER = "jarvis-verify-smoke"
 ISSUER = "internal-ca"
-APP_DNS_NAMESPACE = "platform-app-dns"
 GATEWAY_NAMESPACE, GATEWAY_NAME = "platform-gateway", "jarvis"
 TESTAPP_NAMESPACE = "platform-testapp"
 WAIT_SECONDS = 180
@@ -26,23 +25,6 @@ POLL_SECONDS = 5
 # Kept as module names so the tests can replace them.
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
-
-
-def _answers(server: str, name: str) -> list[str]:
-    """The A records server gives for name; empty when it has none (yet)."""
-    import dns.exception
-    import dns.resolver
-
-    resolver = dns.resolver.Resolver(configure=False)
-    resolver.nameservers = [server]
-    resolver.lifetime = 5
-    try:
-        return sorted(record.address for record in resolver.resolve(name, "A"))
-    except dns.exception.DNSException:
-        return []
-
-
-_resolve: Callable[[str, str], list[str]] = _answers
 
 
 def _token() -> str:
@@ -122,17 +104,6 @@ def probe_certificate(ctx: Context) -> None:
     _until(f"Certificate {NAMESPACE}/smoke from {ISSUER} was not Ready", lambda: _ready(ctx, "certificate", "smoke"))
 
 
-def _app_dns_address(ctx: Context) -> str:
-    services = items(ctx.kubectl(["get", "services", "-n", APP_DNS_NAMESPACE, "-o", "json"]), f"list {APP_DNS_NAMESPACE} services")
-    for service in services:
-        if (service.get("spec") or {}).get("type") != "LoadBalancer":
-            continue
-        for entry in ((service.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []:
-            if isinstance(entry, dict) and entry.get("ip"):
-                return str(entry["ip"])
-    raise CheckError(f"App DNS has no LoadBalancer address in {APP_DNS_NAMESPACE}")
-
-
 def _accepted(ctx: Context, name: str, seen: list[str]) -> bool:
     """Whether the route reads Accepted=True on the core door; seen keeps the last other answer."""
     proc = ctx.kubectl(["get", "httproute", name, "-n", NAMESPACE, "-o", "json"])
@@ -175,8 +146,10 @@ def probe_app_dns(ctx: Context) -> None:
     seen = ["no status for it"]
     door = f"{GATEWAY_NAMESPACE}/{GATEWAY_NAME} section core"
     _until(lambda: f"HTTPRoute {NAMESPACE}/smoke was not Accepted on {door} (last: {seen[0]})", lambda: _accepted(ctx, "smoke", seen))
-    server, expected = _app_dns_address(ctx), traefik_address(ctx.kubectl)
-    _until(f"App DNS ({server}) did not answer {host} with Traefik's address {expected}", lambda: expected in _resolve(server, host))
+    expected = _platform.traefik_addresses(ctx.kubectl)
+    for server in _platform.app_dns_addresses(ctx.kubectl):
+        _until(f"App DNS at {server} did not answer {host} with Traefik's {', '.join(expected)}",
+               lambda server=server: bool(set(expected) & set(_platform.resolve(server, host))))
 
 
 # One risky item each, and the env exception that grants it (core/feature/app-hosting, Config).

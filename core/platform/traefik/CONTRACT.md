@@ -28,4 +28,4 @@ A component is reachable at `<svc>.<dns_suffix>` by adding one HTTPRoute on the 
 | Traefik Deployment | Ready, chart probes in place |
 | k3s's HelmCharts (Traefik and its CRDs) | `jarvis verify`'s `k3s charts deployed`: each one's latest Helm release is `deployed` |
 | `wildcard` | Ready, chaining to `envs/<env>/ca.crt` |
-| `jarvis verify` | `testapp.<dns_suffix>` answers over HTTPS through the core door, with a certificate chaining to the internal CA |
+| `jarvis verify` | `testapp.<dns_suffix>` answers over HTTPS through the core door at every edge address, with a certificate chaining to the internal CA |
