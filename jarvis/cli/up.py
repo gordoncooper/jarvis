@@ -76,9 +76,9 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
 
 
 def _asked(item: dict) -> bool:
-    """Whether item is a Kustomization Flux was asked to reconcile and hasn't yet: till then it reads Ready from before."""
+    """Whether Flux was asked to reconcile item and hasn't yet: till then it reads Ready from before."""
     asked = (item["metadata"].get("annotations") or {}).get(flux_state.REQUESTED_AT)
-    return bool(asked) and item.get("kind") == "Kustomization" and asked != (item.get("status") or {}).get("lastHandledReconcileAt")
+    return bool(asked) and asked != (item.get("status") or {}).get("lastHandledReconcileAt")
 
 
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str,

@@ -1,8 +1,7 @@
 ---
-# The root GitRepository marks a cluster Flux already syncs. Until it exists, this
-# applies the FluxInstance (controllers), then sync.yaml (the root and core sources
-# and the root Kustomization). Flux reconciles both files from Git after that.
-# Before the FluxInstance installs the CRD, the lookup finds no such type and no object.
+# The root GitRepository marks a cluster Flux already syncs. Until it exists, this applies the FluxInstance
+# (controllers), then sync.yaml (the sources and the root Kustomization); Flux reconciles both from Git after
+# that. Before the FluxInstance installs the CRD, the lookup finds no such type and no object.
 - name: Check whether the root GitRepository exists
   kubernetes.core.k8s_info:
     api_version: source.toolkit.fluxcd.io/v1
@@ -62,7 +61,6 @@
     - {api_version: source.toolkit.fluxcd.io/v1, kind: GitRepository}
     - {api_version: kustomize.toolkit.fluxcd.io/v1, kind: Kustomization}
   register: flux_owned
-  check_mode: false
 
 - name: Hand Flux the fields Ansible's client owns
   kubernetes.core.k8s_json_patch:
