@@ -15,15 +15,15 @@ the upgrade.
   - a backup job (`etcd-snapshots`, `restic-check`, the off-host copy) fails once two runs were due since
     its last success;
   - `pod health` reads a pod not Ready for five minutes, and a workload whose pods a quota or admission
-    refuses. Core's fail, `kube-system` and `flux-system` too; an app's only warn, a crash loop included,
-    so `jarvis node update` goes on;
+    refuses. Core's fail, `kube-system` and `flux-system` too; an app's only warn, a crash loop included
+    (it failed before), so `jarvis node update` goes on;
   - `LAN HTTPS`, `App DNS names` and `--smoke`'s App DNS probe ask every edge node's address, not the first;
   - `App DNS names` asks App DNS itself, so `jarvis up` passes with it on before any client's DNS does, and
     notes in brackets where the controller's doesn't; no answer at any edge address warns.
 - The controller's kubeconfig names its cluster, context and user after the env, not `default`.
 - `jarvis init` writes Ubuntu's NTS time pools, and `jarvis site` warns of a node whose clock reaches none.
-- `jarvis node prep` has an agent resolve its control plane's name, not its own, and counts SSH passwords
-  off only with keyboard-interactive login off too.
+- `jarvis node prep` checks that an agent resolves its control plane's name, not its own, and counts SSH
+  passwords off only with keyboard-interactive login off too.
 - `jarvis up` says at once why Flux can't fetch a repository, where it waited 20 minutes.
 - Messages name the next step: `jarvis init`'s first push, `validate`'s render, `drill`'s etcd copy,
   `encrypt`'s missing namespace, a controller's first command.
@@ -42,7 +42,7 @@ the upgrade.
   free. In `values/cluster-vars.yaml` set `ntp_pools` to `1.ntp.ubuntu.com` to `4.ntp.ubuntu.com` or your own NTS
   pools, or `chrony_nts: false`. No render: `jarvis up` applies it.
 - `jarvis up` restarts k3s on the control plane once for the kubeconfig's new names: a script passing
-  `--context default` needs the env's name. An env whose own `k3s_version` is below 1.37 keeps it.
+  `--context default` needs the env's name. An env whose own `k3s_version` is below 1.37 keeps `default`.
 
 ## v0.8.10
 
