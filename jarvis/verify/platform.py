@@ -371,26 +371,26 @@ def check_pods(kubectl: Kubectl, now: datetime) -> None:
         raise CheckWarning("; ".join(sorted(others)))
 
 
-def _published(service: dict, name: str) -> list[str]:
+def _published(service: dict, what: str) -> list[str]:
     """The addresses ServiceLB publishes a LoadBalancer at: each edge node's."""
     ingress = ((service.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
     addresses = [str(item["ip"]) for item in ingress if isinstance(item, dict) and item.get("ip")]
     if not addresses:
-        raise CheckError(f"Service {name} has no LoadBalancer address")
+        raise CheckError(f"{what} has no LoadBalancer address")
     return addresses
 
 
 def traefik_addresses(kubectl: Kubectl) -> list[str]:
     """Where the LAN reaches every web name."""
-    name = f"{TRAEFIK_NAMESPACE}/{TRAEFIK_SERVICE}"
-    return _published(json_object(kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"]), f"Service {name}"), name)
+    what = f"Service {TRAEFIK_NAMESPACE}/{TRAEFIK_SERVICE}"
+    return _published(json_object(kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"]), what), what)
 
 
 def app_dns_addresses(kubectl: Kubectl) -> list[str]:
     """Where App DNS answers on port 53."""
     listed = items(kubectl(["get", "services", "-n", APP_DNS_NAMESPACE, "-o", "json"]), f"list {APP_DNS_NAMESPACE} services")
     balancer = next((item for item in listed if (item.get("spec") or {}).get("type") == "LoadBalancer"), {})
-    return _published(balancer, f"App DNS's, in {APP_DNS_NAMESPACE},")
+    return _published(balancer, f"App DNS's Service in {APP_DNS_NAMESPACE}")
 
 
 def canary_body() -> str:
