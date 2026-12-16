@@ -34,6 +34,9 @@ the upgrade.
 ### Fixed
 
 - `jarvis node update --check` refreshes apt's lists first, so it names the updates a run would install.
+- A field a render drops from `flux/sync.yaml`, or a release from the FluxInstance, leaves the cluster. It stayed, since
+  Ansible's client, which created those objects, still owned it: an env moved from a tag to a branch kept the tag's
+  commit. Flux alone owns them now; an env made before needs only its next `jarvis up`.
 
 ### Upgrading
 

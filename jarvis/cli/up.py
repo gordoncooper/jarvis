@@ -75,6 +75,12 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
     return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
+def _asked(item: dict) -> bool:
+    """Whether item is a Kustomization Flux was asked to reconcile and hasn't yet: till then it reads Ready from before."""
+    asked = (item["metadata"].get("annotations") or {}).get(flux_state.REQUESTED_AT)
+    return bool(asked) and item.get("kind") == "Kustomization" and asked != (item.get("status") or {}).get("lastHandledReconcileAt")
+
+
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str,
              env: str) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Each expected Kustomization or HelmRelease not yet done, with why; when each due one's artifact was archived; each repository not fetched."""
@@ -91,6 +97,8 @@ def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], 
             unfetched.append(why)
         elif root_source and not str((item.get("status") or {}).get("lastAppliedRevision") or "").endswith(revision):
             waiting[name] = f"not yet at {revision[:12]}"
+        elif _asked(item):
+            waiting[name] = "asked to reconcile, not done yet"
         elif why := flux_state.lag(item, index):
             waiting[name] = why
             if archived := flux_state.due(item, index):
