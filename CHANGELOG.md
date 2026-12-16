@@ -11,14 +11,15 @@ the upgrade.
 
 - `jarvis verify` proves more of what it reports:
   - a backup job (`etcd-snapshots`, `restic-check`, the off-host copy) fails once two of its runs were due
-    since its last success, so one that hangs or is no longer scheduled stops passing;
+    since its last success, so one Kubernetes no longer runs stops passing;
   - `pod health` also reads a pod that hasn't been Ready for five minutes, whatever it waits on, and a
     Deployment or StatefulSet whose pods a quota or admission refuses. Core's fail, in `kube-system` and
     `flux-system` too. An app's only warn, its crash loop included, which failed before: `jarvis verify` then
     exits 0, and `jarvis node update` goes on to the next node;
   - `LAN HTTPS`, `App DNS names` and `--smoke`'s App DNS probe ask every edge node's address, not the first;
   - `App DNS names` asks App DNS itself, so `jarvis up` passes with App DNS on before any client's DNS asks it.
-    Where the controller's own DNS doesn't, the line says so in brackets.
+    Where the controller's own DNS doesn't, the line says so in brackets. No answer at any edge address
+    warns, since the network between can be the cause.
 - The controller's kubeconfig names its cluster, context and user after the env, not `default`.
 - `jarvis init` gives a new env Ubuntu's time pools that speak NTS, and `jarvis site` warns of a node whose
   clock reaches none of its pools.

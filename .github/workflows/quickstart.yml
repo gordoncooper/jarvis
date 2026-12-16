@@ -168,7 +168,6 @@ jobs:
           [[ "${recap}" =~ \ changed=0\  ]] || { echo "::error::the second jarvis up changed the node: ${recap}"; exit 1; }
           jarvis node update --check
 
-      # Nothing here sends home.lan's lookups to App DNS, so verify asks it directly.
       - name: App DNS on, as the Quickstart says, and the node still resolves github.com
         working-directory: ${{ runner.temp }}/my-clusters
         env:

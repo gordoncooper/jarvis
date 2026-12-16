@@ -185,7 +185,7 @@ HOST = f"smoke-{TOKEN}.test.example"
 def test_the_app_dns_probe_wants_traefiks_address_for_the_new_name(tmp_path: Path, monkeypatch) -> None:
     """The App DNS probe passes before every edge address answers the new route's name with Traefik's, or stops asking."""
     asked: list[tuple[str, str]] = []
-    answers = [[], EDGES, [], EDGES[:1]]
+    answers = [None, EDGES, [], EDGES[:1]]
     monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: asked.append((server, name)) or answers.pop(0))
     cluster = Cluster()
     smoke.probe_app_dns(_ctx(tmp_path, cluster))
