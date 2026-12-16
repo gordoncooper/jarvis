@@ -57,8 +57,9 @@ class Api:
         context.verify_mode = ssl.CERT_NONE
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
 
-    def request(self, method: str, path: str, body: dict | None = None, *, as_user: str | None = None) -> tuple[int, bytes]:
-        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+    def request(self, method: str, path: str, body: dict | list | None = None, *, as_user: str | None = None,
+                content_type: str = "application/json") -> tuple[int, bytes]:
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": content_type}
         if as_user is not None:
             headers["Impersonate-User"] = as_user
             headers["Impersonate-Group"] = "system:authenticated"

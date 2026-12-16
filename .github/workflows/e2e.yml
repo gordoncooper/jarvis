@@ -965,8 +965,6 @@ jobs:
             --ref "refs/heads/${E2E_BRANCH}" --core-ref "refs/tags/${E2E_RELEASE}" \
             --key-file "${RUNNER_TEMP}/age/keys.txt" \
             --node "k3d-${E2E_ENV}-server-0" --every-feature
-          # An operator's env may hold a data disk, which v0.8.10's Upgrading takes off; the next release's PR drops this line.
-          sed -i 's/^\( *\)node_roles:.*/&\n\1data_disk: true/' "envs/${E2E_ENV}/inventory/hosts.yml"
           "${GITHUB_WORKSPACE}/ci/e2e/env-repo" serve "${PWD}"
           mise exec -- ci/e2e/cluster create
           mise exec -- ci/e2e/cluster bootstrap
@@ -986,14 +984,17 @@ jobs:
           set -euo pipefail
           cp -r "${E2E_RELEASE_DIR}/envs" .
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
-          # v0.8.10's Upgrading: data_disk comes off each host, before the render.
-          sed -i '/^ *data_disk:/d' "envs/${E2E_ENV}/inventory/hosts.yml"
+          # v0.8.11's Upgrading: ntp_pools names Ubuntu's NTS pools, which needs no render.
+          sed -i 's/^  - ntp\.ubuntu\.com$/  - 1.ntp.ubuntu.com\n  - 2.ntp.ubuntu.com\n  - 3.ntp.ubuntu.com\n  - 4.ntp.ubuntu.com/' "envs/${E2E_ENV}/values/cluster-vars.yaml"
+          grep -qx '  - 4.ntp.ubuntu.com' "envs/${E2E_ENV}/values/cluster-vars.yaml"
           sed -i "s|^core_git_ref:.*|core_git_ref: ${GITHUB_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git diff --no-index --stat "${E2E_RELEASE_DIR}/envs/${E2E_ENV}" "envs/${E2E_ENV}" | tee -a "${GITHUB_STEP_SUMMARY}" || true
           .venv/bin/jarvis --env "${E2E_ENV}" validate
           ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
+          # jarvis up's site, less its host plays: the flux-operator role, by this commit.
+          ci/e2e/cluster bootstrap
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
           revision="$(kubectl -n flux-system get gitrepository core -o jsonpath='{.status.artifact.revision}')"
