@@ -7,17 +7,14 @@ metadata:
   labels:
     app.kubernetes.io/name: restic-offsite
 spec:
-  # 04:00: three hours after a nightly backup_schedule at 00:00 or 01:00, away from the
-  # etcd copy's prunes (just after each k3s snapshot, 00:00 and 12:00 by default) and from
-  # restic-check (default Wednesday 06:30).
-  # --no-lock on the local side takes no lock there, so an overlap blocks nothing; it can only fail and retry.
+  # 04:00 is away from a nightly backup_schedule (00:00 or 01:00), the etcd copy's prunes after each k3s snapshot
+  # and restic-check. --no-lock: a run that overlaps one anyway blocks nothing; it can only fail and be retried.
   schedule: "0 4 * * *"
   timeZone: ${time_zone}
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
       backoffLimit: 2
-      # jarvis verify allows this plus a margin after the scheduled time (jarvis/verify/backups.py).
       activeDeadlineSeconds: 21600
       template:
         metadata:
@@ -62,10 +59,8 @@ spec:
                 - secretRef:
                     name: backups-offsite
               env:
-                # Local side: core's one password for core repositories. An explicit env entry wins
-                # over envFrom. A hosted app's repository (ns-app-*) is copied with that app's own
-                # password on both sides, from /credentials/<namespace>/RESTIC_PASSWORD, which an
-                # env's app registration mounts; its off-host copy opens only with that password.
+                # Core's password for its local repositories; an env entry wins over envFrom. A hosted app's repository
+                # (ns-app-*) is copied with the app's own on both sides, /credentials/<namespace>/RESTIC_PASSWORD.
                 - name: RESTIC_FROM_PASSWORD
                   valueFrom:
                     secretKeyRef:
@@ -76,11 +71,9 @@ spec:
                   value: "host-etcd-snapshots ns-*/pvc-*"
                 - name: RESTIC_CACHE_DIR
                   value: /cache
-              # restic output can name files inside a repository, so only PASS or FAIL per repository is printed.
-              # cat config exit 10 means the off-host repository is missing; init copies the local chunker
-              # parameters so the copy deduplicates.
-              # A first 30 s probe of the target (exit 0 or 10 means it answered) makes a down target fail
-              # every repository at once instead of waiting out restic's retries per repository.
+              # Only PASS or FAIL per repository is printed: restic's output can name files inside one. cat config's exit
+              # 10 is a missing repository, which init makes with the local chunker parameters, so the copy deduplicates.
+              # The 30 s probe makes a target that is down fail every repository at once.
               command:
                 - /bin/sh
                 - -c
