@@ -12,7 +12,7 @@ What lies beyond the [Quickstart](quickstart.md). Commands run from the instance
 
 ## jarvis up
 
-`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. Each step must pass before the next; running it again is safe. Flux also applies a push on its own within minutes: `jarvis up` is how to wait for it and check it.
+`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. While it waits, it says what Flux can't fetch, and follows a push that lands. Each step must pass before the next; running it again is safe. Flux also applies a push on its own within minutes: `jarvis up` is how to wait for it and check it.
 
 `jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to look at, such as an app's pod that isn't Ready. Right after a boot or a move it fails until the cluster is there, naming what it waits on. A listed feature's checks are in its contract's Health.
 
@@ -23,7 +23,9 @@ jarvis env add lab --domain lab.lan --node node5.home.lan
 jarvis node prep node5.home.lan --env lab --login-user <user>
 ```
 
-`<user>` is the node's login that can `sudo`. Then commit, push and `jarvis up --env lab`. The new env is independent of the others: its own working and recovery keys (it prints the recovery key and a deploy key, as `jarvis init` does), `.sops.yaml` rule, CA and secrets. More nodes: [nodes.md](nodes.md).
+`<user>` is the node's login that can `sudo`. Add the deploy key it prints to the repository, then commit, push and `jarvis up --env lab`. The new env is independent of the others: its own working and recovery keys (it prints the recovery key too, as `jarvis init` does), `.sops.yaml` rule, CA and secrets. More nodes: [nodes.md](nodes.md).
+
+`jarvis env add` pins the release of the `jarvis` that runs it, or `--core-url` and `--core-ref`'s. Outside `envs/lab/` it changes only `.sops.yaml`, which it writes again whole, without its comments. An env you removed comes back with `--new-restic-password`, which opens none of its old backups.
 
 ## Address ranges
 

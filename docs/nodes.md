@@ -8,8 +8,9 @@ What a node needs, a cluster's shapes, adding a node, and a data disk. What each
 - **Ubuntu Server** at a release in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`; `jarvis site` warns of any other), with the OpenSSH server and a login that can `sudo`.
 - **One network interface up:** k3s registers the default route's address and carries pod traffic between nodes on it.
 - **A fixed address,** by a DHCP reservation or a static one: k3s breaks when a node's address changes.
-- **A name that resolves,** its inventory host name: each node's on the controller, and the control plane's on every other node.
-- **Ports:** 8472/udp and 10250/tcp between nodes, 6443/tcp from agents to the control plane, and out to NTP on 123/udp, plus 4460/tcp for NTS (`chrony_nts: false` where that's blocked). Core sets up no host firewall; the controller's and the LAN's ports are in [deploy.md](deploy.md#prerequisites).
+- **A name that resolves,** its inventory host name: each node's on the controller, and the control plane's on every other node. A controller that is the only node may resolve its own to loopback.
+- **Ports:** 8472/udp and 10250/tcp between nodes, 6443/tcp from agents to the control plane, and out to NTP on 123/udp, plus 4460/tcp for NTS (`chrony_nts: false` where that's blocked). The controller's and the LAN's ports are in [deploy.md](deploy.md#prerequisites).
+- **A trusted network:** core sets up no host firewall, and k3s listens on the node's own address: 6443, 10250 and 8472/udp, etcd's 2379 and 2380 on the control plane, and every LoadBalancer's port on an edge node. A node with a public address needs a firewall between them and the internet.
 
 ## Shapes
 
