@@ -54,6 +54,11 @@ def parser(command: str) -> argparse.ArgumentParser:
         )
     else:
         p.add_argument("name", help="The new env's name (a DNS label)")
+        p.add_argument(
+            "--new-restic-password",
+            action="store_true",
+            help="Add an env of a name git already holds backup credentials for: mint new ones, which open none of its old backups",
+        )
     p.add_argument(
         "--recovery-recipient",
         help="Use this age public key as the env's recovery key instead of making one (it must be offline)",
@@ -159,12 +164,12 @@ def _recovery_key(given: str | None) -> str:
     return public
 
 
-def _secrets(instance: Path, spec: scaffold.EnvSpec) -> None:
+def _secrets(instance: Path, spec: scaffold.EnvSpec, *, new_restic_password: bool = False) -> None:
     """Mint the env's own secrets (k3s tokens, CA, restic login), so the new env is whole."""
     from jarvis.secrets import mint
 
     os.environ["INSTANCE"] = str(instance)
-    for path in mint.bootstrap(spec.name):
+    for path in mint.bootstrap(spec.name, new_restic_password=new_restic_password):
         print(f"PASS minted {path}")
 
 
@@ -185,7 +190,8 @@ def _deploy_key(instance: Path, spec: scaffold.EnvSpec) -> str | None:
     return public
 
 
-def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, skipped: list[str], *, push: str, up: str) -> None:
+def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, skipped: list[str], *, push: str, flag: str = "") -> None:
+    """Render the env and print the next steps. flag: the --env each command needs in a repo of several envs."""
     from jarvis.render import env as _render
 
     os.environ["INSTANCE"] = str(instance)
@@ -203,9 +209,9 @@ def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, s
         for file in _features.ROWS[name].sealed
     ]
     others = " (and each other node)" if len(spec.nodes) > 1 else ""
-    steps.append(f"Prepare the node: jarvis node prep {spec.nodes[0].name}{others}")
+    steps.append(f"Prepare the node: jarvis node prep{flag} {spec.nodes[0].name}{others}")
     steps.append(f"Commit and push: git add -A && git commit -m '{spec.name}: first cluster' && {push}")
-    steps.append(up)
+    steps.append(f"jarvis up{flag}")
     print("\nNext:")
     for number, step in enumerate(steps, start=1):
         print(f"  {number}. {step}")
@@ -249,11 +255,13 @@ def run_init(argv: list[str], core: tuple[str, str]) -> int:
     deploy_public = _deploy_key(instance, spec)
     print(f"PASS installed the pre-commit hook {scaffold.install_hook(instance).relative_to(instance)}")
     push = f"git remote add origin {shlex.quote(spec.repo_url)} && git push -u origin {shlex.quote(spec.branch)}"
-    _finish(instance, spec, deploy_public, skipped, push=push, up="jarvis up")
+    _finish(instance, spec, deploy_public, skipped, push=push)
     return 0
 
 
 def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
+    from jarvis.secrets import mint
+
     args = parser("env add").parse_args(argv)
     existing = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
     if not existing:
@@ -270,10 +278,13 @@ def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
         return 4
     scaffold.refuse_taken(instance, spec.name)
     _refuse_shared_keys(instance, spec, args.recovery_recipient)
+    os.environ["INSTANCE"] = str(instance)
+    if not args.new_restic_password:
+        mint.refuse_recorded(f"envs/{spec.name}/secrets/backups-restic.sops.yaml")
     working = _working_key(spec)
     recovery = _recovery_key(args.recovery_recipient)
     scaffold.write_env(instance, spec)
     scaffold.write_sops_rule(instance, spec.name, [working, recovery])
-    _secrets(instance, spec)
-    _finish(instance, spec, _deploy_key(instance, spec), [], push="git push", up=f"jarvis up --env {spec.name}")
+    _secrets(instance, spec, new_restic_password=args.new_restic_password)
+    _finish(instance, spec, _deploy_key(instance, spec), [], push="git push", flag=f" --env {spec.name}")
     return 0

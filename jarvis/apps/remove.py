@@ -25,7 +25,6 @@ from subprocess import CompletedProcess
 from jarvis.apps import backups as _backups
 from jarvis.apps import values as _apps
 from jarvis.apps.app_file import APP_NAME
-from jarvis.backups.restore import kubectl_command
 from jarvis.cli.main import REFUSED
 from jarvis.env.runtime import (
     EnvError,
@@ -33,6 +32,7 @@ from jarvis.env.runtime import (
     instance_root,
     kubeconfig_for,
     kubectl,
+    kubectl_command,
     not_found,
     reason,
     validate_cluster,
@@ -126,7 +126,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
             removed = True
     if removed:
         _step(kubectl_(["wait", "--for=delete", f"namespace/{namespace}", f"--timeout={NAMESPACE_TIMEOUT}"]),
-              f"namespace {namespace} is still deleting after {NAMESPACE_TIMEOUT}; kubectl get namespace {namespace} -o yaml"
+              f"namespace {namespace} is still deleting after {NAMESPACE_TIMEOUT}; {kubectl_line} get namespace {namespace} -o yaml"
               " says what holds it")
     say(f"PASS {name} removed; its backups stay" if removed else f"PASS {name}: nothing left to remove")
 

@@ -39,7 +39,7 @@ instance repo (they are those of the release the env pins). jarvis passes --env 
 repo holds one env.
 
 Exit codes: 0 ok, 1 a check failed, 2 usage error, 3 refused for safety (nothing changed),
-4 the environment is wrong (a missing tool, key or access).
+4 the environment is wrong (a missing tool, key or access), 130 stopped with Ctrl-C.
 """
 
 from __future__ import annotations
@@ -61,6 +61,7 @@ from jarvis.paths import PRODUCT_ROOT, git_env
 USAGE = 2
 REFUSED = 3
 ENVIRONMENT = 4
+INTERRUPTED = 130
 INSTANCE_VAR = "INSTANCE"
 # The folder find_instance walked up to, once it has said so: a checkout a command hands off to,
 # whatever its release, inherits it and says it no more.
@@ -316,6 +317,9 @@ def main(argv: list[str] | None = None) -> int:
     except _core.CoreError as exc:
         print(f"FAIL jarvis: {exc}", file=sys.stderr)
         return ENVIRONMENT
+    except KeyboardInterrupt:
+        print("\njarvis: stopped with Ctrl-C", file=sys.stderr)
+        return INTERRUPTED
 
 
 def _main(argv: list[str]) -> int:

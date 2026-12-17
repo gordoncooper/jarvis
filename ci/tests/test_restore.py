@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from jarvis.backups import restore as restore_tool
+from jarvis.env.runtime import kubectl_command
 from support import completed, write_env_marker
 
 
@@ -186,7 +187,7 @@ def _boom(_seconds: float) -> None:
 
 
 _KUBECONFIG = Path("/home/op/.kube/jarvis-env-00.yaml")
-_KUBECTL = f"kubectl --kubeconfig {_KUBECONFIG}"
+_KUBECTL = kubectl_command(_KUBECONFIG)
 
 
 def _run(cluster: _Cluster, *, kubectl=None, **kwargs: object) -> int:

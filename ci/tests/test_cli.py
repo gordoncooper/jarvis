@@ -292,6 +292,10 @@ def _hangs(*_args, **kwargs):
                      id="empty"),
         pytest.param("https://forge.example/o/r", _hangs,
                      ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in 60 s"), id="no-answer"),
+        # A controller may reach the forge over https only: the line names the setting that makes git do so.
+        pytest.param("ssh://git@forge.invalid:2222/o/r", None,
+                     ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}. To read it over https here: git config --global"
+                      ' url."https://forge.invalid/".insteadOf "ssh://git@forge.invalid:2222/"'), id="ssh"),
     ],
 )  # fmt: skip
 def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, run,
@@ -387,6 +391,30 @@ def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         platform._run(["curl", "--version"])
     assert (stopped.value.code, stopped_too.value.code, capsys.readouterr().out) == (
         1, 1, "kubectl is not on PATH (run jarvis doctor)\ncurl is not on PATH (run jarvis doctor)\n")
+
+
+def test_a_printed_kubectl_command_runs_where_only_jarvis_finds_kubectl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A printed next step names a kubectl the operator's shell can't find, since only jarvis has core's on its PATH."""
+    from jarvis.env.runtime import kubectl_command
+
+    (tmp_path / "a tool's").mkdir()
+    pinned = tmp_path / "a tool's" / "kubectl"
+    pinned.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
+    pinned.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{pinned.parent}{os.pathsep}/usr/bin:/bin")
+    printed = kubectl_command(tmp_path / "config")
+    shell = subprocess.run(["sh", "-c", f"{printed} get nodes"], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True, check=False)
+    assert (shell.stdout, shell.stderr) == (f"--kubeconfig {tmp_path / 'config'} get nodes\n", "")
+
+
+def test_ctrl_c_stops_a_command_with_one_line(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Ctrl-C at a question, or in a program jarvis runs, prints a traceback or exits as if the command had passed or failed."""
+
+    def interrupted(_argv: list[str]) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_main", interrupted)
+    assert (cli.main(["node", "prep", "node1"]), capsys.readouterr()) == (130, ("", "\njarvis: stopped with Ctrl-C\n"))
 
 
 def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -662,10 +690,12 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
     assert "HelmRelease/app-lan-demo-values" not in expected
 
 
-def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None) -> int:
-    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps."""
-    monkeypatch.setattr(up, "expected_objects", lambda instance, env: (expected, None))
-    monkeypatch.setattr(up, "read_tip", lambda instance, env, dest: (_SHA, ""))
+def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None,
+          pushes: tuple[tuple[str, dict[str, bool], str | None], ...] = ()) -> int:
+    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps; pushes: what its later reads of the tip find."""
+    tips = iter([(_SHA, expected, None), *pushes])
+    last = pushes[-1] if pushes else (_SHA, expected, None)
+    monkeypatch.setattr(up, "_target", lambda instance, env: next(tips, last))
     monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls))
     monkeypatch.setattr(up, "_now", lambda: datetime(2026, 11, 19, 8, 50, tzinfo=UTC))
     monkeypatch.setenv("HOME", "/home/op")
@@ -777,8 +807,9 @@ _NO_INCLUDE = "no artifact available for include 'core'"
     ("sources", "said"),
     [
         pytest.param((_repository("flux-system", _SSH, "False", _REFUSED_FETCH, failed=True),),
-                     f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}; is its deploy key on the repository?"
-                     " jarvis secrets --env home --rotate deploy-key prints a new one", id="no-deploy-key"),
+                     f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}; is the deploy key jarvis printed on the repository?"
+                     " Flux goes on once it is. If the key is lost, jarvis secrets --env home --rotate deploy-key makes a new one",
+                     id="no-deploy-key"),
         # It was fetched before, so its deploy key works.
         pytest.param((_repository("flux-system", _SSH, "False", _REFUSED_FETCH, failed=True, fetched=f"refs/heads/main@sha1:{'f' * 40}"),),
                      f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}", id="fetched-before"),
@@ -845,6 +876,24 @@ def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, 
     assert up.wait_for_flux(clone, "env-00") == 1
     assert capsys.readouterr().out == ("FAIL up: kubectl with /home/op/.kube/jarvis-env-00.yaml cannot read Flux's objects at"
                                        " https://cp-1:6443, 3 times in a row: The connection to the server cp-1:6443 was refused\n")
+
+
+def test_up_waits_for_a_push_that_lands_while_it_waits(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """A push made while up waits leaves it waiting 20 minutes for a commit Flux has passed, or for what the old commit applied."""
+    newer = "a" * 40
+    code = _wait(
+        monkeypatch, {"flux-system": True, "features": True},
+        _listing(("flux-system", True, 2, _SHA)),
+        # Flux holds the push: the first read of the tip fails, the next one answers.
+        _listing(("flux-system", True, 2, newer)),
+        _listing(("flux-system", True, 2, newer), ("platform-configs", True, 2, newer)),
+        pushes=(("", {}, "cannot read refs/heads/main"), (newer, {"flux-system": True, "platform-configs": True}, None)),
+    )  # fmt: skip
+    assert code == 0
+    assert capsys.readouterr().out == (
+        "up: waiting on features\nup: waiting on features, flux-system\n"
+        "up: a push moved the branch Flux reads to aaaaaaaaaaaa; waiting for it, not 0123456789ab\n"
+        "PASS up: every Flux Kustomization and HelmRelease is Ready at aaaaaaaaaaaa (2)\n")
 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:

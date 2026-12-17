@@ -75,6 +75,21 @@ def read_tip(instance: Path, env: str, dest: Path) -> tuple[str, str]:
     return _git(dest, "rev-parse", "HEAD").stdout.strip(), ""
 
 
+def _target(instance: Path, env: str) -> tuple[str, dict[str, bool], str | None]:
+    """The commit Flux reads for the env now, what its tree applies, and why not when either can't be read."""
+    with tempfile.TemporaryDirectory() as tip:
+        revision, unread = read_tip(instance, env, Path(tip))
+        if unread:
+            return "", {}, unread
+        return revision, *expected_objects(Path(tip), env)
+
+
+def _fetched(sources: list[dict]) -> str:
+    """The commit of the env repository's artifact Flux holds, or nothing."""
+    root = flux_state.source_index(sources).get(("GitRepository", "flux-system", ROOT_SOURCE)) or {}
+    return str(((root.get("status") or {}).get("artifact") or {}).get("revision") or "").rpartition(":")[2]
+
+
 def _asked(item: dict) -> bool:
     """Whether Flux was asked to reconcile item and hasn't yet: till then it reads Ready from before."""
     asked = (item["metadata"].get("annotations") or {}).get(flux_state.REQUESTED_AT)
@@ -125,11 +140,9 @@ def wait_for_flux(instance: Path, env: str) -> int:
     """Wait until everything the pushed commit's tree applies is current and Ready, so verify meets no chart still installing."""
     # The pushed commit's tree, what Flux reads, says what to wait for, whatever this checkout holds, so
     # a layer that applies its children only once it is Ready is waited for like any other.
-    with tempfile.TemporaryDirectory() as tip:
-        revision, unread = read_tip(instance, env, Path(tip))
-        expected, error = expected_objects(Path(tip), env) if not unread else ({}, None)
-    if unread or error:
-        print(f"FAIL up: {unread or error}", flush=True)
+    revision, expected, error = _target(instance, env)
+    if error:
+        print(f"FAIL up: {error}", flush=True)
         return 1
     deadline = _clock() + FLUX_READY_TIMEOUT_SECONDS
     waiting = {name: "not created yet" for name in expected}
@@ -152,6 +165,15 @@ def wait_for_flux(instance: Path, env: str) -> int:
         else:
             failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
+            # Flux holds another commit: it hasn't fetched this one yet, or a push since has moved the branch on.
+            if _fetched(sources) not in ("", revision):
+                moved, applies, error = _target(instance, env)
+                if moved and moved != revision:
+                    print(f"up: a push moved the branch Flux reads to {moved[:12]}; waiting for it, not {revision[:12]}", flush=True)
+                    if error:
+                        print(f"FAIL up: {error}", flush=True)
+                        return 1
+                    revision, expected = moved, applies
             waiting, due, unfetched = _waiting(kustomizations, sources, expected, revision, env)
             if not waiting:
                 print(f"PASS up: every Flux Kustomization and HelmRelease is Ready at {revision[:12]} ({len(expected)})", flush=True)

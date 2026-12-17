@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -97,7 +98,11 @@ def check_remote(env_dir: Path) -> list[tuple[str, str]]:
     if proc.returncode == 0:
         return [("PASS", f"flux_git_repo_url {url} is readable")]
     reason = " ".join(line.strip() for line in proc.stderr.splitlines() if line.strip())
-    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: " + (reason or f"git ls-remote exit {proc.returncode}"))]
+    where = urlsplit(url)
+    # The controller needs no ssh key of its own: Flux reads with the env's deploy key.
+    over_https = (f'. To read it over https here: git config --global url."https://{where.hostname}/".insteadOf'
+                  f' "ssh://{where.netloc}/"' if where.scheme == "ssh" else "")  # fmt: skip
+    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: {reason or f'git ls-remote exit {proc.returncode}'}{over_https}")]
 
 
 def check_hosts(env_dir: Path) -> list[tuple[str, str]]:
@@ -119,7 +124,7 @@ def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
     keys = recipients(instance / ".sops.yaml", env_dir.name)
     if len(keys) >= 2:
         return [("PASS", f"envs/{env_dir.name}/secrets/ open for {len(keys)} age keys (working and recovery)")]
-    message = f"envs/{env_dir.name}/secrets/ open for one age key only; add the recovery key: jarvis secrets --add-recovery-key"
+    message = f"envs/{env_dir.name}/secrets/ open for one age key only; add the recovery key: jarvis secrets --env {env_dir.name} --add-recovery-key"
     return [("WARN", message)]
 
 

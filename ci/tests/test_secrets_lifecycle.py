@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import serialization
 
 import support
 from jarvis.cli.doctor import check_recovery
-from jarvis.env.runtime import kubeconfig_for
+from jarvis.env.runtime import kubeconfig_for, kubectl_command
 from jarvis.env.validate import CHECKS
 from jarvis.node import prep
 from jarvis.secrets import age, mint, recipients
@@ -89,7 +89,7 @@ def test_update_recipients_follows_the_rule(instance: Path, capsys) -> None:
     files = [path.relative_to(instance).as_posix() for path in recipients.sealed_files(instance / "envs" / ENV)]
     assert files and recipients.problems(instance, instance / "envs" / ENV) == [
         f"{rel}: encrypted to 1 age recipient(s) that are not the 2 in .sops.yaml's rule for envs/{ENV}/secrets/;"
-        " run jarvis secrets --update-recipients"
+        f" run jarvis secrets --env {ENV} --update-recipients"
         for rel in files
     ]
     assert mint.main(["--env", ENV, "--update-recipients"]) == 0
@@ -119,7 +119,7 @@ def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: 
         f"PASS new working key {held[0]} in {key_file}, in place of {old_public} in .sops.yaml\n"
         + "".join(f"PASS re-encrypted {path.relative_to(instance).as_posix()}\n" for path in files)
         + "Next: commit and push, then put the new key in the cluster: "
-        f"kubectl --kubeconfig {kubeconfig_for(ENV)} -n flux-system delete secret sops-age && jarvis site --tags "
+        f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret sops-age && jarvis site --env {ENV} --tags "
         f"flux-operator (it recreates sops-age from {key_file}). Once Flux is Ready, delete every other key's lines "
         "from that file, so it holds the new working key only.\n"
     )
@@ -142,11 +142,13 @@ def test_a_key_that_is_not_a_recipient_cannot_rotate(instance: Path, tmp_path: P
 
 
 def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None:
-    """--rotate deploy-key keeps the old key, or doesn't print the new public half and the forge steps."""
+    """--rotate deploy-key keeps the old key, doesn't print the new public half and the forge step, or sends an env's first key to replace one."""
     sealed = instance / "envs" / ENV / "secrets" / "flux-deploy-key.sops.yaml"
     assert not sealed.exists()
     seen = []
-    for _ in range(2):
+    replace = (f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret flux-deploy-key && jarvis site --env {ENV} "
+               "--tags flux-operator; once Flux reads the repo again, remove the old deploy key from the forge")  # fmt: skip
+    for then in (f"jarvis up --env {ENV}", replace):
         assert mint.main(["--env", ENV, "--rotate", "deploy-key"]) == 0
         seen.append(sealed.read_bytes())
         identity = yaml.safe_load(subprocess.check_output(["sops", "decrypt", str(sealed)], text=True))["stringData"]["identity"]
@@ -156,9 +158,7 @@ def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None
         assert public.startswith(b"ssh-ed25519 ")
         assert capsys.readouterr().out == (
             f"PASS sealed a new envs/{ENV}/secrets/flux-deploy-key.sops.yaml\n"
-            "Next: add this read-only deploy key to the repository on the forge, commit and push, then "
-            f"kubectl --kubeconfig {kubeconfig_for(ENV)} -n flux-system delete secret flux-deploy-key && jarvis site "
-            "--tags flux-operator; once Flux reads the repo again, remove the old deploy key from the forge.\n"
+            f"Next: add this read-only deploy key to the repository on the forge, commit and push, then {then}.\n"
             f"  {public.decode()} flux-{ENV}\n"
         )
     assert seen[0] != seen[1]
@@ -168,7 +168,7 @@ def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) 
     """doctor doesn't WARN while the env's secrets open for one key only, or still WARNs once the recovery key opens them."""
     env_dir = instance / "envs" / ENV
     assert check_recovery(instance, env_dir) == [
-        ("WARN", f"envs/{ENV}/secrets/ open for one age key only; add the recovery key: jarvis secrets --add-recovery-key")
+        ("WARN", f"envs/{ENV}/secrets/ open for one age key only; add the recovery key: jarvis secrets --env {ENV} --add-recovery-key")
     ]
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
     assert check_recovery(instance, env_dir) == [("PASS", f"envs/{ENV}/secrets/ open for 2 age keys (working and recovery)")]

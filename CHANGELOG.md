@@ -7,6 +7,21 @@ the upgrade.
 
 ## Unreleased
 
+### Changed
+
+- `jarvis verify`:
+  - warns while a volume's first backup keeps failing, with the command that reads the mover's logs. It passed until
+    VolSync's retries ran out;
+  - only warns of a volume in a namespace you made yourself, which core doesn't back up (it failed before);
+  - reads app hosting's `app-grant-revoke` as it reads the backup jobs: one that stops or fails left a revoked app running;
+  - says that Flux has applied nothing yet, where it named a missing ConfigMap.
+- `jarvis secrets --new-restic-password` also mints an app's backup credential that git records and nobody can open.
+- `jarvis env add` of a removed env refuses before it makes or prints a key, and goes on with `--new-restic-password`.
+- `jarvis up` follows a push that lands while it waits, where it waited 20 minutes for the commit before it.
+- Messages fit the moment: `up`'s missing deploy key, `doctor`'s unreadable repository (the HTTPS setting),
+  `--rotate deploy-key`'s next step for a first key, and `node prep` with no terminal or nothing to record. Printed
+  commands carry `--env` and the path of core's `kubectl`, and Ctrl-C ends a command with one line and exit code 130.
+
 ## v0.8.11
 
 ### Changed

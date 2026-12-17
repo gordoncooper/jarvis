@@ -1,14 +1,13 @@
 """Create-if-missing SOPS bootstrap secrets for an env. Never overwrites a sealed file, except under `--rotate`.
 
 Also writes envs/<env>/ca.crt, the public CA certificate, and never the key.
-A new CA permits only that env's dns_suffix. A backups-restic file git already
-records is not recreated unless --new-restic-password is set. k3s tokens are minted
-only for a new env; an env with other secrets gets its cluster's token sealed.
+A new CA permits only that env's dns_suffix. A backup credential git already records,
+core's or an app's, is not recreated unless --new-restic-password is set. k3s tokens are
+minted only for a new env; an env with other secrets gets its cluster's token sealed.
 
 It also mints each hosted app's own backup credential where the app needs one (backups on in
 values/apps.yaml, and a backup: true volume in its app file at its pinned tag), sealed under
-envs/<env>/secrets/app-<name>/; jarvis render registers it. A credential git already records
-is never minted again.
+envs/<env>/secrets/app-<name>/; jarvis render registers it.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ from jarvis import features as _features
 from jarvis.apps import backups as _app_backups
 from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
-from jarvis.env.runtime import instance_root, kubeconfig_for
+from jarvis.env.runtime import instance_root, kubeconfig_for, kubectl_command
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 from jarvis.secrets import age as _age
@@ -364,17 +363,19 @@ def _git_records(rel: str) -> bool:
     return bool(history.stdout.strip())
 
 
+def refuse_recorded(rel: str) -> None:
+    """Stop before a new backup password takes the place of one git already records at rel."""
+    if _git_records(rel):
+        raise SystemExit(f"refusing to recreate {rel} because git already records it; pass --new-restic-password to mint"
+                         " a new one, which opens no existing repository")
+
+
 def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
     """Stop before a new restic password or a CA that would not match ca.crt."""
     repo = _repo_root()
-    restic_rel = f"envs/{env}/secrets/backups-restic.sops.yaml"
     restic = _sops.secret_path(repo, env, "backups-restic")
-    if not restic.exists() and _git_records(restic_rel) and not new_restic_password:
-        raise SystemExit(
-            "refusing to recreate backups-restic because git already records it; "
-            "rotation is in docs/backups.md; "
-            "pass --new-restic-password to mint a new one, which opens no existing repository"
-        )
+    if not restic.exists() and not new_restic_password:
+        refuse_recorded(restic.relative_to(repo).as_posix())
     ca_secret = _secrets_dir(env) / CA_SECRET_FILENAME
     ca_root = _ca_root_path(env)
     others = [ca_root] + [
@@ -401,7 +402,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
     # Each listed feature's own secrets first: each reads what it needs before it writes.
     for name in _switches.listed(env_dir):
         if mint := _features.hook(name, "secrets"):
-            created += mint(env_dir, sops)
+            created += mint(env_dir, sops, new_restic_password=new_restic_password)
     secrets = _secrets_dir(env)
     ca_secret = secrets / CA_SECRET_FILENAME
     ca_root = _ca_root_path(env)
@@ -433,7 +434,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
     return created
 
 
-def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> list[str]:
+def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None, new_restic_password: bool = False) -> list[str]:
     """Create-if-missing one hosted app's sealed credential, every refusal before the first write."""
     repo = _repo_root()
     missing = []
@@ -441,12 +442,8 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
         path = _sops.secret_path(repo, env, _secret_name(spec.filename), spec.folder)
         if path.exists():
             continue
-        rel = path.relative_to(repo).as_posix()
-        if _git_records(rel):
-            raise SystemExit(
-                f"refusing to recreate {rel} because git already records it; an app's "
-                "repositories open only with its first password (core/feature/app-hosting/CONTRACT.md)"
-            )
+        if not new_restic_password:
+            refuse_recorded(path.relative_to(repo).as_posix())
         missing.append((spec, path))
     sops = (sops_bin or _sops.require_sops()) if missing else ""
     created: list[str] = []
@@ -463,12 +460,13 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None) -> l
     return created
 
 
-def app_credentials(env_dir: Path, sops: str | None = None) -> list[str]:
+def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_password: bool = False) -> list[str]:
     """App hosting's secrets hook: with sops, mints each app credential the env lacks; without, a line for each one amiss."""
     env, secrets = env_dir.name, env_dir / "secrets"
     sealed = sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml"))
     if sops is not None:
-        return [path for app in _apps_needing_credentials(env_dir) for path in bootstrap_app(env, f"app-{app}", sops_bin=sops)]
+        return [path for app in _apps_needing_credentials(env_dir)
+                for path in bootstrap_app(env, f"app-{app}", sops_bin=sops, new_restic_password=new_restic_password)]
     try:
         needing = _apps_needing_credentials(env_dir)
     except SystemExit:
@@ -550,7 +548,7 @@ def _lifecycle(args: argparse.Namespace) -> int:
     if args.rotate == "age":
         print(
             "Next: commit and push, then put the new key in the cluster: "
-            f"kubectl --kubeconfig {kubeconfig_for(env)} -n flux-system delete secret sops-age && jarvis site --tags flux-operator "
+            f"{kubectl_command(kubeconfig_for(env))} -n flux-system delete secret sops-age && jarvis site --env {env} --tags flux-operator "
             f"(it recreates sops-age from {_key_file(env)}). Once Flux is Ready, delete every other "
             "key's lines from that file, so it holds the new working key only."
         )
@@ -584,9 +582,10 @@ def _display(repo: Path, path: Path) -> str:
 
 
 def _rotate_deploy_key(env: str) -> int:
-    """A new read-only deploy key: sealed in place of the old one, its public half printed."""
+    """A new read-only deploy key: sealed in place of the old one, if there is one, its public half printed."""
     from jarvis.env import scaffold
 
+    replaces = _sops.secret_path(_repo_root(), env, "flux-deploy-key").exists()
     _private, public = scaffold.deploy_key(env)
     _sops.encrypt_secret_to_file(
         repo_root=_repo_root(),
@@ -596,11 +595,12 @@ def _rotate_deploy_key(env: str) -> int:
         sops_bin=_sops.require_sops(),
     )
     print(f"PASS sealed a new envs/{env}/secrets/flux-deploy-key.sops.yaml")
-    print(
-        "Next: add this read-only deploy key to the repository on the forge, commit and push, then "
-        f"kubectl --kubeconfig {kubeconfig_for(env)} -n flux-system delete secret flux-deploy-key && jarvis site --tags flux-operator; "
-        f"once Flux reads the repo again, remove the old deploy key from the forge.\n  {public}"
+    then = (
+        f"{kubectl_command(kubeconfig_for(env))} -n flux-system delete secret flux-deploy-key && jarvis site --env {env} --tags"
+        " flux-operator; once Flux reads the repo again, remove the old deploy key from the forge"
+        if replaces else f"jarvis up --env {env}"
     )
+    print(f"Next: add this read-only deploy key to the repository on the forge, commit and push, then {then}.\n  {public}")
     return 0
 
 
@@ -611,8 +611,8 @@ def main(argv: list[str] | None = None) -> int:
         "--new-restic-password",
         action="store_true",
         help=(
-            "Recreate a missing backups-restic file even when git already records it, with a new password "
-            "that opens no existing repository. The rotation is in docs/backups.md."
+            "Recreate each missing backup credential, core's and the apps', even when git already records it, with a new "
+            "password that opens no existing repository. The rotation is in docs/backups.md."
         ),
     )
     which = parser.add_mutually_exclusive_group()

@@ -39,7 +39,7 @@ def _input(text: str) -> str:
     try:
         return input(text)
     except EOFError as exc:
-        raise PrepError("input closed") from exc
+        raise PrepError(f"needs a terminal to ask: {text.strip()}") from exc
 
 
 def prompt(label: str, default: str | None = None) -> str:
@@ -479,7 +479,8 @@ def rename_inventory_host(text: str, old: str, new: str) -> str:
     return text[: key.start_mark.index] + new + text[key.end_mark.index :]
 
 
-def apply_env_edits(repo: Path, env: str, old_host: str, new_host: str, ssh_user: str) -> None:
+def apply_env_edits(repo: Path, env: str, old_host: str, new_host: str, ssh_user: str) -> bool:
+    """Record the host's new name and the Ansible user where the env has neither; whether that changed a file."""
     inventory = repo / "envs" / env / "inventory" / "hosts.yml"
     cluster = repo / "envs" / env / "values" / "cluster-vars.yaml"
     for path in (inventory, cluster):
@@ -495,13 +496,16 @@ def apply_env_edits(repo: Path, env: str, old_host: str, new_host: str, ssh_user
         if ssh_user != current:
             raise _ssh_user_locked(current, change=False)
     new_inv = rename_inventory_host(inventory.read_text(encoding="utf-8"), old_host, new_host)
-    if new_inv != inventory.read_text(encoding="utf-8"):
+    renamed = new_inv != inventory.read_text(encoding="utf-8")
+    if renamed:
         inventory.write_text(new_inv, encoding="utf-8")
-    if host_user is None and recorded_ssh_user(repo, env) is None:
+    unset = host_user is None and recorded_ssh_user(repo, env) is None
+    if unset:
         # The schema's default, recorded: one line added, the rest of the file as it was.
         text = cluster.read_text(encoding="utf-8")
         separator = "" if not text or text.endswith("\n") else "\n"
         cluster.write_text(f"{text}{separator}ssh_user: {ssh_user}\n", encoding="utf-8")
+    return renamed or unset
 
 
 def check_age_key(repo: Path, env: str) -> None:
@@ -594,7 +598,9 @@ def run(argv: list[str] | None = None) -> None:
     proof(ansible_user, inventory_host, server)
     offer_ssh_passwords_off(ansible_user, inventory_host)
     check_clock(ansible_user, inventory_host)
-    apply_env_edits(repo, env, host, inventory_host, ansible_user)
+    if not apply_env_edits(repo, env, host, inventory_host, ansible_user):
+        print(f"PASS {inventory_host} is ready. Nothing to record: the env already lists it.")
+        return
     schema_error: PrepError | None = None
     try:
         run_env_schema(repo, env)

@@ -16,12 +16,13 @@ from subprocess import CompletedProcess
 import yaml
 
 from jarvis.backups.etcd_image import etcd_snapshot_image
-from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, kubectl_command, volsync_status
+from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, volsync_status
 from jarvis.env.runtime import (
     EnvError,
     instance_root,
     json_object,
     kubeconfig_for,
+    kubectl_command,
     not_found,
     reason,
     repository_values,

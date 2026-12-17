@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -37,6 +39,11 @@ def tool_env(repo_root: Path) -> dict[str, str]:
 
 def kubeconfig_for(env: str) -> Path:
     return Path.home() / ".kube" / f"jarvis-{env}.yaml"
+
+
+def kubectl_command(kubeconfig: Path) -> str:
+    """kubectl on kubeconfig as a printed next step names it: by its path, since only jarvis has core's on its PATH."""
+    return f"{shlex.quote(shutil.which('kubectl') or 'kubectl')} --kubeconfig {shlex.quote(str(kubeconfig))}"
 
 
 def kubectl(
@@ -107,11 +114,10 @@ def repository_values(repo_root: Path, env: str) -> dict:
 
 
 def validate_cluster(kubectl_: Kubectl, env: str) -> None:
-    body = json_object(
-        kubectl_(
-            ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]
-        ),
-        "read cluster environment marker",
-    )
+    marker = kubectl_(["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"])
+    if not_found(marker):
+        raise EnvError("Flux has not applied the env's repository to this cluster yet (it has no ConfigMap cluster-vars):"
+                       f" jarvis up --env {env} waits for it, and says what Flux can't fetch")
+    body = json_object(marker, "read cluster environment marker")
     if (body.get("data") or {}).get("jarvis_env") != env:
         raise EnvError(f"refusing cluster whose environment marker is not ENV={env}")

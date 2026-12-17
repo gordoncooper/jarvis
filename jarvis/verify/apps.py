@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from jarvis.apps import values as _apps
-from jarvis.verify.backups import backed_up
+from jarvis.env.runtime import kubeconfig_for, kubectl_command
+from jarvis.verify.backups import backed_up, scheduled_job
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
 
 BASELINE_POLICIES = ("default-deny", "cluster-dns", "same-namespace")
@@ -162,4 +163,6 @@ def apps_checks(ctx: Context) -> list[Check]:
         (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl, app_namespaces(env_dir))),
         (72, "hosted app backups", lambda: check_app_backups(ctx.kubectl, on=on)),
         (73, "hosted app LAN ports and needs", lambda: check_copies(ctx.kubectl)),
+        (74, "hosted app revoked grants", lambda: scheduled_job(ctx.kubectl, "app-grant-revoke", "app-grant-revoke", kubectl_command(
+            kubeconfig_for(ctx.env)), ctx.now, namespace="platform-app-hosting")),
     ]
