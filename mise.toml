@@ -1,8 +1,6 @@
-# Every CLI the jarvis CLI runs on an operator's controller, one version each. The deps task installs
-# them with mise (https://mise.jdx.dev); mise.lock records each one's checksum for every platform an
-# operator or CI runs on, and Renovate updates both files in one PR. mise.dev.toml adds the CLIs only
-# core's tests and CI run (MISE_ENV=dev). CI fails when a lock no longer matches its file: run
-# `mise -E dev lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64`, which writes both.
+# Every CLI the jarvis CLI runs on an operator's controller; mise.dev.toml adds those only core's tests and CI run.
+# mise.lock holds each one's checksum for every platform, and Renovate updates both files in one PR. By hand, run
+# `mise -E dev lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64`, or CI fails.
 [settings]
 lockfile = true
 
@@ -17,7 +15,7 @@ age = "1.4.0"
 kubectl = "1.37.4"
 flux2 = "2.10.2"
 kustomize = "5.8.3"
-# Renders each HelmRelease's chart for the env checks (jarvis validate); installs a new cluster's Flux Operator (jarvis site).
+# Renders each HelmRelease's chart for the env checks (jarvis validate), and a new cluster's Flux Operator (jarvis site).
 helm = "4.3.3"
 kubeconform = "0.8.0"
 kyverno = "1.20.0"

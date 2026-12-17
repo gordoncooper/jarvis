@@ -94,12 +94,6 @@ def _fetched(sources: list[dict]) -> str:
     return str(((root.get("status") or {}).get("artifact") or {}).get("revision") or "").rpartition(":")[2]
 
 
-def _asked(item: dict) -> bool:
-    """Whether Flux was asked to reconcile item and hasn't yet: till then it reads Ready from before."""
-    asked = (item["metadata"].get("annotations") or {}).get(flux_state.REQUESTED_AT)
-    return bool(asked) and asked != (item.get("status") or {}).get("lastHandledReconcileAt")
-
-
 def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], revision: str,
              env: str) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Each expected Kustomization or HelmRelease not yet done, with why; when each due one's artifact was archived; each repository not fetched."""
@@ -116,8 +110,6 @@ def _waiting(items: list[dict], sources: list[dict], expected: dict[str, bool], 
             unfetched.append(why)
         elif root_source and not str((item.get("status") or {}).get("lastAppliedRevision") or "").endswith(revision):
             waiting[name] = f"not yet at {revision[:12]}"
-        elif _asked(item):
-            waiting[name] = "asked to reconcile, not done yet"
         elif why := flux_state.lag(item, index):
             waiting[name] = why
             if archived := flux_state.due(item, index):

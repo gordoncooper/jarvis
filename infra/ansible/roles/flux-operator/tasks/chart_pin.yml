@@ -1,8 +1,10 @@
 ---
-# The chart the Git HelmRelease reconciles, as core's OCIRepository pins it: its URL at its digest.
+# The chart as core's Git release has it: the OCIRepository's URL at its digest, and the HelmRelease's values.
 - name: Read the Flux Operator chart pin
   ansible.builtin.set_fact:
     flux_operator_chart: "{{ _pin.spec.url }}@{{ _pin.spec.ref.digest }}"
+    flux_operator_values: "{{ (lookup('file', _release ~ '/helmrelease.yaml') | from_yaml).spec['values'] }}"
   vars:
-    _pin: "{{ lookup('file', role_path ~ '/../../../../core/platform/flux-operator/oci-repository.yaml') | from_yaml }}"
+    _release: "{{ role_path }}/../../../../core/platform/flux-operator"
+    _pin: "{{ lookup('file', _release ~ '/oci-repository.yaml') | from_yaml }}"
   changed_when: false

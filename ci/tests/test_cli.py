@@ -737,21 +737,6 @@ def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(mo
     )
 
 
-def test_up_waits_out_a_reconcile_flux_was_asked_for(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """up reads the root Kustomization, Ready from before, as current while Flux still has to take the fields the flux-operator role handed it."""
-
-    def asked(handled: str) -> list[subprocess.CompletedProcess[str]]:
-        root, sources = _listing(("flux-system", True, 2, _SHA))
-        listed = json.loads(root.stdout)
-        listed["items"][0]["metadata"]["annotations"] = {"reconcile.fluxcd.io/requestedAt": "now"}
-        listed["items"][0]["status"]["lastHandledReconcileAt"] = handled
-        return [subprocess.CompletedProcess([], 0, json.dumps(listed), ""), sources]
-
-    assert _wait(monkeypatch, {"flux-system": True}, asked("before"), asked("now")) == 0
-    assert capsys.readouterr().out == (
-        "up: waiting on flux-system\nPASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (1)\n")
-
-
 def test_up_waits_for_each_helmrelease_to_be_ready(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """up's verify meets a HelmRelease still installing."""
     root = ("flux-system", True, 2, _SHA)
