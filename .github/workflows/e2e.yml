@@ -5,8 +5,7 @@ on:
   push:
     tags:
       - "v*"
-  # Every pull request gets an e2e result, so the check can be required: one that touches none of
-  # the paths the changes job lists reports e2e as skipped, which branch protection counts as passing.
+  # Every pull request: the e2e check is required, so each one needs its result.
   pull_request:
   schedule:
     - cron: "17 9 * * *"
@@ -40,7 +39,7 @@ jobs:
           run=true
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
             changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-            pattern='^(core/|infra/ansible/roles/(flux-operator|backups|k3s)/|infra/inventory/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$)'
+            pattern='^(core/|infra/ansible/(group_vars/|ansible\.cfg$|roles/(flux-operator|backups|k3s)/)|infra/inventory/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$|\.python-version$)'
             grep -Eq "${pattern}" <<<"${changed}" || run=false
           fi
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
