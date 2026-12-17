@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import io
 import os
 import shutil
 import subprocess
@@ -60,13 +61,13 @@ def test_env_update_renames_host_and_keeps_comments(tmp_path: Path) -> None:
         path.parent.mkdir(parents=True)
         path.write_text(text, encoding="utf-8")
 
-    module.apply_env_edits(tmp_path, "env-test", "cp-1", "node-a", "example")
+    assert module.apply_env_edits(tmp_path, "env-test", "cp-1", "node-a", "example")
 
     after = {inventory: _HOSTS_RENAMED, cluster: _CLUSTER}
     assert {path: path.read_text(encoding="utf-8") for path in after} == after
     mtimes = {path: path.stat().st_mtime_ns for path in after}
 
-    module.apply_env_edits(tmp_path, "env-test", "node-a", "node-a", "example")
+    assert not module.apply_env_edits(tmp_path, "env-test", "node-a", "node-a", "example")
 
     assert {path: path.read_text(encoding="utf-8") for path in after} == after
     assert {path: path.stat().st_mtime_ns for path in after} == mtimes
@@ -302,6 +303,15 @@ def test_unsynced_clock_prompt_defaults_to_no(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(module.PrepError, match="clock is not synced"):
         module.check_clock("user", "host.example")
     assert prompts == [("Continue with the clock unsynced?", False)]
+
+
+def test_a_question_asked_with_no_terminal_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """prep run with no terminal stops without saying what it wanted to ask."""
+    module = _load()
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(module.PrepError) as raised:
+        module.confirm("Add this host key to known_hosts?")
+    assert str(raised.value) == "needs a terminal to ask: Add this host key to known_hosts? [y/N]"
 
 
 def test_inventory_name_keeps_the_connected_domain() -> None:
@@ -547,8 +557,9 @@ def test_schema_error_makes_zero_host_calls(
     ids=["init-record", "per-host", "later-node", "same-login", "schema-default"],
 )
 def test_run_keeps_the_recorded_ansible_user(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded, per_host, host: str, login: str, kept: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, recorded, per_host, host: str, login: str, kept: str
 ) -> None:
+    """prep changes a recorded Ansible user, or says it recorded the host where the env already held everything."""
     module = _load()
     cluster = _ssh_user_env(tmp_path, recorded, per_host)
     before = cluster.read_text(encoding="utf-8")
@@ -562,6 +573,9 @@ def test_run_keeps_the_recorded_ansible_user(
     assert module.host_ssh_user(tmp_path, "env-new", host) == per_host
     if recorded is not None:
         assert cluster.read_text(encoding="utf-8") == before
+    ended = capsys.readouterr().out.splitlines()[-1]
+    assert ended == (f"PASS {host} is ready. Nothing to record: the env already lists it." if recorded else
+                     "Recorded the host in the env. Not committed.")  # fmt: skip
     assert "assert_host_resolves" in called
 
 
@@ -647,7 +661,7 @@ def test_run_calls_full_schema_after_host_steps(
         raise module.PrepError("full schema failed")
 
     monkeypatch.setattr(module, "run_env_schema", track_schema)
-    monkeypatch.setattr(module, "apply_env_edits", lambda *_a, **_k: None)
+    monkeypatch.setattr(module, "apply_env_edits", lambda *_a, **_k: True)
 
     with pytest.raises(module.PrepError, match="full schema failed"):
         module.run(["--env", "env-00", "cp-1", "--login-user", "ubuntu"])

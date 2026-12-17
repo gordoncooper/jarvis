@@ -29,10 +29,9 @@ APP = f"{SECRETS}/app-shop/backups-restic-app-shop.sops.yaml"
 # What a new env's run writes, in order: the k3s tokens first, so a run that fails later leaves them in place.
 CREATED = [K3S, CA, CA_ROOT, RESTIC]
 PRUNE = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
-RESTIC_REFUSAL = (
-    "refusing to recreate backups-restic because git already records it; rotation is in docs/backups.md; "
-    "pass --new-restic-password to mint a new one, which opens no existing repository"
-)
+REFUSAL = ("refusing to recreate {} because git already records it: restore it from git's history, or run jarvis secrets --env env-test"
+           " --new-restic-password: the new password opens no existing repository")  # fmt: skip
+RESTIC_REFUSAL = REFUSAL.format(RESTIC)
 # The file's one private-key PEM: gitleaks' private-key rule reads from its BEGIN line to any later "KEY-----".
 KEY_PEM = "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----\n"
 
@@ -209,8 +208,8 @@ def test_tracked_restic_is_not_recreated_without_rotate(root: Path) -> None:
     assert (root / RESTIC).read_bytes() != recorded
 
 
-def test_app_credential_is_its_own_and_never_minted_twice(root: Path) -> None:
-    """An app's credential is sealed outside its folder, more than once, or over one git records."""
+def test_app_credential_is_its_own_and_not_minted_again_unasked(root: Path) -> None:
+    """An app's credential is sealed outside its folder or more than once, or one git records is minted again without --new-restic-password."""
     assert mint.bootstrap_app(ENV, "app-shop") == [APP]
     assert mint.bootstrap_app(ENV, "app-shop") == []
     doc = _opened(root, APP)
@@ -221,10 +220,7 @@ def test_app_credential_is_its_own_and_never_minted_twice(root: Path) -> None:
     support.git(root, "commit", "-q", "-m", "app")
     (root / APP).unlink()
     before = _tree(root)
-    assert _refused(mint.bootstrap_app, ENV, "app-shop") == (
-        f"refusing to recreate {APP} because git already records it; an app's repositories open only with its "
-        "first password (core/feature/app-hosting/CONTRACT.md)"
-    )
+    assert _refused(mint.bootstrap_app, ENV, "app-shop") == REFUSAL.format(APP)
     assert _tree(root) == before
 
 

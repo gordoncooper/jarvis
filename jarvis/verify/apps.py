@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from jarvis.apps import values as _apps
-from jarvis.verify.backups import backed_up
+from jarvis.env.runtime import kubeconfig_for, kubectl_command
+from jarvis.verify.backups import backed_up, scheduled_job
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
 
 BASELINE_POLICIES = ("default-deny", "cluster-dns", "same-namespace")
@@ -20,7 +21,7 @@ def _key(item: dict) -> tuple[str, str]:
     return str(meta.get("namespace") or ""), str(meta.get("name") or "")
 
 
-def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None:
+def check_app_baseline(kubectl: Kubectl, *, env: str, data: dict, dns_suffix: str) -> None:
     """The cluster-wide admission bindings exist, and each listed app's namespace holds what the env gives it."""
     namespaces = {_key(item)[1]: item for item in _list(kubectl, "namespaces", "list namespaces")}
     policies = {_key(item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies")}
@@ -66,7 +67,7 @@ def check_app_baseline(kubectl: Kubectl, *, data: dict, dns_suffix: str) -> None
     if leftover:
         raise CheckWarning(
             f"{', '.join(leftover)}: the env no longer lists these apps; delete what each left with "
-            f"{', '.join(f'jarvis app remove {labelled[name]}' for name in leftover)} (docs/add-a-hosted-app.md, Turn it off)"
+            f"{', '.join(f'jarvis app remove {labelled[name]} --env {env}' for name in leftover)} (docs/add-a-hosted-app.md, Turn it off)"
         )
 
 
@@ -158,8 +159,10 @@ def apps_checks(ctx: Context) -> list[Check]:
         raise CheckError(f"values/apps.yaml: {'; '.join(errors)}")
     on = [f"app-{app}" for app in _apps.app_names(data) if _apps.backups_on(data, app)]
     return [
-        (70, "hosted app baseline", lambda: check_app_baseline(ctx.kubectl, data=data, dns_suffix=str(ctx.values["dns_suffix"]))),
+        (70, "hosted app baseline", lambda: check_app_baseline(ctx.kubectl, env=ctx.env, data=data, dns_suffix=str(ctx.values["dns_suffix"]))),
         (71, "hosted app volumes", lambda: check_declared_unbacked(ctx.kubectl, app_namespaces(env_dir))),
         (72, "hosted app backups", lambda: check_app_backups(ctx.kubectl, on=on)),
         (73, "hosted app LAN ports and needs", lambda: check_copies(ctx.kubectl)),
+        (74, "hosted app revoked grants", lambda: scheduled_job(ctx.kubectl, "app-grant-revoke", "app-grant-revoke", kubectl_command(
+            kubeconfig_for(ctx.env)), ctx.now, namespace="platform-app-hosting")),
     ]

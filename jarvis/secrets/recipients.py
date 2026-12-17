@@ -49,7 +49,7 @@ def problems(instance: Path, env_dir: Path) -> list[str]:
         elif set(found) != set(wanted):
             errors.append(
                 f"{rel}: encrypted to {len(found)} age recipient(s) that are not the {len(wanted)} in "
-                f".sops.yaml's rule for envs/{env_dir.name}/secrets/; run jarvis secrets --update-recipients"
+                f".sops.yaml's rule for envs/{env_dir.name}/secrets/; run jarvis secrets --env {env_dir.name} --update-recipients"
             )
     return errors
 

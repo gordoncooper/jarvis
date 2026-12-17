@@ -10,7 +10,7 @@ import pytest
 
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import mint
-from support import copy_sample, flux_built, render_switches, sample_root, set_switches
+from support import copy_sample, flux_built, git, render_switches, sample_root, set_switches
 
 APP = "app-notes"
 CREDENTIAL = f"backups-restic-{APP}"
@@ -150,6 +150,20 @@ def test_bootstrap_app_mints_an_app_credential_once(instance: Path) -> None:
     before = _tree(instance)
     assert mint.bootstrap_app("env-00", APP, sops_bin=shutil.which("sops")) == []
     assert _tree(instance) == before
+
+
+def test_new_restic_password_reaches_a_listed_apps_recorded_credential(instance: Path) -> None:
+    """jarvis secrets mints again a listed app's credential git records, unasked or not at all under --new-restic-password."""
+    sealed = instance / "envs" / "env-00" / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    for args in (("init", "-q"), ("add", "--", str(sealed)), ("commit", "-q", "-m", "sealed")):
+        git(instance, *args)
+    recorded = sealed.read_bytes()
+    sealed.unlink()
+    with pytest.raises(SystemExit):
+        mint.main(["--env", "env-00"])
+    assert not sealed.exists()
+    assert mint.main(["--env", "env-00", "--new-restic-password"]) == 0
+    assert sealed.read_bytes() != recorded
 
 
 @pytest.mark.parametrize("listed", [True, False], ids=["app-hosting-on", "app-hosting-off"])

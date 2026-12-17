@@ -25,6 +25,7 @@ import yaml
 
 from jarvis.backups.restore import HOLD_NAME
 from jarvis.env import flux_state
+from jarvis.env.runtime import kubectl_command
 from jarvis.verify import apps as verify_apps
 from jarvis.verify import backups as verify_backups
 from jarvis.verify import platform as verify_platform
@@ -39,8 +40,8 @@ NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
 
 def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, suspend: bool = False,
-             created: str = "2026-10-31T11:00:00Z", zone: str = "Etc/UTC") -> dict:
-    """A backup CronJob as Kubernetes keeps its status: its last success, its latest scheduled run, a running Job."""
+             created: str = "2026-10-31T11:00:00Z", zone: str | None = "Etc/UTC") -> dict:
+    """A CronJob as Kubernetes keeps its status: its last success, its latest scheduled run, a running Job."""
     status: dict = {}
     if last is not None:
         status["lastSuccessfulTime"] = last
@@ -49,13 +50,14 @@ def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, sus
     if active:
         status["active"] = [{"kind": "Job", "name": f"{active}-1"}]
     return {"metadata": {"creationTimestamp": created},
-            "spec": {"schedule": schedule, "timeZone": zone, "suspend": suspend}, "status": status}
+            "spec": {"schedule": schedule, **({"timeZone": zone} if zone else {}), "suspend": suspend}, "status": status}
 
 
-def _job(cronjob: str, name: str, created: str) -> dict:
-    """A Job its CronJob owns."""
-    owner = {"apiVersion": "batch/v1", "kind": "CronJob", "name": cronjob, "controller": True}
-    return {"metadata": {"name": name, "creationTimestamp": created, "ownerReferences": [owner]}}
+def _job(owner: str, name: str, created: str, *, kind: str = "CronJob", failed: int = 0) -> dict:
+    """A Job its CronJob (or a volume's ReplicationSource) owns, with how many of its pods failed."""
+    reference = {"kind": kind, "name": owner, "controller": True}
+    return {"metadata": {"name": name, "creationTimestamp": created, "ownerReferences": [reference]},
+            "status": {"failed": failed} if failed else {}}
 
 
 _ROOT_REVISION = "refs/heads/main@sha1:0123456789abcdef0123456789abcdef01234567"
@@ -144,7 +146,10 @@ class Cluster:
     repo_marker: str = "env-test"
     switches: str | None = None
     apps: str | None = None
-    marker: str = "env-test"
+    # None: Flux hasn't applied the env yet.
+    marker: str | None = "env-test"
+    # The namespaces that hold core's layer label; app's is the env's volume.
+    core: tuple[str, ...] = ("app", "kyverno", "platform-backups")
     flux_empty: bool = False
     flux_ready: bool = True
     # When the root source last archived an artifact; its Kustomization last reconciled at 11:00.
@@ -160,6 +165,7 @@ class Cluster:
     source: bool = True
     source_status: dict = field(default_factory=lambda: {"lastSyncTime": "2026-10-31T01:01:00Z",
                                                          "nextSyncTime": "2026-11-01T01:00:00Z"})  # fmt: skip
+    source_of: tuple[str, str] = ("app", "data")
     # When VolSync's source was made: yesterday, just over a first sync's day ago.
     source_created: str = "2026-10-30T11:59:00Z"
     source_paused: bool = False
@@ -169,6 +175,9 @@ class Cluster:
     check: dict = field(default_factory=lambda: _cronjob("30 6 * * 3", "2026-10-28T06:40:00Z", "2026-10-28T06:30:00Z"))
     offsite: dict = field(default_factory=lambda: _cronjob("0 4 * * *", "2026-10-31T04:20:00Z", "2026-10-31T04:00:00Z"))
     jobs: list[dict] = field(default_factory=list)
+    # App hosting's job that acts on a removed grant, as its manifest schedules it, and VolSync's Jobs for app/data.
+    revoke: dict = field(default_factory=lambda: _cronjob("*/5 * * * *", "2026-10-31T11:55:04Z", "2026-10-31T11:55:00Z", zone=None))
+    movers: list[dict] = field(default_factory=list)
     hold: bool = False
     # How the hold's read fails when there is no hold.
     hold_error: str = 'Error from server (NotFound): configmap "hold" not found'
@@ -227,6 +236,8 @@ class Cluster:
         # Each read verify makes, whole: its namespace and -A are what it checks.
         read = " ".join(argv)
         if read == "get configmap cluster-vars -n flux-system -o json":
+            if self.marker is None:
+                return completed(argv, "", returncode=1, stderr='Error from server (NotFound): configmaps "cluster-vars" not found')
             return completed(argv, {"data": {"jarvis_env": self.marker}})
         published = {"loadBalancer": {"ingress": [{"ip": address} for address in self.edges]}}
         if read == "get service -n kube-system traefik -o json":
@@ -268,7 +279,7 @@ class Cluster:
             leases = [{"metadata": {"name": "n1"}, "spec": spec}] if self.lease_renewed else []
             return completed(argv, {"items": leases})
         if read == "get namespaces -l jarvis.io/layer in (platform,feature) -o json":
-            names = [{"metadata": {"name": name}} for name in ("kyverno", "platform-backups")]
+            names = [{"metadata": {"name": name}} for name in self.core]
             return completed(argv, {"items": names}, returncode=self.namespaces_rc, stderr="forbidden")
         if read == "get deployments,statefulsets,daemonsets -A -o json":
             return completed(argv, {"items": [{"kind": kind, "metadata": {"namespace": namespace, "name": name}}
@@ -310,14 +321,17 @@ class Cluster:
         if read == "get replicationsource -A -o json":
             if self.bad_sources_json:
                 return completed(argv, {"items": "unreadable"})
-            source = {"metadata": {"namespace": "app", "name": "data", "creationTimestamp": self.source_created},
+            source = {"metadata": {"namespace": self.source_of[0], "name": self.source_of[1], "creationTimestamp": self.source_created},
                       "spec": {"paused": self.source_paused}, "status": self.source_status}  # fmt: skip
             return completed(argv, {"items": [source] if self.source else []})
         cronjobs = {"etcd-snapshots": self.etcd, "restic-check": self.check, "restic-offsite": self.offsite}
         if argv[:2] == ["get", "cronjob"] and read == f"get cronjob {argv[2]} -n platform-backups -o json":
             return completed(argv, cronjobs[argv[2]])
-        if read == "get jobs -n platform-backups -o json":
-            return completed(argv, {"items": self.jobs})
+        if read == "get cronjob app-grant-revoke -n platform-app-hosting -o json":
+            return completed(argv, self.revoke)
+        jobs = {"platform-backups": self.jobs, "platform-app-hosting": self.jobs, "app": self.movers}
+        if argv[:2] == ["get", "jobs"] and read == f"get jobs -n {argv[3]} -o json":
+            return completed(argv, {"items": jobs[argv[3]]})
         if read == f"get configmap {HOLD_NAME} -n kube-system -o json":
             if self.hold:
                 return completed(argv, {"data": {"repos": "ns-app/pvc-data\n"}})
@@ -356,12 +370,19 @@ _LINES = {
     "flux": "PASS Flux Ready", "secret": "PASS backups-restic present", "roles": "PASS node roles and enablelb",
     "nodes": "PASS nodes Ready", "workloads": "PASS core workloads available", "charts": "PASS k3s charts deployed",
     "pods": "PASS pod health", "freshness": "PASS backup freshness", "check": "PASS repository integrity check",
-    "offsite": None, "baseline": None, "volumes": None, "app_backups": None, "app_copies": None, "app_dns": None,
+    "offsite": None, "baseline": None, "volumes": None, "app_backups": None, "app_copies": None, "revoke": None,
+    "app_dns": None,
     "https": "PASS LAN HTTPS and certificate issuer=CN = fixture-ca",
 }
 
 
-_KUBECTL = "kubectl --kubeconfig /home/op/.kube/jarvis-env-test.yaml"
+# What core says of a volume in a namespace it doesn't back up.
+_NOT_CORES = ("app-shop/db: no ReplicationSource; core backs up only its own namespaces and listed apps: annotate the claim backup: none"
+              " if that is meant, or run jarvis app remove <name> --env env-test if the env dropped the app")  # fmt: skip
+# App hosting's own lines, with no app listed.
+_HOSTING = {"baseline": "PASS hosted app baseline", "volumes": "PASS hosted app volumes", "app_backups": "PASS hosted app backups",
+            "app_copies": "PASS hosted app LAN ports and needs", "revoke": "PASS hosted app revoked grants"}
+_KUBECTL = kubectl_command(Path("/home/op/.kube/jarvis-env-test.yaml"))
 
 
 def _out(**lines: str) -> str:
@@ -499,7 +520,8 @@ _STATES = {
                                 "StatefulSet platform-backups/cache: error: rollout status is only available for "
                                 "RollingUpdate strategy type")),
     "core-namespaces-unreadable": ({"namespaces_rc": 1}, _out(workloads="FAIL core workloads available: list core "
-                                   "namespaces: forbidden", pods="FAIL pod health: list core namespaces: forbidden")),
+                                   "namespaces: forbidden", pods="FAIL pod health: list core namespaces: forbidden",
+                                   freshness="FAIL backup freshness: list core namespaces: forbidden")),
     # A chart's latest Helm release is judged, by its version as a number, and nothing else: under failurePolicy retry
     # its Job completes and the HelmChart reads not Failed while the upgrade fails. Its Job's logs say why.
     "k3s-chart-upgrade-failed": ({"charts": _charts(traefik=[("9", "deployed"), ("10", "failed")])}, _out(charts="FAIL k3s "
@@ -596,6 +618,15 @@ _STATES = {
     # or a day has passed, a mover that is never admitted or placed being one that never fails.
     "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-30T12:01:00Z"}},
                                _out(freshness="PASS backup freshness (app/data first sync in progress)")),
+    # A mover that can't write its first backup retries for a while before VolSync calls it failed: each attempt so far warns.
+    "first-sync-attempts-failing": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:55:00Z"}, "movers": [
+                                     _job("other", "volsync-src-other", "2026-10-31T11:59:00Z", kind="ReplicationSource", failed=9),
+                                     _job("data", "volsync-src-data", "2026-10-31T11:55:00Z", kind="ReplicationSource", failed=6)]},
+                                    _out(freshness="WARN backup freshness: app/data first sync in progress, 6 failed attempts so far; "
+                                         f"read its logs: {_KUBECTL} logs job/volsync-src-data -n app")),
+    "first-sync-first-attempt": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:55:00Z"}, "movers": [
+                                  _job("data", "volsync-src-data", "2026-10-31T11:55:00Z", kind="ReplicationSource")]},
+                                 _out(freshness="PASS backup freshness (app/data first sync in progress)")),
     "first-sync-stalled": ({"source_status": {"lastSyncStartTime": "2026-10-30T11:59:00Z"}}, _out(freshness="FAIL backup "
                            "freshness: app/data: first sync running since 2026-10-30T11:59:00Z; latest mover no mover result yet")),
     "first-sync-failed": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:00:00Z", "latestMoverStatus": {
@@ -622,16 +653,31 @@ _STATES = {
                              "configmaps is forbidden")),
     # A listed feature's checks run, each on its own line, and app hosting's with no app listed; an app the env lists
     # but whose feature it doesn't adds none, and core judges its volumes.
-    "app-hosting-with-no-app": ({"switches": "features: [app-hosting]\n"}, _out(baseline="PASS hosted app baseline",
-                                volumes="PASS hosted app volumes", app_backups="PASS hosted app backups",
-                                app_copies="PASS hosted app LAN ports and needs")),
+    "app-hosting-with-no-app": ({"switches": "features: [app-hosting]\n"}, _out(**_HOSTING)),
     "an-app-without-app-hosting": ({"apps": "apps:\n  shop:\n    version: v1.0.0\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
-                                   _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource")),
-    # An app- namespace no listed app holds, without app hosting's label, is core's to judge: its volume with no source fails.
-    "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")]},
-                                _out(freshness="FAIL backup freshness: app-shop/db: no ReplicationSource",
-                                     baseline="PASS hosted app baseline", volumes="PASS hosted app volumes",
-                                     app_backups="PASS hosted app backups", app_copies="PASS hosted app LAN ports and needs")),
+                                   _out(freshness=f"WARN backup freshness: {_NOT_CORES}")),
+    # A namespace that is neither core's nor a listed app's is the operator's own, whatever its name: its volumes only warn, with
+    # what core's say beside them, and a volume of core's that fails still fails.
+    "hand-made-app-namespace": ({"switches": "features: [app-hosting]\n", "pvcs": [("app", "data"), ("app-shop", "db")],
+                                 "source_status": {}, "source_created": "2026-10-30T12:01:00Z"},
+                                _out(**_HOSTING, freshness=f"WARN backup freshness: {_NOT_CORES}; app/data first sync pending")),
+    "hand-made-with-its-own-backups": ({"core": ("kyverno", "platform-backups"), "source_paused": True}, _out(freshness=(
+                                       f"WARN backup freshness: app/data: backups paused; {_NOT_CORES.partition('; ')[2]}"))),
+    # The warning holds back nothing: the etcd copy's failure is still the line.
+    "hand-made-beside-a-failed-etcd-copy": ({"pvcs": [("app", "data"), ("app-shop", "db")], "etcd": _cronjob(
+                                             "15 * * * *", "2026-10-31T10:16:00Z", "2026-10-31T11:15:00Z")},
+                                            _out(freshness="FAIL backup freshness: etcd snapshot copy: its latest run failed; no Job of "
+                                                 "etcd-snapshots is left to read; its next run's logs will say")),
+    "hand-made-and-cores": ({"source": False, "pvcs": [("app-shop", "db"), ("app", "data")]},
+                            _out(freshness="FAIL backup freshness: app/data: no ReplicationSource")),
+    # The job that stops what a removed grant no longer admits is judged as a backup job is: every 5 minutes, now 12:00.
+    "revoke-job-failed": ({"switches": "features: [app-hosting]\n", "revoke": _cronjob("*/5 * * * *", "2026-10-31T11:50:04Z",
+                           "2026-10-31T11:55:00Z", zone=None), "jobs": [_job("app-grant-revoke", "app-grant-revoke-2", "2026-10-31T11:55:00Z")]},
+                          _out(**{**_HOSTING, "revoke": "FAIL hosted app revoked grants: app-grant-revoke: its latest run failed; read its "
+                                  f"logs: {_KUBECTL} logs job/app-grant-revoke-2 -n platform-app-hosting"})),
+    "revoke-job-new": ({"switches": "features: [app-hosting]\n", "revoke": _cronjob("*/5 * * * *", None, zone=None,
+                        created="2026-10-31T11:58:00Z")}, _out(**{**_HOSTING, "revoke": "PASS hosted app revoked grants (app-grant-revoke "
+                       "first run due at */5 * * * * (Etc/UTC))"})),
     # App DNS's check asks App DNS itself at every edge address: one that answers with no address or another one, or is
     # silent beside one that answers, fails. Silence at each only warns: a network that keeps this machine from port 53
     # looks the same.
@@ -715,20 +761,24 @@ def test_app_dns_that_answers_is_told_from_silence(monkeypatch, server, answers:
     assert verify_platform._answers("192.0.2.10", "testapp.test.example") == answers
 
 
-@pytest.mark.parametrize(("checks", "label", "pvc", "annotations", "outcome"), [
-    pytest.param(verify_backups.backups_checks, "backup freshness", ("app-shop", "db"), {}, None, id="left-to-app-hosting"),
-    pytest.param(verify_apps.apps_checks, "hosted app volumes", ("app-hand-made", "data"), {"backup": "none"}, None, id="unlisted-namespace"),
-    pytest.param(verify_apps.apps_checks, "hosted app volumes", ("app-shop", "data"), {"backup": "none"},
+@pytest.mark.parametrize(("checks", "label", "pvcs", "knobs", "outcome"), [
+    pytest.param(verify_backups.backups_checks, "backup freshness", [("app", "data"), ("app-shop", "db")], {}, None, id="left-to-app-hosting"),
+    # Once it has a source, a listed app's backup is core's to judge, and fails as core's own does.
+    pytest.param(verify_backups.backups_checks, "backup freshness", [("app-shop", "db")], {"source_of": ("app-shop", "db"),
+                 "source_paused": True}, "app-shop/db: backups paused", id="listed-app-failing"),
+    pytest.param(verify_apps.apps_checks, "hosted app volumes", [("app", "data"), ("app-hand-made", "data")],
+                 {"claim_annotations": {"backup": "none"}}, None, id="unlisted-namespace"),
+    pytest.param(verify_apps.apps_checks, "hosted app volumes", [("app", "data"), ("app-shop", "data")], {"claim_annotations": {"backup": "none"}},
                  "app-shop/data: annotated backup: none, and the app file does not declare them backup: false", id="listed-app"),
 ])  # fmt: skip
-def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, checks, label: str, pvc: tuple[str, str],
-                                                        annotations: dict[str, str], outcome: str | None) -> None:
-    """Core's backup check and hosted app volumes judge the wrong volumes: a listed app's goes to both or neither, or an unlisted app- volume with no source passes."""
+def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, checks, label: str, pvcs: list[tuple[str, str]],
+                                                        knobs: dict, outcome: str | None) -> None:
+    """Core's backup check and hosted app volumes judge the wrong volumes: a listed app's goes to both or neither, its failing backup only warns, or an unlisted app- volume with no source passes."""
     env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
     (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
     (env_dir / "values" / "apps.yaml").write_text("repository: https://example.invalid/o/apps\napps:\n  shop:\n    version: v1.0.0\n",
                                                   encoding="utf-8")
-    cluster = Cluster(pvcs=[("app", "data"), pvc], claim_annotations=annotations)
+    cluster = Cluster(pvcs=pvcs, **knobs)
     ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
     [check] = [check for _order, name, check in checks(ctx) if name == label]
     try:
@@ -812,7 +862,7 @@ def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(m
     cluster = Cluster(etcd=_cronjob(schedule, last, scheduled, active, created=created, zone=zone))
 
     def judged() -> str | None:
-        return verify_backups._scheduled(cluster.kubectl, "etcd-snapshots", "etcd snapshot copy", _KUBECTL, NOW)
+        return verify_backups.scheduled_job(cluster.kubectl, "etcd-snapshots", "etcd snapshot copy", _KUBECTL, NOW)
 
     if since is None:
         assert judged() is None
@@ -864,6 +914,9 @@ _UNREADABLE = "features: [\n"
                      id="repository-marker"),
         pytest.param({"marker": "wrong"}, [_MARKER_READ],
                      "FAIL environment: refusing cluster whose environment marker is not ENV=env-test\n", id="cluster-marker"),
+        pytest.param({"marker": None}, [_MARKER_READ], "FAIL environment: Flux has not applied the env's repository to this cluster yet"
+                     " (it has no ConfigMap cluster-vars): jarvis up --env env-test waits for it, and says what Flux can't fetch\n",
+                     id="flux-has-applied-nothing"),
         # A file verify cannot read never reads as an env that enables nothing.
         pytest.param({"switches": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: values/switches.yaml: invalid "
                      f"YAML: {yaml_error(_UNREADABLE)}\n", id="unreadable-switches"),

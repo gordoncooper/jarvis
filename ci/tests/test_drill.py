@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from jarvis.backups import drill as drill_tool
+from jarvis.env.runtime import kubectl_command
 from support import REPO_ROOT, completed, write_env_marker, yaml_docs
 
 PAYLOAD = b"fixture payload"
@@ -372,8 +373,8 @@ def test_drill_pods_run_cores_image_placed_as_the_live_templates(
                      id="etcd-checksum-mismatch"),
         pytest.param({"etcd_log": f"{drill_tool.NOT_COPIED} etcd-snapshot-fixture\n"}, 1,
                      [*_READ, "FAIL drill: newest etcd snapshot etcd-snapshot-fixture is not yet in the restic copy, which is"
-                      " made hourly. Run the drill again once the next copy is done, or make one now, if none is running or due: kubectl"
-                      " --kubeconfig /home/op/.kube/jarvis-env-test.yaml -n platform-backups create job"
+                      " made hourly. Run the drill again once the next copy is done, or make one now, if none is running or due:"
+                      f" {kubectl_command(Path('/home/op/.kube/jarvis-env-test.yaml'))} -n platform-backups create job"
                       " --from=cronjob/etcd-snapshots etcd-snapshots-$(date +%s)"], [*_TO_ETCD, *_CLEANUP],
                      id="etcd-not-copied"),
         pytest.param({"etcd_log": f"{drill_tool.NO_SNAPSHOT}\n"}, 1,

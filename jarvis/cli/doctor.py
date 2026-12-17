@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -86,18 +87,26 @@ def check_age_key(env_dir: Path) -> list[tuple[str, str]]:
 
 def check_remote(env_dir: Path) -> list[tuple[str, str]]:
     """This controller reads the repository Flux reads the env from, as jarvis up must."""
-    url = str(_values(env_dir).get("flux_git_repo_url") or "")
-    if not url:
-        return [("FAIL", "flux_git_repo_url is unset")]
+    values = _values(env_dir)
+    url, ref = (str(values.get(key) or "") for key in ("flux_git_repo_url", "flux_git_ref"))
+    if not url or not ref:
+        return [("FAIL", f"{'flux_git_ref' if url else 'flux_git_repo_url'} is unset")]
     try:
-        proc = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], capture_output=True, text=True, check=False,
+        proc = subprocess.run(["git", "ls-remote", "--exit-code", url, ref], capture_output=True, text=True, check=False,
                               timeout=REMOTE_SECONDS, env=git_env())  # fmt: skip
     except subprocess.TimeoutExpired:
         return [("FAIL", f"cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in {REMOTE_SECONDS} s")]
     if proc.returncode == 0:
         return [("PASS", f"flux_git_repo_url {url} is readable")]
     reason = " ".join(line.strip() for line in proc.stderr.splitlines() if line.strip())
-    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: " + (reason or f"git ls-remote exit {proc.returncode}"))]
+    if not reason:
+        # git ls-remote --exit-code read the repository and found no such ref.
+        return [("FAIL", f"flux_git_repo_url {url} has no {ref} yet: push the env first")]
+    where = urlsplit(url)
+    # The controller needs no ssh key of its own: Flux reads with the env's deploy key.
+    over_https = (f'. To read it over https here: git config --global url."https://{where.hostname}/".insteadOf'
+                  f' "ssh://{where.netloc}/"' if where.scheme == "ssh" else "")  # fmt: skip
+    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: {reason.rstrip('.')}{over_https}")]
 
 
 def check_hosts(env_dir: Path) -> list[tuple[str, str]]:
@@ -119,7 +128,7 @@ def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
     keys = recipients(instance / ".sops.yaml", env_dir.name)
     if len(keys) >= 2:
         return [("PASS", f"envs/{env_dir.name}/secrets/ open for {len(keys)} age keys (working and recovery)")]
-    message = f"envs/{env_dir.name}/secrets/ open for one age key only; add the recovery key: jarvis secrets --add-recovery-key"
+    message = f"envs/{env_dir.name}/secrets/ open for one age key only; add the recovery key: jarvis secrets --env {env_dir.name} --add-recovery-key"
     return [("WARN", message)]
 
 

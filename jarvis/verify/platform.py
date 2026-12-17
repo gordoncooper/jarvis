@@ -13,10 +13,9 @@ from subprocess import CompletedProcess
 import yaml
 
 from jarvis import paths as _paths
-from jarvis.backups.restore import kubectl_command
 from jarvis.env import flux_state
 from jarvis.env.k3s import release
-from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, reason, tool_env
+from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, kubectl_command, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Fetch, Issuer, Kubectl, items
 
@@ -263,14 +262,14 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
         raise CheckError("; ".join(problems))
 
 
-def _core_namespaces(kubectl: Kubectl) -> set[str]:
+def core_namespaces(kubectl: Kubectl) -> set[str]:
     listed = items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
     return {str((item.get("metadata") or {}).get("name")) for item in listed}
 
 
 def check_workloads(kubectl: Kubectl) -> None:
     """Every Deployment, StatefulSet and DaemonSet in core's namespaces has rolled out, as kubectl rollout status judges it."""
-    core = _core_namespaces(kubectl)
+    core = core_namespaces(kubectl)
     waiting = []
     for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
         meta = item.get("metadata") or {}
@@ -353,7 +352,7 @@ def _unmade(workload: dict, now: datetime) -> str | None:
 
 def check_pods(kubectl: Kubectl, now: datetime) -> None:
     """Every pod runs and every workload can make its pods: core's that don't fail, and any other's warn."""
-    labelled = _core_namespaces(kubectl)
+    labelled = core_namespaces(kubectl)
     core = labelled | UNLABELLED_CORE
     ours, others = [], []
     for pod in items(kubectl(["get", "pods", "-A", "-o", "json"]), "list pods"):

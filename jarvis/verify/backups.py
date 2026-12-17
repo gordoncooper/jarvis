@@ -9,10 +9,11 @@ from zoneinfo import ZoneInfo
 from cronsim import CronSim, CronSimError
 
 from jarvis import features as _features
-from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, kubectl_command, mover_result, volsync_status
+from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, mover_result, volsync_status
 from jarvis.env import switches as _switches
-from jarvis.env.runtime import json_object, kubeconfig_for, not_found, reason
-from jarvis.verify.common import Check, CheckError, Context, Kubectl, items
+from jarvis.env.runtime import json_object, kubeconfig_for, kubectl_command, not_found, reason
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
+from jarvis.verify.platform import core_namespaces
 
 BACKUP_NAMESPACE = "platform-backups"
 SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
@@ -97,60 +98,68 @@ def freshness(pvc: dict, source: dict | None, now: datetime, kubectl_line: str) 
     return None
 
 
-def _cronjob(kubectl: Kubectl, name: str) -> dict:
-    return json_object(
-        kubectl(["get", "cronjob", name, "-n", BACKUP_NAMESPACE, "-o", "json"]),
-        f"read {name} CronJob",
-    )
-
-
-def _latest_job(kubectl: Kubectl, cronjob: str, kubectl_line: str) -> str:
-    """The newest Job the CronJob owns; Kubernetes keeps the last failed one."""
+def _newest_job(kubectl: Kubectl, namespace: str, kind: str, name: str) -> dict | None:
+    """The newest Job the named CronJob or ReplicationSource owns; Kubernetes keeps a CronJob's last failed one."""
     owned = [
-        job for job in items(kubectl(["get", "jobs", "-n", BACKUP_NAMESPACE, "-o", "json"]), f"list {BACKUP_NAMESPACE} Jobs")
-        if any(ref.get("kind") == "CronJob" and ref.get("name") == cronjob
+        job for job in items(kubectl(["get", "jobs", "-n", namespace, "-o", "json"]), f"list {namespace} Jobs")
+        if any(ref.get("kind") == kind and ref.get("name") == name
                for ref in (job.get("metadata") or {}).get("ownerReferences") or [])
     ]
-    if not owned:
-        return f"no Job of {cronjob} is left to read; its next run's logs will say"
-    newest = max(owned, key=lambda job: str((job.get("metadata") or {}).get("creationTimestamp")))
-    return f"read its logs: {kubectl_line} logs job/{newest['metadata']['name']} -n {BACKUP_NAMESPACE}"
+    return max(owned, key=lambda job: str((job.get("metadata") or {}).get("creationTimestamp")), default=None)
+
+
+def _logs(job: dict, namespace: str, kubectl_line: str) -> str:
+    return f"read its logs: {kubectl_line} logs job/{job['metadata']['name']} -n {namespace}"
+
+
+def _failed_attempts(kubectl: Kubectl, namespace: str, name: str, kubectl_line: str) -> str | None:
+    """A volume's mover Job whose pods have failed so far, or None. VolSync's own status says so only after its last retry."""
+    job = _newest_job(kubectl, namespace, "ReplicationSource", name)
+    failed = ((job or {}).get("status") or {}).get("failed")
+    return f"{failed} failed {'attempt' if failed == 1 else 'attempts'} so far; {_logs(job, namespace, kubectl_line)}" if job and failed else None
+
+
+def _zone(spec: dict) -> str:
+    """A CronJob's time zone; one that names none runs on the control plane's, read here as UTC."""
+    return str(spec.get("timeZone") or "Etc/UTC")
 
 
 def _two_due(spec: dict, since: datetime, now: datetime) -> bool:
     """Whether the schedule had two runs due between since and now, the deadline VolSync gives a volume's sync."""
     try:
-        runs = CronSim(str(spec.get("schedule")).replace("?", "*"), since.astimezone(ZoneInfo(str(spec.get("timeZone")))))
+        runs = CronSim(str(spec.get("schedule")).replace("?", "*"), since.astimezone(ZoneInfo(_zone(spec))))
         next(runs)
         return next(runs) < now
     except (CronSimError, StopIteration):
         return False  # a date that never comes
 
 
-def _scheduled(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now: datetime) -> str | None:
-    """A backup CronJob's status: a run succeeded lately, and the latest did not fail; before its first run, a note."""
-    cronjob = _cronjob(kubectl, name)
+def scheduled_job(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now: datetime, *, namespace: str = BACKUP_NAMESPACE) -> str | None:
+    """One of core's CronJobs by its status: a run succeeded lately, and the latest did not fail; before its first run, a note."""
+    cronjob = json_object(kubectl(["get", "cronjob", name, "-n", namespace, "-o", "json"]), f"read {name} CronJob")
     spec, status = cronjob.get("spec") or {}, cronjob.get("status") or {}
     if spec.get("suspend") is True:
         raise CheckError(f"{what}: CronJob {name} is suspended; resume it: {kubectl_line} patch cronjob {name}"
-                         f" -n {BACKUP_NAMESPACE} --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'")
+                         f" -n {namespace} --type merge -p '{{\"spec\":{{\"suspend\":false}}}}'")
     last, scheduled, active = status.get("lastSuccessfulTime"), status.get("lastScheduleTime"), status.get("active")
     if not active and scheduled and (not last or _when(last, what) < _when(scheduled, what)):
-        raise CheckError(f"{what}: its latest run failed; {_latest_job(kubectl, name, kubectl_line)}")
+        job = _newest_job(kubectl, namespace, "CronJob", name)
+        raise CheckError(f"{what}: its latest run failed; " + (_logs(job, namespace, kubectl_line) if job else
+                         f"no Job of {name} is left to read; its next run's logs will say"))
     made = (cronjob.get("metadata") or {}).get("creationTimestamp")
     # A run in progress counts from its own start: a cluster that was off makes up the run it missed.
     if _two_due(spec, _when(scheduled if active and scheduled else last or made, what), now):
         raise CheckError(f"{what}: no run has succeeded since {last or f'it was made at {made}'}, and two were due since:"
-                         f" {kubectl_line} describe cronjob {name} -n {BACKUP_NAMESPACE} shows its runs. A schedule made more"
+                         f" {kubectl_line} describe cronjob {name} -n {namespace} shows its runs. A schedule made more"
                          " frequent reads so until its next run; to run it now, if none is running or due:"
-                         f" {kubectl_line} -n {BACKUP_NAMESPACE} create job --from=cronjob/{name} {name}-$(date +%s)")
+                         f" {kubectl_line} -n {namespace} create job --from=cronjob/{name} {name}-$(date +%s)")
     if last:
         return None
-    return f"{what} first run in progress" if active else f"{what} first run due at {spec.get('schedule')} ({spec.get('timeZone')})"
+    return f"{what} first run in progress" if active else f"{what} first run due at {spec.get('schedule')} ({_zone(spec)})"
 
 
 def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:
-    """Every backed-up volume's source outside judged's namespaces, and the etcd copy's CronJob, once no rebuild hold pauses them."""
+    """Every backed-up volume's source and the etcd copy's CronJob, with no rebuild hold; outside core's and judged's namespaces a volume only warns."""
     kubectl_line = kubectl_command(kubeconfig_for(env))
     hold = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
     if hold.returncode == 0:
@@ -169,7 +178,9 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
         ): item
         for item in sources
     }
+    ours = core_namespaces(kubectl) | judged
     notes: list[str | None] = []
+    warnings: list[str] = []
     for pvc in backed_up(pvcs):
         meta = pvc.get("metadata") or {}
         namespace, name = meta.get("namespace"), meta.get("name")
@@ -178,18 +189,32 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
         source = indexed.get((namespace, name))
         if source is None and namespace in judged:
             continue
-        notes.append(freshness(pvc, source, now, kubectl_line))
-    notes.append(_scheduled(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line, now))
-    return "; ".join(note for note in notes if note) or None
+        try:
+            note = freshness(pvc, source, now, kubectl_line)
+        except CheckError as exc:
+            if namespace in ours:
+                raise
+            warnings.append(f"{exc}; core backs up only its own namespaces and listed apps: annotate the claim backup: none if"
+                            f" that is meant, or run jarvis app remove <name> --env {env} if the env dropped the app")
+            continue
+        # freshness only notes a first sync that isn't done.
+        if note and (failed := _failed_attempts(kubectl, namespace, name, kubectl_line)):
+            warnings.append(f"{note}, {failed}")
+        else:
+            notes.append(note)
+    notes.append(scheduled_job(kubectl, "etcd-snapshots", "etcd snapshot copy", kubectl_line, now))
+    if warnings:
+        raise CheckWarning("; ".join([*warnings, *filter(None, notes)]))
+    return "; ".join(filter(None, notes)) or None
 
 
 def check_repository_integrity(kubectl: Kubectl, *, env: str, now: datetime) -> str | None:
-    return _scheduled(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)), now)
+    return scheduled_job(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)), now)
 
 
 def offsite_checks(ctx: Context) -> list[Check]:
     """The off-host copy's standing check (its row in jarvis/features.py)."""
-    return [(66, "off-host copy", lambda: _scheduled(ctx.kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(ctx.env)), ctx.now))]
+    return [(66, "off-host copy", lambda: scheduled_job(ctx.kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(ctx.env)), ctx.now))]
 
 
 def backups_checks(ctx: Context) -> list[Check]:

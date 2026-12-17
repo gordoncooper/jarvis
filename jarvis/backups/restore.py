@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shlex
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -23,6 +22,7 @@ from jarvis.env.runtime import (
     EnvError,
     instance_root,
     kubeconfig_for,
+    kubectl_command,
     not_found,
     reason,
     repository_values,
@@ -501,11 +501,6 @@ def _resume_kustomizations(kubectl: Kubectl, refs: list[tuple[str, str]], *, kub
             resumed = False
             _line(_resume_line(kubeconfig, ref_ns, ref_name))
     return resumed
-
-
-def kubectl_command(kubeconfig: Path) -> str:
-    """kubectl on the env's kubeconfig, as a printed next step names it."""
-    return f"kubectl --kubeconfig {shlex.quote(str(kubeconfig))}"
 
 
 def _print_left(
