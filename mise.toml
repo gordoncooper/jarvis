@@ -1,8 +1,6 @@
-# Every CLI the jarvis CLI runs on an operator's controller, one version each. The deps task installs
-# them with mise (https://mise.jdx.dev); mise.lock records each one's checksum for every platform an
-# operator or CI runs on, and Renovate updates both files in one PR. mise.dev.toml adds the CLIs only
-# core's tests and CI run (MISE_ENV=dev). CI fails when a lock no longer matches its file: run
-# `mise -E dev lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64`, which writes both.
+# Every CLI the jarvis CLI runs on an operator's controller; mise.dev.toml adds those only core's tests and CI run.
+# mise.lock holds each one's checksum for every platform, and Renovate updates both files in one PR. By hand, run
+# `mise -E dev lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64`, or CI fails.
 [settings]
 lockfile = true
 
