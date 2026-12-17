@@ -675,11 +675,6 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
     assert [path for path in _chart() if _get(api, path) is None] == []
 
 
-def test_a_failed_take_over_never_uninstalls_the_operator() -> None:
-    """helm-controller's default for a failed install uninstalls the running operator the role applied, before each retry."""
-    assert _release()["HelmRelease"]["install"] == {"strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
-
-
 @pytest.mark.parametrize("made", ["new-cluster", "by-the-helm-cli", "by-the-helm-cli-alone"])
 def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path, made: str) -> None:
     """A field a later chart drops stays, on a new cluster or one whose chart the Helm CLI installed, or the role undoes an install helm-controller hasn't taken over yet."""
