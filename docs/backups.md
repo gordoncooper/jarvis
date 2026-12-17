@@ -138,12 +138,13 @@ Core repositories only, not the drill's or [an app's](#replace-an-apps-backup-cr
 The new one opens none of the app's old backups.
 
 1. Delete `envs/<env>/secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, run `jarvis secrets --env <env> --new-restic-password`, commit, push, and `jarvis up --env <env>`.
-2. As root on the backup node, move `<backup_path>/restic/ns-app-<name>` elsewhere.
-3. Restart the server, which reads its logins as it starts, and touch each backed-up claim, whose copy follows only a change to it:
+2. Restart the rest-server and touch each backed-up claim, since neither follows the credential on its own:
 
    ```bash
    kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups rollout restart deployment restic-apps
    kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n app-<name> annotate pvc <pvc> backup-credential=<any new value> --overwrite
    ```
+
+3. As root on the backup node, move `<backup_path>/restic/ns-app-<name>` out of `restic/`, and the off-host copy's with it.
 
 Done: [a backup](#back-up-a-volume-now) prints a time.

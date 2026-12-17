@@ -86,7 +86,7 @@ In the instance repository (`<env>` is the env's name):
    Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
 3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` then waits for the app and checks it.
 
-A new release is a new tag, run once the entry's `version` moves.
+A new release is a new tag, live when the entry's `version` moves.
 
 ## Its backups
 

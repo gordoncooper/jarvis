@@ -19,7 +19,7 @@ Each env moves on its own PR, one release at a time.
 2. Merge the PR once green. Renovate's core PR sets `core_git_ref` and renders; by hand, set `core_git_ref` to `refs/tags/<tag>` and run `jarvis render`.
 3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It applies the hosts' side, asks Flux to apply the new core at once, and verifies. **Upgrading**'s steps on the cluster come after it.
 
-Skipping releases means applying each skipped release's **Upgrading**, oldest first, and k3s one minor at a time. The installed `jarvis` needn't move with the pin, since it hands each command to the release the env pins; only a release that adds a command needs its own CLI installed (the Quickstart's `uv tool install` at the tag).
+Skipping releases means applying each skipped release's **Upgrading**, oldest first, and k3s one minor at a time. The installed `jarvis` needn't move with the pin, since it hands each command on an env to the release that env pins; only a release that adds a command needs its own CLI installed (the Quickstart's `uv tool install` at the tag).
 
 ## Nodes
 

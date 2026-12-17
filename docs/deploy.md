@@ -25,7 +25,7 @@ jarvis node prep node5.home.lan --env lab --login-user <user>
 
 `<user>` is the node's login that can `sudo`. Add the deploy key it prints to the repository, then commit, push and `jarvis up --env lab`. The new env is independent of the others: its own working and recovery keys (it prints the recovery key too, as `jarvis init` does), `.sops.yaml` rule, CA and secrets. More nodes: [nodes.md](nodes.md).
 
-`jarvis env add` pins the release of the `jarvis` that runs it, or `--core-url` and `--core-ref`'s. Outside `envs/lab/` it changes only `.sops.yaml`, which it writes again whole, without its comments. An env you removed comes back with `--new-restic-password`, which opens none of its old backups.
+`jarvis env add` pins the release of the `jarvis` that runs it, or `--core-url` and `--core-ref`'s. Outside `envs/lab/` it changes only `.sops.yaml`, which it writes again whole, without its comments. An env you removed, its `.sops.yaml` rule too, comes back with `--new-restic-password`, which opens none of its old backups.
 
 ## Address ranges
 

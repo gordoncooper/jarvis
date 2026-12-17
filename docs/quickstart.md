@@ -57,7 +57,7 @@ jarvis node prep "$NODE" --login-user "$LOGIN"
 It gives `$LOGIN` your SSH key and passwordless `sudo`. Run it at a terminal, since it asks four things:
 
 1. Whether to use the recorded Ansible user: press Enter.
-2. Whether to add the node's SSH host key: compare it with what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints at the node's console, then `y`.
+2. Whether to add the node's SSH host key: compare its `ED25519` line with what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints at the node's console, then `y`.
 3. The node's short hostname: press Enter to keep it.
 4. Whether to turn SSH password login off: your choice (`y` is safer).
 

@@ -45,7 +45,7 @@ Each env pins one core release, and each app one release of its own. Every `jarv
 1. **On commit:** the pre-commit hook `jarvis init` installs runs `jarvis validate`, render check included.
 2. **Before any change to a cluster:** `jarvis up` refuses an env that fails validation, and `jarvis site` one that fails the env schema, whatever CI said.
 3. **In the cluster:** a bad commit fails Flux's build, and Flux keeps the last good state applied.
-4. **Once it runs:** `jarvis verify` reads the cluster's state. `--smoke` also makes and removes a few objects to prove certificates, admission and each listed feature's own probe, and `jarvis drill` the backups.
+4. **Once it runs:** `jarvis verify` reads the cluster's state. `--smoke` also runs short-lived probes: a certificate, core's admission, and App DNS and app hosting where listed.
 
 CI runs the same `jarvis validate`: a convenience, never the only safety.
 
