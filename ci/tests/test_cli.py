@@ -288,8 +288,7 @@ def _hangs(*_args, **kwargs):
         pytest.param("file:///nonexistent/instance", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}"),
                      id="unreadable"),
         # git ls-remote --exit-code says nothing when the repository has no HEAD.
-        pytest.param("file://{empty}", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote exit 2"),
-                     id="empty"),
+        pytest.param("file://{empty}", None, ("FAIL", "flux_git_repo_url {url} holds no commit yet: push the env first"), id="empty"),
         pytest.param("https://forge.example/o/r", _hangs,
                      ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in 60 s"), id="no-answer"),
         # A controller may reach the forge over https only: the line names the setting that makes git do so.
@@ -692,10 +691,9 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
 
 def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None,
           pushes: tuple[tuple[str, dict[str, bool], str | None], ...] = ()) -> int:
-    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps; pushes: what its later reads of the tip find."""
-    tips = iter([(_SHA, expected, None), *pushes])
-    last = pushes[-1] if pushes else (_SHA, expected, None)
-    monkeypatch.setattr(up, "_target", lambda instance, env: next(tips, last))
+    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps; pushes: what each later read of the tip finds (one is allowed without)."""
+    tips = iter([(_SHA, expected, None), *(pushes or ((_SHA, expected, None),))])
+    monkeypatch.setattr(up, "_target", lambda instance, env: next(tips))
     monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls))
     monkeypatch.setattr(up, "_now", lambda: datetime(2026, 11, 19, 8, 50, tzinfo=UTC))
     monkeypatch.setenv("HOME", "/home/op")
@@ -894,6 +892,24 @@ def test_up_waits_for_a_push_that_lands_while_it_waits(monkeypatch: pytest.Monke
         "up: waiting on features\nup: waiting on features, flux-system\n"
         "up: a push moved the branch Flux reads to aaaaaaaaaaaa; waiting for it, not 0123456789ab\n"
         "PASS up: every Flux Kustomization and HelmRelease is Ready at aaaaaaaaaaaa (2)\n")
+
+
+def test_up_stops_at_a_push_whose_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """A push that breaks the env's tree while up waits leaves it waiting 20 minutes for what Flux can't build."""
+    newer = "a" * 40
+    assert _wait(monkeypatch, {"flux-system": True}, _listing(("flux-system", False, 2, newer)),
+                 pushes=((newer, {}, "flux build features failed: boom"),)) == 1  # fmt: skip
+    assert capsys.readouterr().out == (
+        "up: a push moved the branch Flux reads to aaaaaaaaaaaa; waiting for it, not 0123456789ab\n"
+        "FAIL up: flux build features failed: boom\n")
+
+
+def test_a_git_that_hangs_ends_its_read_of_the_tip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fetch that never answers holds up past its own 20 minutes."""
+    monkeypatch.setattr(up, "flux_source", lambda instance, env: ("https://forge.example/o/r", "refs/heads/main"))
+    monkeypatch.setattr(up.subprocess, "run", _hangs)
+    assert up.read_tip(tmp_path, "home", tmp_path) == (
+        "", "cannot read refs/heads/main from https://forge.example/o/r: git init had no answer in 60 s")
 
 
 def test_up_stops_when_the_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:

@@ -208,12 +208,13 @@ metadata:
 spec:
   schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 240
+  # The whole interval, so a cluster that was off makes up the run it missed as it comes back.
+  startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      backoffLimit: 0
+      backoffLimit: 2
       activeDeadlineSeconds: 240
       template:
         metadata:

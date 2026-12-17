@@ -41,7 +41,11 @@ _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
 def _git(instance: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False, env=git_env())
+    try:
+        return subprocess.run(["git", "-C", str(instance), *args], capture_output=True, text=True, check=False, env=git_env(),
+                              timeout=doctor.REMOTE_SECONDS)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 1, "", f"git {args[0]} had no answer in {doctor.REMOTE_SECONDS} s")
 
 
 def flux_source(instance: Path, env: str) -> tuple[str, str]:
@@ -149,6 +153,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
     shown: set[str] | None = None
     requested: set[tuple[str, str]] = set()
     told: set[str] = set()
+    checked = {"", revision}
     failures, failure = 0, ""
     while _clock() < deadline:
         listed = [
@@ -166,8 +171,10 @@ def wait_for_flux(instance: Path, env: str) -> int:
             failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
             # Flux holds another commit: it hasn't fetched this one yet, or a push since has moved the branch on.
-            if _fetched(sources) not in ("", revision):
+            if (held := _fetched(sources)) not in checked:
                 moved, applies, error = _target(instance, env)
+                if moved:
+                    checked |= {held, moved}
                 if moved and moved != revision:
                     print(f"up: a push moved the branch Flux reads to {moved[:12]}; waiting for it, not {revision[:12]}", flush=True)
                     if error:

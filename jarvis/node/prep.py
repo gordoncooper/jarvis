@@ -480,7 +480,7 @@ def rename_inventory_host(text: str, old: str, new: str) -> str:
 
 
 def apply_env_edits(repo: Path, env: str, old_host: str, new_host: str, ssh_user: str) -> bool:
-    """Record the host's new name and the Ansible user where the env has neither; whether that changed a file."""
+    """Rename the host in the inventory, and record the Ansible user if none is; whether that changed a file."""
     inventory = repo / "envs" / env / "inventory" / "hosts.yml"
     cluster = repo / "envs" / env / "values" / "cluster-vars.yaml"
     for path in (inventory, cluster):

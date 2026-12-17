@@ -19,8 +19,9 @@ the upgrade.
 - `jarvis env add` of a removed env refuses before it makes or prints a key, and goes on with `--new-restic-password`.
 - `jarvis up` follows a push that lands while it waits, where it waited 20 minutes for the commit before it.
 - Messages fit the moment: `up`'s missing deploy key, `doctor`'s unreadable repository (the HTTPS setting),
-  `--rotate deploy-key`'s next step for a first key, and `node prep` with no terminal or nothing to record. Printed
-  commands carry `--env` and the path of core's `kubectl`, and Ctrl-C ends a command with one line and exit code 130.
+  `--rotate deploy-key`'s next step for a first key, and `node prep` with no terminal or nothing to record. The
+  commands they print to paste carry `--env` and the path of core's `kubectl`. Ctrl-C ends a command with one line and
+  exit code 130.
 
 ## v0.8.11
 
