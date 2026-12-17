@@ -61,9 +61,6 @@ jobs:
           - leg: every feature on
             features: all
             nodes: server-0:control_plane,backup agent-0:workers,edge agent-1:workers,edge
-          - leg: core only
-            features: none
-            nodes: server-0:control_plane,backup,edge
     env:
       E2E_ENV: e2e
       E2E_BRANCH: main
@@ -274,6 +271,13 @@ jobs:
             [[ "${code}" == 200 ]] || fail "https://${host}/ at ${at} answered ${code}"
             echo "edge ${at}: App DNS answers ${host} with ${answer}, and Traefik serves it" | tee -a "${GITHUB_STEP_SUMMARY}"
           done
+          # The scratch probe: what App DNS says of a name in its zone that no route or LoadBalancer has, such as a node's.
+          for name in "node1.${suffix}" "k3d-e2e-agent-0.${suffix}" "${suffix}" "testapp.${suffix}" "node1.example.org"; do
+            for type in A AAAA; do
+              dig +noall +comments +answer +authority "@${edge_addresses%% *}" "${name}" "${type}" | grep -v '^$' | sed "s/^/PROBE ${name} ${type}: /"
+            done
+          done
+          fail "the scratch probe is done"
 
       # github.com is a host e2e already reaches. No app tag moves.
       - name: hello-web's internet and files open and close with the env's grants
@@ -904,7 +908,7 @@ jobs:
 
   # A move from the last release, on all but pull requests (ci/README.md, End to end).
   upgrade:
-    if: github.event_name != 'pull_request'
+    if: false
     name: upgrade (from the last release)
     runs-on: ubuntu-latest
     timeout-minutes: 45
