@@ -16,10 +16,25 @@ What keeps a running env current; `<env>` is its name. Restoring and rebuilding:
 Each env moves on its own PR, one release at a time.
 
 1. Read the release's **Upgrading** in `CHANGELOG.md`, and do its steps that come before the move.
-2. Merge the PR once green. Renovate's core PR sets `core_git_ref` and renders; by hand, set `core_git_ref` to `refs/tags/<tag>` and run `jarvis render`.
+2. Merge the PR once green; [one that stays red](#a-renovate-pr-that-stays-red) waits for you. Renovate's core PR sets `core_git_ref` and renders; by hand, set `core_git_ref` to `refs/tags/<tag>` and run `jarvis render`.
 3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It applies the hosts' side, asks Flux to apply the new core at once, and verifies. **Upgrading**'s steps on the cluster come after it.
 
 Skipping releases means applying each skipped release's **Upgrading**, oldest first, and k3s one minor at a time. The installed `jarvis` needn't move with the pin, since it hands each command on an env to the release that env pins; only a release that adds a command needs its own CLI installed (the Quickstart's `uv tool install` at the tag).
+
+### A Renovate PR that stays red
+
+A PR waits for you when its release needs a decision CI can't make. The failing check names what is missing:
+
+| The PR brings | What makes it green |
+| --- | --- |
+| A core release that changes a value your env sets | The changes its **Upgrading** lists for the env's files |
+| An app release that asks for something risky, or no longer asks for what you granted | The grant it names, added to or taken out of `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
+| An app release with a new `backup: true` volume | The credential `jarvis secrets --env <env>` seals ([Its backups](add-a-hosted-app.md#its-backups)) |
+| An app release whose file holds a field your core doesn't know | Nothing on this PR: merge the env's core PR first, then tick this one's rebase box |
+
+Commit on the PR's own branch: `git fetch`, `git switch <branch>`, make the change, then `jarvis render --env <env>`, `jarvis validate --env <env>`, commit and push. `jarvis` runs the release that branch pins. Renovate leaves a branch alone once you've pushed to it.
+
+Without the [render App](deploy.md#renovate-and-ci), every PR that moves an env's pin waits for that render too.
 
 ## Nodes
 
