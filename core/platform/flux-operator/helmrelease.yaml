@@ -14,9 +14,12 @@ spec:
   chartRef:
     kind: OCIRepository
     name: flux-operator
+  # The operator runs before this installs (the role applies its chart), and install remediation would uninstall it.
+  # This retries a failed install as an upgrade instead.
   install:
-    remediation:
-      retries: 3
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
   upgrade:
     remediation:
       retries: 3
