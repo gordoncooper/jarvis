@@ -7,7 +7,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
+from referencing import Registry, Resource
 
 from jarvis.paths import PRODUCT_ROOT
 
@@ -25,7 +26,8 @@ def schema(name: str | Path) -> dict[str, Any]:
 @cache
 def _validator(name: str | Path) -> Draft202012Validator:
     Draft202012Validator.check_schema(schema(name))
-    return Draft202012Validator(schema(name))
+    # A host's eviction-hard refers to the env's, in cluster-vars' schema.
+    return Draft202012Validator(schema(name), registry=Resource.from_contents(schema(CLUSTER_VARS)) @ Registry())
 
 
 @cache
@@ -47,9 +49,15 @@ def defaults(name: str | Path) -> dict[str, Any]:
     return {key: spec["default"] for key, spec in schema(name)["properties"].items() if "default" in spec}
 
 
+def _message(error: ValidationError) -> str:
+    """What is wrong, and for a refused name what its schema says a name is, since a pattern alone says little."""
+    says = error.schema.get("description") if "propertyNames" in error.absolute_schema_path and isinstance(error.schema, dict) else None
+    return f"{error.message}. {says}" if says else error.message
+
+
 def problems(name: str | Path, data: Any, rel_path: str) -> list[str]:
     """Each way data breaks schema <name>, as '<rel_path>: <where>: <message>'."""
     return [
-        f"{rel_path}: {'.'.join(map(str, error.absolute_path)) or '(top level)'}: {error.message}"
+        f"{rel_path}: {'.'.join(map(str, error.absolute_path)) or '(top level)'}: {_message(error)}"
         for error in sorted(_validator(name).iter_errors(data), key=lambda item: list(map(str, item.absolute_path)))
     ]

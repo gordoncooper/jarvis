@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -16,6 +15,7 @@ import yaml
 
 from jarvis.apps import values as _apps
 from jarvis.paths import PRODUCT_ROOT, git_env
+from jarvis.schema import values as _values
 
 HOSTING = PRODUCT_ROOT / "core" / "feature" / "app-hosting"
 CRD_FILE = HOSTING / "crd" / "app-crd.yaml"
@@ -23,10 +23,17 @@ APP_FILE = "app.yaml"
 DEPLOY_DIR = "deploy"
 API_VERSION = "hosting.jarvis.io/v1alpha1"
 KIND = "App"
-APP_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$")
 # ${app_host}'s zone in the folder check: app-file holds a route's hostname to <name>[-<entry>].apps.,
 # and app-grants, which the cluster alone runs, holds the rest to the env's.
 FOLDER_ZONE = "env.invalid"
+# What makes a folder a kustomization, to kustomize and Flux alike.
+_KUSTOMIZATION_FILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
+
+
+def name_problem(name: str) -> str:
+    """Why name can't be an app's, in the words of its one rule, the schema of values/apps.yaml; nothing when it can."""
+    rule = _values.schema(HOSTING / "values.schema.json")["properties"]["apps"]["propertyNames"]
+    return "" if re.fullmatch(rule["pattern"], name) else rule["description"]
 
 
 def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None,
@@ -37,10 +44,8 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
         return [f"{folder}: not a folder"]
     name = folder.name
     errors: list[str] = []
-    if not APP_NAME.fullmatch(name):
-        errors.append(
-            f"{name}: an app's folder name is its name, a DNS label of at most 59 characters (app-<name> is its namespace)"
-        )
+    if problem := name_problem(name):
+        errors.append(f"{name}: {problem}")
     app_path = folder / APP_FILE
     if not app_path.is_file():
         return [*errors, f"{name}: missing {APP_FILE}; nothing of an app deploys without its app file"]
@@ -141,47 +146,34 @@ def _schema_problems(app: str, k3s: str) -> tuple[str, ...]:
     return tuple(kubeconform([yaml.safe_load(CRD_FILE.read_text(encoding="utf-8")), json.loads(app)], k3s))
 
 
-# The cluster builds an app's deploy/ with remote bases off (Flux's multi-tenancy lockdown), so
-# kustomize here fetches nothing either: git takes no transport at all, and every HTTP fetch goes
-# to a proxy that refuses it, so an app's folder can't make validate and render clone with the
-# operator's git credentials. Go sends no loopback address to a proxy, so a resource at
-# http://127.0.0.1/ or http://localhost/ is still read from the controller itself.
-_NO_REMOTE = {"GIT_ALLOW_PROTOCOL": "none", "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
-              "https_proxy": "", "http_proxy": "", "NO_PROXY": "", "no_proxy": ""}  # fmt: skip
+def _kustomizations(folder: Path) -> list[Path]:
+    """The folders Flux hands kustomize as a kustomization: folder, or if it isn't one, each nearest one below it."""
+    if any((folder / file).is_file() for file in _KUSTOMIZATION_FILES):
+        return [folder]
+    return [found for child in sorted(folder.iterdir()) if child.is_dir() for found in _kustomizations(child)]
 
 
 def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[list[dict], str | None]:
-    """deploy/'s objects as the app's Kustomization applies them, in app-<name>."""
+    """deploy/'s objects as the app's own Flux Kustomization builds them from its source, which holds deploy/ alone, without links."""
+    from jarvis.checks import flux_build
     from jarvis.checks.rendered import _tool
 
-    if not deploy.is_dir():
+    if deploy.is_symlink() or not deploy.is_dir():
         return [], f"missing; the app's objects live in {DEPLOY_DIR}/"
-    if (deploy / "kustomization.yaml").is_file():
-        kustomize = shutil.which("kustomize")
-        if kustomize is None:
-            return [], "has a kustomization.yaml, and kustomize is not on PATH"
-        proc = subprocess.run([kustomize, "build", str(deploy)], capture_output=True, text=True, check=False,
-                              env={**git_env(), **_NO_REMOTE})  # fmt: skip
-        if proc.returncode != 0:
-            return [], f"kustomize build failed (remote resources are off, as on the cluster): {proc.stderr.strip()}"
-        texts = [proc.stdout]
-    else:
-        texts = [
-            path.read_text(encoding="utf-8")
-            for path in sorted(deploy.rglob("*"))
-            if path.is_file() and path.suffix in {".yaml", ".yml"}
-        ]
-    proc = subprocess.run([_tool("flux"), "envsubst", "--strict"], input="\n---\n".join(texts), capture_output=True, text=True,
-                          check=False, env={"PATH": os.environ.get("PATH", ""), **network, "app_host": f"{name}.apps.{FOLDER_ZONE}"})  # fmt: skip
-    if proc.returncode:
-        return [], f"Flux's substitution failed: {proc.stderr.strip()}"
-    try:
-        docs = [doc for doc in yaml.safe_load_all(proc.stdout) if doc is not None]
-    except yaml.YAMLError as exc:
-        return [], f"invalid YAML: {exc}"
-    if not all(isinstance(doc, dict) for doc in docs):
-        return [], "holds a YAML document that is not an object"
-    return [{**doc, "metadata": {**(doc.get("metadata") or {}), "namespace": f"app-{name}"}} for doc in docs], None
+    wiring = (HOSTING / "app-deploy" / "deploy.yaml").read_text(encoding="utf-8").replace("${app_name}", name)
+    kustomization = next(doc for doc in yaml.safe_load_all(wiring) if flux_build.is_flux_kustomization(doc))
+    with tempfile.TemporaryDirectory(prefix="jarvis-app-") as work:
+        stage = Path(work) / name / DEPLOY_DIR
+        shutil.copytree(deploy, stage, ignore=lambda folder, names: [item for item in names if Path(folder, item).is_symlink()])
+        # The flux CLI reads any file a kustomization names, where the cluster's Flux reads its source alone. kustomize refuses
+        # a file outside the kustomization's folder, so it goes first: no app puts the operator's own files in its objects.
+        for folder in _kustomizations(stage):
+            proc = subprocess.run([_tool("kustomize"), "build", str(folder)], capture_output=True, text=True, check=False,
+                                  env={**git_env(), **flux_build.NO_REMOTE})  # fmt: skip
+            if proc.returncode:
+                reason = proc.stderr.strip().replace(f"{work}/", "")
+                return [], f"kustomize build failed (it reads nothing remote, and no file outside its folder): {reason}"
+        return flux_build.build(Path(work), kustomization, {**network, "app_host": f"{name}.apps.{FOLDER_ZONE}"})
 
 
 def stand_in_crd(group: str, version: str, kind: str) -> dict:

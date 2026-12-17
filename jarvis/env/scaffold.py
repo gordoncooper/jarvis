@@ -25,7 +25,6 @@ from jarvis.secrets import age as _age
 KIT = Path(__file__).resolve().parents[1] / "kit"
 EXAMPLE_APPS = KIT / "examples-apps.yaml"
 
-ROLES = ("control_plane", "workers", "backup", "edge", "gpu")
 # One node with every role but gpu: the smallest whole cluster.
 SINGLE_NODE_ROLES = ("control_plane", "workers", "backup", "edge")
 # The working key's path when neither --age-key-file nor SOPS_AGE_KEY_FILE names one: init's
@@ -38,7 +37,8 @@ DEFAULT_KEY_FILE = f"{KEY_DIR}/keys.txt"
 def env_key_file(name: str) -> str:
     """The working key env add makes for a new env when --age-key-file names none."""
     return f"{KEY_DIR}/{name}.txt"
-_HOST = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?")
+
+
 _GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/]+?)(?:\.git)?")
 
 
@@ -55,15 +55,10 @@ class Node:
     def parse(cls, text: str, *, only: bool) -> Node:
         """<name>, or <name>:<role>,<role>. A lone node with no roles gets every role but gpu."""
         name, _, roles = text.partition(":")
-        if not _HOST.fullmatch(name):
-            raise ScaffoldError(f"not a host name: {name!r}")
-        picked = tuple(role for role in roles.split(",") if role) if roles else ()
-        unknown = [role for role in picked if role not in ROLES]
-        if unknown:
-            raise ScaffoldError(f"{name}: unknown role {', '.join(unknown)} (roles: {', '.join(ROLES)})")
+        picked = tuple(role for role in roles.split(",") if role)
         if not picked:
             if not only:
-                raise ScaffoldError(f"{name}: give its roles, <name>:<role>,<role> (roles: {', '.join(ROLES)})")
+                raise ScaffoldError(f"{name}: give its roles, <name>:<role>,<role> (--help lists them)")
             picked = SINGLE_NODE_ROLES
         return cls(name, picked)
 
@@ -90,26 +85,24 @@ class EnvSpec:
     core_ref: str = ""
 
     def check(self) -> None:
+        # Reads the schemas as it loads, which the installed CLI lacks until a core checkout runs it.
+        from jarvis.schema import env as _env
+
         if not env_name_ok(self.name):
             raise ScaffoldError(f"env name {self.name!r} is not a DNS label (lowercase letters, digits, -)")
-        if not self.nodes:
-            raise ScaffoldError("give at least one --node")
-        held = {role for node in self.nodes for role in node.roles}
-        for role in ("control_plane", "backup"):
-            count = sum(role in node.roles for node in self.nodes)
-            if count != 1:
-                raise ScaffoldError(f"exactly one node needs the {role} role, found {count}")
-        # The schema's rule: one control plane, one backup host, at least one edge host.
-        if "edge" not in held:
-            raise ScaffoldError("no node holds the edge role")
         unknown = [name for name in self.features if name not in _features.known()]
         if unknown:
             raise ScaffoldError(f"this core ships no feature {', '.join(unknown)} (known: {', '.join(_features.known())})")
-        # The values as they will be written, held to the schema before the first write.
-        try:
-            problems = _values.problems(_values.CLUSTER_VARS, yaml.safe_load(cluster_vars(self)), "values/cluster-vars.yaml")
-        except yaml.YAMLError as exc:
-            problems = [f"values/cluster-vars.yaml would not be YAML: {exc}"]
+        # Each file as it will be written, held before the first write to the rules jarvis validate holds it to.
+        problems = []
+        files = (("values/cluster-vars.yaml", _values.CLUSTER_VARS, cluster_vars(self)), ("inventory/hosts.yml", "hosts", hosts(self)))
+        for rel, name, text in files:
+            try:
+                data = yaml.safe_load(text)
+            except yaml.YAMLError as exc:
+                problems.append(f"{rel} would not be YAML: {exc}")
+                continue
+            problems += _values.problems(name, data, rel) or (_env.hosts_problems(data, rel) if name == "hosts" else [])
         if problems:
             raise ScaffoldError(f"the schema refuses the env's values: {'; '.join(problems)}")
 

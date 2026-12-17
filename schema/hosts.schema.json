@@ -59,15 +59,14 @@
               "k3s_kubelet_eviction_hard": {
                 "description": "This host's kubelet eviction-hard, in place of the env's. The env's node memory reserve still applies.",
                 "type": "string",
-                "minLength": 1
+                "$ref": "cluster-vars.schema.json#/properties/k3s_kubelet_eviction_hard"
               }
             }
           },
           "propertyNames": {
-            "description": "A hostname, not an IP address.",
-            "not": {
-              "pattern": "^[0-9.]+$|:"
-            }
+            "description": "A host's name, not an IP address: letters, digits, dots and dashes.",
+            "type": "string",
+            "pattern": "^(?![0-9.]+$)[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$"
           }
         }
       }

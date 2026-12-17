@@ -517,14 +517,3 @@ def test_node_memory_reserve_sets_the_kubelet_eviction_threshold(
     assert run.returncode == 0, run.output
     reserves = ["kube-reserved=cpu=100m,memory=128Mi", "system-reserved=cpu=100m,memory=128Mi"]
     assert _kubelet_args(tmp_path, "node") == [[*reserves, f"eviction-hard={eviction}"]] * 2
-
-
-def test_node_memory_reserve_refuses_what_it_cannot_apply(tmp_path: Path) -> None:
-    """An eviction-hard memory.available it cannot compare stops the render and writes no config."""
-    bad = "k3s_kubelet_eviction_hard: memory.available<lots\nnode_memory_reserve_percent: 10\n"
-    run = _render_configs(tmp_path, {"node": {"k3s_node_memtotal_mb": 16384}}, **yaml.safe_load(_RESERVES + bad))
-    assert run.returncode != 0 and failed_task(run) == (
-        "ansible.builtin.template",
-        "Task failed: The filter plugin 'with_memory_reserve' failed: eviction-hard memory.available<lots is not a quantity or a percent",
-    ), run.output
-    assert not list(tmp_path.glob("node-*"))

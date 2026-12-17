@@ -192,12 +192,13 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     cluster_rel = _rel(cluster_path, repo_root)
 
     errors.extend(f"{cluster_rel}: {problem}" for problem in _cluster_vars_problems(cluster_vars, name))
-    errors.extend(_hosts_problems(docs["inventory/hosts.yml"], _rel(env_dir / "inventory" / "hosts.yml", repo_root)))
+    errors.extend(hosts_problems(docs["inventory/hosts.yml"], _rel(env_dir / "inventory" / "hosts.yml", repo_root)))
     switches = switches_problems(env_dir, repo_root)
     errors.extend(switches)
     if not switches:
         errors.extend(feature_problems(env_dir, cluster_vars))
     errors.extend(_sealed_problems(env_dir, repo_root, cluster_path))
+    _warn_unread_values(env_dir)
     # Every sealed file opens for exactly the env's recipients: the working and recovery keys.
     errors.extend(_recipients.problems(repo_root, env_dir))
     if errors:
@@ -231,7 +232,7 @@ def _known_hosts_problems(value: str, root_url: str) -> list[str]:
     return [] if host is None or host in hosts else [f"flux_known_hosts holds no key for {host}, the host of flux_git_repo_url"]
 
 
-def _hosts_problems(data: dict[str, Any], rel: str) -> list[str]:
+def hosts_problems(data: dict[str, Any], rel: str) -> list[str]:
     """Across hosts: exactly one control_plane and one backup host, and at least one edge host."""
     roles = [role for host in data["all"]["hosts"].values() for role in host["node_roles"]]
     errors = [
@@ -289,6 +290,14 @@ def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
         if problems := _features.hook(name, "problems"):
             errors.extend(problems(env_dir, cluster_vars))
     return errors
+
+
+def _warn_unread_values(env_dir: Path) -> None:
+    """A WARN for each file under values/ that neither core nor a listed feature reads: a mistyped name, say."""
+    read = {*_FILES, _switches.SWITCHES_FILE, *(f"values/{_features.ROWS[name].settings}" for name in _switches.listed(env_dir))}
+    for path in sorted((env_dir / "values").rglob("*")):
+        if path.is_file() and (rel := path.relative_to(env_dir).as_posix()) not in read:
+            _apps.warn(f"envs/{env_dir.name}/{rel}: neither core nor a feature that {_switches.SWITCHES_FILE} lists reads it", "env-schema")
 
 
 def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:
@@ -372,10 +381,16 @@ def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:
 
 
 def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list[str]:
-    """Each listed feature's sealed files and what its secrets hook says it lacks; a sealed file nothing reads fails."""
+    """Each listed feature's sealed files and what its secrets hook says it lacks; a file that isn't sealed, or that nothing reads, fails."""
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [
+        f"{name}: {_rel(path, repo_root)} is not a sealed *.sops.yaml, and a secret can't be taken back once it is pushed:"
+        f" seal it with jarvis encrypt --env {name} --name <name> <manifest>, and keep it out of secrets/"
+        for path in sorted(secrets.rglob("*"))
+        if not path.is_dir() and not path.name.endswith(".sops.yaml")
+    ]
+    errors += [
         f"{name}: {_switches.SWITCHES_FILE} lists {feature}, missing required file {_rel(secrets / file, repo_root)};"
         f" seal it with jarvis encrypt --env {name} --name {file.removesuffix('.sops.yaml')} <manifest>"
         for feature, file in _feature_sealed(env_dir)

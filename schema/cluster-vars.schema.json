@@ -122,9 +122,9 @@
       "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
     },
     "k3s_kubelet_eviction_hard": {
-      "description": "kubelet eviction-hard. Its memory.available is raised to node_memory_reserve_percent when that is larger. A host may override it.",
+      "description": "kubelet eviction-hard: entries such as memory.available<500Mi, comma-separated, each threshold a Kubernetes quantity (500Mi) or a percent (10%). Its memory.available is raised to node_memory_reserve_percent when that is larger. A host may override it.",
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "^(\\s*[a-zA-Z.]+\\s*<\\s*[0-9]+(\\.[0-9]+)?([KMGTPE]i|[kMGTPE]|[eE][0-9]+|%)?\\s*(,|$))+$"
     },
     "k3s_kubelet_kube_reserved": {
       "description": "kubelet kube-reserved, without the kube-reserved= prefix. A host may override it.",

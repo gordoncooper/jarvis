@@ -530,8 +530,9 @@ _NO_DEFAULT = ("hello-web/deploy/hello-web.yaml", "${need_files:=files.invalid}"
                      " (egress.internet), which stays closed until the env grants internet\nWARN apps: envs/env-00/values/apps.yaml:"
                      " hello-web v0.3.1: needs files, which nobody provides: grant provide files <app>:<named port>, or provide files"
                      " <cidr> <port>/<TCP|UDP>\n", id="internet-and-need-closed"),
-        pytest.param("hello-web", ["internet"], _NO_DEFAULT, ["envs/env-00/values/apps.yaml: hello-web v0.3.1: hello-web/deploy: Flux's"
-                     ' substitution failed: ✗ variable not set (strict mode): "need_files"'], "", id="need-read-with-no-default"),
+        pytest.param("hello-web", ["internet"], _NO_DEFAULT, ["envs/env-00/values/apps.yaml: hello-web v0.3.1: hello-web/deploy: flux build"
+                     " app-hello-web failed: ✗ var substitution failed for 'hello-web': envsubst error: variable substitution failed:"
+                     ' variable not set (strict mode): "need_files"'], "", id="need-read-with-no-default"),
         pytest.param("notes", ["internet"], None, ["envs/env-00/values/apps.yaml: notes v0.3.1: grants: internet: the app's file does"
                      " not ask for it; remove the grant"], "", id="grant-without-ask"),
         pytest.param("notes", [], _ASKS_ROOT, ["envs/env-00/values/apps.yaml: notes v0.3.1: asks for risky.root, which the env"

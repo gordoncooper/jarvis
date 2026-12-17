@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import runpy
@@ -12,6 +13,7 @@ import pytest
 import yaml
 
 import jarvis.schema.env as env_schema
+from jarvis.apps import values as _apps
 from jarvis.features import ROWS, folder
 from jarvis.node import site
 from jarvis.render import env as render
@@ -20,6 +22,7 @@ from jarvis.schema.env import ValidationError, validate_env_tree, validate_one_e
 from jarvis.secrets import age, encrypt, mint
 from support import (
     FIXTURE_RECIPIENT,
+    REPO_ROOT,
     SEALED_PLACEHOLDER,
     _valid_cluster_vars,
     _write_env,
@@ -71,6 +74,10 @@ def _no_match(key: str, value: str) -> str:
         pytest.param({"dns_suffix": "home.local"}, _no_match("dns_suffix", "home.local"), id="dns-suffix-local"),
         pytest.param({"core_git_repo_url": "https://github.com/example-owner/example-core/"},
                      _no_match("core_git_repo_url", "https://github.com/example-owner/example-core/"), id="core-url-trailing-slash"),
+        pytest.param({"k3s_kubelet_eviction_hard": "memory.available<500mb"}, _no_match("k3s_kubelet_eviction_hard", "memory.available<500mb"),
+                     id="eviction-not-a-quantity"),
+        pytest.param({"k3s_kubelet_eviction_hard": "nodefs.available<10%,memory.available<"},
+                     _no_match("k3s_kubelet_eviction_hard", "nodefs.available<10%,memory.available<"), id="eviction-without-a-threshold"),
         pytest.param({"jarvis_env": "env-other"}, "jarvis_env must match the env directory name (env-test)",
                      id="jarvis-env-not-the-folder"),
         pytest.param({"time_zone": "Not/AZone"}, "time_zone must be an IANA time zone", id="time-zone-unknown"),
@@ -107,6 +114,22 @@ def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: d
     resolved = validate_env_tree(tmp_path)
     assert resolved == {"env-test": {**DEFAULTS, **cluster_vars}}
     assert not set(OPTIONAL_KEYS) & (resolved["env-test"].keys() - cluster_vars.keys())
+
+
+# The largest reserve, in percent of 16 GiB, under which each threshold still stands.
+@pytest.mark.parametrize(
+    ("threshold", "percent"),
+    [("500Mi", 3), ("1.5Gi", 9), ("1600000Ki", 9), ("2G", 11), ("2e9", 11), ("2000M", 11), ("2000000k", 11), ("2000000000", 11), ("12.5%", 12)],
+)
+def test_site_reads_every_threshold_validate_passes(monkeypatch: pytest.MonkeyPatch, threshold: str, percent: int) -> None:
+    """jarvis site stops on an eviction threshold jarvis validate passes, or reads it as another size beside the node's reserve."""
+    monkeypatch.syspath_prepend(REPO_ROOT / "infra" / "ansible" / "roles" / "k3s" / "filter_plugins")
+    reserve = importlib.import_module("memory_reserve").with_memory_reserve
+    for text in (f"memory.available<{threshold}", f"nodefs.available<10%, memory.available < {threshold},"):
+        assert _values.cluster_var_ok("k3s_kubelet_eviction_hard", text)
+        kept = [entry.strip() for entry in text.split(",") if entry]
+        assert reserve(text, 16384, percent) == ",".join(kept)
+        assert reserve(text, 16384, percent + 1) == ",".join([*kept[:-1], f"memory.available<{percent + 1}%"])
 
 
 @pytest.mark.parametrize(
@@ -168,6 +191,14 @@ def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: s
     assert _problems(tmp_path) == [f"envs/env-test/inventory/hosts.yml: {problem}"]
 
 
+def test_a_hosts_own_eviction_hard_is_held_to_the_envs_rule(tmp_path: Path) -> None:
+    """A host's eviction-hard passes validate in a form the env's may not have, and stops jarvis site."""
+    host = "{node_roles: [control_plane, backup, edge], k3s_kubelet_eviction_hard: 'memory.available<100MB'}"
+    _write_env(tmp_path, hosts_yml=f"all: {{hosts: {{node.example: {host}}}}}\n")
+    assert _problems(tmp_path) == ["envs/env-test/inventory/hosts.yml: all.hosts.node.example."
+                                   + _no_match("k3s_kubelet_eviction_hard", "memory.available<100MB")]
+
+
 @pytest.mark.parametrize(
     ("change", "features", "rel", "message"),
     [
@@ -208,6 +239,33 @@ def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
     (env / rel).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
     assert _problems(tmp_path) == [f"env-test: envs/env-test/{rel} is sealed but nothing reads it: no rendered Kustomization lists it;"
                                    " run jarvis render --env env-test, then delete it if it is still unread, or enable what uses it"]
+
+
+@pytest.mark.parametrize("rel", ["alerts-notify.yaml", "app-notes/token.yml", ".k3s-token.sops.yaml.swp"], ids=["unsealed", "in-a-folder", "an-editors"])
+def test_secrets_holds_sealed_files_alone(tmp_path: Path, rel: str) -> None:
+    """A file under an env's secrets/ that isn't a sealed *.sops.yaml passes, so a plaintext Secret is pushed; or notes elsewhere in the env fail."""
+    env = _write_env(tmp_path)
+    (env / "NOTES.md").write_text("mine\n", encoding="utf-8")
+    assert _problems(tmp_path) == []
+    (env / "secrets" / rel).parent.mkdir(exist_ok=True)
+    (env / "secrets" / rel).write_text("kind: Secret\n", encoding="utf-8")
+    assert _problems(tmp_path) == [f"env-test: envs/env-test/secrets/{rel} is not a sealed *.sops.yaml, and a secret can't be taken back once it is"
+                                   " pushed: seal it with jarvis encrypt --env env-test --name <name> <manifest>, and keep it out of secrets/"]
+
+
+def test_a_values_file_nothing_reads_warns_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A mistyped values file, or a switched-off feature's, goes unsaid, or fails the env, or a file that is read warns."""
+    env = _write_env(tmp_path)
+    set_switches(env, features=["alerts"])
+    (env / "secrets" / "alerts-notify.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
+    for name in ("alerts.yaml", "alert.yaml", "apps.yaml"):
+        (env / "values" / name).write_text("{}\n", encoding="utf-8")
+    _apps.warn.cache_clear()
+    capsys.readouterr()
+    assert (_problems(tmp_path), _problems(tmp_path, "env-test")) == ([], [])
+    assert capsys.readouterr().err.splitlines() == [
+        f"WARN env-schema: envs/env-test/values/{name}: neither core nor a feature that values/switches.yaml lists reads it"
+        for name in ("alert.yaml", "apps.yaml")]
 
 
 def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:
