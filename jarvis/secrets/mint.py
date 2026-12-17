@@ -363,11 +363,11 @@ def _git_records(rel: str) -> bool:
     return bool(history.stdout.strip())
 
 
-def refuse_recorded(rel: str) -> None:
-    """Stop before a new backup password takes the place of one git already records at rel."""
+def refuse_recorded(rel: str, anyway: str) -> None:
+    """Stop before a new backup password takes the place of one git already records at rel; anyway: the command that makes it."""
     if _git_records(rel):
-        raise SystemExit(f"refusing to recreate {rel} because git already records it: restore it from git's history, or run jarvis"
-                         " secrets or jarvis env add with --new-restic-password, whose new one opens no existing repository")
+        raise SystemExit(f"refusing to recreate {rel} because git already records it: restore it from git's history, or run"
+                         f" {anyway}: the new password opens no existing repository")
 
 
 def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
@@ -375,7 +375,7 @@ def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
     repo = _repo_root()
     restic = _sops.secret_path(repo, env, "backups-restic")
     if not restic.exists() and not new_restic_password:
-        refuse_recorded(restic.relative_to(repo).as_posix())
+        refuse_recorded(restic.relative_to(repo).as_posix(), f"jarvis secrets --env {env} --new-restic-password")
     ca_secret = _secrets_dir(env) / CA_SECRET_FILENAME
     ca_root = _ca_root_path(env)
     others = [ca_root] + [
@@ -443,7 +443,7 @@ def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None, new_
         if path.exists():
             continue
         if not new_restic_password:
-            refuse_recorded(path.relative_to(repo).as_posix())
+            refuse_recorded(path.relative_to(repo).as_posix(), f"jarvis secrets --env {env} --new-restic-password")
         missing.append((spec, path))
     sops = (sops_bin or _sops.require_sops()) if missing else ""
     created: list[str] = []

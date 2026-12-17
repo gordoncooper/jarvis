@@ -246,7 +246,7 @@ def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Pat
     os.environ.pop("INSTANCE")
     with pytest.raises(SystemExit) as refused:
         _lab(dest)
-    assert str(refused.value).startswith("refusing to recreate envs/lab/secrets/backups-restic.sops.yaml because git already records it: ")
+    assert str(refused.value).endswith(", or run this again with --new-restic-password: the new password opens no existing repository")
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
     assert _lab(dest, "--new-restic-password") == 0
     assert (dest / "envs" / "lab" / "secrets" / "backups-restic.sops.yaml").is_file()

@@ -159,8 +159,7 @@ def scheduled_job(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now
 
 
 def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:
-    """Every backed-up volume's source and the etcd copy's CronJob, once no rebuild hold pauses them. judged: the namespaces a
-    listed feature's own checks read for volumes with no source. A volume outside those and core's is the operator's: it only warns."""
+    """Every backed-up volume's source and the etcd copy's CronJob, with no rebuild hold; outside core's and judged's namespaces a volume only warns."""
     kubectl_line = kubectl_command(kubeconfig_for(env))
     hold = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
     if hold.returncode == 0:
@@ -195,7 +194,8 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
         except CheckError as exc:
             if namespace in ours:
                 raise
-            warnings.append(f"{exc}; core backs up only its own namespaces and listed apps: annotate the claim backup: none if that is meant")
+            warnings.append(f"{exc}; core backs up only its own namespaces and listed apps: annotate the claim backup: none if"
+                            f" that is meant, or run jarvis app remove <name> --env {env} if the env dropped the app")
             continue
         # freshness only notes a first sync that isn't done.
         if note and (failed := _failed_attempts(kubectl, namespace, name, kubectl_line)):

@@ -153,7 +153,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
     shown: set[str] | None = None
     requested: set[tuple[str, str]] = set()
     told: set[str] = set()
-    checked = {"", revision}
+    seen = ""
     failures, failure = 0, ""
     while _clock() < deadline:
         listed = [
@@ -171,10 +171,12 @@ def wait_for_flux(instance: Path, env: str) -> int:
             failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)
             # Flux holds another commit: it hasn't fetched this one yet, or a push since has moved the branch on.
-            if (held := _fetched(sources)) not in checked:
+            if (held := _fetched(sources)) == revision:
+                seen = held
+            elif held != seen:
                 moved, applies, error = _target(instance, env)
                 if moved:
-                    checked |= {held, moved}
+                    seen = held
                 if moved and moved != revision:
                     print(f"up: a push moved the branch Flux reads to {moved[:12]}; waiting for it, not {revision[:12]}", flush=True)
                     if error:
