@@ -98,11 +98,14 @@ def check_remote(env_dir: Path) -> list[tuple[str, str]]:
     if proc.returncode == 0:
         return [("PASS", f"flux_git_repo_url {url} is readable")]
     reason = " ".join(line.strip() for line in proc.stderr.splitlines() if line.strip())
+    if not reason:
+        # git ls-remote --exit-code read the repository and found no HEAD.
+        return [("FAIL", f"flux_git_repo_url {url} holds no commit yet: push the env first")]
     where = urlsplit(url)
     # The controller needs no ssh key of its own: Flux reads with the env's deploy key.
     over_https = (f'. To read it over https here: git config --global url."https://{where.hostname}/".insteadOf'
                   f' "ssh://{where.netloc}/"' if where.scheme == "ssh" else "")  # fmt: skip
-    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: {reason or f'git ls-remote exit {proc.returncode}'}{over_https}")]
+    return [("FAIL", f"cannot read flux_git_repo_url {url} from here: {reason}{over_https}")]
 
 
 def check_hosts(env_dir: Path) -> list[tuple[str, str]]:

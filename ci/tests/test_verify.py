@@ -165,6 +165,7 @@ class Cluster:
     source: bool = True
     source_status: dict = field(default_factory=lambda: {"lastSyncTime": "2026-10-31T01:01:00Z",
                                                          "nextSyncTime": "2026-11-01T01:00:00Z"})  # fmt: skip
+    source_of: tuple[str, str] = ("app", "data")
     # When VolSync's source was made: yesterday, just over a first sync's day ago.
     source_created: str = "2026-10-30T11:59:00Z"
     source_paused: bool = False
@@ -320,7 +321,7 @@ class Cluster:
         if read == "get replicationsource -A -o json":
             if self.bad_sources_json:
                 return completed(argv, {"items": "unreadable"})
-            source = {"metadata": {"namespace": "app", "name": "data", "creationTimestamp": self.source_created},
+            source = {"metadata": {"namespace": self.source_of[0], "name": self.source_of[1], "creationTimestamp": self.source_created},
                       "spec": {"paused": self.source_paused}, "status": self.source_status}  # fmt: skip
             return completed(argv, {"items": [source] if self.source else []})
         cronjobs = {"etcd-snapshots": self.etcd, "restic-check": self.check, "restic-offsite": self.offsite}
@@ -662,6 +663,11 @@ _STATES = {
                                 _out(**_HOSTING, freshness=f"WARN backup freshness: {_NOT_CORES}; app/data first sync pending")),
     "hand-made-with-its-own-backups": ({"core": ("kyverno", "platform-backups"), "source_paused": True}, _out(freshness=(
                                        f"WARN backup freshness: app/data: backups paused; {_NOT_CORES.partition('; ')[2]}"))),
+    # The warning holds back nothing: the etcd copy's failure is still the line.
+    "hand-made-beside-a-failed-etcd-copy": ({"pvcs": [("app", "data"), ("app-shop", "db")], "etcd": _cronjob(
+                                             "15 * * * *", "2026-10-31T10:16:00Z", "2026-10-31T11:15:00Z")},
+                                            _out(freshness="FAIL backup freshness: etcd snapshot copy: its latest run failed; no Job of "
+                                                 "etcd-snapshots is left to read; its next run's logs will say")),
     "hand-made-and-cores": ({"source": False, "pvcs": [("app-shop", "db"), ("app", "data")]},
                             _out(freshness="FAIL backup freshness: app/data: no ReplicationSource")),
     # The job that stops what a removed grant no longer admits is judged as a backup job is: every 5 minutes, now 12:00.
@@ -755,20 +761,24 @@ def test_app_dns_that_answers_is_told_from_silence(monkeypatch, server, answers:
     assert verify_platform._answers("192.0.2.10", "testapp.test.example") == answers
 
 
-@pytest.mark.parametrize(("checks", "label", "pvc", "annotations", "outcome"), [
-    pytest.param(verify_backups.backups_checks, "backup freshness", ("app-shop", "db"), {}, None, id="left-to-app-hosting"),
-    pytest.param(verify_apps.apps_checks, "hosted app volumes", ("app-hand-made", "data"), {"backup": "none"}, None, id="unlisted-namespace"),
-    pytest.param(verify_apps.apps_checks, "hosted app volumes", ("app-shop", "data"), {"backup": "none"},
+@pytest.mark.parametrize(("checks", "label", "pvcs", "knobs", "outcome"), [
+    pytest.param(verify_backups.backups_checks, "backup freshness", [("app", "data"), ("app-shop", "db")], {}, None, id="left-to-app-hosting"),
+    # Once it has a source, a listed app's backup is core's to judge, and fails as core's own does.
+    pytest.param(verify_backups.backups_checks, "backup freshness", [("app-shop", "db")], {"source_of": ("app-shop", "db"),
+                 "source_paused": True}, "app-shop/db: backups paused", id="listed-app-failing"),
+    pytest.param(verify_apps.apps_checks, "hosted app volumes", [("app", "data"), ("app-hand-made", "data")],
+                 {"claim_annotations": {"backup": "none"}}, None, id="unlisted-namespace"),
+    pytest.param(verify_apps.apps_checks, "hosted app volumes", [("app", "data"), ("app-shop", "data")], {"claim_annotations": {"backup": "none"}},
                  "app-shop/data: annotated backup: none, and the app file does not declare them backup: false", id="listed-app"),
 ])  # fmt: skip
-def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, checks, label: str, pvc: tuple[str, str],
-                                                        annotations: dict[str, str], outcome: str | None) -> None:
-    """Core's backup check and hosted app volumes judge the wrong volumes: a listed app's goes to both or neither, or an unlisted app- volume with no source passes."""
+def test_a_listed_apps_volumes_are_app_hostings_to_judge(tmp_path: Path, checks, label: str, pvcs: list[tuple[str, str]],
+                                                        knobs: dict, outcome: str | None) -> None:
+    """Core's backup check and hosted app volumes judge the wrong volumes: a listed app's goes to both or neither, its failing backup only warns, or an unlisted app- volume with no source passes."""
     env_dir = write_env_marker(tmp_path, dns_suffix="test.example")
     (env_dir / "values" / "switches.yaml").write_text("features: [app-hosting]\n", encoding="utf-8")
     (env_dir / "values" / "apps.yaml").write_text("repository: https://example.invalid/o/apps\napps:\n  shop:\n    version: v1.0.0\n",
                                                   encoding="utf-8")
-    cluster = Cluster(pvcs=[("app", "data"), pvc], claim_annotations=annotations)
+    cluster = Cluster(pvcs=pvcs, **knobs)
     ctx = Context(tmp_path, "env-test", cluster.kubectl, {"dns_suffix": "test.example"}, NOW, {})
     [check] = [check for _order, name, check in checks(ctx) if name == label]
     try:

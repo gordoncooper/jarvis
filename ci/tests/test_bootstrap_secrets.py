@@ -29,8 +29,8 @@ APP = f"{SECRETS}/app-shop/backups-restic-app-shop.sops.yaml"
 # What a new env's run writes, in order: the k3s tokens first, so a run that fails later leaves them in place.
 CREATED = [K3S, CA, CA_ROOT, RESTIC]
 PRUNE = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
-REFUSAL = ("refusing to recreate {} because git already records it; pass --new-restic-password to mint a new one, which opens no"
-           " existing repository")  # fmt: skip
+REFUSAL = ("refusing to recreate {} because git already records it: restore it from git's history, or run jarvis secrets or jarvis"
+           " env add with --new-restic-password, whose new one opens no existing repository")  # fmt: skip
 RESTIC_REFUSAL = REFUSAL.format(RESTIC)
 # The file's one private-key PEM: gitleaks' private-key rule reads from its BEGIN line to any later "KEY-----".
 KEY_PEM = "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----\n"

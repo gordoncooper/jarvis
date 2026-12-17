@@ -366,8 +366,8 @@ def _git_records(rel: str) -> bool:
 def refuse_recorded(rel: str) -> None:
     """Stop before a new backup password takes the place of one git already records at rel."""
     if _git_records(rel):
-        raise SystemExit(f"refusing to recreate {rel} because git already records it; pass --new-restic-password to mint"
-                         " a new one, which opens no existing repository")
+        raise SystemExit(f"refusing to recreate {rel} because git already records it: restore it from git's history, or run jarvis"
+                         " secrets or jarvis env add with --new-restic-password, whose new one opens no existing repository")
 
 
 def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
