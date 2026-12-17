@@ -11,14 +11,14 @@ How an env's secrets are made, kept, rotated and recovered. Commands run from th
 | `k3s-token` | `server_token` and `agent_token`, which `jarvis site` reads | Refused once any other file exists: the cluster has a token, which the owner seals ([Rebuild a dead node](backups.md#rebuild-a-dead-node)). Keep it as long as any etcd snapshot it encrypts. |
 | `cert-manager-ca` | The internal CA, constrained to `dns_suffix`; its public root is `envs/<env>/ca.crt` | Refused while `ca.crt` exists: [Rotate the CA](#rotate-the-ca) |
 | `backups-restic` | Core's restic password and rest-server login | Refused once git records it; `--new-restic-password` mints one that opens no existing repository |
-| `flux-deploy-key` | The read-only deploy key of an `ssh://` repository | `jarvis secrets --rotate deploy-key` |
-| A feature's own | What its contract's Expects names, sealed with `jarvis encrypt` or minted (an app's backup credential, under `app-<name>/`) | Its contract |
+| `flux-deploy-key` | The read-only deploy key of an `ssh://` repository | `jarvis secrets --rotate deploy-key`, also when its printed half is lost |
+| A feature's own | What its contract's Expects names, sealed with `jarvis encrypt` or minted (an app's backup credential, under `app-<name>/`) | Its contract; an app's credential: [replace it](backups.md#replace-an-apps-backup-credential) |
 
 `jarvis validate` fails a sealed file nothing reads; a feature's own counts as read, listed or not.
 
 ## Age-key custody
 
-Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. `jarvis doctor` warns while an env has only one key; `jarvis secrets --add-recovery-key` adds one. To replace one, say after a missed print: delete its public key, the second on the env's rule, run `jarvis secrets --add-recovery-key`, then commit and push.
+Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. Or make it where you will keep it (`age-keygen -pq=false`) and pass its public half, `--recovery-recipient <age1…>`: no private key is printed then. `jarvis doctor` warns while an env has only one key; `jarvis secrets --add-recovery-key` adds one. To replace one, say after a missed print: delete its public key, the second on the env's rule, run `jarvis secrets --add-recovery-key`, then commit and push.
 
 Prove a copy of either key (the recovery key yearly):
 

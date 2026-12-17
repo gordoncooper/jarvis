@@ -38,14 +38,14 @@ A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicat
 
 ## Pins
 
-Each env pins one core release, and each app one release of its own. Every `jarvis` command runs the core release its env pins, from a cached checkout with that release's own tools when the installed CLI is another, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
+Each env pins one core release, and each app one release of its own. Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools when the installed CLI is another, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
 
 ## Checks
 
 1. **On commit:** the pre-commit hook `jarvis init` installs runs `jarvis validate`, render check included.
 2. **Before any change to a cluster:** `jarvis up` refuses an env that fails validation, and `jarvis site` one that fails the env schema, whatever CI said.
 3. **In the cluster:** a bad commit fails Flux's build, and Flux keeps the last good state applied.
-4. **Once it runs:** `jarvis verify` reads the cluster's state, and `--smoke` also uses each capability once.
+4. **Once it runs:** `jarvis verify` reads the cluster's state. `--smoke` also runs short-lived probes: a certificate, core's admission, and App DNS and app hosting where listed.
 
 CI runs the same `jarvis validate`: a convenience, never the only safety.
 

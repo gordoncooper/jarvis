@@ -31,7 +31,7 @@ export PATH="$HOME/.local/bin:$PATH"
 mise exec uv -- uv tool install "git+https://github.com/gordoncooper/jarvis@$JARVIS_VERSION"
 ```
 
-Both live in `~/.local/bin`, which new shells need on their `PATH` too (on macOS, add the `export` line to `~/.zshrc`).
+Both live in `~/.local/bin`, which new shells need on their `PATH` too (on macOS, add the `export` line to `~/.zshrc`). uv lists the package as `jarvis==0`; `jarvis --version` names the release.
 
 ## 3. Write your repository
 
@@ -50,14 +50,16 @@ More nodes: [nodes.md](nodes.md#shapes). The rest of init's options: `jarvis ini
 
 ## 4. Prepare the node
 
+A login with no password needs your public key in its `~/.ssh/authorized_keys` first, and an SSH key with a passphrase works only from an SSH agent.
+
 ```bash
 jarvis node prep "$NODE" --login-user "$LOGIN"
 ```
 
-It gives `$LOGIN` your SSH key and passwordless `sudo`. It asks four things:
+It gives `$LOGIN` your SSH key and passwordless `sudo`. Run it at a terminal, since it asks four things:
 
 1. Whether to use the recorded Ansible user: press Enter.
-2. Whether to add the node's SSH host key: check the fingerprint against the node's console, then `y`.
+2. Whether to add the node's SSH host key: compare the `SHA256:` of its `ED25519` line with what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints at the node's console, then `y`.
 3. The node's short hostname: press Enter to keep it.
 4. Whether to turn SSH password login off: your choice (`y` is safer).
 
@@ -81,12 +83,12 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then uses each capability once. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
+`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then gets a certificate issued and tries what admission refuses; [a drill](backups.md#drill) proves the backups. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
 
 ## 7. Reach it
 
 - Trust `envs/home/ca.crt` on your devices: it is the root of every certificate the cluster issues.
-- `*.home.lan` must resolve to the node wherever you use it. App DNS, a feature, can answer those names from the node ([turn it on](../core/feature/app-dns/CONTRACT.md#turn-it-on)).
+- Each web name, `testapp.home.lan` and a hosted app's `<app>.apps.home.lan`, must resolve to the node's address wherever you use it. App DNS, a feature, can answer those names from the node ([turn it on](../core/feature/app-dns/CONTRACT.md#turn-it-on)).
 - `https://testapp.home.lan`, the cluster's canary, then answers.
 
 ## Next

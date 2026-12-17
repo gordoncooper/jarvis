@@ -2,8 +2,8 @@
 
 One section per release, newest first. A minor release lists what an env must do to upgrade
 under **Upgrading**. An env pins core with `core_git_ref: refs/tags/<tag>` in
-`values/cluster-vars.yaml` and the core `GitRepository` in `flux/sync.yaml`; moving the pin is
-the upgrade.
+`values/cluster-vars.yaml` and the core `GitRepository` in `flux/sync.yaml`; moving the pin, with
+the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 

@@ -68,7 +68,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
 In the instance repository (`<env>` is the env's name):
 
 1. List `app-hosting` under `features` in `envs/<env>/values/switches.yaml`, once per env.
-2. Add the app to `envs/<env>/values/apps.yaml`, with what it asks for granted ([every key](reference.md)):
+2. Add the app to `envs/<env>/values/apps.yaml` (make the file for the first), with what it asks for granted ([every key](reference.md)):
 
    ```yaml
    repository: https://github.com/<owner>/<apps repository>   # your apps repository
@@ -86,7 +86,7 @@ In the instance repository (`<env>` is the env's name):
    Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
 3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` then waits for the app and checks it.
 
-A new release is a new tag, which the env runs once the entry's `version` moves.
+A new release is a new tag, live when the entry's `version` moves.
 
 ## Its backups
 
@@ -99,7 +99,7 @@ A `backup: true` volume is backed up with the app's own credential while its ent
 
 ### Retire an app
 
-To keep its data, back up each volume first ([Back up a volume now](backups.md#back-up-a-volume-now)), then turn it off as above, deleting `secrets/app-myapp/` with its entry. Git history keeps the credential, which reopens the repositories if the app comes back. Once the data isn't needed, remove `<backup_path>/restic/ns-app-myapp` (the env's `backup_path`) as root on the backup node; until then `restic-check` fails it.
+To keep its data, back up each volume first ([Back up a volume now](backups.md#back-up-a-volume-now)), then turn it off as above, deleting `secrets/app-myapp/` with its entry. Git history keeps the credential, which reopens its backups if it returns. Once the data isn't needed, remove `<backup_path>/restic/ns-app-myapp` (the env's `backup_path`) as root on the backup node; until then `restic-check` fails it.
 
 ## Limits
 

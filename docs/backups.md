@@ -30,7 +30,7 @@ Done: `HOLD lifted` (when there was one), exit 0.
 jarvis drill --env <env>
 ```
 
-It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. Done: `PASS drill cleanup complete`; a failure names its next step.
+It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. On a new cluster, and after a k3s move, the etcd check fails until that copy is made; its line has the command for one now. Done: `PASS drill cleanup complete`; a failure names its next step.
 
 ## Back up a volume now
 
@@ -86,7 +86,7 @@ Done: `jarvis verify --env <env>` passes.
 
 ## Rotate the restic password
 
-Core repositories only: not `ns-app-*`, an `app-` namespace's PVCs, or the drill's. `kubectl` and `sops` run on the controller, `restic` and `find` as root on the backup node; copy the password files between them, mode `0600`.
+Core repositories only, not the drill's or [an app's](#replace-an-apps-backup-credential). `kubectl` and `sops` run on the controller, `restic` and `find` as root on the backup node; copy the password files between them, mode `0600`.
 
 1. Save both passwords, list core's repositories, and add the new key to each, recording the old key's id:
 
@@ -132,3 +132,19 @@ Core repositories only: not `ns-app-*`, an `app-` namespace's PVCs, or the drill
 4. Prove it: run `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots restic-password-rotation` to completion, and wait for one ReplicationSource's `status.lastSyncTime` to pass the hash check.
 
 5. List core's repositories again and open each with the new password (`RESTIC_PASSWORD_FILE=new-password restic -r <repo> cat config`); where one fails, add the key there. Then `restic key remove <old-id>` on each repository step 1 listed, and delete the password files.
+
+## Replace an app's backup credential
+
+The new one opens none of the app's old backups.
+
+1. Delete `envs/<env>/secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, run `jarvis secrets --env <env> --new-restic-password`, commit, push, and `jarvis up --env <env>`.
+2. Restart the rest-server and touch each backed-up claim, since neither follows the credential alone:
+
+   ```bash
+   kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups rollout restart deployment restic-apps
+   kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n app-<name> annotate pvc <pvc> backup-credential=<any new value> --overwrite
+   ```
+
+3. As root on the backup node, move `<backup_path>/restic/ns-app-<name>` out of `restic/`. On the off-host target, move `ns-app-<name>` aside too.
+
+Done: [a backup](#back-up-a-volume-now) prints a time.
