@@ -259,19 +259,18 @@ def test_secrets_holds_sealed_files_alone(tmp_path: Path, rel: str) -> None:
                                    " --name <name> <manifest>"]
 
 
-def test_a_values_file_nothing_reads_warns_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A mistyped values file, or a switched-off feature's, goes unsaid, or fails the env, or a file that is read warns."""
+@pytest.mark.parametrize("features", [["alerts"], []], ids=["alerts-on", "alerts-off"])
+def test_a_values_file_nothing_reads_warns_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], features: list[str]) -> None:
+    """A mistyped values file goes unsaid or fails the env, or a feature's own file warns, though it stays in Git while the feature is off."""
     env = _write_env(tmp_path)
-    set_switches(env, features=["alerts"])
+    set_switches(env, features=features)
     (env / "secrets" / "alerts-notify.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
-    for name in ("alerts.yaml", "alert.yaml", "apps.yaml"):
+    for name in ("alerts.yaml", "alert.yaml"):
         (env / "values" / name).write_text("{}\n", encoding="utf-8")
     _apps.warn.cache_clear()
     capsys.readouterr()
     assert (_problems(tmp_path), _problems(tmp_path, "env-test")) == ([], [])
-    assert capsys.readouterr().err.splitlines() == [
-        f"WARN env-schema: envs/env-test/values/{name}: neither core nor a feature that values/switches.yaml lists reads it"
-        for name in ("alert.yaml", "apps.yaml")]
+    assert capsys.readouterr().err == "WARN env-schema: envs/env-test/values/alert.yaml: neither core nor any feature reads it\n"
 
 
 def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:

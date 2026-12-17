@@ -293,11 +293,11 @@ def feature_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
 
 
 def _warn_unread_values(env_dir: Path) -> None:
-    """A WARN for each file under values/ that neither core nor a listed feature reads: a mistyped name, say."""
-    read = {*_FILES, _switches.SWITCHES_FILE, *(f"values/{_features.ROWS[name].settings}" for name in _switches.listed(env_dir))}
+    """A WARN for each file under values/ that is neither core's nor a feature's, listed or not: a mistyped name, say."""
+    read = {*_FILES, _switches.SWITCHES_FILE, *(f"values/{row.settings}" for row in _features.ROWS.values())}
     for path in sorted((env_dir / "values").rglob("*")):
         if path.is_file() and (rel := path.relative_to(env_dir).as_posix()) not in read:
-            _apps.warn(f"envs/{env_dir.name}/{rel}: neither core nor a feature that {_switches.SWITCHES_FILE} lists reads it", "env-schema")
+            _apps.warn(f"envs/{env_dir.name}/{rel}: neither core nor any feature reads it", "env-schema")
 
 
 def _held(env_dir: Path, name: str, row: _features.Row) -> list[str]:

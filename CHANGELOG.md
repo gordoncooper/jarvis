@@ -26,7 +26,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   exit code 130.
 - `jarvis validate`:
   - refuses a file under an env's `secrets/` that isn't a sealed `*.sops.yaml`, since a pushed secret can't be taken back;
-  - warns of a file under `values/` that nothing reads, such as a mistyped `alert.yaml`;
+  - warns of a file under `values/` that is neither core's nor a feature's, such as a mistyped `alert.yaml`;
   - refuses an eviction threshold that only `jarvis site` or the kubelet refused (`memory.available<500mb`);
   - says what fits beside a value whose pattern refuses it.
 - `jarvis init` and `jarvis env add` refuse a node `jarvis validate` would refuse, such as `--node 192.168.1.10`, before

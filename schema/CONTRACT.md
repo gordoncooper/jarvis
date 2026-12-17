@@ -29,7 +29,7 @@ What each env under `envs/<env>/` may set. Run from an instance repository, the 
 | An `ssh://` root has `secrets/flux-deploy-key.sops.yaml` | env-schema |
 | Every sealed file has a reader (Ansible's k3s token, the deploy key, a feature's, listed or not, or one a Kustomization of the rendered `flux/` lists), and opens for exactly the env's recipients | env-schema |
 | `secrets/` holds sealed `*.sops.yaml` files and nothing else | env-schema |
-| Core or a listed feature reads each file under `values/` | env-schema, a `WARN` |
+| Each file under `values/` is core's or a feature's, listed or not | env-schema, a `WARN` |
 | `.sops.yaml` has one age creation rule per env, and none for an env that does not exist | env-schema |
 | Every `${…}` a manifest reads exists; Flux's strict substitution fails the reconcile otherwise | `jarvis validate` builds with `flux build kustomization … --strict-substitute` |
 | Core holds no env name, hostname, `dns_suffix`, `ssh_user` or owner handle | review |
