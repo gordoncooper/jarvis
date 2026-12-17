@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
-import functools
+import contextlib
 import json
 import os
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -103,6 +105,7 @@ def test_untagged_check_run_skips_the_flux_operator_play(check_mode: bool, tags:
 # What the role reads and writes, by API path.
 NS = "/api/v1/namespaces/flux-system"
 OPERATOR = "/apis/apps/v1/namespaces/flux-system/deployments/flux-operator"
+VIEW = "/apis/rbac.authorization.k8s.io/v1/clusterroles/flux-operator"
 HOLD = "/api/v1/namespaces/kube-system/configmaps/backup-rebuild-hold"
 INSTANCE = "/apis/fluxcd.controlplane.io/v1/namespaces/flux-system/fluxinstances/flux"
 SOURCES = "/apis/source.toolkit.fluxcd.io/v1/namespaces/flux-system/gitrepositories"
@@ -161,7 +164,7 @@ def server():
 @pytest.fixture
 def api(server: apiserver.Api) -> apiserver.Api:
     """The server with flux-system present and nothing the role writes in it."""
-    for path in (OPERATOR, HOLD, INSTANCE, ROOT, f"{SOURCES}/flux-system", f"{SOURCES}/core",
+    for path in (*_chart(), HOLD, INSTANCE, ROOT, f"{SOURCES}/flux-system", f"{SOURCES}/core",
                  _secret_path("sops-age"), _secret_path("flux-deploy-key")):
         assert server.request("DELETE", path)[0] in (200, 202, 404)
     if _get(server, NS) is None:
@@ -540,56 +543,29 @@ def test_fresh_cluster_over_a_backup_host_without_restic_data_sets_no_hold(api: 
     assert (_get(api, HOLD), _get(api, ROOT) is not None) == (None, True)
 
 
-_FLUX = "kustomize-controller"
+def _applied(api: apiserver.Api, path: str, doc: dict, manager: str) -> None:
+    """doc applied server-side at path by manager, as a Flux controller or the Helm CLI applies it."""
+    status, answer = api.request("PATCH", f"{path}?fieldManager={manager}&force=true", doc, content_type="application/apply-patch+yaml")
+    assert status in (200, 201), answer
 
 
-def _union(one: dict, other: dict) -> dict:
-    return {key: _union(one.get(key, {}), other.get(key, {})) for key in one.keys() | other.keys()}
-
-
-def _flux_applies(api: apiserver.Api, docs: list[dict]) -> None:
-    """What kustomize-controller does with each doc (fluxcd/pkg/ssa): the fields its name holds by Update join those it applied, then it applies."""
-    for doc in docs:
-        owners = _get(api, _path(doc))["metadata"]["managedFields"]
-        own = [owner for owner in owners if owner["manager"] == _FLUX]
-        if "Update" in [owner["operation"] for owner in own]:
-            joined = {**own[0], "operation": "Apply", "fieldsV1": functools.reduce(_union, [owner["fieldsV1"] for owner in own])}
-            patch = [{"op": "replace", "path": "/metadata/managedFields", "value": [*[o for o in owners if o not in own], joined]}]
-            status, answer = api.request("PATCH", _path(doc), patch, content_type="application/json-patch+json")
-            assert status == 200, answer
-        labelled = {**doc, "metadata": {**doc["metadata"], "labels": {"kustomize.toolkit.fluxcd.io/name": "flux-system"}}}
-        status, answer = api.request("PATCH", f"{_path(doc)}?fieldManager={_FLUX}&force=true", labelled,
-                                     content_type="application/apply-patch+yaml")
-        assert status == 200, answer
-
-
-@pytest.mark.parametrize("made_before", [pytest.param(False, id="new-cluster"), pytest.param(True, id="env-made-before")])
-def test_a_field_the_render_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path, made_before: bool) -> None:
-    """A field dropped from the FluxInstance or sync.yaml stays in the cluster, on a new one or one whose objects Ansible's client created."""
+def test_a_field_the_render_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path) -> None:
+    """A field the render drops from the FluxInstance or sync.yaml stays in a cluster the role made, since another manager owns it too."""
     docs = [*yaml_docs(FLUX_INSTANCE), *yaml_docs(_sync_file())]
     older = [{**doc, "spec": {**doc["spec"], "dropped": "yes"}} for doc in docs]
 
     def holding() -> list[str]:
         return [doc["kind"] for doc in docs if "dropped" in _get(api, _path(doc))["spec"]]
 
-    if made_before:
-        for doc in older:
-            _post(api, f"{_path(doc).rsplit('/', 1)[0]}?fieldManager=OpenAPI-Generator", doc)
-        _flux_applies(api, older)
-        # Pushed before jarvis up runs, so Flux has applied it already.
-        _flux_applies(api, docs)
     instance, sync = tmp_path / "flux-instance.yaml", tmp_path / "sync.yaml"
     instance.write_text(yaml.safe_dump(older[0]), encoding="utf-8")
     sync.write_text(yaml.safe_dump_all(older[1:]), encoding="utf-8")
-    args = (*_instance_extra(api.config, tmp_path), "-e", f"flux_instance_file={instance}", "-e", f"flux_sync_file={sync}")
-    run = _role(tmp_path, api.config, *args, tasks_from=("instance.yml",))
+    run = _role(tmp_path, api.config, *_instance_extra(api.config, tmp_path), "-e", f"flux_instance_file={instance}",
+                "-e", f"flux_sync_file={sync}", tasks_from=("instance.yml",))  # fmt: skip
     assert run.returncode == 0 and holding() == [doc["kind"] for doc in docs], run.output
-    # Flux is asked to take the fields over now; on a new cluster there are none to take.
-    assert ("reconcile.fluxcd.io/requestedAt" in _get(api, ROOT)["metadata"]["annotations"]) is made_before
-    _flux_applies(api, docs)
+    for doc in docs:
+        _applied(api, _path(doc), doc, "kustomize-controller")
     assert holding() == []
-    again = _role(tmp_path, api.config, *args, tasks_from=("instance.yml",))
-    assert again.returncode == 0 and changed(again) == {"localhost": 0}, again.output
 
 
 def test_root_source_lookup_error_does_not_set_the_hold(tmp_path: Path) -> None:
@@ -642,46 +618,98 @@ def test_deploy_key_secret_is_made_once_and_its_known_hosts_kept_current(api: ap
     assert secret["metadata"]["annotations"] == {"kustomize.toolkit.fluxcd.io/reconcile": "disabled"}
 
 
-def _installing_helm(api: apiserver.Api, log: Path) -> str:
-    """A helm whose install leaves the operator's Deployment Available, as the chart and a kubelet would."""
-    deployment = {
-        "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "flux-operator", "namespace": "flux-system"},
-        "spec": {"selector": {"matchLabels": {"app": "op"}},
-                 "template": {"metadata": {"labels": {"app": "op"}}, "spec": {"containers": [{"name": "m", "image": "op"}]}}},
+def _release() -> dict[str, dict]:
+    """The Flux Operator's OCIRepository and HelmRelease in core, by kind: the release Flux reconciles."""
+    folder = REPO_ROOT / "core/platform/flux-operator"
+    return {doc["kind"]: doc["spec"] for name in ("oci-repository.yaml", "helmrelease.yaml") for doc in yaml_docs(folder / name)}
+
+
+def _chart(**annotations: str) -> dict[str, dict]:
+    """Some of the operator chart's objects, by API path, one of them cluster-wide, each with annotations."""
+    labels = {"app.kubernetes.io/name": "flux-operator", "app.kubernetes.io/instance": "flux-operator"}
+    meta = {"name": "flux-operator", "labels": labels, **({"annotations": annotations} if annotations else {})}
+    pod = {"metadata": {"labels": labels}, "spec": {"containers": [{"name": "manager", "image": "operator"}]}}
+    ours = {**meta, "namespace": "flux-system"}
+    return {
+        f"{NS}/serviceaccounts/flux-operator": {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": ours},
+        VIEW: {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": meta, "rules": []},
+        OPERATOR: {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": ours,
+                   "spec": {"selector": {"matchLabels": labels}, "template": pod}},
     }
-    return f"""#!{sys.executable}
-import json, ssl, sys, urllib.request
-with open({str(log)!r}, "a") as out:
-    out.write(" ".join(sys.argv[1:]) + "\\n")
-context = ssl._create_unverified_context()
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({{}}), urllib.request.HTTPSHandler(context=context))
-def call(method, path, body):
-    request = urllib.request.Request({api.url!r} + path, method=method, data=json.dumps(body).encode(),
-                                     headers={{"Authorization": "Bearer {api.token}", "Content-Type": "application/json"}})
-    return json.load(opener.open(request))
-doc = call("POST", {OPERATOR.rsplit("/", 1)[0]!r}, {deployment!r})
-doc["status"] = {{"conditions": [{{"type": "Available", "status": "True"}}]}}
-call("PUT", {OPERATOR + "/status"!r}, doc)
-"""
 
 
-def _chart() -> str:
-    """The Flux Operator chart as core's OCIRepository pins it, which the Git HelmRelease reconciles: url@digest."""
-    spec = yaml.safe_load((REPO_ROOT / "core/platform/flux-operator/oci-repository.yaml").read_text(encoding="utf-8"))["spec"]
-    return f"{spec['url']}@{spec['ref']['digest']}"
+def _helm(tmp_path: Path, chart: dict[str, dict]) -> tuple[dict[str, str], Path]:
+    """(an environment whose helm renders chart, the file it keeps its arguments and stdin in)."""
+    (tmp_path / "chart.yaml").write_text(yaml.safe_dump_all(chart.values()), encoding="utf-8")
+    log = tmp_path / "helm.log"
+    fake_tool(tmp_path / "bin", "helm", f'#!/bin/sh\necho "$*" >> {log}\ncat >> {log}\ncat {tmp_path / "chart.yaml"}\n')
+    return {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, log
+
+
+@contextlib.contextmanager
+def _kubelet(api: apiserver.Api) -> Iterator[None]:
+    """The operator's Deployment turns Available once it is there, as its pod would make it."""
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(0.2):
+            if (doc := _get(api, OPERATOR)) and not doc["status"].get("conditions"):
+                doc["status"] = {"conditions": [{"type": "Available", "status": "True"}]}
+                api.request("PUT", OPERATOR + "/status", doc)
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
 
 
 @pytest.mark.parametrize(("reachable", "lookup"), [pytest.param(True, "ok", id="absent"), pytest.param(False, "failed", id="unreachable")])
 def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path: Path, reachable: bool, lookup: str) -> None:
-    """An absent operator isn't installed by the controller's helm from core's chart pin by digest, or an API that does not answer installs it (fix d191dcd)."""
-    helm_log = tmp_path / "helm.log"
-    fake_tool(tmp_path / "bin", "helm", _installing_helm(api, helm_log))
+    """An absent operator isn't installed from core's chart pin by digest with its HelmRelease's values, or an API that does not answer installs it (fix d191dcd)."""
+    env, log = _helm(tmp_path, _chart())
     config = api.config if reachable else _unreachable(tmp_path)
-    run = _role(tmp_path, config, *_flux_operator_extra(config), tasks_from=("chart_pin.yml", "operator.yml"),
-                env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"})
+    with _kubelet(api):
+        run = _role(tmp_path, config, *_flux_operator_extra(config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
-    calls = [f"upgrade --install flux-operator {_chart()} --kubeconfig {_controller_config(tmp_path)} --namespace flux-system"
-             " --create-namespace"
-             " --server-side=true --force-conflicts --wait --timeout 5m"] if reachable else None
-    assert (helm_log.read_text(encoding="utf-8").splitlines() if helm_log.exists() else None) == calls
+    if not reachable:
+        assert not log.exists()
+        return
+    called, values = log.read_text(encoding="utf-8").splitlines()
+    chart = _release()["OCIRepository"]
+    assert called == f"template flux-operator {chart['url']}@{chart['ref']['digest']} --namespace flux-system --values -"
+    assert json.loads(values) == _release()["HelmRelease"]["values"]
+    assert [path for path in _chart() if _get(api, path) is None] == []
+
+
+@pytest.mark.parametrize("made", ["new-cluster", "by-the-helm-cli", "by-the-helm-cli-alone"])
+def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path, made: str) -> None:
+    """A field a later chart drops stays, on a new cluster or one whose chart the Helm CLI installed, or the role undoes an install helm-controller hasn't taken over yet."""
+    older, chart = _chart(dropped="yes"), _chart()
+
+    def holding() -> list[str]:
+        return [path for path in chart if "dropped" in (_get(api, path)["metadata"].get("annotations") or {})]
+
+    if made != "new-cluster":
+        for path, doc in older.items():
+            _applied(api, path, doc, "helm")
+        if made == "by-the-helm-cli":
+            # Flux took the release over, then moved its chart, before jarvis up runs.
+            for path in older:
+                _applied(api, path, older[path], "helm-controller")
+                _applied(api, path, chart[path], "helm-controller")
+        assert holding() == list(chart)
+    env, _log = _helm(tmp_path, older)
+    with _kubelet(api):
+        run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
+    assert run.returncode == 0 and holding() == ([] if made == "by-the-helm-cli" else list(chart)), run.output
+    if made == "by-the-helm-cli":
+        again = _role(tmp_path, api.config, *_flux_operator_extra(api.config), tasks_from=("operator.yml",))
+        assert again.returncode == 0 and changed(again) == {"localhost": 0}, again.output
+    if made == "new-cluster":
+        for path, doc in chart.items():
+            _applied(api, path, doc, "helm-controller")
+        assert holding() == []

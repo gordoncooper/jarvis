@@ -8,33 +8,76 @@
   register: flux_operator_deploy_lookup
   check_mode: false
 
-# From the controller, with its own pinned Helm (mise.toml), on the kubeconfig the kubeconfig play
-# copied there. Where helm-controller already owns the release (its Deployment deleted, README
-# Recovery), Helm's server-side apply takes the fields it holds, whichever way the release was
-# last applied, and helm-controller upgrades the release again at its next reconcile.
-- name: Install the Flux Operator chart once, as the Git HelmRelease pins it
-  ansible.builtin.command:
-    argv:
-      - helm
-      - upgrade
-      - --install
-      - "{{ flux_operator_deployment_name }}"
-      - "{{ flux_operator_chart }}"
-      - --kubeconfig
-      - "{{ controller_kubeconfig_path }}"
-      - --namespace
-      - "{{ flux_system_namespace }}"
-      - --create-namespace
-      - --server-side=true
-      - --force-conflicts
-      - --wait
-      - --timeout
-      - "{{ flux_operator_helm_timeout }}"
-  delegate_to: localhost
-  become: false
+# As helm-controller applies it, which then takes these objects into the HelmRelease's own install
+# (spec.install.disableTakeOwnership is off by default). So it alone owns each field, and removes one the
+# chart drops. The Helm CLI can't: it applies under its own name, which goes on owning them.
+- name: Install the Flux Operator chart once, as the Git HelmRelease has it
   when:
     - flux_operator_deploy_lookup.resources | length == 0
     - not ansible_check_mode
+  block:
+    - name: Render the chart with the controller's pinned Helm
+      ansible.builtin.command:
+        argv:
+          - helm
+          - template
+          - "{{ flux_operator_deployment_name }}"
+          - "{{ flux_operator_chart }}"
+          - --namespace
+          - "{{ flux_system_namespace }}"
+          - --values
+          - "-"
+        stdin: "{{ flux_operator_values | to_json }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: flux_operator_rendered
+
+    - name: Apply the chart as helm-controller
+      kubernetes.core.k8s:
+        apply: true
+        server_side_apply:
+          field_manager: helm-controller
+          force_conflicts: true
+        definition: "{{ [_namespace] + (flux_operator_rendered.stdout | from_yaml_all | select | list) }}"
+      vars:
+        _namespace: {apiVersion: v1, kind: Namespace, metadata: {name: "{{ flux_system_namespace }}"}}
+
+# Up to v0.8.11 the Helm CLI installed the chart, and still owns its fields beside helm-controller.
+- name: Read who owns the fields of the Flux Operator chart's objects
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig
+      - "{{ controller_kubeconfig_path }}"
+      - get
+      - deployments,services,serviceaccounts,networkpolicies,clusterroles,clusterrolebindings,customresourcedefinitions
+      - --namespace={{ flux_system_namespace }}
+      - --selector=app.kubernetes.io/instance={{ flux_operator_deployment_name }}
+      - --show-managed-fields
+      - --output=json
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false
+  register: flux_operator_owned
+
+# An apply that names no field owns none: the API server removes each field the CLI alone held.
+- name: Give up the fields the Helm CLI owns, once helm-controller holds the chart's
+  kubernetes.core.k8s:
+    apply: true
+    server_side_apply:
+      field_manager: helm
+    definition:
+      apiVersion: "{{ item.apiVersion }}"
+      kind: "{{ item.kind }}"
+      metadata: "{{ item.metadata | dict2items | selectattr('key', 'in', ['name', 'namespace']) | items2dict }}"
+  loop: "{{ (flux_operator_owned.stdout | from_json)['items'] }}"
+  loop_control:
+    label: "{{ item.kind }}/{{ item.metadata.name }}"
+  vars:
+    _managers: "{{ item.metadata.managedFields | default([]) | map(attribute='manager') }}"
+  when: "'helm' in _managers and 'helm-controller' in _managers"
 
 # Every run, so a run cut short after the install still waits before the FluxInstance.
 - name: Wait for FluxInstance CRD to be established

@@ -1,12 +1,4 @@
 ---
-- name: Restart systemd-journald
-  ansible.builtin.systemd:
-    name: systemd-journald
-    state: restarted
-  tags:
-    - base-os
-    - journald
-
 - name: Restart chrony
   ansible.builtin.systemd:
     name: chrony
