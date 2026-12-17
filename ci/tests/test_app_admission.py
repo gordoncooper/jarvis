@@ -530,6 +530,8 @@ _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotat
         pytest.param({"script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="substitution-off"),
         pytest.param({"kustomization.yaml": "resources: [over]\n", "over/kustomization.yaml": "resources: [../base]\n",
                       "base/kustomization.yaml": "resources: [copy.yaml]\n", "base/copy.yaml": None}, None, id="an-overlay-on-its-base"),
+        pytest.param({"a/b/kustomization.yml": "namePrefix: more-\nresources: [../c]\n", "a/c/kustomization.yaml": "resources: [script.yaml]\n",
+                      "a/c/script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="two-folders-below"),
         pytest.param({"web.yaml": "# nothing yet\n"}, "builds no object; a link isn't read", id="no-object"),
     ],
 )  # fmt: skip
@@ -537,7 +539,7 @@ def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[s
     """The app check passes a deploy/ the cluster refuses once Flux has built it, or refuses one it takes (a file of None copies web.yaml)."""
     deploy = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo") / "deploy"
     for rel, text in files.items():
-        (deploy / rel).parent.mkdir(exist_ok=True)
+        (deploy / rel).parent.mkdir(parents=True, exist_ok=True)
         (deploy / rel).write_text((deploy / "web.yaml").read_text(encoding="utf-8") if text is None else text, encoding="utf-8")
     found = check_folder(deploy.parent)
     assert [line.startswith(f"web-demo/deploy: {problem}") for line in found] == ([True] if problem else []), found

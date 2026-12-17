@@ -79,6 +79,10 @@ def _no_match(key: str, value: str) -> str:
                      id="eviction-not-a-quantity"),
         pytest.param({"k3s_kubelet_eviction_hard": "nodefs.available<10%,memory.available<"},
                      _no_match("k3s_kubelet_eviction_hard", "nodefs.available<10%,memory.available<"), id="eviction-without-a-threshold"),
+        pytest.param({"flux_git_repo_url": "git@github.com:me/lab.git"}, "flux_git_repo_url: 'git@github.com:me/lab.git' is not valid under any of"
+                     f" the given schemas. {_values.schema(_values.CLUSTER_VARS)['properties']['flux_git_repo_url']['description']}", id="root-url-scp-form"),
+        pytest.param({"ntp_pools": ["time.example/24"]}, "ntp_pools.0: "
+                     + no_match("time.example/24", _values.schema(_values.CLUSTER_VARS)["properties"]["ntp_pools"]["items"]), id="pool-not-a-name"),
         pytest.param({"jarvis_env": "env-other"}, "jarvis_env must match the env directory name (env-test)",
                      id="jarvis-env-not-the-folder"),
         pytest.param({"time_zone": "Not/AZone"}, "time_zone must be an IANA time zone", id="time-zone-unknown"),

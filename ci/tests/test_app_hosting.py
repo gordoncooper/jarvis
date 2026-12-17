@@ -46,15 +46,14 @@ _KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'int
         pytest.param("trust", f"'trust' {_KNOWN}", id="unknown-grant"),
         pytest.param("hostname photos.example.org", f"'hostname photos.example.org' {_KNOWN}", id="hostname-is-gone"),
         pytest.param("lan-target nas 10.200.0.10/32 445/TCP", f"'lan-target nas 10.200.0.10/32 445/TCP' {_KNOWN}", id="lan-target-is-gone"),
-        pytest.param("lan-port 8080/TCP", f"'lan-port 8080/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="lan-port-unnamed"),
-        pytest.param("lan-port http 70000", f"'lan-port http 70000' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-lan-port"),
-        pytest.param("lan-port http 0", f"'lan-port http 0' does not match {_FORMS[0]['then']['pattern']!r}", id="port-zero"),
-        pytest.param("provide db postgres", f"'provide db postgres' does not match {_FORMS[1]['then']['pattern']!r}",
+        pytest.param("lan-port 8080/TCP", no_match("lan-port 8080/TCP", _FORMS[0]["then"]), id="lan-port-unnamed"),
+        pytest.param("lan-port http 70000", no_match("lan-port http 70000", _FORMS[0]["then"]), id="bad-lan-port"),
+        pytest.param("lan-port http 0", no_match("lan-port http 0", _FORMS[0]["then"]), id="port-zero"),
+        pytest.param("provide db postgres", no_match("provide db postgres", _FORMS[1]["then"]),
                      id="provider-without-named-port"),
-        pytest.param("provide nas 10.200.0.10/32", f"'provide nas 10.200.0.10/32' does not match {_FORMS[1]['then']['pattern']!r}",
+        pytest.param("provide nas 10.200.0.10/32", no_match("provide nas 10.200.0.10/32", _FORMS[1]["then"]),
                      id="lan-address-without-port"),
-        pytest.param("provide nas 10.200.0.10/32 445/SCTP", f"'provide nas 10.200.0.10/32 445/SCTP' does not match"
-                     f" {_FORMS[1]['then']['pattern']!r}", id="bad-protocol"),
+        pytest.param("provide nas 10.200.0.10/32 445/SCTP", no_match("provide nas 10.200.0.10/32 445/SCTP", _FORMS[1]["then"]), id="bad-protocol"),
     ],
 )  # fmt: skip
 def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> None:

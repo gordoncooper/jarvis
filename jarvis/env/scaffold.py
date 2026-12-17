@@ -93,7 +93,11 @@ class EnvSpec:
         unknown = [name for name in self.features if name not in _features.known()]
         if unknown:
             raise ScaffoldError(f"this core ships no feature {', '.join(unknown)} (known: {', '.join(_features.known())})")
-        # Each file as it will be written, held before the first write to the rules jarvis validate holds it to.
+        # An inventory can't hold a name twice, so a repeat would drop a node unseen.
+        names = [node.name for node in self.nodes]
+        if repeated := sorted({name for name in names if names.count(name) > 1}):
+            raise ScaffoldError(f"--node names {', '.join(repeated)} more than once")
+        # Each file as it will be written, held before the first write to its schema, and the hosts to the rules across them.
         problems = []
         files = (("values/cluster-vars.yaml", _values.CLUSTER_VARS, cluster_vars(self)), ("inventory/hosts.yml", "hosts", hosts(self)))
         for rel, name, text in files:

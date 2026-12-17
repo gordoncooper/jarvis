@@ -165,10 +165,11 @@ def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[l
     with tempfile.TemporaryDirectory(prefix="jarvis-app-") as work:
         stage = Path(work) / name / DEPLOY_DIR
         shutil.copytree(deploy, stage, ignore=lambda folder, names: [item for item in names if Path(folder, item).is_symlink()])
-        # The flux CLI reads any file or folder a kustomization names, where the cluster's Flux reads its source alone. kustomize
-        # localize refuses one outside its scope, so it goes first: no app puts the operator's own files in its objects.
+        # The flux CLI reads any file or folder a kustomization names, where the cluster's Flux reads its source alone, so kustomize
+        # localize goes first and refuses one outside its scope: no app puts the operator's own files in its objects. Its verify
+        # step looks in the wrong place for a folder two or more below the scope, and flux build does that job.
         for number, folder in enumerate(_kustomizations(stage)):
-            proc = subprocess.run([_tool("kustomize"), "localize", str(folder), f"{work}/localized-{number}", "--scope", str(stage)],
+            proc = subprocess.run([_tool("kustomize"), "localize", str(folder), f"{work}/localized-{number}", "--scope", str(stage), "--no-verify"],
                                   capture_output=True, text=True, check=False, env={**git_env(), **flux_build.NO_REMOTE})  # fmt: skip
             if proc.returncode:
                 reason = proc.stderr.strip().replace(f"{work}/", "")

@@ -75,6 +75,7 @@
                     "pattern": "^lan-port "
                   },
                   "then": {
+                    "description": "A LAN port's grant is lan-port <named port> <number>, the number from 1 to 65535.",
                     "pattern": "^lan-port [a-z0-9]([-a-z0-9]{0,57}[a-z0-9])? ([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
                   }
                 },
@@ -83,6 +84,7 @@
                     "pattern": "^provide "
                   },
                   "then": {
+                    "description": "A need's grant is provide <need> <app or feature>:<named port>, or provide <need> <cidr> <port>/<TCP|UDP>.",
                     "pattern": "^provide [a-z0-9]([-a-z0-9]{0,52}[a-z0-9])? ([a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?:[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?|[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2} ([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/(TCP|UDP))$"
                   }
                 },

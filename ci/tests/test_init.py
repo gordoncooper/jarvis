@@ -269,6 +269,8 @@ _REFUSED = "the schema refuses the env's values: inventory/hosts.yml: "
                      " ['backup', 'control_plane', 'edge', 'gpu', 'workers']", id="unknown-role"),
         pytest.param(["192.168.1.10"], _REFUSED + f"all.hosts: {no_match('192.168.1.10', _HOST_NAME)}", id="an-address"),
         pytest.param(["node_1"], _REFUSED + f"all.hosts: {no_match('node_1', _HOST_NAME)}", id="not-a-host-name"),
+        pytest.param(["node1:control_plane,workers,backup,edge", "node1:control_plane,workers,backup,edge"],
+                     "--node names node1 more than once", id="one-name-twice"),
         pytest.param(["#node"], _REFUSED + f"all.hosts: {no_match('#node', _HOST_NAME)}", id="yaml-of-its-own"),
     ],
 )  # fmt: skip
