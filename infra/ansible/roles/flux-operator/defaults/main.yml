@@ -1,9 +1,7 @@
 ---
-# The chart is core/platform/flux-operator/oci-repository.yaml's url at its spec.ref.digest (chart_pin.yml).
 # Seconds.
 flux_operator_crd_wait_timeout: 120
 flux_operator_rollout_wait_timeout: 300
-flux_operator_helm_timeout: 5m
 flux_system_namespace: flux-system
 flux_operator_deployment_name: flux-operator
 # sync.yaml's root GitRepository. Its presence marks a cluster Flux already syncs.

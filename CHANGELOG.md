@@ -22,6 +22,27 @@ the upgrade.
   `--rotate deploy-key`'s next step for a first key, and `node prep` with no terminal or nothing to record. Printed
   commands carry `--env` and the path of core's `kubectl`, and Ctrl-C ends a command with one line and exit code 130.
 
+### Fixed
+
+- A field the Flux Operator's chart or its values drop leaves the cluster. The Helm CLI, which installed the chart, owned
+  each one beside Flux, so the operator kept the 2 CPU limit core's values take out. Flux alone owns them now.
+
+### Removed
+
+- `jarvis site` no longer writes the journal's size cap or the unattended-upgrades policy, nor installs that package, and
+  its tags `journald` and `apt-policy` are gone: Ubuntu 26.04 caps the journal and installs security updates with no
+  automatic reboot by itself, and your own settings now stay as you leave them.
+- The hand-over v0.8.11 did for an env made before it.
+
+### Upgrading
+
+- An env made by v0.8.10 or earlier runs `jarvis up` on v0.8.11 before it moves past it, or a field a render drops from
+  `flux/sync.yaml` stays in its cluster.
+- The next `jarvis up` takes the Flux Operator's fields from the Helm CLI, and the operator's pod restarts once.
+- A node keeps the files core wrote, and nothing rewrites them: `/etc/systemd/journald.conf.d/jarvis.conf` (a 2 GB journal),
+  and `/etc/apt/apt.conf.d/20auto-upgrades` and `50unattended-upgrades` (security updates only, no automatic reboot).
+  Change them, or go back to Ubuntu's: delete the first, and copy the other two from `/usr/share/unattended-upgrades/`.
+
 ## v0.8.11
 
 ### Changed
