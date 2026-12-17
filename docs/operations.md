@@ -23,7 +23,7 @@ Skipping releases means applying each skipped release's **Upgrading**, oldest fi
 
 ## Nodes
 
-As Ubuntu ships them, nodes install security updates and never reboot on their own; `jarvis site` prints `REBOOT PENDING on <host>` where one is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do.
+Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis site` prints `REBOOT PENDING on <host>` where a reboot is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do.
 
 ### While a node reboots
 

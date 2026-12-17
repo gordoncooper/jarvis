@@ -6,7 +6,7 @@ What a node needs, a cluster's shapes, adding a node, and a data disk. What each
 
 - **amd64.** `jarvis site` refuses any other architecture.
 - **Ubuntu Server** at a release in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`; `jarvis site` warns of any other), with the OpenSSH server and a login that can `sudo`.
-- **Security updates are the operator's:** Ubuntu Server installs them daily with its `unattended-upgrades` package, which core neither installs nor configures. A node without it gets them only from `jarvis node update`.
+- **Security updates on:** Ubuntu Server's `unattended-upgrades` installs them daily and doesn't reboot. Core leaves its settings to you; a node without it gets them only from `jarvis node update`.
 - **One network interface up:** k3s registers the default route's address and carries pod traffic between nodes on it.
 - **A fixed address,** by a DHCP reservation or a static one: k3s breaks when a node's address changes.
 - **A name that resolves,** its inventory host name: each node's on the controller, and the control plane's on every other node. A controller that is the only node may resolve its own to loopback.
