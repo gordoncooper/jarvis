@@ -12,8 +12,10 @@ the upgrade.
 - `jarvis verify`:
   - warns while a volume's first backup keeps failing, with the command that reads the mover's logs. It passed until
     VolSync's retries ran out;
-  - only warns of a volume in a namespace you made yourself, which core doesn't back up (it failed before);
-  - reads app hosting's `app-grant-revoke` as it reads the backup jobs: one that stops or fails left a revoked app running;
+  - only warns of a volume core doesn't back up, in a namespace you made yourself or one a dropped app left (it failed
+    before), and names `jarvis app remove` for the second;
+  - reads app hosting's `app-grant-revoke` as it reads the backup jobs: one that stops or fails left a revoked app
+    running. That job now retries a failed run, and makes up one a short outage missed;
   - says that Flux has applied nothing yet, where it named a missing ConfigMap.
 - `jarvis secrets --new-restic-password` also mints an app's backup credential that git records and nobody can open.
 - `jarvis env add` of a removed env refuses before it makes or prints a key, and goes on with `--new-restic-password`.

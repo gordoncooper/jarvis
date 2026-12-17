@@ -378,7 +378,7 @@ _LINES = {
 
 # What core says of a volume in a namespace it doesn't back up.
 _NOT_CORES = ("app-shop/db: no ReplicationSource; core backs up only its own namespaces and listed apps: annotate the claim backup: none"
-              " if that is meant")  # fmt: skip
+              " if that is meant, or run jarvis app remove <name> --env env-test if the env dropped the app")  # fmt: skip
 # App hosting's own lines, with no app listed.
 _HOSTING = {"baseline": "PASS hosted app baseline", "volumes": "PASS hosted app volumes", "app_backups": "PASS hosted app backups",
             "app_copies": "PASS hosted app LAN ports and needs", "revoke": "PASS hosted app revoked grants"}

@@ -280,7 +280,7 @@ def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
     _refuse_shared_keys(instance, spec, args.recovery_recipient)
     os.environ["INSTANCE"] = str(instance)
     if not args.new_restic_password:
-        mint.refuse_recorded(f"envs/{spec.name}/secrets/backups-restic.sops.yaml")
+        mint.refuse_recorded(f"envs/{spec.name}/secrets/backups-restic.sops.yaml", "this again with --new-restic-password")
     working = _working_key(spec)
     recovery = _recovery_key(args.recovery_recipient)
     scaffold.write_env(instance, spec)

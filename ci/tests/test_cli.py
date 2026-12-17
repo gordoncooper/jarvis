@@ -287,8 +287,9 @@ def _hangs(*_args, **kwargs):
         pytest.param("", None, ("FAIL", "flux_git_repo_url is unset"), id="unset"),
         pytest.param("file:///nonexistent/instance", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}"),
                      id="unreadable"),
-        # git ls-remote --exit-code says nothing when the repository has no HEAD.
-        pytest.param("file://{empty}", None, ("FAIL", "flux_git_repo_url {url} holds no commit yet: push the env first"), id="empty"),
+        # git ls-remote --exit-code says nothing when the repository has no such ref: up reads the env's, not the default branch.
+        pytest.param("file://{unborn}", None, ("PASS", "flux_git_repo_url {url} is readable"), id="unborn-default-branch"),
+        pytest.param("file://{empty}", None, ("FAIL", "flux_git_repo_url {url} has no refs/heads/main yet: push the env first"), id="empty"),
         pytest.param("https://forge.example/o/r", _hangs,
                      ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in 60 s"), id="no-answer"),
         # A controller may reach the forge over https only: the line names the setting that makes git do so.
@@ -302,13 +303,16 @@ def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: 
     """doctor's remote check fails a readable repository, or gives a bare FAIL or a traceback instead of git's reason."""
     remote = _repo(tmp_path / "remote")
     git(remote, "commit", "-q", "--allow-empty", "-m", "one")
-    url = url.format(remote=remote, empty=_repo(tmp_path / "empty"))
+    git(remote, "branch", "-M", "main")
+    git(remote, "clone", "-q", "--bare", ".", str(tmp_path / "unborn"))
+    git(tmp_path / "unborn", "symbolic-ref", "HEAD", "refs/heads/master")
+    url = url.format(remote=remote, unborn=tmp_path / "unborn", empty=_repo(tmp_path / "empty"))
     env_dir = tmp_path / "envs" / "home"
     (env_dir / "values").mkdir(parents=True)
-    (env_dir / "values" / "cluster-vars.yaml").write_text(f"flux_git_repo_url: '{url}'\n", encoding="utf-8")
+    (env_dir / "values" / "cluster-vars.yaml").write_text(f"flux_git_repo_url: '{url}'\nflux_git_ref: refs/heads/main\n", encoding="utf-8")
     status, message = result
     if "{git}" in message:
-        message = message.replace("{git}", _git_reason("ls-remote", "--exit-code", url, "HEAD"))
+        message = message.replace("{git}", _git_reason("ls-remote", "--exit-code", url, "refs/heads/main").rstrip("."))
     if run is not None:
         monkeypatch.setattr(doctor.subprocess, "run", run)
     assert doctor.check_remote(env_dir) == [(status, message.format(url=url))]
@@ -877,6 +881,23 @@ def test_up_waits_for_a_push_that_lands_while_it_waits(monkeypatch: pytest.Monke
         "up: waiting on features\nup: waiting on features, flux-system\n"
         "up: a push moved the branch Flux reads to aaaaaaaaaaaa; waiting for it, not 0123456789ab\n"
         "PASS up: every Flux Kustomization and HelmRelease is Ready at aaaaaaaaaaaa (2)\n")
+
+
+def test_up_follows_a_branch_moved_back_to_a_commit_flux_held(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """A force push back to a commit Flux already held leaves up waiting 20 minutes for the one it undid."""
+    older = "a" * 40
+    code = _wait(
+        monkeypatch, {"flux-system": True, "features": True},
+        _listing(("flux-system", False, 2, older)),
+        _listing(("flux-system", False, 2, _SHA)),
+        _listing(("flux-system", True, 2, older)),
+        pushes=((_SHA, {}, None), (older, {"flux-system": True}, None)),
+    )  # fmt: skip
+    assert code == 0
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "up: a push moved the branch Flux reads to aaaaaaaaaaaa; waiting for it, not 0123456789ab",
+        "PASS up: every Flux Kustomization and HelmRelease is Ready at aaaaaaaaaaaa (1)",
+    ]
 
 
 def test_up_stops_at_a_push_whose_tree_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys) -> None:

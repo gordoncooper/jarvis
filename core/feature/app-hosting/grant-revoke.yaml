@@ -1,8 +1,5 @@
-# Admission alone only refuses new objects, so removing a grant needs this to stop what already
-# runs on it. The verdict is the API server's (a dry run), with no copy of the grant rules here.
-# Only a denial carrying the marker in policies/admission.yaml counts, so an expression error, a
-# not-yet-loaded policy or a non-grant rule never stops an app. A gone App's "no params found"
-# counts too: with no App there is no ask, and that denial can hide a grant's.
+# Admission refuses only new objects; this stops what already runs on a removed grant, by the API server's own dry run.
+# Only a denial with policies/admission.yaml's marker counts, or a gone App's "no params found", which can hide one.
 # Prune stays off so a path move cannot drop the reconciler or its rights.
 apiVersion: v1
 kind: Namespace
