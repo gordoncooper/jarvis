@@ -155,13 +155,13 @@ def test_offsite_copy_renders_only_where_the_env_lists_it(tmp_path: Path, featur
         [[{"secretRef": {"name": "backups-offsite"}}]] if listed else [])
 
 
-# Exits 10 for a destination with no config and 1 for a copy into */pvc-bad; prints a file name it must not leak, on
-# stdout and stderr.
+# Exits 10 for a destination with no config or a source that isn't there, and 1 for a copy into */pvc-bad; prints a
+# file name it must not leak, on stdout and stderr.
 _FAKE_COPY = """#!/bin/sh
 echo "$*" >> "$LOG"
 echo "tree 1: file private-file-name"; echo "tree 1: file private-file-name" >&2
-case "$3" in cat) [ -e "$2/config" ] || exit 10 ;; init) mkdir -p "$2"; touch "$2/config" ;; esac
-case "$3 $2" in "--no-lock "*/pvc-bad) exit 1 ;; esac
+case "$3" in cat) [ -e "$2/config" ] || exit 10 ;; init) [ -d "$5" ] || exit 10; mkdir -p "$2"; touch "$2/config" ;; esac
+case "$3 $2" in "--no-lock "*/pvc-bad) exit 1 ;; "--no-lock "*) [ -d "$6" ] || exit 10 ;; esac
 """
 
 
@@ -169,25 +169,37 @@ case "$3 $2" in "--no-lock "*/pvc-bad) exit 1 ;; esac
     pytest.param(["host-etcd-snapshots", "ns-a/pvc-x"], 0, ["PASS host-etcd-snapshots", "PASS ns-a/pvc-x"], id="every-repository"),
     pytest.param(["host-etcd-snapshots", "ns-a/pvc-x", "ns-b/pvc-bad"], 1,
                  ["PASS host-etcd-snapshots", "PASS ns-a/pvc-x", "FAIL ns-b/pvc-bad: restic exited 1"], id="a-copy-fails"),
+    pytest.param(["ns-a/pvc-x"], 0, ["SKIP host-etcd-snapshots: not made yet", "PASS ns-a/pvc-x"],
+                 id="before-the-first-etcd-copy"),
 ])  # fmt: skip
 def test_offsite_copy_script_inits_and_copies_every_repository(tmp_path: Path, repos: list[str], code: int, lines: list[str]) -> None:
-    """The off-host copy misses a repository, takes a lock, initialises a destination with other chunker parameters, or hides a failed copy."""
+    """The off-host copy misses a repository, fails for one not made yet, takes a lock, inits with other chunker parameters, or hides a failed copy."""
     offsite, data = tmp_path / "offsite", tmp_path / "data"
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, calls = _run(tmp_path, container, _FAKE_COPY, repos, RESTIC_REPOSITORY=f"{offsite}/")
     assert (proc.returncode, proc.stdout.splitlines()) == (code, lines), proc.stdout
     assert "private-file-name" not in proc.stdout + proc.stderr
-    assert calls == [f"--repo {offsite}/probe cat config", *(call for repo in repos for call in (
+    asked = [] if "host-etcd-snapshots" in repos else [f"--repo {offsite}/host-etcd-snapshots cat config"]
+    assert calls == [f"--repo {offsite}/probe cat config", *asked, *(call for repo in repos for call in (
         f"--repo {offsite}/{repo} cat config",
         f"--repo {offsite}/{repo} init --from-repo {data}/{repo} --copy-chunker-params",
         f"--repo {offsite}/{repo} --no-lock copy --from-repo {data}/{repo}"))]  # fmt: skip
 
 
-def test_offsite_copy_fails_every_repository_at_once_when_the_target_is_down(tmp_path: Path) -> None:
-    """A target that does not answer the first probe fails each repository with one line, and nothing more runs."""
+def test_offsite_copy_fails_for_a_repository_lost_after_its_first_copy(tmp_path: Path) -> None:
+    """The off-host copy skips a local repository that is gone as if nothing had made it yet."""
+    copied = tmp_path / "offsite" / "host-etcd-snapshots"
+    copied.mkdir(parents=True)
+    (copied / "config").touch()
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
-    proc, calls = _run(tmp_path, container, '#!/bin/sh\necho "$*" >> "$LOG"\nexit 1\n', ["host-etcd-snapshots", "ns-a/pvc-x"],
-                       RESTIC_REPOSITORY="rest:http://down/")  # fmt: skip
+    proc, _ = _run(tmp_path, container, _FAKE_COPY, ["ns-a/pvc-x"], RESTIC_REPOSITORY=f"{tmp_path / 'offsite'}/")
+    assert (proc.returncode, proc.stdout.splitlines()) == (1, ["FAIL host-etcd-snapshots: restic exited 10", "PASS ns-a/pvc-x"])
+
+
+def test_offsite_copy_fails_every_repository_at_once_when_the_target_is_down(tmp_path: Path) -> None:
+    """A target that does not answer the first probe fails each repository, one not made yet included, and nothing more runs."""
+    container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
+    proc, calls = _run(tmp_path, container, '#!/bin/sh\necho "$*" >> "$LOG"\nexit 1\n', ["ns-a/pvc-x"], RESTIC_REPOSITORY="rest:http://down/")  # fmt: skip
     assert (proc.returncode, proc.stdout.splitlines()) == (1, [
         "FAIL host-etcd-snapshots: off-host target not reachable (probe exited 1)",
         "FAIL ns-a/pvc-x: off-host target not reachable (probe exited 1)",

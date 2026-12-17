@@ -29,6 +29,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - A field the Flux Operator's chart or its values drop leaves the cluster. The Helm CLI, which installed the chart, owned
   each one beside Flux, so the operator kept the 2 CPU limit core's values take out. Flux alone owns them now.
+- The off-host copy skips `host-etcd-snapshots` until the hourly etcd copy has made it. In an env first brought up in the
+  45 minutes before 04:00, that night's run failed, and `jarvis verify` with it until the next night's.
 
 ### Removed
 
