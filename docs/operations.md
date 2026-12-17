@@ -28,13 +28,13 @@ A PR waits for you when its release needs a decision CI can't make. The failing 
 | The PR brings | What makes it green |
 | --- | --- |
 | A core release that changes a value your env sets | The changes its **Upgrading** lists for the env's files |
-| An app release that asks for something risky, or no longer asks for what you granted | The grant it names, added to or taken out of `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
+| An app release that asks for something risky, reads a need or a LAN port with no default (the check names its variable, `need_<need>` or `lan_port_<port>`), or drops what a grant names | That grant, added to or taken out of `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
 | An app release with a new `backup: true` volume | The credential `jarvis secrets --env <env>` seals ([Its backups](add-a-hosted-app.md#its-backups)) |
 | An app release whose file holds a field your core doesn't know | Nothing on this PR: merge the env's core PR first, then tick this one's rebase box |
 
-Commit on the PR's own branch: `git fetch`, `git switch <branch>`, make the change, then `jarvis render --env <env>`, `jarvis validate --env <env>`, commit and push. `jarvis` runs the release that branch pins. Renovate leaves a branch alone once you've pushed to it.
+Commit on the PR's own branch: `git fetch`, `git switch <branch>`, make the change, then `jarvis render --env <env>`, `jarvis validate --env <env>`, commit and push. Renovate leaves a branch alone once you've pushed to it.
 
-Without the [render App](deploy.md#renovate-and-ci), every PR that moves an env's pin waits for that render too.
+Without the [render App](deploy.md#renovate-and-ci), every core or app PR waits for that render too.
 
 ## Nodes
 
