@@ -71,7 +71,7 @@ spec:
                   value: "host-etcd-snapshots ns-*/pvc-*"
                 - name: RESTIC_CACHE_DIR
                   value: /cache
-              # Only PASS or FAIL per repository is printed: restic's output can name files inside one. cat config's exit
+              # Only a verdict per repository is printed: restic's output can name files inside one. cat config's exit
               # 10 is a missing repository, which init makes with the local chunker parameters, so the copy deduplicates.
               # The 30 s probe makes a target that is down fail every repository at once.
               command:
@@ -84,7 +84,7 @@ spec:
                   probe=0
                   timeout 30 restic --repo "$RESTIC_REPOSITORY"probe cat config >/dev/null 2>&1 || probe=$?
                   for repo in $REPOSITORIES; do
-                    # A glob that matched nothing; a plain name that is missing still fails below.
+                    # A glob that matched nothing.
                     case "$repo" in *'*'*) continue ;; esac
                     if [ "$probe" -ne 0 ] && [ "$probe" -ne 10 ]; then
                       echo "FAIL $repo: off-host target not reachable (probe exited $probe)"
@@ -112,6 +112,11 @@ spec:
                     status=0
                     $run restic --repo "$dest" cat config $key >/dev/null 2>&1 || status=$?
                     if [ "$status" -eq 10 ]; then
+                      # On neither side: the hourly etcd copy hasn't made it yet. One lost here fails at the copy below.
+                      if [ ! -d "$repo" ]; then
+                        echo "SKIP $repo: not made yet"
+                        continue
+                      fi
                       status=0
                       $run restic --repo "$dest" init --from-repo "/repositories/$repo" \
                         --copy-chunker-params $key $from >/dev/null 2>&1 || status=$?
