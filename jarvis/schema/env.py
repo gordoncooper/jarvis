@@ -386,7 +386,7 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
     secrets = env_dir / "secrets"
     errors = [
         f"{name}: {_rel(path, repo_root)} is not a sealed *.sops.yaml, and a secret can't be taken back once it is pushed:"
-        f" seal it with jarvis encrypt --env {name} --name <name> <manifest>, and keep it out of secrets/"
+        f" move it out of secrets/, and if it is a secret, seal it with jarvis encrypt --env {name} --name <name> <manifest>"
         for path in sorted(secrets.rglob("*"))
         if not path.is_dir() and not path.name.endswith(".sops.yaml")
     ]

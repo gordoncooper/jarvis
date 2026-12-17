@@ -17,7 +17,7 @@ from jarvis.checks.flux_build import env_tree
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
-from support import REPO_ROOT, copy_sample, sample_root
+from support import REPO_ROOT, copy_sample, no_match, sample_root
 
 
 def _tree(tmp_path: Path) -> Path:
@@ -425,9 +425,9 @@ def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
         " features in values/switches.yaml, or empty apps"]
 
 
-_HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]["pattern"]
+_HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]
 _NONE_NAMED = "envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"
-_SSH = f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"
+_SSH = f"envs/env-00/values/apps.yaml: repository: {no_match('ssh://git@example.invalid/o/apps', _HTTPS)}"
 
 
 @pytest.mark.parametrize(

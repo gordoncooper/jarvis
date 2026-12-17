@@ -50,8 +50,8 @@ def defaults(name: str | Path) -> dict[str, Any]:
 
 
 def _message(error: ValidationError) -> str:
-    """What is wrong, and for a refused name what its schema says a name is, since a pattern alone says little."""
-    says = error.schema.get("description") if "propertyNames" in error.absolute_schema_path and isinstance(error.schema, dict) else None
+    """What is wrong, and beside a pattern, which alone says little, its schema's own words for what fits."""
+    says = error.schema.get("description") if error.validator == "pattern" and isinstance(error.schema, dict) else None
     return f"{error.message}. {says}" if says else error.message
 
 

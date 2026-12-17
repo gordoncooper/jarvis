@@ -162,8 +162,9 @@ def switches(spec: EnvSpec) -> str:
 
 
 def hosts(spec: EnvSpec) -> str:
-    body = "".join(f"    {node.name}:\n      node_roles: [{', '.join(node.roles)}]\n" for node in spec.nodes)
-    return "# Host names only; each must resolve from the controller, and the control plane's from every other node.\nall:\n  hosts:\n" + body
+    body = {"all": {"hosts": {node.name: {"node_roles": list(node.roles)} for node in spec.nodes}}}
+    return ("# Host names only; each must resolve from the controller, and the control plane's from every other node.\n"
+            + yaml.safe_dump(body, sort_keys=False, default_flow_style=None))  # fmt: skip
 
 
 def _github(core_url: str) -> str | None:

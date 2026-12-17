@@ -27,6 +27,7 @@ from support import (
     _valid_cluster_vars,
     _write_env,
     copy_sample,
+    no_match,
     set_switches,
     yaml_error,
 )
@@ -60,7 +61,7 @@ def _env_with(root: Path, change: dict) -> dict:
 
 
 def _no_match(key: str, value: str) -> str:
-    return f"{key}: {value!r} does not match {_values.schema(_values.CLUSTER_VARS)['properties'][key]['pattern']!r}"
+    return f"{key}: {no_match(value, _values.schema(_values.CLUSTER_VARS)['properties'][key])}"
 
 
 @pytest.mark.parametrize(
@@ -119,7 +120,7 @@ def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: d
 # The largest reserve, in percent of 16 GiB, under which each threshold still stands.
 @pytest.mark.parametrize(
     ("threshold", "percent"),
-    [("500Mi", 3), ("1.5Gi", 9), ("1600000Ki", 9), ("2G", 11), ("2e9", 11), ("2000M", 11), ("2000000k", 11), ("2000000000", 11), ("12.5%", 12)],
+    [("500Mi", 3), ("1.5Gi", 9), (".5Gi", 3), ("2e+9", 11), ("1600000Ki", 9), ("2G", 11), ("2e9", 11), ("2000M", 11), ("2000000k", 11), ("2000000000", 11), ("12.5%", 12)],
 )
 def test_site_reads_every_threshold_validate_passes(monkeypatch: pytest.MonkeyPatch, threshold: str, percent: int) -> None:
     """jarvis site stops on an eviction threshold jarvis validate passes, or reads it as another size beside the node's reserve."""
@@ -250,7 +251,8 @@ def test_secrets_holds_sealed_files_alone(tmp_path: Path, rel: str) -> None:
     (env / "secrets" / rel).parent.mkdir(exist_ok=True)
     (env / "secrets" / rel).write_text("kind: Secret\n", encoding="utf-8")
     assert _problems(tmp_path) == [f"env-test: envs/env-test/secrets/{rel} is not a sealed *.sops.yaml, and a secret can't be taken back once it is"
-                                   " pushed: seal it with jarvis encrypt --env env-test --name <name> <manifest>, and keep it out of secrets/"]
+                                   " pushed: move it out of secrets/, and if it is a secret, seal it with jarvis encrypt --env env-test"
+                                   " --name <name> <manifest>"]
 
 
 def test_a_values_file_nothing_reads_warns_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

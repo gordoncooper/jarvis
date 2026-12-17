@@ -17,10 +17,11 @@ from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
 from jarvis.schema import values as _values
 from jarvis.secrets import age
-from support import REPO_ROOT, checks_without_charts, git, marker_sops
+from support import REPO_ROOT, checks_without_charts, git, marker_sops, no_match
 
 CORE = ("https://github.com/example-owner/example-core", "v0.5.0")
-_DNS_SUFFIX_PATTERN = json.loads((REPO_ROOT / "schema" / "cluster-vars.schema.json").read_text())["properties"]["dns_suffix"]["pattern"]
+_DNS_SUFFIX = _values.schema(_values.CLUSTER_VARS)["properties"]["dns_suffix"]
+_HOST_NAME = _values.schema("hosts")["properties"]["all"]["properties"]["hosts"]["propertyNames"]
 
 
 @pytest.fixture
@@ -208,8 +209,8 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
                      "SOPS_AGE_KEY_FILE ({home}) is not the age_key_file the env would record (~/.config/sops/age/lab.txt);"
                      " unset it, or pass the same path as --age-key-file", id="sops-age-key-file-set"),
         pytest.param(lambda dest, home: (["lab", "--domain", "lan"], {}),
-                     "the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: 'lan' does not match"
-                     " {pattern!r}", id="domain-the-schema-refuses"),
+                     "the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: {lan}",
+                     id="domain-the-schema-refuses"),
     ],
 )  # fmt: skip
 def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
@@ -228,7 +229,7 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     with pytest.raises(scaffold.ScaffoldError) as raised:
         init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
     assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
-                                               pattern=_DNS_SUFFIX_PATTERN)  # fmt: skip
+                                               lan=no_match("lan", _DNS_SUFFIX))  # fmt: skip
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
 
 
@@ -254,7 +255,6 @@ def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Pat
 
 
 _REFUSED = "the schema refuses the env's values: inventory/hosts.yml: "
-_NOT_A_NAME = "does not match {pattern!r}. A host's name, not an IP address: letters, digits, dots and dashes."
 
 
 @pytest.mark.parametrize(
@@ -267,20 +267,20 @@ _NOT_A_NAME = "does not match {pattern!r}. A host's name, not an IP address: let
         pytest.param(["a", "b:workers"], "a: give its roles, <name>:<role>,<role> (--help lists them)", id="no-roles-beside-another"),
         pytest.param(["a:master"], _REFUSED + "all.hosts.a.node_roles.0: 'master' is not one of"
                      " ['backup', 'control_plane', 'edge', 'gpu', 'workers']", id="unknown-role"),
-        pytest.param(["192.168.1.10"], _REFUSED + f"all.hosts: '192.168.1.10' {_NOT_A_NAME}", id="an-address"),
-        pytest.param(["node_1"], _REFUSED + f"all.hosts: 'node_1' {_NOT_A_NAME}", id="not-a-host-name"),
+        pytest.param(["192.168.1.10"], _REFUSED + f"all.hosts: {no_match('192.168.1.10', _HOST_NAME)}", id="an-address"),
+        pytest.param(["node_1"], _REFUSED + f"all.hosts: {no_match('node_1', _HOST_NAME)}", id="not-a-host-name"),
+        pytest.param(["#node"], _REFUSED + f"all.hosts: {no_match('#node', _HOST_NAME)}", id="yaml-of-its-own"),
     ],
 )  # fmt: skip
 def test_init_refuses_nodes_validate_refuses(nodes: list[str], message: str) -> None:
     """init writes nodes jarvis validate then refuses: a name that is none, an unknown role, or no whole cluster."""
-    pattern = _values.schema("hosts")["properties"]["all"]["properties"]["hosts"]["propertyNames"]["pattern"]
     with pytest.raises(scaffold.ScaffoldError) as raised:
         spec = scaffold.EnvSpec(
             name="home", domain="home.lan", repo_url="https://github.com/me/lab", core_url=CORE[0], core_tag=CORE[1],
             nodes=[scaffold.Node.parse(text, only=len(nodes) == 1) for text in nodes],
         )  # fmt: skip
         spec.check()
-    assert str(raised.value) == message.replace("{pattern!r}", repr(pattern))
+    assert str(raised.value) == message
 
 
 def test_a_lone_node_gets_every_role_but_gpu() -> None:
@@ -309,7 +309,7 @@ def test_init_refuses_a_domain_the_schema_refuses_before_anything_is_written(tmp
         init.run_init([str(tmp_path / "lab"), "--env", "home", "--domain", domain, "--repo-url", "ssh://git@github.com/me/lab",
                        "--node", "node1.home.lan", "--ssh-user", "ops"], CORE)  # fmt: skip
     assert str(raised.value) == (
-        f"the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: {domain!r} does not match {_DNS_SUFFIX_PATTERN!r}")
+        f"the schema refuses the env's values: values/cluster-vars.yaml: dns_suffix: {no_match(domain, _DNS_SUFFIX)}")
     assert not (tmp_path / "lab").exists() and not (controller / ".config").exists()
 
 

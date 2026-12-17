@@ -165,15 +165,16 @@ def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[l
     with tempfile.TemporaryDirectory(prefix="jarvis-app-") as work:
         stage = Path(work) / name / DEPLOY_DIR
         shutil.copytree(deploy, stage, ignore=lambda folder, names: [item for item in names if Path(folder, item).is_symlink()])
-        # The flux CLI reads any file a kustomization names, where the cluster's Flux reads its source alone. kustomize refuses
-        # a file outside the kustomization's folder, so it goes first: no app puts the operator's own files in its objects.
-        for folder in _kustomizations(stage):
-            proc = subprocess.run([_tool("kustomize"), "build", str(folder)], capture_output=True, text=True, check=False,
-                                  env={**git_env(), **flux_build.NO_REMOTE})  # fmt: skip
+        # The flux CLI reads any file or folder a kustomization names, where the cluster's Flux reads its source alone. kustomize
+        # localize refuses one outside its scope, so it goes first: no app puts the operator's own files in its objects.
+        for number, folder in enumerate(_kustomizations(stage)):
+            proc = subprocess.run([_tool("kustomize"), "localize", str(folder), f"{work}/localized-{number}", "--scope", str(stage)],
+                                  capture_output=True, text=True, check=False, env={**git_env(), **flux_build.NO_REMOTE})  # fmt: skip
             if proc.returncode:
                 reason = proc.stderr.strip().replace(f"{work}/", "")
-                return [], f"kustomize build failed (it reads nothing remote, and no file outside its folder): {reason}"
-        return flux_build.build(Path(work), kustomization, {**network, "app_host": f"{name}.apps.{FOLDER_ZONE}"})
+                return [], f"kustomize failed (it reads nothing remote, nor outside {DEPLOY_DIR}/): {reason}"
+        docs, error = flux_build.build(Path(work), kustomization, {**network, "app_host": f"{name}.apps.{FOLDER_ZONE}"})
+    return docs, error or (None if docs else "builds no object; a link isn't read")
 
 
 def stand_in_crd(group: str, version: str, kind: str) -> dict:

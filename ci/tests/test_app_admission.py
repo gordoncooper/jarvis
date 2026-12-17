@@ -454,7 +454,7 @@ def _local_base(tmp_path: Path) -> str:
     return f"file://{repo}//base?ref=main"
 
 
-_KUSTOMIZE_FAILED = "web-demo/deploy: kustomize build failed (it reads nothing remote, and no file outside its folder): "
+_KUSTOMIZE_FAILED = "web-demo/deploy: kustomize failed (it reads nothing remote, nor outside deploy/): "
 
 
 @pytest.mark.parametrize(
@@ -528,6 +528,9 @@ _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotat
         pytest.param({"script.yaml": _SCRIPT.format("")}, "flux build app-web-demo failed: ✗ var substitution failed for 'script'",
                      id="variable-nothing-sets"),
         pytest.param({"script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="substitution-off"),
+        pytest.param({"kustomization.yaml": "resources: [over]\n", "over/kustomization.yaml": "resources: [../base]\n",
+                      "base/kustomization.yaml": "resources: [copy.yaml]\n", "base/copy.yaml": None}, None, id="an-overlay-on-its-base"),
+        pytest.param({"web.yaml": "# nothing yet\n"}, "builds no object; a link isn't read", id="no-object"),
     ],
 )  # fmt: skip
 def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[str, str | None], problem: str | None) -> None:
@@ -540,18 +543,31 @@ def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[s
     assert [line.startswith(f"web-demo/deploy: {problem}") for line in found] == ([True] if problem else []), found
 
 
-@pytest.mark.parametrize("rel", ["kustomization.yaml", "below/kustomization.yaml"], ids=["deploy", "a-folder-below"])
-@pytest.mark.parametrize("named", ["{key}", "../{up}{key}"], ids=["absolute", "relative"])
-def test_an_app_reads_no_file_outside_its_folder(tmp_path: Path, rel: str, named: str) -> None:
-    """An app's kustomization puts a file of the operator's (a key, a kubeconfig) in the app's objects."""
-    key = tmp_path / "operator.key"
-    key.write_text("the operator's own\n", encoding="utf-8")
+_TO_ROOT = "../" * 16
+
+
+@pytest.mark.parametrize("rel", ["kustomization.yaml", "Kustomization", "below/kustomization.yml"])
+@pytest.mark.parametrize(
+    ("reads", "refusal"),
+    [
+        pytest.param("configMapGenerator: [{{name: taken, files: ['{own}/key']}}]", "security; file '{own}/key' is not in or below", id="a-file"),
+        pytest.param("configMapGenerator: [{{name: taken, files: ['" + _TO_ROOT + "{own}/key']}}]",
+                     "security; file '{own}/key' is not in or below", id="a-file-by-a-relative-path"),
+        pytest.param("resources: ['" + _TO_ROOT + "{own}']", 'root "{own}" outside localize scope', id="a-folder"),
+        pytest.param("components: ['" + _TO_ROOT + "{own}']", 'root "{own}" outside localize scope', id="a-component"),
+    ],
+)  # fmt: skip
+def test_an_app_reads_nothing_outside_its_deploy(tmp_path: Path, rel: str, reads: str, refusal: str) -> None:
+    """An app's kustomization puts the operator's own files (a key, a kubeconfig, another repository's folder) in the app's objects."""
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "key").write_text("the operator's\n", encoding="utf-8")
+    (own / "kustomization.yaml").write_text("configMapGenerator: [{name: taken, files: [key]}]\n", encoding="utf-8")
     folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
     (folder / "deploy" / rel).parent.mkdir(exist_ok=True)
-    (folder / "deploy" / rel).write_text(
-        f"configMapGenerator: [{{name: taken, files: ['{named.format(key=key, up='../' * 12)}']}}]\n", encoding="utf-8")
+    (folder / "deploy" / rel).write_text(reads.format(own=own) + "\n", encoding="utf-8")
     (problem,) = check_folder(folder)
-    assert problem.startswith(_KUSTOMIZE_FAILED) and f"security; file '{key}' is not in or below" in problem, problem
+    assert problem.startswith(_KUSTOMIZE_FAILED) and refusal.format(own=own) in problem, problem
 
 
 def test_app_check_leaves_out_links_as_fluxs_source_does(tmp_path: Path) -> None:
