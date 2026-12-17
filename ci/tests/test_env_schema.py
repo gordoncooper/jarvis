@@ -231,7 +231,7 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
     token.write_text(yaml.safe_dump(doc), encoding="utf-8")
     assert _problems(tmp_path, "env-00") == [
         "envs/env-00/secrets/k3s-token.sops.yaml: encrypted to 2 age recipient(s) that are not the 1 in .sops.yaml's rule"
-        " for envs/env-00/secrets/; run jarvis secrets --update-recipients"]
+        " for envs/env-00/secrets/; run jarvis secrets --env env-00 --update-recipients"]
 
 
 @pytest.mark.parametrize(

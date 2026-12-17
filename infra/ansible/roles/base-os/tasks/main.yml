@@ -3,7 +3,6 @@
   ansible.builtin.apt:
     name:
       - chrony
-      - unattended-upgrades
       - tzdata
       # kubernetes.core's client. Only the control plane's tasks use it (labels, flux-operator,
       # backups); every node gets it so base-os keeps one package list.
@@ -17,29 +16,6 @@
   tags:
     - base-os
 
-- name: Ensure journald drop-in directory exists
-  ansible.builtin.file:
-    path: /etc/systemd/journald.conf.d
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  tags:
-    - base-os
-    - journald
-
-- name: Install journald disk cap
-  ansible.builtin.template:
-    src: journald-jarvis.conf.j2
-    dest: /etc/systemd/journald.conf.d/jarvis.conf
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart systemd-journald
-  tags:
-    - base-os
-    - journald
-
 - name: Install chrony configuration
   ansible.builtin.import_tasks: chrony.yml
 
@@ -52,46 +28,6 @@
     - base-os
     - time
     - chrony-service
-
-- name: Configure periodic apt (list refresh and security upgrades)
-  ansible.builtin.template:
-    src: 20auto-upgrades.j2
-    dest: /etc/apt/apt.conf.d/20auto-upgrades
-    owner: root
-    group: root
-    mode: "0644"
-  tags:
-    - base-os
-    - apt-policy
-
-- name: Limit unattended-upgrades to security updates, no automatic reboot
-  ansible.builtin.template:
-    src: 50unattended-upgrades.j2
-    dest: /etc/apt/apt.conf.d/50unattended-upgrades
-    owner: root
-    group: root
-    mode: "0644"
-  tags:
-    - base-os
-    - apt-policy
-
-- name: Keep apt-daily timer enabled for package list refresh
-  ansible.builtin.systemd:
-    name: apt-daily.timer
-    enabled: true
-    state: started
-  tags:
-    - base-os
-    - apt-policy
-
-- name: Keep apt-daily-upgrade timer enabled for security upgrades
-  ansible.builtin.systemd:
-    name: apt-daily-upgrade.timer
-    enabled: true
-    state: started
-  tags:
-    - base-os
-    - apt-policy
 
 - name: Report a pending reboot
   ansible.builtin.import_tasks: reboot-required.yml

@@ -52,7 +52,7 @@ class Cluster:
 def test_listed_app_with_its_baseline_and_grants_passes() -> None:
     """A sound listed app's namespace fails, or checking it writes something."""
     cluster = Cluster()
-    check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
+    check_app_baseline(cluster.kubectl, env="env-00", data=ENV, dns_suffix=SUFFIX)
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
@@ -84,7 +84,7 @@ def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
     cluster = Cluster()
     seed(cluster)
     with pytest.raises(CheckError) as raised:
-        check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
+        check_app_baseline(cluster.kubectl, env="env-00", data=ENV, dns_suffix=SUFFIX)
     assert str(raised.value) == expected
 
 
@@ -94,8 +94,8 @@ def test_app_namespace_the_env_dropped_is_reported() -> None:
     cluster.namespaces += [{"metadata": {"name": "app-old", "labels": {"hosting.jarvis.io/app": "old"}}},
                            {"metadata": {"name": "app-hand-made"}}]
     with pytest.raises(CheckWarning) as raised:
-        check_app_baseline(cluster.kubectl, data=ENV, dns_suffix=SUFFIX)
-    assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what each left with jarvis app remove old "
+        check_app_baseline(cluster.kubectl, env="env-00", data=ENV, dns_suffix=SUFFIX)
+    assert str(raised.value) == ("app-old: the env no longer lists these apps; delete what each left with jarvis app remove old --env env-00 "
                                  "(docs/add-a-hosted-app.md, Turn it off)")
 
 

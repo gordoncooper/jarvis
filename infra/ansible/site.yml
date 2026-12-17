@@ -93,8 +93,7 @@
   hosts: control_plane
   become: true
   gather_facts: false
-  # The flux-operator play's chart install reads it, so a run with only that tag writes it too.
-  tags: [kubeconfig, flux-operator]
+  tags: [kubeconfig]
   roles:
     - kubeconfig
 

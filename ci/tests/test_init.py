@@ -168,6 +168,8 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
     capsys.readouterr()
     assert _lab(dest) == 0
     out = capsys.readouterr().out
+    # With several envs each command needs its --env.
+    assert "jarvis node prep --env lab n1.lab.lan\n" in out and out.endswith("jarvis up --env lab\n")
     keys = controller / ".config" / "sops" / "age"
     values = yaml.safe_load((dest / "envs" / "lab" / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
     assert (values["age_key_file"], oct((keys / "lab.txt").stat().st_mode & 0o777)) == ("~/.config/sops/age/lab.txt", "0o600")
@@ -227,6 +229,27 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
                                                pattern=_DNS_SUFFIX_PATTERN)  # fmt: skip
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
+
+
+def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Path, controller: Path, capsys) -> None:
+    """env add of an env git still holds secrets of makes a key or prints one before it refuses, or can't go on with --new-restic-password."""
+    code, dest = _init(tmp_path)
+    assert (code, _lab(dest)) == (0, 0)
+    for args in (("add", "-A"), ("commit", "--no-verify", "-qm", "two"), ("rm", "-rq", "envs/lab"), ("commit", "--no-verify", "-qm", "one")):
+        git(dest, *args)
+    rules = yaml.safe_load((dest / ".sops.yaml").read_text(encoding="utf-8"))["creation_rules"]
+    (dest / ".sops.yaml").write_text(yaml.safe_dump({"creation_rules": rules[:1]}), encoding="utf-8")
+    (controller / ".config" / "sops" / "age" / "lab.txt").unlink()
+    before = _files(dest, controller)
+    capsys.readouterr()
+    # A new command starts without it: init set it in this process.
+    os.environ.pop("INSTANCE")
+    with pytest.raises(SystemExit) as refused:
+        _lab(dest)
+    assert str(refused.value).endswith(", or run this again with --new-restic-password: the new password opens no existing repository")
+    assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
+    assert _lab(dest, "--new-restic-password") == 0
+    assert (dest / "envs" / "lab" / "secrets" / "backups-restic.sops.yaml").is_file()
 
 
 _ROLES = "(roles: control_plane, workers, backup, edge, gpu)"
