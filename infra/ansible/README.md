@@ -20,7 +20,7 @@ A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts 
 | `base-os` | Packages, chrony, the time zone, and a warning where a reboot is due |
 | `k3s` | k3s server, agents, role labels, the dedicated taint |
 | `labels` | Only the role labels and the taint |
-| `flux-operator` | The kubeconfig, then the Flux Operator, `sops-age` (the working key alone), the deploy key, and FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` every run |
+| `flux-operator` | The Flux Operator, `sops-age` (the working key alone), the deploy key, and FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` every run |
 | `kubeconfig` | `~/.kube/jarvis-<env>.yaml` (mode `0600`), its context named after the env |
 | `time` | chrony and the time zone alone |
 | `feature-hosts` | Each feature's `host.yml`, run on every host and told `feature_listed`, so switching the feature off undoes it ([features](../../core/feature/CONTRACT.md)) |

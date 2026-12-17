@@ -218,11 +218,6 @@ def _version(api: apiserver.Api, path: str) -> int:
     return int(doc["metadata"]["resourceVersion"])
 
 
-def _controller_config(tmp_path: Path) -> Path:
-    """The controller's kubeconfig for the env, as jarvis site passes it: _role's copy of the API's."""
-    return tmp_path / "controller.kubeconfig"
-
-
 def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tuple[str, ...] = (),
           env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> subprocess.CompletedProcess[str]:
     """Run the flux-operator role (or its tasks_from files in order) on localhost against kubeconfig's server alone; shown runs it again as jarvis site prints it."""
@@ -233,12 +228,7 @@ def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tu
     reach = {"K8S_AUTH_KUBECONFIG": config, "KUBECONFIG": config, "SOPS_AGE_KEY_FILE": None,
              **{key: None for key in os.environ if key.lower() in ("https_proxy", "http_proxy", "all_proxy")},
              **(env or {})}
-    # jarvis site passes the controller's kubeconfig for the env: here a copy of kubeconfig, so a task that reads the
-    # node's (k3s_kubeconfig_path) names another file than one that reads the controller's.
-    if kubeconfig:
-        _controller_config(tmp_path).write_bytes(kubeconfig.read_bytes())
-    argv = (local_play(tmp_path, tasks), *LOCALHOST, "-e", f"ansible_python_interpreter={sys.executable}",
-            "-e", f"controller_kubeconfig_path={_controller_config(tmp_path)}", *args)
+    argv = (local_play(tmp_path, tasks), *LOCALHOST, "-e", f"ansible_python_interpreter={sys.executable}", *args)
     run = playbook(*argv, env=reach, json=json)
     if shown:
         # A refusal changes nothing, so this run meets the same state, and prints as jarvis site's does.
@@ -624,11 +614,11 @@ def _release() -> dict[str, dict]:
     return {doc["kind"]: doc["spec"] for name in ("oci-repository.yaml", "helmrelease.yaml") for doc in yaml_docs(folder / name)}
 
 
-def _chart(**annotations: str) -> dict[str, dict]:
+def _chart(image: str = "operator", **annotations: str) -> dict[str, dict]:
     """Some of the operator chart's objects, by API path, one of them cluster-wide, each with annotations."""
     labels = {"app.kubernetes.io/name": "flux-operator", "app.kubernetes.io/instance": "flux-operator"}
     meta = {"name": "flux-operator", "labels": labels, **({"annotations": annotations} if annotations else {})}
-    pod = {"metadata": {"labels": labels}, "spec": {"containers": [{"name": "manager", "image": "operator"}]}}
+    pod = {"metadata": {"labels": labels}, "spec": {"containers": [{"name": "manager", "image": image}]}}
     ours = {**meta, "namespace": "flux-system"}
     return {
         f"{NS}/serviceaccounts/flux-operator": {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": ours},
@@ -701,6 +691,12 @@ def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api
             for path in older:
                 _applied(api, path, older[path], "helm-controller")
                 _applied(api, path, chart[path], "helm-controller")
+        else:
+            # helm-controller has touched each, without applying it whole.
+            for path in older:
+                status, answer = api.request("PATCH", f"{path}?fieldManager=helm-controller", {"metadata": {"labels": {"touched": "yes"}}},
+                                             content_type="application/merge-patch+json")
+                assert status == 200, answer
         assert holding() == list(chart)
     env, _log = _helm(tmp_path, older)
     with _kubelet(api):
@@ -713,3 +709,15 @@ def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api
         for path, doc in chart.items():
             _applied(api, path, doc, "helm-controller")
         assert holding() == []
+
+
+def test_a_deleted_operator_comes_back_over_what_the_helm_cli_left(api: apiserver.Api, tmp_path: Path) -> None:
+    """docs/backups.md's repair, the operator's Deployment deleted, stops at a field the Helm CLI still owns with another value."""
+    for path, doc in _chart(kept="old").items():
+        _applied(api, path, doc, "helm")
+    assert api.request("DELETE", OPERATOR)[0] == 200
+    env, _log = _helm(tmp_path, _chart(image="moved", kept="new"))
+    with _kubelet(api):
+        run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
+    assert run.returncode == 0, run.output
+    assert {path: _get(api, path)["metadata"]["annotations"]["kept"] for path in _chart()} == dict.fromkeys(_chart(), "new")

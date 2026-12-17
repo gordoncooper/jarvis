@@ -38,11 +38,12 @@ the upgrade.
 ### Upgrading
 
 - An env made by v0.8.10 or earlier runs `jarvis up` on v0.8.11 before it moves past it, or a field a render drops from
-  `flux/sync.yaml` stays in its cluster.
+  `flux/sync.yaml`, or a release from the FluxInstance, stays in its cluster.
 - The next `jarvis up` takes the Flux Operator's fields from the Helm CLI, and the operator's pod restarts once.
 - A node keeps the files core wrote, and nothing rewrites them: `/etc/systemd/journald.conf.d/jarvis.conf` (a 2 GB journal),
   and `/etc/apt/apt.conf.d/20auto-upgrades` and `50unattended-upgrades` (security updates only, no automatic reboot).
-  Change them, or go back to Ubuntu's: delete the first, and copy the other two from `/usr/share/unattended-upgrades/`.
+  Change them, or go back to Ubuntu's: delete the first and restart `systemd-journald`, and copy the other two from
+  `/usr/share/unattended-upgrades/`.
 
 ## v0.8.11
 
