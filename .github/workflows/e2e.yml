@@ -5,8 +5,7 @@ on:
   push:
     tags:
       - "v*"
-  # Every pull request gets an e2e result, so the check can be required: one that touches none of
-  # the paths the changes job lists reports e2e as skipped, which branch protection counts as passing.
+  # Every pull request: the e2e check is required, so each one needs its result.
   pull_request:
   schedule:
     - cron: "17 9 * * *"
