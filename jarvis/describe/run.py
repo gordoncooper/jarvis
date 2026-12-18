@@ -96,6 +96,14 @@ def line(ctx: Context, obj: dict, *, qualified: bool = False) -> dict[str, Any]:
     return found
 
 
+def area(ctx: Context, namespace: str) -> dict[str, list[dict[str, Any]]]:
+    """A namespace's lines by group: its workloads, CronJobs, claims and LoadBalancers."""
+    found: dict[str, list[dict[str, Any]]] = {group: [] for group in GROUPS.values()}
+    for kind, group in GROUPS.items():
+        found[group] += [line(ctx, obj) for obj in objects(ctx, kind, {namespace})]
+    return found
+
+
 def nodes(ctx: Context) -> View:
     """Each node as its Node object holds it, its roles from core's role labels."""
     prefix, found = role_label_prefix(), {}
@@ -132,10 +140,7 @@ def _flux(report: dict) -> dict[str, Any]:
 def cluster(ctx: Context) -> View:
     """Core's areas, each with its lines; and the brief's cluster-wide lines."""
     layers = {_name(each): (_meta(each).get("labels") or {}).get(LAYER) for each in ctx.objects.get("Namespace", [])}
-    found = {area: {"layer": layers.get(area), **{group: [] for group in GROUPS.values()}} for area in sorted(ctx.areas)}
-    for kind, group in GROUPS.items():
-        for obj in objects(ctx, kind, ctx.areas):
-            found[_meta(obj)["namespace"]][group].append(line(ctx, obj))
+    found = {name: {"layer": layers.get(name), **area(ctx, name)} for name in sorted(ctx.areas)}
     columns = ("layer", *dict.fromkeys(GROUPS.values()))
     if not ctx.objects:
         return View("cluster", {}, columns, found)
