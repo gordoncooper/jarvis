@@ -20,8 +20,6 @@ spec:
     secretRef:
       name: sops-age
   postBuild:
-    substitute:
-      app_dns_cluster_ip: 10.43.0.53
     substituteFrom:
     - kind: ConfigMap
       name: cluster-vars

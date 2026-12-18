@@ -5,5 +5,3 @@ resources:
 - ../../../../core/platform/configs
 - ../../secrets/backups-restic.sops.yaml
 - ../../secrets/cert-manager-ca.sops.yaml
-components:
-- ../../../../core/feature/app-dns/patches
