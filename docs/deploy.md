@@ -16,6 +16,8 @@ What lies beyond the [Quickstart](quickstart.md). Commands run from the instance
 
 `jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to look at, such as an app's pod that isn't Ready. Right after a boot or a move it fails until the cluster is there, naming what it waits on. A listed feature's checks are in its contract's Health.
 
+`jarvis describe` prints what the env is, from its values and its cluster, and judges nothing: that's verify's job. With no subject it prints the brief: the core pin and the cluster's core source, the features, the nodes, Flux's own report, the doors, every LoadBalancer, the backed-up volumes, the etcd snapshots and core's jobs. `describe nodes`, `describe cluster` (core's namespaces) and, with app hosting on, `describe apps` print a table, or one item by name: `jarvis describe nodes node1`. `--json` prints the same model, whose keys aren't stable yet. It reads only the cluster, never a host.
+
 ## More envs
 
 ```bash
