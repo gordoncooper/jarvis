@@ -16,7 +16,6 @@ from support import completed, sample_root, write_env_marker
 ENV = "env-test"
 NOW = datetime(2026, 12, 21, 18, 41, 7, tzinfo=UTC)
 LABELLED = {"kyverno": "platform", "platform-backups": "platform", "platform-app-hosting": "feature"}
-# The resource kubectl lists each fixture kind under.
 RESOURCES = {"Node": "nodes", "Namespace": "namespaces", "Deployment": "deployments", "StatefulSet": "statefulsets",
              "DaemonSet": "daemonsets", "CronJob": "cronjobs", "PersistentVolumeClaim": "persistentvolumeclaims",
              "Service": "services", "ReplicationSource": "replicationsources.volsync.backube",
@@ -33,14 +32,15 @@ def _obj(kind: str, name: str, namespace: str | None = None, *, labels: dict | N
 
 def _node(name: str, roles: list[str], k3s: str, ready: str = "True") -> dict:
     return _obj("Node", name, labels={f"node-role.jarvis.io/{role}": "true" for role in roles}, status={
-        "conditions": [{"type": "Ready", "status": ready, "lastTransitionTime": "2026-12-19T08:02:00Z"}],
+        "conditions": [{"type": "MemoryPressure", "status": "False", "lastTransitionTime": "2026-12-19T08:01:00Z"},
+                       {"type": "Ready", "status": ready, "lastTransitionTime": "2026-12-19T08:02:00Z"}],
         "nodeInfo": {"kubeletVersion": k3s, "osImage": "Ubuntu 26.04.1 LTS", "kernelVersion": "7.0.0-48-generic", "architecture": "amd64"},
         "addresses": [{"type": "InternalIP", "address": "192.0.2.21"}, {"type": "Hostname", "address": name}],
         "allocatable": {"cpu": "11500m", "memory": "31035400Ki", "pods": "110"}})
 
 
-def _deployment(namespace: str, name: str, image: str, ready: int = 1) -> dict:
-    return _obj("Deployment", name, namespace, spec={"replicas": 1, "template": {"spec": {"containers": [{"image": image}]}}},
+def _deployment(namespace: str, name: str, image: str, ready: int = 1, kind: str = "Deployment") -> dict:
+    return _obj(kind, name, namespace, spec={"replicas": 1, "template": {"spec": {"containers": [{"image": image}]}}},
                 status={"readyReplicas": ready})
 
 
@@ -68,7 +68,7 @@ class Cluster:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
-        self.refused, self.env = "", ENV
+        self.refused, self.missing, self.env = "", "", ENV
         self.objects = [
             _node("node1", ["control_plane", "backup"], "v1.37.3+k3s1"), _node("node2", ["workers", "edge"], "v1.37.3+k3s1"),
             _node("node3", ["workers", "edge"], "v1.36.5+k3s1", ready="False"),
@@ -76,11 +76,11 @@ class Cluster:
             # Core's two it doesn't label, an app's, and one an operator made by hand.
             *(_obj("Namespace", name) for name in ("kube-system", "flux-system", "default", "app-notes", "platform-mine")),
             _deployment("kyverno", "kyverno-admission-controller", "reg.example/kyverno/kyverno:v1.20.0@sha256:0a1b"),
-            _deployment("platform-backups", "rest-server", "reg.example/restic/rest-server:0.15.0"),
+            _deployment("platform-backups", "rest-server", "reg.example/restic/rest-server:0.15.0", ready=0, kind="StatefulSet"),
             _deployment("app-notes", "notes", "reg.example/notes:0.4.0", ready=0),
             _deployment("platform-mine", "thing", "reg.example/thing:1"),
             _obj("DaemonSet", "svclb-traefik", "kube-system", spec={"template": {"spec": {"containers": [{"image": "klipper-lb:v0.4"}]}}},
-                 status={"numberReady": 2, "desiredNumberScheduled": 2}),
+                 status={"numberReady": 1, "desiredNumberScheduled": 2}),
             _obj("CronJob", "etcd-snapshots", "platform-backups", spec={"schedule": "15 * * * *"},
                  status={"lastSuccessfulTime": "2026-12-21T18:15:03Z"}),
             _obj("CronJob", "restic-check", "platform-backups", spec={"schedule": "30 6 * * 3"}, status={}),
@@ -88,6 +88,7 @@ class Cluster:
             _claim("app-notes", "data"),
             _claim("app-notes", "volsync-src-data-cache", labels={"app.kubernetes.io/created-by": "volsync"}),
             _claim("platform-backups", "cache", annotations={"backup": "none"}), _claim("platform-backups", "store"),
+            _obj("ReplicationSource", "store", "app-notes", spec={"sourcePVC": "store"}, status={"lastSyncTime": "2026-12-20T01:00:00Z"}),
             _obj("ReplicationSource", "data", "app-notes", spec={"sourcePVC": "data"}, status={"lastSyncTime": "2026-12-21T01:02:00Z"}),
             _obj("ReplicationSource", "store", "platform-backups", spec={"sourcePVC": "store"}, status={"lastSyncTime": "2026-12-21T01:00:00Z"}),
             _obj("Service", "traefik", "kube-system", spec={"type": "LoadBalancer", "ports": [{"port": 80}, {"port": 443, "protocol": "TCP"}]},
@@ -111,6 +112,8 @@ class Cluster:
         self.calls.append(argv)
         if self.refused:
             return completed(argv, returncode=1, stderr=self.refused)
+        if self.missing and self.missing in argv[1].split(","):
+            return completed(argv, returncode=1, stderr=f'error: the server doesn\'t have a resource type "{self.missing.split(".")[0]}"')
         if argv == ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]:
             return completed(argv, {"data": {"jarvis_env": self.env}})
         if argv == ["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]:
@@ -139,7 +142,10 @@ def test_the_areas_are_exactly_verify_core_namespaces(tmp_path: Path, capsys) ->
     code, model = _describe(_env(tmp_path), Cluster().kubectl, "cluster", capsys=capsys, as_json=True)
     assert code == 0
     assert {area: item["layer"] for area, item in model["cluster"].items()} == {**LABELLED, "kube-system": None, "flux-system": None}
-    assert model["cluster"]["kyverno"]["workloads"] == [{"name": "kyverno-admission-controller", "ready": "1/1", "images": ["kyverno:v1.20.0"]}]
+    assert {area: item["workloads"] for area, item in model["cluster"].items()} == {
+        "flux-system": [], "kube-system": [{"name": "svclb-traefik", "ready": "1/2", "images": ["klipper-lb:v0.4"]}],
+        "kyverno": [{"name": "kyverno-admission-controller", "ready": "1/1", "images": ["kyverno:v1.20.0"]}],
+        "platform-app-hosting": [], "platform-backups": [{"name": "rest-server", "ready": "0/1", "images": ["rest-server:0.15.0"]}]}
 
 
 SOURCES = """\
@@ -226,7 +232,7 @@ kyverno               platform  1          none  none     none
 platform-app-hosting  feature   none       none  none     none
 platform-backups      platform  1          2     2        none
 """ + SOURCES.format(pad=" " * 2)
-BACKUPS = {"layer": "platform", "workloads": [{"name": "rest-server", "ready": "1/1", "images": ["rest-server:0.15.0"]}],
+BACKUPS = {"layer": "platform", "workloads": [{"name": "rest-server", "ready": "0/1", "images": ["rest-server:0.15.0"]}],
            "jobs": [{"name": "etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
                     {"name": "restic-check", "schedule": "30 6 * * 3", "last_success": None}],
            "volumes": [{"name": "cache", "size": "1Gi", "backed_up": False, "last_sync": None},
@@ -235,7 +241,7 @@ BACKUPS = {"layer": "platform", "workloads": [{"name": "rest-server", "ready": "
 BACKUPS_TEXT = """\
 platform-backups · env-test · read 2026-12-21T18:41:07Z
 Layer           platform
-Workloads       rest-server · ready 1/1 · images rest-server:0.15.0
+Workloads       rest-server · ready 0/1 · images rest-server:0.15.0
 Jobs            etcd-snapshots · schedule 15 * * * * · last success 2026-12-21T18:15:03Z
                 restic-check · schedule 30 6 * * 3 · last success -
 Volumes         cache · size 1Gi · backed up False · last sync -
@@ -266,11 +272,15 @@ def test_each_view_states_its_objects_as_text_and_as_its_json_model(tmp_path: Pa
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
-def test_a_refused_cluster_leaves_the_values_lines(tmp_path: Path, capsys) -> None:
-    """A refused cluster stops describe, drops the values' lines, or goes unnamed; or a node's name is refused, unread."""
+@pytest.mark.parametrize(("knob", "value", "reason"), [
+    ("refused", "The connection to the server 192.0.2.21:6443 was refused",
+     "read cluster environment marker: The connection to the server 192.0.2.21:6443 was refused"),
+    ("missing", "fluxreports.fluxcd.controlplane.io", 'read the cluster: error: the server doesn\'t have a resource type "fluxreports"'),
+], ids=["refused", "a-kind-missing"])
+def test_a_refused_cluster_leaves_the_values_lines(tmp_path: Path, capsys, knob, value, reason) -> None:
+    """A refused cluster or read stops describe, drops the values' lines, or goes unnamed; or a node's name is refused, unread."""
     cluster = Cluster()
-    cluster.refused = "The connection to the server 192.0.2.21:6443 was refused"
-    reason = f"read cluster environment marker: {cluster.refused}"
+    setattr(cluster, knob, value)
     assert _describe(_env(tmp_path), cluster.kubectl, capsys=capsys) == (0, f"""\
 env-test · read 2026-12-21T18:41:07Z
 Core      pin v9.9.9
@@ -285,14 +295,14 @@ Sources   git ok
 @pytest.mark.parametrize(("values", "said"), [
     ({"marker": "another-env"}, "ENV=env-test does not match its repository marker"),
     ({"switches": "- app-dns\n"}, "values/switches.yaml: expected a mapping with features"),
-    ({"core_git_ref": ""}, "core_git_ref is not set"),
+    ({"core_git_ref": ""}, "{values}: core_git_ref is not set"),
 ], ids=["another-env", "switches", "no-pin"])
 def test_values_it_cannot_read_exit_4(tmp_path: Path, capsys, values, said) -> None:
     """The env's values that don't read print as if read, or exit other than 4."""
     _env(tmp_path, **values)
     assert describe.run(tmp_path, ENV, Cluster().kubectl, now=NOW) == 4
-    out, err = capsys.readouterr()
-    assert out == "" and err.startswith("jarvis describe: ") and err.rstrip().endswith(said)
+    said = said.format(values=tmp_path / "envs" / ENV / "values" / "cluster-vars.yaml")
+    assert capsys.readouterr() == ("", f"jarvis describe: {said}\n")
 
 
 def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(capsys) -> None:
