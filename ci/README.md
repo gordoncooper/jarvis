@@ -14,12 +14,13 @@ A command that reads an app file fetches the env's apps `repository`'s tags (`ja
 
 ## End to end
 
-`.github/workflows/e2e.yml` brings up a k3d cluster from the commit under test and runs an operator's checks on it. Its env is written by `jarvis init`'s code (`ci/e2e/make-env`) and sealed to a key that lives only on the runner; Flux reads it from a repository the runner serves (`ci/e2e/env-repo`), and core from this repository at the commit, so the job pushes nothing and runs on a fork's pull request too. Two legs run side by side, and `e2e` passes when both do:
+`.github/workflows/e2e.yml` brings up a k3d cluster from the commit under test and runs an operator's checks on it. Its env is written by `jarvis init`'s code (`ci/e2e/make-env`) and sealed to a key that lives only on the runner; Flux reads it from a repository the runner serves (`ci/e2e/env-repo`), and core from this repository at the commit, so the job pushes nothing and runs on a fork's pull request too. Three legs run side by side, and `e2e` passes when each does:
 
-- **every feature on**, on three nodes (a dedicated control plane with the `backup` role, two agents with `workers` and `edge`), with the example apps (`jarvis/kit/examples-apps.yaml`): each step's name says what it proves, ending with the cluster rebuilt from the off-host copy, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;
-- **core only**, on one node: `jarvis verify --smoke` and `jarvis drill`.
+- **every feature on**, on three nodes (a dedicated control plane with the `backup` role, two agents with `workers` and `edge`), with the example apps (`jarvis/kit/examples-apps.yaml`): each step's name says what it proves;
+- **rebuilt from the off-host copy**, on the same nodes and features: once an app's volume is backed up, the etcd copy taken and the off-host copy made, the cluster is rebuilt from that copy, its backup folder lost, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;
+- **core only**, on one node: `jarvis verify --smoke` and `jarvis drill`, then App DNS switched on and off again.
 
-It runs nightly, by hand, on every `v*` tag and on every pull request; one that touches nothing its `changes` job lists runs no cluster leg, and `e2e` passes. A third job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
+It runs nightly, by hand, on every `v*` tag and on every pull request; one that touches nothing its `changes` job lists runs no cluster leg, and `e2e` passes. Another job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
 
 ## Quickstart
 

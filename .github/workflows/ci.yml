@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
-            mapfile -t changed < <(git diff --name-only "origin/${BASE_REF}...HEAD")
+            mapfile -t changed < <(git diff --no-renames --name-only "origin/${BASE_REF}...HEAD")
             tests="$(python3 ci/select-tests --branch "${HEAD_REF}" "${changed[@]}")"
           else
             tests=all
