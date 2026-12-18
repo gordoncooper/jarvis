@@ -67,6 +67,11 @@ FIXTURE_RECIPIENT = "age1" + "q" * 58
 SEALED_PLACEHOLDER = f"sops:\n  age:\n    - recipient: {FIXTURE_RECIPIENT}\n"
 
 
+def no_match(value: str, rule: dict) -> str:
+    """What the schema's rule says of a value its pattern refuses."""
+    return f"{value!r} does not match {rule['pattern']!r}. {rule['description']}"
+
+
 def _ensure_sops_creation_rule(root: Path, env_name: str) -> None:
     from jarvis.secrets import age
 

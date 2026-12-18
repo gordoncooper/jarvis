@@ -24,8 +24,6 @@ from conftest import require_cli
 _BOTH = ("cp-1", "wk-1")
 # The guard's probe on each host: cp-1 runs the k3s server, wk-1 the agent.
 _PROBES = ["is-active k3s", "is-active k3s-agent"]
-_MEMORY = "Require a readable eviction-hard memory.available on each host"
-_UNREADABLE = "eviction-hard's memory.available on {host} is not a Kubernetes quantity (such as 100Mi) or a percent (such as 10%)."
 _FLUX_INSTANCE = "Require core's FluxInstance"
 _FLUX_SYNC = "Require the env's Flux sources in Git"
 # The opening play's WARNs, each of which goes on.
@@ -76,16 +74,6 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
                      _BOTH, [], id="not-amd64"),
         pytest.param({"control_plane": ()}, (_CONTROL_PLANES, _COUNTED.format(0)), _BOTH, [], id="no-control-plane"),
         pytest.param({"control_plane": _BOTH}, (_CONTROL_PLANES, _COUNTED.format(2)), _BOTH, [], id="two-control-planes"),
-        pytest.param({"k3s_kubelet_eviction_hard": "memory.available<100MB"}, (_MEMORY, _UNREADABLE), _BOTH, [],
-                     id="memory-in-megabytes"),
-        pytest.param({"k3s_kubelet_eviction_hard": "nodefs.available<10%,memory.available<"}, (_MEMORY, _UNREADABLE), _BOTH, [],
-                     id="memory-without-a-value"),
-        # The k3s role strips each signal, so a space after the comma still brings memory.available to the check.
-        pytest.param({"k3s_kubelet_eviction_hard": "nodefs.available<10%, memory.available<100MB"}, (_MEMORY, _UNREADABLE), _BOTH,
-                     [], id="memory-after-a-space"),
-        # A host's own value, which the roles inventory composes, since the env's extra vars would hide it.
-        pytest.param({"host_vars": {"wk-1": {"k3s_kubelet_eviction_hard": "memory.available<100MB"}}}, (_MEMORY, _UNREADABLE),
-                     ("wk-1",), [], id="host-memory-in-megabytes"),
         pytest.param({"jarvis_instance_root": None}, ("Require the instance repository", "jarvis_instance_root is not set: run"
                      " jarvis site --env <env> from the instance repository, which passes it."), _BOTH, [], id="no-instance-repository"),
         # On a new cluster, whose control plane has no k3s yet: its bootstrap applies both.
@@ -105,7 +93,7 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
 def test_a_refused_host_stops_every_host_before_any_change(
     tmp_path: Path, knobs: dict[str, object], refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
 ) -> None:
-    """A refusal of the opening play (arch, control plane count, memory.available, instance, Flux files, an unmarked k3s, a probe) lets a host reach Base OS, change something or write a marker."""
+    """A refusal of the opening play (arch, control plane count, instance, Flux files, an unmarked k3s, a probe) lets a host reach Base OS, change something or write a marker."""
     task, message = refusal
     expected = {host: (task, message.format(host=host, tmp=tmp_path)) for host in hosts}
     run, calls = _site(tmp_path, "--check", **knobs)
@@ -114,9 +102,9 @@ def test_a_refused_host_stops_every_host_before_any_change(
     assert not (tmp_path / "missing-marker").exists()
 
 
-# The checks a passing host must have run, not skipped: the memory threshold, the Flux files, the probe and the guard; and
+# The checks a passing host must have run, not skipped: the Flux files, the probe and the guard; and
 # the WARNs it must not print.
-_PASSED = (_MEMORY, _FLUX_INSTANCE, _FLUX_SYNC, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
+_PASSED = (_FLUX_INSTANCE, _FLUX_SYNC, "Probe whether k3s service is active", "Refuse host with foreign or unmarked k3s")
 _WARNS = (_RELEASE, _GPU, _NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
 # The WARNs of what every host shares (the controller's files) print once, on the first host.
 _ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
@@ -125,13 +113,12 @@ _ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
 @pytest.mark.parametrize(
     ("knobs", "flags"),
     [
-        pytest.param({"k3s_kubelet_eviction_hard": "memory.available<1.5Gi,nodefs.available<10%", "is_active_rc": None}, (),
-                     id="quantity-and-k3s-inactive"),
-        pytest.param({"k3s_kubelet_eviction_hard": "memory.available<7%"}, ("--check",), id="percent-check-mode"),
+        pytest.param({"is_active_rc": None}, (), id="k3s-inactive"),
+        pytest.param({}, ("--check",), id="k3s-absent-check-mode"),
     ],
 )
 def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: dict[str, object], flags: tuple[str, ...]) -> None:
-    """A host the opening play should pass (memory.available readable, k3s inactive or absent) fails it or changes something, in check mode too."""
+    """A host the opening play should pass (k3s inactive or absent) fails it or changes something, in check mode too."""
     run, calls = _site(tmp_path, *flags, **knobs)
     assert run.returncode == 0 and changed(run) == dict.fromkeys(_BOTH, 0), run.output
     assert {task: ran(run, task) for task in _PASSED} == dict.fromkeys(_PASSED, dict.fromkeys(_BOTH, "ok"))

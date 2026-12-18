@@ -24,6 +24,11 @@ FLUX_KUSTOMIZATION_API = "kustomize.toolkit.fluxcd.io/"
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 # What `flux build --dry-run` puts in place of each value of a SOPS-encrypted Secret.
 _SOPS_MASK = "**SOPS**"
+# The cluster builds with remote bases off (Flux's multi-tenancy lockdown), so a build here fetches nothing either: git takes no
+# transport, and HTTP goes to a proxy that refuses it, so no folder clones with the operator's git credentials. Go sends no
+# loopback address to a proxy, so http://127.0.0.1/ and http://localhost/ are still read, from the controller itself.
+NO_REMOTE = {"GIT_ALLOW_PROTOCOL": "none", "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+             "https_proxy": "", "http_proxy": "", "NO_PROXY": "", "no_proxy": ""}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -126,7 +131,7 @@ def build(artifact: Path, doc: dict, values: dict[str, str]) -> tuple[list[dict]
         proc = subprocess.run(
             [flux, "build", "kustomization", _name(doc), "--path", str(target), "--kustomization-file", handle.name,
              "--dry-run", "--strict-substitute", "--in-memory-build"],
-            capture_output=True, text=True, check=False, env=git_env(),
+            capture_output=True, text=True, check=False, env={**git_env(), **NO_REMOTE},
         )  # fmt: skip
     if proc.returncode:
         message = (proc.stderr or proc.stdout).strip().replace(str(artifact) + "/", "")

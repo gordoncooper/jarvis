@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jarvis.apps.app_file import check_folder, mutated, stand_in_crd, userinfo
+from jarvis.apps.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from support import (
@@ -424,7 +424,8 @@ _NAMED = "metadata:\n  name: web\n"
         pytest.param({"needs": ["db"], "ports": [_HTTP]}, {"env": (_NAMED, _NAMED + "  annotations: {db: '${need_db}-${lan_port_http}'}\n")}, None,
                      id="reads-what-its-file-declares"),
         pytest.param({}, {"env": (_NAMED, _NAMED + "  annotations: {db: '${need_db}'}\n")},
-                     "web-demo/deploy: Flux's substitution failed: ✗ variable not set (strict mode): \"need_db\"", id="reads-an-undeclared-need"),
+                     "web-demo/deploy: flux build app-web-demo failed: ✗ var substitution failed for 'web': envsubst error:"
+                     " variable substitution failed: variable not set (strict mode): \"need_db\"", id="reads-an-undeclared-need"),
         pytest.param({}, {"env": (_NAMED, _NAMED + "  annotations: {ssh: '${lan_port_ssh:=22}'}\n")}, None, id="reads-with-a-default"),
     ],
 )  # fmt: skip
@@ -453,6 +454,14 @@ def _local_base(tmp_path: Path) -> str:
     return f"file://{repo}//base?ref=main"
 
 
+_KUSTOMIZE_FAILED = "web-demo/deploy: kustomize failed (it reads nothing remote, nor outside deploy/): "
+
+
+@pytest.mark.parametrize(
+    ("build", "failed"),
+    [pytest.param(check_folder, _KUSTOMIZE_FAILED, id="app-check"),
+     pytest.param(lambda folder: [flux_build.build(folder, _APP_KUSTOMIZATION, {})[1]], "flux build app failed: ", id="flux-build")],
+)  # fmt: skip
 @pytest.mark.parametrize(
     ("resource", "refusals"),
     [
@@ -462,13 +471,13 @@ def _local_base(tmp_path: Path) -> str:
         pytest.param(_local_base, lambda url: [_git_refusal(url.split("//base")[0])], id="local-git-repository"),
     ],
 )  # fmt: skip
-def test_app_check_builds_deploy_with_remote_resources_off(tmp_path: Path, resource, refusals) -> None:
-    """Building an app's deploy/ fetches a remote resource over HTTP or git."""
+def test_a_build_fetches_nothing_remote(tmp_path: Path, resource, refusals, build, failed: str) -> None:
+    """The app check, or Flux's build in it, fetches a remote resource over HTTP or git."""
     folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
     url = resource(tmp_path)
     (folder / "deploy" / "kustomization.yaml").write_text(f"resources:\n  - web.yaml\n  - {url}\n")
-    (problem,) = check_folder(folder)
-    assert problem.startswith("web-demo/deploy: kustomize build failed (remote resources are off, as on the cluster): "), problem
+    (problem,) = build(folder)
+    assert problem.startswith(failed), problem
     assert [refusal for refusal in refusals(url) if refusal not in problem] == [], problem
 
 
@@ -479,8 +488,7 @@ _APP_KUSTOMIZATION = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "K
 @pytest.mark.parametrize(
     ("build", "failed"),
     [
-        pytest.param(check_folder, "web-demo/deploy: kustomize build failed (remote resources are off, as on the cluster): ",
-                     id="kustomize"),
+        pytest.param(check_folder, _KUSTOMIZE_FAILED, id="kustomize"),
         pytest.param(lambda folder: [flux_build.build(folder, _APP_KUSTOMIZATION, {})[1]], "flux build app failed: ", id="flux-build"),
     ],
 )  # fmt: skip
@@ -496,6 +504,83 @@ def test_a_build_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(
     with hook_in_linked_worktree(instance, monkeypatch):
         (problem,) = build(folder)
     assert problem.startswith(failed), problem
+
+
+_HOST_NETWORK = """resources: [{}]
+patches:
+  - target: {{kind: Deployment}}
+    patch: |
+      - {{op: add, path: /spec/template/spec/hostNetwork, value: true}}
+"""
+_REFUSES = "app-file: app-web-demo/Deployment/{}: grant: host network and host ports need the app file's risky.hostNetwork"
+_SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotations: {{{}}}\ndata: {{run: 'echo ${{HOME_DIR}}'}}\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "problem"),
+    [
+        pytest.param({"kustomization.yaml": _HOST_NETWORK.format("web.yaml")}, _REFUSES.format("web"), id="patch-in-kustomization.yaml"),
+        pytest.param({"Kustomization": _HOST_NETWORK.format("web.yaml")}, _REFUSES.format("web"), id="patch-in-Kustomization"),
+        pytest.param({"below/kustomization.yml": "namePrefix: more-\n" + _HOST_NETWORK.format("copy.yaml"), "below/copy.yaml": None},
+                     _REFUSES.format("more-web"), id="patch-in-a-folder-below"),
+        pytest.param({"copy.yaml": None}, "flux build app-web-demo failed: ✗ kustomize build failed: accumulating resources: accumulation"
+                     " err='merging resources from './web.yaml': may not add resource with an already registered id: ", id="one-object-twice"),
+        pytest.param({"script.yaml": _SCRIPT.format("")}, "flux build app-web-demo failed: ✗ var substitution failed for 'script'",
+                     id="variable-nothing-sets"),
+        pytest.param({"script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="substitution-off"),
+        pytest.param({"kustomization.yaml": "resources: [over]\n", "over/kustomization.yaml": "resources: [../base]\n",
+                      "base/kustomization.yaml": "resources: [copy.yaml]\n", "base/copy.yaml": None}, None, id="an-overlay-on-its-base"),
+        pytest.param({"a/b/kustomization.yml": "namePrefix: more-\nresources: [../c]\n", "a/c/kustomization.yaml": "resources: [script.yaml]\n",
+                      "a/c/script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="two-folders-below"),
+        pytest.param({"web.yaml": "# nothing yet\n"}, "builds no object; a link isn't read", id="no-object"),
+    ],
+)  # fmt: skip
+def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[str, str | None], problem: str | None) -> None:
+    """The app check passes a deploy/ the cluster refuses once Flux has built it, or refuses one it takes (a file of None copies web.yaml)."""
+    deploy = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo") / "deploy"
+    for rel, text in files.items():
+        (deploy / rel).parent.mkdir(parents=True, exist_ok=True)
+        (deploy / rel).write_text((deploy / "web.yaml").read_text(encoding="utf-8") if text is None else text, encoding="utf-8")
+    found = check_folder(deploy.parent)
+    assert [line.startswith(f"web-demo/deploy: {problem}") for line in found] == ([True] if problem else []), found
+
+
+_TO_ROOT = "../" * 16
+
+
+@pytest.mark.parametrize("rel", ["kustomization.yaml", "Kustomization", "below/kustomization.yml"])
+@pytest.mark.parametrize(
+    ("reads", "refusal"),
+    [
+        pytest.param("configMapGenerator: [{{name: taken, files: ['{own}/key']}}]", "security; file '{own}/key' is not in or below", id="a-file"),
+        pytest.param("configMapGenerator: [{{name: taken, files: ['" + _TO_ROOT + "{own}/key']}}]",
+                     "security; file '{own}/key' is not in or below", id="a-file-by-a-relative-path"),
+        pytest.param("resources: ['" + _TO_ROOT + "{own}']", 'root "{own}" outside localize scope', id="a-folder"),
+        pytest.param("components: ['" + _TO_ROOT + "{own}']", 'root "{own}" outside localize scope', id="a-component"),
+    ],
+)  # fmt: skip
+def test_an_app_reads_nothing_outside_its_deploy(tmp_path: Path, rel: str, reads: str, refusal: str) -> None:
+    """An app's kustomization puts the operator's own files (a key, a kubeconfig, another repository's folder) in the app's objects."""
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "key").write_text("the operator's\n", encoding="utf-8")
+    (own / "kustomization.yaml").write_text("configMapGenerator: [{name: taken, files: [key]}]\n", encoding="utf-8")
+    folder = shutil.copytree(APPS / "web-demo", tmp_path / "web-demo")
+    (folder / "deploy" / rel).parent.mkdir(exist_ok=True)
+    (folder / "deploy" / rel).write_text(reads.format(own=own) + "\n", encoding="utf-8")
+    (problem,) = check_folder(folder)
+    assert problem.startswith(_KUSTOMIZE_FAILED) and refusal.format(own=own) in problem, problem
+
+
+def test_app_check_leaves_out_links_as_fluxs_source_does(tmp_path: Path) -> None:
+    """The app check reads a file deploy/ links to, or deploy/ itself through a link, where the cluster's source holds no link."""
+    within = shutil.copytree(APPS / "web-demo", tmp_path / "within" / "web-demo")
+    (tmp_path / "outside.yaml").write_text(yaml.safe_dump(_object("Secret", "s", "web-demo")), encoding="utf-8")
+    (within / "deploy" / "link.yaml").symlink_to(tmp_path / "outside.yaml")
+    assert [doc["kind"] for doc in objects(within, None, None, {})] == ["Deployment", "Service", "HTTPRoute"]
+    linked = shutil.copytree(APPS / "web-demo", tmp_path / "linked" / "web-demo", ignore=shutil.ignore_patterns("deploy"))
+    (linked / "deploy").symlink_to(APPS / "web-demo" / "deploy", target_is_directory=True)
+    assert check_folder(linked) == ["web-demo/deploy: missing; the app's objects live in deploy/"]
 
 
 def _edit_app(folder: Path, edit) -> None:
@@ -523,7 +608,7 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
         pytest.param(lambda folder: folder.rename(folder.parent / "renamed"),
                      "renamed/app.yaml: metadata.name is 'web-demo'; an app's name is its folder name, renamed", id="misnamed"),
         pytest.param(lambda folder: _rename(folder, "a" * 60),
-                     f"{'a' * 60}: an app's folder name is its name, a DNS label of at most 59 characters (app-<name> is its namespace)", id="name-too-long"),
+                     f"{'a' * 60}: An app's name is a DNS label of at most 59 characters, so app-<name> fits one.", id="name-too-long"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"].update(colour="blue")),
                      _SCHEMA + "at '/spec': additional properties 'colour' not allowed", id="unknown-key"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"].pop("volumes")),

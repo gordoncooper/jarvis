@@ -24,6 +24,19 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   `--rotate deploy-key`'s next step for a first key, and `node prep` with no terminal or nothing to record. The
   commands they print to paste carry `--env` and the path of core's `kubectl`. Ctrl-C ends a command with one line and
   exit code 130.
+- `jarvis validate`:
+  - refuses a file under an env's `secrets/` that isn't a sealed `*.sops.yaml`, since a pushed secret can't be taken back;
+  - warns of a file under `values/` that is neither core's nor a feature's, such as a mistyped `alert.yaml`;
+  - refuses an eviction threshold that only `jarvis site` or the kubelet refused (`memory.available<500mb`);
+  - says what fits beside a value whose pattern refuses it.
+- `jarvis init` and `jarvis env add` refuse a node `jarvis validate` would refuse, such as `--node 192.168.1.10`, before
+  they write anything.
+- The app check (`jarvis validate`'s, and the app-check Action) builds an app's `deploy/` as Flux does, so it sees what the
+  cluster would apply. For an app author:
+  - a patch in a file named `Kustomization` is read. It went unseen, and the cluster refused the pod;
+  - a file or folder outside `deploy/`, such as `../base`, or a link isn't there to read, as Flux's source holds neither;
+  - three things the cluster takes pass: `kustomization.yml`, a kustomization in a folder below, and `${…}` in an object
+    annotated `kustomize.toolkit.fluxcd.io/substitute: disabled`.
 
 ### Fixed
 
@@ -41,6 +54,13 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Upgrading
 
+- `jarvis validate` now refuses four things an env may hold. Before the move:
+  - keep only sealed `*.sops.yaml` files in `envs/<env>/secrets/`. One that was ever pushed unsealed is known: replace
+    what it holds;
+  - write each `k3s_kubelet_eviction_hard` entry as `<signal><<threshold>`, the threshold a Kubernetes quantity (`500Mi`)
+    or a percent (`10%`);
+  - name a host in `inventory/hosts.yml` with letters, digits, dots and dashes only, as Kubernetes does;
+  - pin no app release whose `deploy/` names a file or folder outside it, which its cluster never took.
 - An env made by v0.8.10 or earlier runs `jarvis up` on v0.8.11 before it moves past it, or a field a render drops from
   `flux/sync.yaml`, or a release from the FluxInstance, stays in its cluster.
 - The next `jarvis up` takes the Flux Operator's fields from the Helm CLI, and the operator's pod restarts once.
