@@ -40,7 +40,7 @@ GROUPS = {"Deployment": "workloads", "StatefulSet": "workloads", "DaemonSet": "w
 
 @dataclass(frozen=True)
 class Context:
-    """What a view reads: the cluster's objects by kind, none when it wasn't read, core's areas, the env and kubectl."""
+    """What a view reads; objects, by kind, is empty when the cluster wasn't read."""
 
     objects: dict[str, list[dict[str, Any]]]
     areas: set[str]
@@ -225,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("subject", nargs="?", help="nodes, cluster, or a listed feature's (apps); none prints the brief")
     parser.add_argument("name", nargs="?", help="one of the subject's items, named exactly")
-    parser.add_argument("--json", action="store_true", help="the view's model as JSON; its keys change freely until v0.13.0")
+    parser.add_argument("--json", action="store_true", help="the view's model as JSON, whose keys aren't stable yet")
     args = parser.parse_args(argv)
     kubeconfig = kubeconfig_for(args.env)
 

@@ -31,7 +31,7 @@ def _row(mapping: dict[str, Any]) -> str:
 
 def _cell(value: Any) -> str:
     """A table's cell: a list of mappings counted."""
-    return str(len(value)) if isinstance(value, list) and all(isinstance(each, dict) for each in value) else _inline(value)
+    return str(len(value)) if _rows(value) else _inline(value)
 
 
 def _lines(value: Any) -> list[str]:
