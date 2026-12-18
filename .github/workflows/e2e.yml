@@ -983,9 +983,6 @@ jobs:
           set -euo pipefail
           cp -r "${E2E_RELEASE_DIR}/envs" .
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
-          # v0.8.11's Upgrading: ntp_pools names Ubuntu's NTS pools, which needs no render.
-          sed -i 's/^  - ntp\.ubuntu\.com$/  - 1.ntp.ubuntu.com\n  - 2.ntp.ubuntu.com\n  - 3.ntp.ubuntu.com\n  - 4.ntp.ubuntu.com/' "envs/${E2E_ENV}/values/cluster-vars.yaml"
-          grep -qx '  - 4.ntp.ubuntu.com' "envs/${E2E_ENV}/values/cluster-vars.yaml"
           sed -i "s|^core_git_ref:.*|core_git_ref: ${GITHUB_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           .venv/bin/jarvis --env "${E2E_ENV}" render
