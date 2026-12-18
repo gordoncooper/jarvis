@@ -1,0 +1,37 @@
+# The env's flat settings (schema/CONTRACT.md in core lists every key).
+jarvis_env: home
+dns_suffix: home.lan
+time_zone: Etc/UTC
+ssh_user: runner
+age_key_file: ~/.config/sops/age/keys.txt
+
+# Backups: local restic repositories on the backup node, and their retention.
+backup_path: /var/lib/jarvis/backup
+backup_retention_daily: 7
+backup_retention_weekly: 4
+backup_retention_monthly: 3
+backup_schedule: 0 1 * * *
+backup_check_schedule: 30 6 * * 3
+
+# k3s's own defaults.
+pod_cidr: 10.42.0.0/16
+service_cidr: 10.43.0.0/16
+local_path_data: /var/lib/jarvis/local-path
+
+# What each node keeps back from pods (the k3s role).
+k3s_kubelet_kube_reserved: cpu=250m,memory=512Mi
+k3s_kubelet_system_reserved: cpu=250m,memory=512Mi
+k3s_kubelet_eviction_hard: memory.available<500Mi,nodefs.available<10%
+
+# Ubuntu's pools that speak NTS, as chrony_nts (on by default) needs; ntp.ubuntu.com doesn't.
+ntp_pools:
+  - 1.ntp.ubuntu.com
+  - 2.ntp.ubuntu.com
+  - 3.ntp.ubuntu.com
+  - 4.ntp.ubuntu.com
+
+# Flux reads this repo (the root source) and core at the release it pins.
+flux_git_repo_url: https://github.com/gordoncooper/jarvis
+flux_git_ref: refs/heads/quickstart-env/50389088644-1
+core_git_repo_url: https://github.com/gordoncooper/jarvis
+core_git_ref: refs/tags/quickstart/50389088644-1

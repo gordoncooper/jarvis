@@ -1,0 +1,4 @@
+creation_rules:
+- path_regex: envs/home/secrets/.*\.sops\.yaml$
+  encrypted_regex: ^(data|stringData)$
+  age: age1usnhzkz5ehg8v2mq8fhz5ma8qnxupnw5z59f2c39xqz8jsnhauaq6vsa8n,age1vr3ytf8mkpwt7p6p2frczzdc3hnx48u3evvepmxz80vg9es5z9gsxqhsfa

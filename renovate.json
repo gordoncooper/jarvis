@@ -1,0 +1,4 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>gordoncooper/jarvis//renovate/instance.json#quickstart/50389088644-1"]
+}

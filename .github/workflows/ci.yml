@@ -1,0 +1,33 @@
+name: ci
+
+# Core's instance workflow runs jarvis validate for each env with the core it pins, and renders
+# Renovate's pin bumps (RENDER_CLIENT_ID and RENDER_PRIVATE_KEY name the GitHub App that pushes
+# the render; core's docs/deploy.md says how to make it).
+
+on:
+  pull_request:
+  push:
+    branches:
+      - quickstart-env/50389088644-1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: gordoncooper/jarvis/.github/workflows/instance.yml@1d54abbdc583e63757da1ec3c72aa2737656cbe9 # quickstart/50389088644-1
+    with:
+      render-client-id: ${{ vars.RENDER_CLIENT_ID }}
+    secrets:
+      render-private-key: ${{ secrets.RENDER_PRIVATE_KEY }}
+
+  # The required check, under a plain name: a called workflow's own jobs show as "checks / ...".
+  ci:
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.checks.result }}
+        run: test "${RESULT}" = success
