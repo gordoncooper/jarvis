@@ -17,7 +17,7 @@ from jarvis.checks.flux_build import env_tree
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
-from support import REPO_ROOT, copy_sample, sample_root
+from support import REPO_ROOT, copy_sample, no_match, sample_root
 
 
 def _tree(tmp_path: Path) -> Path:
@@ -46,15 +46,14 @@ _KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'int
         pytest.param("trust", f"'trust' {_KNOWN}", id="unknown-grant"),
         pytest.param("hostname photos.example.org", f"'hostname photos.example.org' {_KNOWN}", id="hostname-is-gone"),
         pytest.param("lan-target nas 10.200.0.10/32 445/TCP", f"'lan-target nas 10.200.0.10/32 445/TCP' {_KNOWN}", id="lan-target-is-gone"),
-        pytest.param("lan-port 8080/TCP", f"'lan-port 8080/TCP' does not match {_FORMS[0]['then']['pattern']!r}", id="lan-port-unnamed"),
-        pytest.param("lan-port http 70000", f"'lan-port http 70000' does not match {_FORMS[0]['then']['pattern']!r}", id="bad-lan-port"),
-        pytest.param("lan-port http 0", f"'lan-port http 0' does not match {_FORMS[0]['then']['pattern']!r}", id="port-zero"),
-        pytest.param("provide db postgres", f"'provide db postgres' does not match {_FORMS[1]['then']['pattern']!r}",
+        pytest.param("lan-port 8080/TCP", no_match("lan-port 8080/TCP", _FORMS[0]["then"]), id="lan-port-unnamed"),
+        pytest.param("lan-port http 70000", no_match("lan-port http 70000", _FORMS[0]["then"]), id="bad-lan-port"),
+        pytest.param("lan-port http 0", no_match("lan-port http 0", _FORMS[0]["then"]), id="port-zero"),
+        pytest.param("provide db postgres", no_match("provide db postgres", _FORMS[1]["then"]),
                      id="provider-without-named-port"),
-        pytest.param("provide nas 10.200.0.10/32", f"'provide nas 10.200.0.10/32' does not match {_FORMS[1]['then']['pattern']!r}",
+        pytest.param("provide nas 10.200.0.10/32", no_match("provide nas 10.200.0.10/32", _FORMS[1]["then"]),
                      id="lan-address-without-port"),
-        pytest.param("provide nas 10.200.0.10/32 445/SCTP", f"'provide nas 10.200.0.10/32 445/SCTP' does not match"
-                     f" {_FORMS[1]['then']['pattern']!r}", id="bad-protocol"),
+        pytest.param("provide nas 10.200.0.10/32 445/SCTP", no_match("provide nas 10.200.0.10/32 445/SCTP", _FORMS[1]["then"]), id="bad-protocol"),
     ],
 )  # fmt: skip
 def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> None:
@@ -425,9 +424,9 @@ def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
         " features in values/switches.yaml, or empty apps"]
 
 
-_HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]["pattern"]
+_HTTPS = _values.schema(_features.folder("app-hosting") / _features.SETTINGS_SCHEMA)["properties"]["repository"]
 _NONE_NAMED = "envs/env-00/values/apps.yaml: (top level): 'repository' is a required property"
-_SSH = f"envs/env-00/values/apps.yaml: repository: 'ssh://git@example.invalid/o/apps' does not match {_HTTPS!r}"
+_SSH = f"envs/env-00/values/apps.yaml: repository: {no_match('ssh://git@example.invalid/o/apps', _HTTPS)}"
 
 
 @pytest.mark.parametrize(
@@ -530,8 +529,9 @@ _NO_DEFAULT = ("hello-web/deploy/hello-web.yaml", "${need_files:=files.invalid}"
                      " (egress.internet), which stays closed until the env grants internet\nWARN apps: envs/env-00/values/apps.yaml:"
                      " hello-web v0.3.1: needs files, which nobody provides: grant provide files <app>:<named port>, or provide files"
                      " <cidr> <port>/<TCP|UDP>\n", id="internet-and-need-closed"),
-        pytest.param("hello-web", ["internet"], _NO_DEFAULT, ["envs/env-00/values/apps.yaml: hello-web v0.3.1: hello-web/deploy: Flux's"
-                     ' substitution failed: ✗ variable not set (strict mode): "need_files"'], "", id="need-read-with-no-default"),
+        pytest.param("hello-web", ["internet"], _NO_DEFAULT, ["envs/env-00/values/apps.yaml: hello-web v0.3.1: hello-web/deploy: flux build"
+                     " app-hello-web failed: ✗ var substitution failed for 'hello-web': envsubst error: variable substitution failed:"
+                     ' variable not set (strict mode): "need_files"'], "", id="need-read-with-no-default"),
         pytest.param("notes", ["internet"], None, ["envs/env-00/values/apps.yaml: notes v0.3.1: grants: internet: the app's file does"
                      " not ask for it; remove the grant"], "", id="grant-without-ask"),
         pytest.param("notes", [], _ASKS_ROOT, ["envs/env-00/values/apps.yaml: notes v0.3.1: asks for risky.root, which the env"

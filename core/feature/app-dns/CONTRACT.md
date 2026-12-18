@@ -6,7 +6,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 
 | What | Detail |
 | --- | --- |
-| Names | Each HTTPRoute hostname in `${dns_suffix}`, at its Gateway's `status.addresses` (Traefik's); each LoadBalancer Service at its own addresses, by its `coredns.io/hostname` (an app's LAN port) or, with none, `<service>.<namespace>.${dns_suffix}`; TTL 30s |
+| Names | Each HTTPRoute hostname in `${dns_suffix}`, at its Gateway's `status.addresses` (Traefik's); each LoadBalancer Service at its own addresses, by its `coredns.io/hostname` (an app's LAN port) or, with none, `<service>.<namespace>.${dns_suffix}`; TTL 30s. Any other name in the zone, a node's included, gets `NXDOMAIN` |
 | Service | LoadBalancer on UDP and TCP 53 at ClusterIP `service_cidr`'s 53rd address, published by ServiceLB on edge nodes; `patches/` lets it through core's `load-balancers` rule |
 | `kube-system/coredns-custom` | Key `app-dns.server` forwards the zone to that address |
 | HelmRelease `flux-system/k8s-gateway` | OCI chart `codeberg.org/k8s-gateway/charts/k8s-gateway` and its image, pinned by digest, in namespace `platform-app-dns` (layer `feature`, Pod Security `baseline`) |
@@ -17,6 +17,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | --- | --- |
 | `dns_suffix`; `service_cidr` of /22 or larger, so its 53rd address sits in Kubernetes' static ClusterIP band (validate) | `values/cluster-vars.yaml` |
 | Clients' lookups of `${dns_suffix}` reaching App DNS, at every edge node's address so names resolve while one is down; the controller reaching port 53 there, for `jarvis verify` | the env's owner |
+| A node named inside `${dns_suffix}` still resolves wherever [its name must](../../../docs/nodes.md#what-a-node-needs): whatever holds that name there answers it before App DNS is asked | the env's owner |
 | Gateway `platform-gateway/jarvis`, whose status carries Traefik's address | [traefik](../../platform/traefik/CONTRACT.md) |
 | Edge nodes off the systemd-resolved stub (`DNSStubListener=no`), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis site` (tags `feature-hosts`, `resolved`); with the feature off, it puts a host back on the stub |
 

@@ -194,6 +194,15 @@ def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, mon
     assert _changes(cluster) == (_REMOVES if code == 0 else [])
 
 
+def test_a_name_no_app_can_have_reaches_no_cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """remove looks for, or deletes, what a name values/apps.yaml can't hold would spell."""
+    monkeypatch.setattr(remove, "kubeconfig_for", lambda env: pytest.fail("read a cluster"))
+    with pytest.raises(SystemExit) as exited:
+        remove.main(["--env", "lab", "Notes"])
+    assert (exited.value.code, capsys.readouterr().err.splitlines()[-1]) == (
+        2, "jarvis app remove: error: 'Notes': An app's name is a DNS label of at most 59 characters, so app-<name> fits one.")
+
+
 def _deploy_patches() -> list[dict]:
     """The patches core's app-deploy Kustomization gives a deploy/ app's own objects."""
     return next(doc for doc in yaml_docs(REPO_ROOT / "core/feature/app-hosting/app-deploy/deploy.yaml")

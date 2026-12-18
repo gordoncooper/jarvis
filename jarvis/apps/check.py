@@ -7,7 +7,7 @@
 --exclude (the repository's own tooling); a folder without app.yaml fails. The apps
 repository's CI runs it through the app-check Action at a core tag
 (.github/actions/app-check). It needs the jarvis package's Python dependencies, flux, kubeconform
-and kyverno, helm for an app with a chart, and kustomize when deploy/ holds a kustomization.yaml.
+and kyverno, helm for an app with a chart, and kustomize when deploy/ holds a kustomization.
 Exit 1 lists every problem.
 """
 
