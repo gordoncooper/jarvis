@@ -2,27 +2,17 @@
 
 from __future__ import annotations
 
-import re
-
 from ansible.errors import AnsibleFilterError
 
 _SIGNAL = "memory.available"
-# Kubernetes quantity suffixes (no exponent form); preflight.yml holds the same pattern.
-_QUANTITY = re.compile(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E|)$")
 _FACTOR = {"": 1, "k": 10**3, "M": 10**6, "G": 10**9, "T": 10**12, "P": 10**15, "E": 10**18,
            "Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "Pi": 2**50, "Ei": 2**60}
 
 
-def _bytes(threshold: str, memtotal_mb: int) -> float:
-    if threshold.endswith("%"):
-        try:
-            return float(threshold[:-1]) / 100 * memtotal_mb * 2**20
-        except ValueError:
-            raise AnsibleFilterError(f"eviction-hard {_SIGNAL}<{threshold} is not a percent") from None
-    match = _QUANTITY.fullmatch(threshold)
-    if match is None:
-        raise AnsibleFilterError(f"eviction-hard {_SIGNAL}<{threshold} is not a quantity or a percent")
-    return float(match.group(1)) * _FACTOR[match.group(2)]
+def _bytes(threshold: str, total: int) -> float:
+    """A threshold in bytes, a percent's of total. Its form is the schema's (cluster-vars.schema.json), held before any play runs."""
+    number = threshold.rstrip("%KikMGTPE")
+    return float(number) * {"%": total / 100, **_FACTOR}[threshold.removeprefix(number)]
 
 
 def with_memory_reserve(eviction_hard: object, memtotal_mb: object, percent: object) -> str:
@@ -32,17 +22,15 @@ def with_memory_reserve(eviction_hard: object, memtotal_mb: object, percent: obj
     if reserve == 0:
         return ",".join(entries)
     try:
-        total = int(memtotal_mb)
+        total = int(memtotal_mb) * 2**20
     except (TypeError, ValueError):
         raise AnsibleFilterError(f"the node's memory (k3s_node_memtotal_mb, from ansible_facts['memtotal_mb']) is {memtotal_mb!r}") from None
     wanted = f"{_SIGNAL}<{reserve}%"
     for index, entry in enumerate(entries):
-        signal, sep, threshold = entry.partition("<")
+        signal, _, threshold = entry.partition("<")
         if signal.strip() != _SIGNAL:
             continue
-        if not sep:
-            raise AnsibleFilterError(f"eviction-hard entry {entry!r} is not <signal><<threshold>")
-        if _bytes(threshold.strip(), total) < reserve / 100 * total * 2**20:
+        if _bytes(threshold.strip(), total) < _bytes(f"{reserve}%", total):
             entries[index] = wanted
         return ",".join(entries)
     return ",".join([*entries, wanted])

@@ -41,11 +41,9 @@ _PRIVATE_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in _PRIVATE_RANGES)
 # Never the internet: private, shared and link-local ranges, and the env's own (added per env).
 _NOT_INTERNET = (*_PRIVATE_RANGES, "100.64.0.0/10", "169.254.0.0/16")
-# Ports no lan-port grant takes. In shared-address mode an app's LAN port listens on each edge
-# node's own address, beside core's doors and the node's own services: the inbound ports k3s
-# opens with core's config (infra/ansible/roles/k3s/templates), which turns on no embedded
-# registry and keeps flannel's VXLAN backend. 53 is the edge nodes' stub resolver's in every env,
-# App DNS on or off: ServiceLB's hostPort would capture the node's own lookups at 127.0.0.53.
+# Ports no lan-port grant takes: an app's LAN port shares each edge node's address with core's doors and what k3s opens
+# there with core's config (infra/ansible/roles/k3s/templates). 53 is the node's stub resolver's, App DNS on or off:
+# ServiceLB's hostPort would capture the node's own lookups at 127.0.0.53.
 RESERVED_PORTS = {
     "53/TCP": "the edge nodes' stub resolver", "53/UDP": "the edge nodes' stub resolver",
     "80/TCP": "core's web door", "443/TCP": "core's web door",
@@ -195,9 +193,9 @@ def unopened(spec: dict[str, Any], grants: list[str]) -> tuple[list[str], list[s
 
 
 @functools.cache
-def warn(line: str) -> None:
+def warn(line: str, what: str = "apps") -> None:
     """One WARN line per run, as the apps checkout prints its own: env-schema and render each check every app."""
-    print(f"WARN apps: {line}", file=sys.stderr, flush=True)
+    print(f"WARN {what}: {line}", file=sys.stderr, flush=True)
 
 
 def _networks(cidrs: list[str]) -> list[ipaddress.IPv4Network]:

@@ -24,7 +24,7 @@ from subprocess import CompletedProcess
 
 from jarvis.apps import backups as _backups
 from jarvis.apps import values as _apps
-from jarvis.apps.app_file import APP_NAME
+from jarvis.apps.app_file import name_problem
 from jarvis.cli.main import REFUSED
 from jarvis.env.runtime import (
     EnvError,
@@ -142,8 +142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("name", help="The app: its entry's name, which values/apps.yaml no longer lists")
     parser.add_argument("--force", action="store_true", help="Remove it though a volume has no fresh backup")
     args = parser.parse_args(argv)
-    if not APP_NAME.fullmatch(args.name):
-        parser.error(f"{args.name!r} is not an app name: a DNS label of at most 59 characters")
+    if problem := name_problem(args.name):
+        parser.error(f"{args.name!r}: {problem}")
     repo_root = instance_root(PRODUCT_ROOT)
     config = kubeconfig_for(args.env)
 

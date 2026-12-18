@@ -5,8 +5,7 @@ on:
   push:
     tags:
       - "v*"
-  # Every pull request gets an e2e result, so the check can be required: one that touches none of
-  # the paths the changes job lists reports e2e as skipped, which branch protection counts as passing.
+  # Every pull request: the e2e check is required, so each one needs its result.
   pull_request:
   schedule:
     - cron: "17 9 * * *"
@@ -39,8 +38,8 @@ jobs:
           set -euo pipefail
           run=true
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
-            changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-            pattern='^(core/|infra/ansible/roles/(flux-operator|backups|k3s)/|infra/inventory/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$)'
+            changed="$(git diff --no-renames --name-only "origin/${BASE_REF}...HEAD")"
+            pattern='^(core/|infra/ansible/(group_vars/|ansible\.cfg$|roles/(flux-operator|backups|k3s)/)|infra/inventory/|jarvis/|schema/|ci/e2e/|ci/tests/sample\.py$|\.github/workflows/e2e\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$|\.python-version$)'
             grep -Eq "${pattern}" <<<"${changed}" || run=false
           fi
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
@@ -60,6 +59,10 @@ jobs:
         include:
           - leg: every feature on
             features: all
+            nodes: server-0:control_plane,backup agent-0:workers,edge agent-1:workers,edge
+          - leg: rebuilt from the off-host copy
+            features: all
+            rebuild: true
             nodes: server-0:control_plane,backup agent-0:workers,edge agent-1:workers,edge
           - leg: core only
             features: none
@@ -181,7 +184,7 @@ jobs:
           kubectl -n "${namespace}" rollout status "deployment/${service}" --timeout=5m
 
       - name: Each app runs at its pinned tag
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
@@ -225,7 +228,7 @@ jobs:
 
       # Later steps read WORKERS and EDGE_ADDRESSES.
       - name: Apps run on the workers, and every edge node serves Traefik and App DNS
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           shopt -s inherit_errexit
@@ -277,7 +280,7 @@ jobs:
 
       # github.com is a host e2e already reaches. No app tag moves.
       - name: hello-web's internet and files open and close with the env's grants
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
@@ -325,7 +328,7 @@ jobs:
 
       # An app's tenant is flux-system/app-<name>, which kustomize-controller impersonates for it.
       - name: Each app's tenant stays in its namespace and on the kinds an app ships
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           # A kubectl that fails inside $(…) fails the step, rather than reading as no rights.
@@ -442,7 +445,7 @@ jobs:
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: An app's route attaches to neither the core door nor port 80, and port 80 redirects
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           suffix="$(sed -n 's/^dns_suffix:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
@@ -478,7 +481,7 @@ jobs:
           done
 
       - name: lan-demo's LAN port answers at its name, on the env's number
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
@@ -511,7 +514,7 @@ jobs:
           done
           echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      - name: A hosted app's volume backs up and restores
+      - name: A hosted app's volume backs up
         if: matrix.features == 'all'
         run: |
           set -euo pipefail
@@ -541,6 +544,15 @@ jobs:
           repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
           [[ -n "${app_password}" && "${app_password}" != "${core_password}" && "${repository}" == rest:http://restic-apps.* ]] \
             || { echo "::error::core's backup credential reached app-notes"; exit 1; }
+
+      - name: A hosted app's volume restores
+        if: matrix.features == 'all' && !matrix.rebuild
+        run: |
+          set -euo pipefail
+          env_dir="envs/${E2E_ENV}"
+          url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
+          get() { curl -sS --cacert "${env_dir}/ca.crt" --max-time 20 "$@"; }
+          marker="${E2E_MARKER}"
           back() {
             for attempt in $(seq 1 30); do
               [[ "$(get "${url}" || true)" == "${marker}" ]] && return
@@ -577,11 +589,106 @@ jobs:
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: jarvis verify --smoke
+        if: ${{ !matrix.rebuild }}
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
 
-      # k3d runs no host step; quickstart's node proves App DNS's.
-      - name: App DNS switched off and on again on the running cluster
-        if: matrix.features == 'all'
+      # testapp is the env's sealed alerts target (ci/tests/sample.py, ALERTS_TARGET).
+      - name: A failed reconcile reaches the alerts target
+        if: matrix.features == 'all' && !matrix.rebuild
+        run: |
+          set -euo pipefail
+          posts() { kubectl -n platform-testapp logs deploy/testapp | grep -c '"POST /alerts-e2e ' || true; }
+          # Bring-up's own transient failures may have posted already: wait for one more than that.
+          before="$(posts)"
+          kubectl apply -f - <<'EOF'
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: alerts-e2e
+            namespace: flux-system
+          spec:
+            interval: 10m
+            path: ./alerts-e2e-missing
+            prune: false
+            serviceAccountName: flux-platform
+            sourceRef:
+              kind: GitRepository
+              name: flux-system
+          EOF
+          for attempt in $(seq 1 30); do
+            (( $(posts) > before )) && break
+            [ "${attempt}" -lt 30 ] || { kubectl -n flux-system logs deploy/notification-controller --tail=40 || true; exit 1; }
+            sleep 10
+          done
+          kubectl -n flux-system delete kustomization alerts-e2e
+
+      - name: Take an etcd snapshot and copy it, as the schedules would
+        run: |
+          set -euo pipefail
+          # k3s snapshots every 12 h; the drill needs a copy now.
+          backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+          # The save subcommand does not read the server's flags; give it the same snapshot dir.
+          node="k3d-${E2E_ENV}-server-0"
+          # The k3s role makes this folder on a real node.
+          docker exec "${node}" mkdir -p "${backup_path}/etcd-snapshots"
+          docker exec "${node}" k3s etcd-snapshot save --name e2e --etcd-snapshot-dir "${backup_path}/etcd-snapshots" \
+            || { docker logs --tail 40 "${node}" 2>&1 | grep -i snapshot; exit 1; }
+          docker exec "${node}" ls -l "${backup_path}/etcd-snapshots"
+          # The repository is new here: a scheduled run (:15) beside this one would race its restic init
+          # (core/platform/backups/CONTRACT.md, Limits). Suspend the schedule and let a started run finish.
+          kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":true}}'
+          for i in $(seq 1 60); do
+            [ -z "$(kubectl -n platform-backups get cronjob etcd-snapshots -o jsonpath='{.status.active}')" ] && break
+            [ "$i" -lt 60 ] || { echo "::error::a scheduled etcd-snapshots run is still active after 10 minutes"; exit 1; }
+            sleep 10
+          done
+          kubectl -n platform-backups create job etcd-snapshots-e2e --from=cronjob/etcd-snapshots
+          kubectl -n platform-backups wait --for=condition=complete job/etcd-snapshots-e2e --timeout=10m \
+            || { kubectl -n platform-backups logs job/etcd-snapshots-e2e --all-containers --tail 50 || true; exit 1; }
+          kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":false}}'
+
+      # An app's repository is copied with the app's own password on both sides.
+      - name: The off-host copy holds notes' file
+        if: matrix.rebuild
+        run: |
+          set -euo pipefail
+          # A scheduled run beside this one would race its restic init, as the etcd copy's would: suspend the schedule.
+          kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":true}}'
+          for i in $(seq 1 60); do
+            [ -z "$(kubectl -n platform-backups get cronjob restic-offsite -o jsonpath='{.status.active}')" ] && break
+            [ "$i" -lt 60 ] || { echo "::error::a scheduled restic-offsite run is still active after 10 minutes"; exit 1; }
+            sleep 10
+          done
+          kubectl -n platform-backups create job restic-offsite-e2e --from=cronjob/restic-offsite
+          kubectl -n platform-backups wait --for=condition=complete job/restic-offsite-e2e --timeout=10m \
+            || { kubectl -n platform-backups logs job/restic-offsite-e2e --tail 50 || true; exit 1; }
+          kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":false}}'
+          kubectl -n platform-backups logs job/restic-offsite-e2e | tee -a "${GITHUB_STEP_SUMMARY}"
+          kubectl -n "${OFFSITE_NAMESPACE}" port-forward "service/${OFFSITE_SERVICE}" "18000:${OFFSITE_PORT}" >/dev/null 2>&1 &
+          forward=$!
+          trap 'kill "${forward}" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            curl -s -o /dev/null --max-time 2 http://127.0.0.1:18000/ && break
+            [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
+            sleep 1
+          done
+          # notes' repository at the same path on the target as on the apps server.
+          repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
+          export RESTIC_REPOSITORY="rest:http://127.0.0.1:18000/${repository#rest:http://*/}"
+          RESTIC_PASSWORD="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d)"
+          export RESTIC_PASSWORD
+          file="$(restic ls latest --json | jq -r 'select((.type? // "") == "file" and ((.path? // "") | endswith("/e2e-restore.txt"))) | .path')"
+          [[ -n "${file}" && "$(restic dump latest "${file}")" == "${E2E_MARKER}" ]] \
+            || { echo "::error::notes' e2e-restore.txt does not read back from the off-host copy"; exit 1; }
+          echo "off-host copy: notes' ${file} reads back from ${repository#rest:http://*/}'s copy" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: jarvis drill
+        if: ${{ !matrix.rebuild }}
+        run: .venv/bin/jarvis --env "${E2E_ENV}" drill
+
+      # Last, so core only's own proofs run on core alone. k3d runs no host step; quickstart's node proves App DNS's.
+      - name: App DNS switched on and off again on the running cluster
+        if: matrix.features == 'none'
         run: |
           set -euo pipefail
           shopt -s inherit_errexit
@@ -642,133 +749,38 @@ jobs:
             fail "jarvis verify did not pass with App DNS $1"
           }
           before="$(applied)"
-          made_before="$(made)"
-          switch off
-          after="$(applied)"
-          gone="$(LC_ALL=C comm -23 <(printf '%s\n' "${before}") <(printf '%s\n' "${after}"))"
-          [[ -n "${gone}" ]] || fail "switching App DNS off took nothing out of Flux's inventories"
-          printf '%s\n' "${gone}" | sed 's/^/pruned: /' | tee -a "${GITHUB_STEP_SUMMARY}"
+          switch on
+          added="$(LC_ALL=C comm -13 <(printf '%s\n' "${before}") <(applied))"
+          [[ -n "${added}" ]] || fail "switching App DNS on added nothing to Flux's inventories"
+          printf '%s\n' "${added}" | sed 's/^/applied: /' | tee -a "${GITHUB_STEP_SUMMARY}"
+          # left() finds each, so the wait below can't pass on a wrong lookup.
+          found="$(left "${added}")"
+          [[ "$(grep -c . <<<"${found}" || true)" == "$(wc -l <<<"${added}")" ]] \
+            || fail "with App DNS on, left() finds only: ${found//$'\n'/; }"
+          made_on="$(made)"
           helm_made=""
-          for release in $(awk '$1 == "HelmRelease.helm.toolkit.fluxcd.io" {print $2 "/" $3}' <<<"${gone}"); do
-            found="$(awk -v release="${release}" '$1 == release {print $2}' <<<"${made_before}")"
+          for release in $(awk '$1 == "HelmRelease.helm.toolkit.fluxcd.io" {print $2 "/" $3}' <<<"${added}"); do
+            found="$(awk -v release="${release}" '$1 == release {print $2}' <<<"${made_on}")"
             [[ -n "${found}" ]] || fail "found nothing Helm made for ${release} while it ran"
             helm_made+="${found}"$'\n'
           done
           printf '%s' "${helm_made}" | sed 's/^/made by Helm: /' | tee -a "${GITHUB_STEP_SUMMARY}"
+          switch off
+          back="$(applied)"
+          [[ "${back}" == "${before}" ]] || fail "switching App DNS off left Flux's inventories changed: $(diff <(printf '%s\n' "${before}") <(printf '%s\n' "${back}") | tr '\n' ' ' || true)"
           for attempt in $(seq 1 30); do
             now="$(made | cut -d' ' -f2-)"
-            still="$(left "${gone}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(LC_ALL=C sort <<<"${now}"))"
+            still="$(left "${added}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(LC_ALL=C sort <<<"${now}"))"
             [[ -z "${still}" ]] && break
             [ "${attempt}" -lt 30 ] || fail "still there 5 minutes after App DNS went off: ${still//$'\n'/; }"
             sleep 10
           done
-          echo "App DNS off: the $(wc -l <<<"${gone}") pruned objects and the $(grep -c . <<<"${helm_made}" || true) its releases made are gone, none on a finalizer" \
+          echo "App DNS off: the $(wc -l <<<"${added}") objects it applied and the $(grep -c . <<<"${helm_made}" || true) its releases made are gone, none on a finalizer" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
-          switch on
-          back="$(applied)"
-          [[ "${back}" == "${before}" ]] || fail "switching App DNS back on changed Flux's inventories: $(diff <(printf '%s\n' "${before}") <(printf '%s\n' "${back}") | tr '\n' ' ' || true)"
-          # left() finds each again, so the wait above can't have passed on a wrong lookup.
-          found="$(left "${gone}")"
-          [[ "$(grep -c . <<<"${found}" || true)" == "$(wc -l <<<"${gone}")" ]] \
-            || fail "with App DNS back on, left() finds only: ${found//$'\n'/; }"
-          echo "App DNS on: left() finds each of the $(wc -l <<<"${gone}") pruned objects again" | tee -a "${GITHUB_STEP_SUMMARY}"
-
-      # testapp is the env's sealed alerts target (ci/tests/sample.py, ALERTS_TARGET).
-      - name: A failed reconcile reaches the alerts target
-        if: matrix.features == 'all'
-        run: |
-          set -euo pipefail
-          posts() { kubectl -n platform-testapp logs deploy/testapp | grep -c '"POST /alerts-e2e ' || true; }
-          # Bring-up's own transient failures may have posted already: wait for one more than that.
-          before="$(posts)"
-          kubectl apply -f - <<'EOF'
-          apiVersion: kustomize.toolkit.fluxcd.io/v1
-          kind: Kustomization
-          metadata:
-            name: alerts-e2e
-            namespace: flux-system
-          spec:
-            interval: 10m
-            path: ./alerts-e2e-missing
-            prune: false
-            serviceAccountName: flux-platform
-            sourceRef:
-              kind: GitRepository
-              name: flux-system
-          EOF
-          for attempt in $(seq 1 30); do
-            (( $(posts) > before )) && break
-            [ "${attempt}" -lt 30 ] || { kubectl -n flux-system logs deploy/notification-controller --tail=40 || true; exit 1; }
-            sleep 10
-          done
-          kubectl -n flux-system delete kustomization alerts-e2e
-
-      - name: Take an etcd snapshot and copy it, as the schedules would
-        run: |
-          set -euo pipefail
-          # k3s snapshots every 12 h; the drill needs a copy now.
-          backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
-          # The save subcommand does not read the server's flags; give it the same snapshot dir.
-          node="k3d-${E2E_ENV}-server-0"
-          # The k3s role makes this folder on a real node.
-          docker exec "${node}" mkdir -p "${backup_path}/etcd-snapshots"
-          docker exec "${node}" k3s etcd-snapshot save --name e2e --etcd-snapshot-dir "${backup_path}/etcd-snapshots" \
-            || { docker logs --tail 40 "${node}" 2>&1 | grep -i snapshot; exit 1; }
-          docker exec "${node}" ls -l "${backup_path}/etcd-snapshots"
-          # The repository is new here: a scheduled run (:15) beside this one would race its restic init
-          # (core/platform/backups/CONTRACT.md, Limits). Suspend the schedule and let a started run finish.
-          kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":true}}'
-          for i in $(seq 1 60); do
-            [ -z "$(kubectl -n platform-backups get cronjob etcd-snapshots -o jsonpath='{.status.active}')" ] && break
-            [ "$i" -lt 60 ] || { echo "::error::a scheduled etcd-snapshots run is still active after 10 minutes"; exit 1; }
-            sleep 10
-          done
-          kubectl -n platform-backups create job etcd-snapshots-e2e --from=cronjob/etcd-snapshots
-          kubectl -n platform-backups wait --for=condition=complete job/etcd-snapshots-e2e --timeout=10m \
-            || { kubectl -n platform-backups logs job/etcd-snapshots-e2e --all-containers --tail 50 || true; exit 1; }
-          kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":false}}'
-
-      # An app's repository is copied with the app's own password on both sides.
-      - name: The off-host copy holds notes' file
-        if: matrix.features == 'all'
-        run: |
-          set -euo pipefail
-          # A scheduled run beside this one would race its restic init, as the etcd copy's would: suspend the schedule.
-          kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":true}}'
-          for i in $(seq 1 60); do
-            [ -z "$(kubectl -n platform-backups get cronjob restic-offsite -o jsonpath='{.status.active}')" ] && break
-            [ "$i" -lt 60 ] || { echo "::error::a scheduled restic-offsite run is still active after 10 minutes"; exit 1; }
-            sleep 10
-          done
-          kubectl -n platform-backups create job restic-offsite-e2e --from=cronjob/restic-offsite
-          kubectl -n platform-backups wait --for=condition=complete job/restic-offsite-e2e --timeout=10m \
-            || { kubectl -n platform-backups logs job/restic-offsite-e2e --tail 50 || true; exit 1; }
-          kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":false}}'
-          kubectl -n platform-backups logs job/restic-offsite-e2e | tee -a "${GITHUB_STEP_SUMMARY}"
-          kubectl -n "${OFFSITE_NAMESPACE}" port-forward "service/${OFFSITE_SERVICE}" "18000:${OFFSITE_PORT}" >/dev/null 2>&1 &
-          forward=$!
-          trap 'kill "${forward}" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            curl -s -o /dev/null --max-time 2 http://127.0.0.1:18000/ && break
-            [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
-            sleep 1
-          done
-          # notes' repository at the same path on the target as on the apps server.
-          repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
-          export RESTIC_REPOSITORY="rest:http://127.0.0.1:18000/${repository#rest:http://*/}"
-          RESTIC_PASSWORD="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d)"
-          export RESTIC_PASSWORD
-          file="$(restic ls latest --json | jq -r 'select((.type? // "") == "file" and ((.path? // "") | endswith("/e2e-restore.txt"))) | .path')"
-          [[ -n "${file}" && "$(restic dump latest "${file}")" == "${E2E_MARKER}" ]] \
-            || { echo "::error::notes' e2e-restore.txt does not read back from the off-host copy"; exit 1; }
-          echo "off-host copy: notes' ${file} reads back from ${repository#rest:http://*/}'s copy" | tee -a "${GITHUB_STEP_SUMMARY}"
-
-      - name: jarvis drill
-        run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
       # offsite-backup-copy's contract, Restore every repository onto a new disk; the runner is the backup node.
       - name: The cluster rebuilt from the off-host copy, its backup folder lost
-        if: matrix.features == 'all'
+        if: matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
@@ -848,11 +860,17 @@ jobs:
           echo "rebuilt: ${url} came back from notes' repository, which backs up again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Two apps turned off as the docs say, and their namespaces go
-        if: matrix.features == 'all'
+        if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           gone=(notes lan-demo)
+          # jarvis app remove needs notes' backup fresh: wait for its restored volume's sync.
+          for attempt in $(seq 1 60); do
+            [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
+            [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
+            sleep 10
+          done
           .venv/bin/python -c '
           import sys, yaml
           path, gone = sys.argv[1], sys.argv[2:]
@@ -876,7 +894,6 @@ jobs:
             || { echo "::error::notes kept running once notes was dropped"; exit 1; }
           kept="$(kubectl -n app-notes get pvc data -o jsonpath='{.status.phase}/{.metadata.deletionTimestamp}')"
           [[ "${kept}" == "Bound/" ]] || { echo "::error::notes' volume did not stay once notes was dropped: ${kept}"; exit 1; }
-          # notes' backup from the step above is fresh, as jarvis app remove requires.
           for app in "${gone[@]}"; do
             .venv/bin/jarvis --env "${E2E_ENV}" app remove "${app}" || {
               kubectl get namespace "app-${app}" -o yaml || true
@@ -984,9 +1001,6 @@ jobs:
           set -euo pipefail
           cp -r "${E2E_RELEASE_DIR}/envs" .
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
-          # v0.8.11's Upgrading: ntp_pools names Ubuntu's NTS pools, which needs no render.
-          sed -i 's/^  - ntp\.ubuntu\.com$/  - 1.ntp.ubuntu.com\n  - 2.ntp.ubuntu.com\n  - 3.ntp.ubuntu.com\n  - 4.ntp.ubuntu.com/' "envs/${E2E_ENV}/values/cluster-vars.yaml"
-          grep -qx '  - 4.ntp.ubuntu.com' "envs/${E2E_ENV}/values/cluster-vars.yaml"
           sed -i "s|^core_git_ref:.*|core_git_ref: ${GITHUB_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           .venv/bin/jarvis --env "${E2E_ENV}" render
