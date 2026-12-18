@@ -18,7 +18,7 @@ A command that reads an app file fetches the env's apps `repository`'s tags (`ja
 
 - **every feature on**, on three nodes (a dedicated control plane with the `backup` role, two agents with `workers` and `edge`), with the example apps (`jarvis/kit/examples-apps.yaml`): each step's name says what it proves;
 - **rebuilt from the off-host copy**, on the same nodes and features: once an app's volume is backed up, the etcd copy taken and the off-host copy made, the cluster is rebuilt from that copy, its backup folder lost, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;
-- **core only**, on one node: `jarvis verify --smoke` and `jarvis drill`, then App DNS switched on and off again.
+- **core only**, on one node: `jarvis verify --smoke`, `jarvis describe` and `jarvis drill`, then App DNS switched on and off again.
 
 It runs nightly, by hand, on every `v*` tag and on every pull request; one that touches nothing its `changes` job lists runs no cluster leg, and `e2e` passes. Another job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
 
