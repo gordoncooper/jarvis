@@ -33,6 +33,9 @@ def apps(ctx: Context) -> View:
         return View("apps", brief, COLUMNS, found, {"apps": str(exc)})
     for app, item in found.items():
         namespace = f"app-{app}"
+        lines = area(ctx, namespace)
+        # An app is untrusted and an image is close to free text, so its workloads give only their ready counts.
+        lines["workloads"] = [{key: value for key, value in each.items() if key != "images"} for each in lines["workloads"]]
         network = ((next(iter(_in(own, "App", namespace)), {}).get("spec") or {}).get("network")) or {}
         applied = [obj for obj in _in(own, "Kustomization", "flux-system") if obj["metadata"].get("name") == f"app-{app}-file"]
         item |= {
@@ -40,6 +43,6 @@ def apps(ctx: Context) -> View:
             "web": [host for route in _in(own, "HTTPRoute", namespace) for host in (route.get("spec") or {}).get("hostnames") or []],
             "ports": [f"{port['name']} {port['service']}:{port['port']}/{port['protocol']}" for port in network.get("ports") or []],
             "needs": network.get("needs") or [],
-            **area(ctx, namespace),
+            **lines,
         }
     return View("apps", brief, COLUMNS, found, {"apps": "ok"})
