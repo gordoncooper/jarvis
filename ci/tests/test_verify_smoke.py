@@ -265,6 +265,25 @@ def test_admission_fails_when_the_policies_do_not_hold(tmp_path: Path, probe, ch
     assert str(raised.value) == message
 
 
+# app-file's answer in an API server's first minute, before it has read the App kind.
+UNSET = ("ValidatingAdmissionPolicy 'app-file' denied request: failed to configure policy: "
+         "failed to find resource referenced by paramKind: 'hosting.jarvis.io/v1alpha1, Kind=App'")
+
+
+def test_admission_waits_for_the_api_server_to_set_up_its_policies(tmp_path: Path) -> None:
+    """In an API server's first minute the probe fails on a copy app-file refuses before it reads the App kind, or never gives up."""
+    cluster = Cluster()
+    cluster.refusals = [UNSET, UNSET, "", cluster.bad_stderr]
+    smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
+    plain = _copy("app-hello-web")
+    assert cluster.dry_runs == [plain] * 3 + [_copy("app-hello-web", securityContext={"privileged": True, "allowPrivilegeEscalation": True})]
+    cluster = Cluster()
+    cluster.refusals = [UNSET] * 40
+    with pytest.raises(CheckError) as raised:
+        smoke.probe_admission(_ctx(tmp_path / "never", cluster, APPS))
+    assert (str(raised.value), len(cluster.dry_runs)) == (f"the API server had not set up admission (last: {UNSET}) within 180 s", 37)
+
+
 def test_admission_picks_a_risk_the_env_does_not_grant(tmp_path: Path) -> None:
     """The risky copy takes a risk the env does not grant the app; an app holding every grant warns."""
     cluster = Cluster()

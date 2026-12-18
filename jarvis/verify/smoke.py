@@ -196,8 +196,20 @@ def _copy(pod: dict, name: str) -> dict:
     }
 
 
+# The API server's answer while it can't evaluate a policy yet: app-file's, until it has read the App kind
+# in the minute after it starts (core/feature/app-hosting/policies/admission.yaml).
+UNSET_POLICY = "failed to configure policy"
+
+
 def _dry_run(ctx: Context, body: dict):
-    return ctx.kubectl(["create", "--dry-run=server", "-o", "name", "-f", "-"], input=json.dumps(body))
+    answer = []
+
+    def evaluated() -> bool:
+        answer[:] = [ctx.kubectl(["create", "--dry-run=server", "-o", "name", "-f", "-"], input=json.dumps(body))]
+        return UNSET_POLICY not in (answer[0].stderr or "")
+
+    _until(lambda: f"the API server had not set up admission (last: {reason(answer[0])})", evaluated)
+    return answer[0]
 
 
 def _tenant_service(ctx: Context, app: str, kind: str):
