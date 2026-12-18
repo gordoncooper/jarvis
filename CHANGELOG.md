@@ -9,7 +9,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## v0.9.0
 
-The first public release: the foundation is done.
+The first public release.
 
 ### Changed
 
@@ -30,7 +30,8 @@ The first public release: the foundation is done.
   named `Kustomization` is read, where it went unseen and the cluster refused the pod. A file or folder outside
   `deploy/`, such as `../base`, or a link isn't there to read, as Flux's source holds neither. `kustomization.yml`, a
   kustomization in a folder below, and `${…}` in an object annotated `kustomize.toolkit.fluxcd.io/substitute: disabled`
-  pass, as on the cluster.
+  pass, as on the cluster. Two shapes the cluster takes are still refused: a kustomization below `deploy/` that names a
+  file above its own folder, and `transformers:` or `generators:` that name a folder.
 
 ### Fixed
 
