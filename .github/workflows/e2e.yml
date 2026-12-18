@@ -601,7 +601,7 @@ jobs:
           set -euo pipefail
           describe() { .venv/bin/jarvis --env "${E2E_ENV}" describe "$@"; }
           describe
-          describe --json | jq -e '.sources == {"git": "ok", "cluster": "ok"}' >/dev/null \
+          describe --json | jq -e '.sources.git == "ok" and .sources.cluster == "ok" and all(.sources[]; . == "ok")' >/dev/null \
             || { echo "::error::jarvis describe did not read every source"; exit 1; }
           got="$(describe nodes --json | jq -r '.nodes | keys | join(" ")')"
           want="$(for node in ${NODES}; do echo "k3d-${E2E_ENV}-${node%%:*}"; done | LC_ALL=C sort | paste -sd' ')"
