@@ -88,6 +88,8 @@ class Cluster:
             _claim("app-notes", "data"),
             _claim("app-notes", "volsync-src-data-cache", labels={"app.kubernetes.io/created-by": "volsync"}),
             _claim("platform-backups", "cache", annotations={"backup": "none"}), _claim("platform-backups", "store"),
+            # Bound, and with no ReplicationSource: one in an area, one in a namespace an operator made.
+            _claim("platform-backups", "scratch"), _claim("platform-mine", "files"),
             _obj("ReplicationSource", "store", "app-notes", spec={"sourcePVC": "store"}, status={"lastSyncTime": "2026-12-20T01:00:00Z"}),
             _obj("ReplicationSource", "data", "app-notes", spec={"sourcePVC": "data"}, status={"lastSyncTime": "2026-12-21T01:02:00Z"}),
             _obj("ReplicationSource", "store", "platform-backups", spec={"sourcePVC": "store"}, status={"lastSyncTime": "2026-12-21T01:00:00Z"}),
@@ -230,13 +232,14 @@ flux-system           -         none       none  none     none
 kube-system           -         1          none  none     1
 kyverno               platform  1          none  none     none
 platform-app-hosting  feature   none       none  none     none
-platform-backups      platform  1          2     2        none
+platform-backups      platform  1          2     3        none
 """ + SOURCES.format(pad=" " * 2)
 BACKUPS = {"layer": "platform", "workloads": [{"name": "rest-server", "ready": "0/1", "images": ["rest-server:0.15.0"]}],
            "jobs": [{"name": "etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
                     {"name": "restic-check", "schedule": "30 6 * * 3", "last_success": None}],
            "volumes": [{"name": "cache", "size": "1Gi", "backed_up": False, "last_sync": None},
-                       {"name": "store", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:00:00Z"}],
+                       {"name": "store", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:00:00Z"},
+                       {"name": "scratch", "size": "1Gi", "backed_up": False, "last_sync": None}],
            "load_balancers": []}
 BACKUPS_TEXT = """\
 platform-backups · env-test · read 2026-12-21T18:41:07Z
@@ -246,6 +249,7 @@ Jobs            etcd-snapshots · schedule 15 * * * * · last success 2026-12-21
                 restic-check · schedule 30 6 * * 3 · last success -
 Volumes         cache · size 1Gi · backed up False · last sync -
                 store · size 1Gi · backed up True · last sync 2026-12-21T01:00:00Z
+                scratch · size 1Gi · backed up False · last sync -
 Load balancers  none
 """ + SOURCES.format(pad=" " * 9)
 

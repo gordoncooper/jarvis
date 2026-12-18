@@ -23,7 +23,6 @@ from jarvis.env import switches as _switches
 from jarvis.env.pin import TAG_PREFIX, PinError, core_pin
 from jarvis.env.runtime import EnvError, Kubectl, instance_root, kubeconfig_for, repository_values, validate_cluster
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.verify.backups import backed_up
 from jarvis.verify.common import CheckError, items
 from jarvis.verify.platform import LAYER, UNLABELLED_CORE, core_namespaces, role_label_prefix
 from jarvis.verify.run import bound_kubectl
@@ -88,11 +87,11 @@ def line(ctx: Context, obj: dict, *, qualified: bool = False) -> dict[str, Any]:
     elif kind == "CronJob":
         found |= {"schedule": spec.get("schedule"), "last_success": status.get("lastSuccessfulTime")}
     elif kind == "PersistentVolumeClaim":
-        synced = [(source.get("status") or {}).get("lastSyncTime") for source in ctx.objects.get("ReplicationSource", [])
-                  if _meta(source).get("namespace") == _meta(obj).get("namespace")
-                  and (source.get("spec") or {}).get("sourcePVC") == _meta(obj).get("name")]
-        found |= {"size": (status.get("capacity") or {}).get("storage"), "backed_up": bool(backed_up([obj])),
-                  "last_sync": next(iter(synced), None)}
+        # Backed up: a ReplicationSource names the claim, which is all a backup shows.
+        sources = [source for source in ctx.objects.get("ReplicationSource", []) if _meta(source).get("namespace")
+                   == _meta(obj).get("namespace") and (source.get("spec") or {}).get("sourcePVC") == _meta(obj).get("name")]
+        found |= {"size": (status.get("capacity") or {}).get("storage"), "backed_up": bool(sources),
+                  "last_sync": next(((source.get("status") or {}).get("lastSyncTime") for source in sources), None)}
     elif kind == "Service":
         found |= {"ports": [f"{port.get('port')}/{port.get('protocol', 'TCP')}" for port in spec.get("ports") or []],
                   "addresses": [str(each["ip"]) for each in (status.get("loadBalancer") or {}).get("ingress") or [] if each.get("ip")]}
@@ -154,7 +153,7 @@ def cluster(ctx: Context) -> View:
         "doors": [{key: each.get(key) for key in ("name", "hostname", "protocol")}
                   for gateway in ctx.objects.get("Gateway", []) for each in (gateway.get("spec") or {}).get("listeners") or []],
         "load_balancers": [line(ctx, obj, qualified=True) for obj in objects(ctx, "Service")],
-        "volumes": [line(ctx, claim, qualified=True) for claim in backed_up(ctx.objects.get("PersistentVolumeClaim", []))],
+        "volumes": [each for claim in ctx.objects.get("PersistentVolumeClaim", []) if (each := line(ctx, claim, qualified=True))["backed_up"]],
         "snapshots": {"count": len(snapshots), "nodes": sorted({str((each.get("spec") or {}).get("nodeName")) for each in snapshots}),
                       "newest": max(filter(None, ((each.get("status") or {}).get("creationTime") for each in snapshots)), default=None)},
         "jobs": [line(ctx, obj, qualified=True) for obj in objects(ctx, "CronJob", ctx.areas)],
