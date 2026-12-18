@@ -7,67 +7,66 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.9.0
+
+The first public release.
+
 ### Changed
 
-- `jarvis verify`:
-  - warns while a volume's first backup keeps failing, with the command that reads the mover's logs. It passed until
-    VolSync's retries ran out;
-  - only warns of a volume core doesn't back up, in a namespace you made yourself or one a dropped app left (it failed
-    before), and names `jarvis app remove` for the second;
-  - reads app hosting's `app-grant-revoke` as it reads the backup jobs: one that stops or fails left a revoked app
-    running. That job now retries a failed run, and makes up one a short outage missed;
-  - says that Flux has applied nothing yet, where it named a missing ConfigMap.
-- `jarvis secrets --new-restic-password` also mints an app's backup credential that git records and nobody can open.
-- `jarvis env add` of a removed env refuses before it makes or prints a key, and goes on with `--new-restic-password`.
+- `jarvis verify` warns while a volume's first backup keeps failing, naming the command that reads the mover's logs; it
+  passed until VolSync's retries ran out. It only warns of a volume core doesn't back up in a namespace you made or one a
+  dropped app left, where it failed. It reads app hosting's `app-grant-revoke` like the backup jobs, and that job now
+  retries a failed run and makes up one a short outage missed.
+- `jarvis validate` refuses a file under an env's `secrets/` that isn't a sealed `*.sops.yaml`, since a pushed secret
+  can't be taken back, and an eviction threshold only `jarvis site` or the kubelet refused (`memory.available<500mb`). It
+  warns of a file under `values/` that nothing reads, such as a mistyped `alert.yaml`.
+- `jarvis init` and `jarvis env add` refuse a node `validate` would (`--node 192.168.1.10`) before they write anything.
+  `env add` of a removed env refuses before it makes a key, and goes on with `--new-restic-password`, which also mints an
+  app's backup credential that git records and nobody can open.
 - `jarvis up` follows a push that lands while it waits, where it waited 20 minutes for the commit before it.
-- Messages fit the moment: `up`'s missing deploy key, `doctor`'s unreadable repository (the HTTPS setting),
-  `--rotate deploy-key`'s next step for a first key, and `node prep` with no terminal or nothing to record. The
-  commands they print to paste carry `--env` and the path of core's `kubectl`. Ctrl-C ends a command with one line and
-  exit code 130.
-- `jarvis validate`:
-  - refuses a file under an env's `secrets/` that isn't a sealed `*.sops.yaml`, since a pushed secret can't be taken back;
-  - warns of a file under `values/` that is neither core's nor a feature's, such as a mistyped `alert.yaml`;
-  - refuses an eviction threshold that only `jarvis site` or the kubelet refused (`memory.available<500mb`);
-  - says what fits beside a value whose pattern refuses it.
-- `jarvis init` and `jarvis env add` refuse a node `jarvis validate` would refuse, such as `--node 192.168.1.10`, before
-  they write anything.
-- The app check (`jarvis validate`'s, and the app-check Action) builds an app's `deploy/` as Flux does, so it sees what the
-  cluster would apply. For an app author:
-  - a patch in a file named `Kustomization` is read. It went unseen, and the cluster refused the pod;
-  - a file or folder outside `deploy/`, such as `../base`, or a link isn't there to read, as Flux's source holds neither;
-  - three things the cluster takes pass: `kustomization.yml`, a kustomization in a folder below, and `${…}` in an object
-    annotated `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+- Messages name the next step, and the commands they print carry `--env` and the path of core's `kubectl`. Ctrl-C ends a
+  command with exit code 130.
+- The app check (`jarvis validate`'s, and the app-check Action) builds an app's `deploy/` as Flux does. A patch in a file
+  named `Kustomization` is read, where it went unseen and the cluster refused the pod. A file or folder outside
+  `deploy/`, such as `../base`, or a link isn't there to read, as Flux's source holds neither. `kustomization.yml`, a
+  kustomization in a folder below, and `${…}` in an object annotated `kustomize.toolkit.fluxcd.io/substitute: disabled`
+  pass, as on the cluster. Two shapes the cluster takes are still refused: a kustomization below `deploy/` that names a
+  file above its own folder, and `transformers:` or `generators:` that name a folder.
 
 ### Fixed
 
-- A field the Flux Operator's chart or its values drop leaves the cluster. The Helm CLI, which installed the chart, owned
-  each one beside Flux, so the operator kept the 2 CPU limit core's values take out. Flux alone owns them now.
-- The off-host copy skips `host-etcd-snapshots` until the hourly etcd copy has made it. In an env first brought up in the
-  45 minutes before 04:00, that night's run failed, and `jarvis verify` with it until the next night's.
+- A field the Flux Operator's chart or its values drop leaves the cluster: the Helm CLI, which installed the chart, owned
+  each one beside Flux, so the operator kept the 2 CPU limit core's values take out. Flux alone owns them now, and a
+  failed first install of the operator's HelmRelease retries, where it uninstalled the running operator.
+- The off-host copy skips `host-etcd-snapshots` until the hourly etcd copy has made it. An env first brought up in the 45
+  minutes before 04:00 failed that night's run, and `jarvis verify` with it until the next night's.
 
 ### Removed
 
 - `jarvis site` no longer writes the journal's size cap or the unattended-upgrades policy, nor installs that package, and
-  its tags `journald` and `apt-policy` are gone: Ubuntu 26.04 caps the journal and installs security updates with no
-  automatic reboot by itself, and your own settings now stay as you leave them.
-- The hand-over v0.8.11 did for an env made before it.
+  its tags `journald` and `apt-policy` are gone: Ubuntu 26.04 caps the journal and installs security updates, with no
+  automatic reboot, by itself.
 
 ### Upgrading
 
-- `jarvis validate` now refuses four things an env may hold. Before the move:
-  - keep only sealed `*.sops.yaml` files in `envs/<env>/secrets/`. One that was ever pushed unsealed is known: replace
-    what it holds;
-  - write each `k3s_kubelet_eviction_hard` entry as `<signal><<threshold>`, the threshold a Kubernetes quantity (`500Mi`)
-    or a percent (`10%`);
-  - name a host in `inventory/hosts.yml` with letters, digits, dots and dashes only, as Kubernetes does;
-  - pin no app release whose `deploy/` names a file or folder outside it, which its cluster never took.
-- An env made by v0.8.10 or earlier runs `jarvis up` on v0.8.11 before it moves past it, or a field a render drops from
-  `flux/sync.yaml`, or a release from the FluxInstance, stays in its cluster.
+Before the move, fix what `jarvis validate` now refuses:
+
+- keep only sealed `*.sops.yaml` files in `envs/<env>/secrets/`. One that was ever pushed unsealed is known: replace
+  what it holds;
+- write each `k3s_kubelet_eviction_hard` entry as `<signal><<threshold>`, the threshold a Kubernetes quantity (`500Mi`)
+  or a percent (`10%`);
+- name each host in `inventory/hosts.yml` with letters, digits, dots and dashes only, as Kubernetes does;
+- pin no app release whose `deploy/` needs a file or folder outside it, or a link, which its cluster never had.
+
+After it:
+
 - The next `jarvis up` takes the Flux Operator's fields from the Helm CLI, and the operator's pod restarts once.
-- A node keeps the files core wrote, and nothing rewrites them: `/etc/systemd/journald.conf.d/jarvis.conf` (a 2 GB journal),
-  and `/etc/apt/apt.conf.d/20auto-upgrades` and `50unattended-upgrades` (security updates only, no automatic reboot).
-  Change them, or go back to Ubuntu's: delete the first and restart `systemd-journald`, and copy the other two from
-  `/usr/share/unattended-upgrades/`.
+- A node keeps the files core wrote, and nothing rewrites them: `/etc/systemd/journald.conf.d/jarvis.conf` (a 2 GB
+  journal), and `/etc/apt/apt.conf.d/20auto-upgrades` and `50unattended-upgrades` (security updates only, no automatic
+  reboot). Change them, or go back to Ubuntu's: delete the first and restart `systemd-journald`, and copy the other two
+  from `/usr/share/unattended-upgrades/`.
+- An env made by v0.8.10 or earlier runs `jarvis up` on v0.8.11 before it moves past it: this release hands Flux no
+  field a render dropped from `flux/sync.yaml`, nor a release dropped from the FluxInstance.
 
 ## v0.8.11
 
