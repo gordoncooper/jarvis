@@ -7,6 +7,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.9.1
+
 ### Fixed
 
 - `jarvis verify --smoke`'s app admission probe waits while the API server hasn't set up a policy yet, as in the minute
