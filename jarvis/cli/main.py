@@ -28,6 +28,8 @@ Commands:
                          Apply the env's hosts with core's Ansible playbook
   up                     doctor, validate, secrets, site, wait for Flux, verify
   verify                 Standing checks of the running cluster; --smoke adds short-lived probes
+  describe [<subject> [<name>]] [--json]
+                         The env from its values and cluster, judging nothing: its brief, nodes or cluster
   drill                  Scratch-volume and etcd restore drill
   restore (--namespace <ns> | --all) [--as-of <time>]
                          Restore backed-up volumes
@@ -203,6 +205,7 @@ COMMANDS: dict[str, Command] = {
     "site": _module_main("jarvis.node.site"),
     "up": _plain("jarvis.cli.up", _up),
     "verify": _module_main("jarvis.verify.run"),
+    "describe": _module_main("jarvis.describe.run"),
     "drill": _module_main("jarvis.backups.drill"),
     "restore": _module_main("jarvis.backups.restore"),
     "app": _group("jarvis app remove <name> [--force]", remove=_module_main("jarvis.apps.remove")),

@@ -592,6 +592,24 @@ jobs:
         if: ${{ !matrix.rebuild }}
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
 
+      - name: jarvis describe reads every source, the leg's nodes and core's areas
+        if: ${{ !matrix.rebuild }}
+        env:
+          NODES: ${{ matrix.nodes }}
+        run: |
+          set -euo pipefail
+          describe() { .venv/bin/jarvis --env "${E2E_ENV}" describe "$@"; }
+          describe
+          describe --json | jq -e '.sources.git == "ok" and .sources.cluster == "ok" and all(.sources[]; . == "ok")' >/dev/null \
+            || { echo "::error::jarvis describe did not read every source"; exit 1; }
+          got="$(describe nodes --json | jq -r '.nodes | keys | join(" ")')"
+          want="$(for node in ${NODES}; do echo "k3d-${E2E_ENV}-${node%%:*}"; done | LC_ALL=C sort | paste -sd' ')"
+          [ "${got}" = "${want}" ] || { echo "::error::describe nodes lists ${got}, not the leg's ${want}"; exit 1; }
+          got="$(describe cluster --json | jq -r '.cluster | keys | join(" ")')"
+          want="$({ kubectl get ns -l jarvis.io/layer -o name | sed 's#^namespace/##'; echo kube-system; echo flux-system; } | LC_ALL=C sort | paste -sd' ')"
+          [ "${got}" = "${want}" ] || { echo "::error::describe cluster lists ${got}, not core's namespaces ${want}"; exit 1; }
+          describe cluster
+
       # testapp is the env's sealed alerts target (ci/tests/sample.py, ALERTS_TARGET).
       - name: A failed reconcile reaches the alerts target
         if: matrix.features == 'all' && !matrix.rebuild

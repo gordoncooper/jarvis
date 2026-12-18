@@ -9,7 +9,7 @@ Two things live under this name.
 
 The real control is credential absence: the user an agent runs as holds no age key, no kubeconfig and no SSH key, so it cannot reach a host, a cluster or a secret whatever it runs. The deny lists are a speed bump on top of that. No list can block every form of a command, and neither client can block some forms (a command spelled through another interpreter, for one). They block:
 
-- commands that reach real hosts or a cluster: `ssh`, `scp`, `sftp`, ad-hoc `ansible`, `kubectl`, `helm`, `flux`, and the jarvis commands `site`, `up`, `node`, `verify`, `drill`, `restore`, `secrets`, `age-key-check` and `app remove`;
+- commands that reach real hosts or a cluster: `ssh`, `scp`, `sftp`, ad-hoc `ansible`, `kubectl`, `helm`, `flux`, and the jarvis commands `site`, `up`, `node`, `verify`, `describe`, `drill`, `restore`, `secrets`, `age-key-check` and `app remove`;
 - secret decryption (`sops`, `age -d`) and reads of the age key, kubeconfigs, SSH keys and k3s's own files;
 - force-pushes, pushes to `main`, and merges.
 

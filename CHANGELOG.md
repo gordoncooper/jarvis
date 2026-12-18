@@ -7,6 +7,16 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- `jarvis describe` prints what an env is, from its values and its cluster, and judges nothing (`verify` does). With no
+  subject it prints the brief: the core pin and the cluster's core source, the features, the nodes, Flux from the Flux
+  Operator's report, the Gateway's listeners, every LoadBalancer, the backed-up volumes, the etcd snapshots and core's
+  CronJobs. `describe nodes` and `describe cluster` (core's namespaces) print a table, or one node or namespace when it
+  is named. It reads the cluster through the kubeconfig and reaches no host. `--json` prints the same model; its keys
+  aren't stable yet, and a release that changes one says so here. The agent kit's deny lists block it, as they block
+  `verify`: an instance repository with the kit takes the new lines by copying the kit's two lists again.
+
 ## v0.9.1
 
 ### Fixed
