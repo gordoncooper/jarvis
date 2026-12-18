@@ -52,8 +52,7 @@ jobs:
     name: cluster (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Each feature's switch proven both ways, and the rebuild in a leg of its own, beside the rest.
-    # nodes: k3d's node names less k3d-<env>-, with their roles.
+    # Each feature's switch proven both ways. nodes: k3d's node names less k3d-<env>-, with their roles.
     strategy:
       fail-fast: false
       matrix:
@@ -687,7 +686,7 @@ jobs:
         if: ${{ !matrix.rebuild }}
         run: .venv/bin/jarvis --env "${E2E_ENV}" drill
 
-      # From core only, after its own proofs. k3d runs no host step; quickstart's node proves App DNS's.
+      # Last, so core only's own proofs run on core alone. k3d runs no host step; quickstart's node proves App DNS's.
       - name: App DNS switched on and off again on the running cluster
         if: matrix.features == 'none'
         run: |
