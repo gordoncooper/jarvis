@@ -7,6 +7,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.10.0
+
 ### Added
 
 - `jarvis describe` prints what an env is, from its values and its cluster, and judges nothing (`verify` does). With no
@@ -15,10 +17,21 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   CronJobs. `describe nodes` and `describe cluster` (core's namespaces) print a table, or one node or namespace when it
   is named. It reads the cluster through the kubeconfig and reaches no host. `--json` prints the same model; its keys
   aren't stable yet, and a release that changes one says so here. The agent kit's deny lists block it, as they block
-  `verify`: an instance repository with the kit takes the new lines by copying the kit's two lists again.
+  `verify`.
 - With app hosting on, `jarvis describe apps` prints each app the env lists: its version and grants as the env writes
   them, the revision its app file was applied at, and its web names, named ports, needs, workloads, CronJobs, claims and
   LoadBalancers. The brief lists each app's version.
+
+### Upgrading
+
+No cluster or env-file steps beyond the pin and a render:
+
+- `jarvis describe` is a new command, so an installed `jarvis` from an earlier release rejects it with
+  `unknown command 'describe'` before handing off to the env's pinned core. Reinstall the controller's CLI at
+  `v0.10.0` (the [Quickstart](docs/quickstart.md#2-install-the-tools)'s `uv tool install`, with `--force`) before
+  running `jarvis describe`; existing commands keep working without reinstalling.
+- An instance repository with the agent kit (`jarvis init --with-agents`) takes the new `describe` deny rules by
+  copying the kit's `AGENTS.md` and two deny lists again ([agents/README.md](agents/README.md)).
 
 ## v0.9.1
 
