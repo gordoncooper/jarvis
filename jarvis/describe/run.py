@@ -28,7 +28,7 @@ from jarvis.verify.common import CheckError, items
 from jarvis.verify.platform import LAYER, UNLABELLED_CORE, core_namespaces, role_label_prefix
 from jarvis.verify.run import bound_kubectl
 
-# Every kind describe reads, in one call; core installs each one's CRD.
+# Every kind core's views read, in one call; core installs each one's CRD.
 KINDS = ",".join(("nodes", "namespaces", "deployments", "statefulsets", "daemonsets", "cronjobs", "persistentvolumeclaims",
                   "services", "replicationsources.volsync.backube", "gateways.gateway.networking.k8s.io",
                   "gitrepositories.source.toolkit.fluxcd.io", "fluxreports.fluxcd.controlplane.io",
@@ -208,7 +208,7 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
         if chosen is None:
             print(f"jarvis describe: no subject {subject!r}; subjects: {', '.join(view.subject for view in views)}", file=sys.stderr)
             return 2
-        if name is not None and name not in chosen.items and set(sources.values()) == {"ok"}:
+        if name is not None and name not in chosen.items and {sources["cluster"], *chosen.sources.values()} == {"ok"}:
             print(f"jarvis describe: no {subject} {name!r}; {subject}: {', '.join(chosen.items) or 'none'}", file=sys.stderr)
             return 2
         model[subject] = chosen.items if name is None else {key: item for key, item in chosen.items.items() if key == name}

@@ -7,11 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-import sample
+import yaml
 
 from jarvis.describe import run as describe
 from jarvis.verify.platform import CORE_LAYERS
-from support import completed, sample_root, write_env_marker
+from support import completed, copy_sample, sample_root, write_env_marker
 
 ENV = "env-test"
 NOW = datetime(2026, 12, 21, 18, 41, 7, tzinfo=UTC)
@@ -305,9 +305,9 @@ def test_values_it_cannot_read_exit_4(tmp_path: Path, capsys, values, said) -> N
     assert capsys.readouterr() == ("", f"jarvis describe: {said}\n")
 
 
-def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(capsys) -> None:
-    """An app's line isn't its entry's and its objects': web names built from its file rather than read from its routes."""
-    cluster, pins = Cluster(), sample.example_pins()
+def _apps_cluster() -> Cluster:
+    """The sample env's cluster: core's objects, and notes' App, routes and app file's Kustomization."""
+    cluster = Cluster()
     cluster.env = "env-00"
     cluster.objects += [
         _obj("App", "notes", "app-notes", spec={"network": {
@@ -318,24 +318,45 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
         _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
         _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": "refs/tags/notes/v0.4.0@sha1:194cd1e"}),
     ]
-    root = sample_root("app-hosting")
+    return cluster
+
+
+def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(capsys) -> None:
+    """An app's line isn't its entry's and its objects': web names built from its file rather than read from its routes."""
+    cluster, root = _apps_cluster(), sample_root("app-hosting")
+    entries = yaml.safe_load((root / "envs" / "env-00" / "values" / "apps.yaml").read_text(encoding="utf-8"))["apps"]
     code, model = _describe(root, cluster.kubectl, capsys=capsys, as_json=True, env="env-00")
     assert code == 0 and isinstance(model, dict)
-    assert model["apps"] == pins and model["sources"] == {"git": "ok", "cluster": "ok", "apps": "ok"}
+    assert {key: value for key, value in model.items() if key not in BRIEF} == {
+        "env": "env-00", "read_at": "2026-12-21T18:41:07Z", "apps": {app: entry["version"] for app, entry in entries.items()},
+        "sources": {"git": "ok", "cluster": "ok", "apps": "ok"}}
     code, model = _describe(root, cluster.kubectl, "apps", capsys=capsys, as_json=True, env="env-00")
-    assert code == 0 and isinstance(model, dict) and list(model["apps"]) == list(pins)
-    assert model["apps"]["notes"] == {
-        "version": pins["notes"], "grants": [], "applied": "refs/tags/notes/v0.4.0@sha1:194cd1e",
-        "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"], "ports": ["http notes:80/TCP"], "needs": ["model"],
+    unread = {"applied": None, "web": [], "ports": [], "needs": [], "workloads": [], "jobs": [], "volumes": [], "load_balancers": []}
+    expected = {app: {"version": entry["version"], "grants": entry.get("grants", []), **unread} for app, entry in entries.items()}
+    expected["notes"] |= {
+        "applied": "refs/tags/notes/v0.4.0@sha1:194cd1e", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
+        "ports": ["http notes:80/TCP"], "needs": ["model"],
         "workloads": [{"name": "notes", "ready": "0/1", "images": ["notes:0.4.0"]}],
         "jobs": [{"name": "report", "schedule": "0 * * * *", "last_success": None}],
         "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"},
                     {"name": "volsync-src-data-cache", "size": "1Gi", "backed_up": False, "last_sync": None}],
         "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
     }
-    assert model["apps"]["lan-demo"] == {
-        "version": pins["lan-demo"], "grants": ["lan-port http 18080"], "applied": None, "web": [], "ports": [], "needs": [],
-        "workloads": [], "jobs": [], "volumes": [], "load_balancers": []}
+    assert code == 0 and isinstance(model, dict) and model["apps"] == expected
+    assert {call[0] for call in cluster.calls} == {"get"}
+
+
+def test_an_unreadable_apps_file_is_named_and_the_rest_still_prints(tmp_path: Path, capsys) -> None:
+    """An unreadable apps.yaml stops describe or goes unnamed, or a node's unknown name then reads as unread."""
+    root = copy_sample(tmp_path / "instance", "app-hosting")
+    (root / "envs" / "env-00" / "values" / "apps.yaml").write_text("apps: [notes]\n", encoding="utf-8")
+    cluster = _apps_cluster()
+    code, model = _describe(root, cluster.kubectl, capsys=capsys, as_json=True, env="env-00")
+    assert code == 0 and isinstance(model, dict)
+    assert {key: value for key, value in model.items() if key not in BRIEF} == {
+        "env": "env-00", "read_at": "2026-12-21T18:41:07Z", "sources": {
+            "git": "ok", "cluster": "ok", "apps": "values/apps.yaml: expected one entry per app under apps, <app>: {version: v<x.y.z>}"}}
+    assert _describe(root, cluster.kubectl, "nodes", "node9", capsys=capsys, env="env-00") == (2, "")
 
 
 @pytest.mark.parametrize(("args", "said"), [

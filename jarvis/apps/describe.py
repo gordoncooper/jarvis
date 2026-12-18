@@ -22,7 +22,7 @@ def apps(ctx: Context) -> View:
     """Each listed app: its version and grants as the env writes them, and from the cluster what each one runs and opens."""
     data, errors = _apps.load_values(ctx.env_dir)
     if errors:
-        return View("apps", {}, COLUMNS, {}, {"apps": f"{_apps.APPS_VALUES}: {'; '.join(errors)}"})
+        return View("apps", {}, COLUMNS, {}, {"apps": f"{_apps.APPS_VALUES}: {'; '.join(each.splitlines()[0] for each in errors)}"})
     found = {app: {"version": data[app].get("version"), "grants": _apps.grants_for(data, app)} for app in _apps.app_names(data)}
     brief = {"apps": {app: item["version"] for app, item in found.items()}} if found else {}
     if not ctx.objects:
