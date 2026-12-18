@@ -7,6 +7,20 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Fixed
+
+- `jarvis verify --smoke`'s app admission probe waits while the API server hasn't set up a policy yet, as in the minute
+  after it starts, where it failed on a pod `app-file` couldn't judge yet. A real refusal still fails at once.
+
+### Removed
+
+- `jarvis up` no longer takes the Flux Operator's fields from the Helm CLI: v0.9.0's did, on each env it ran on.
+
+### Upgrading
+
+- An env on v0.8.11 or older runs `jarvis up` on v0.9.0 before it moves past it, or the Helm CLI keeps owning the
+  Flux Operator's fields beside Flux.
+
 ## v0.9.0
 
 The first public release.

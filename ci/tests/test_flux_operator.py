@@ -534,7 +534,7 @@ def test_fresh_cluster_over_a_backup_host_without_restic_data_sets_no_hold(api: 
 
 
 def _applied(api: apiserver.Api, path: str, doc: dict, manager: str) -> None:
-    """doc applied server-side at path by manager, as a Flux controller or the Helm CLI applies it."""
+    """doc applied server-side at path by manager, as a Flux controller or kubectl applies it."""
     status, answer = api.request("PATCH", f"{path}?fieldManager={manager}&force=true", doc, content_type="application/apply-patch+yaml")
     assert status in (200, 201), answer
 
@@ -675,46 +675,26 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
     assert [path for path in _chart() if _get(api, path) is None] == []
 
 
-@pytest.mark.parametrize("made", ["new-cluster", "by-the-helm-cli", "by-the-helm-cli-alone"])
-def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path, made: str) -> None:
-    """A field a later chart drops stays, on a new cluster or one whose chart the Helm CLI installed, or the role undoes an install helm-controller hasn't taken over yet."""
+def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path) -> None:
+    """A field a later chart drops stays on a new cluster, since another manager owns it beside helm-controller."""
     older, chart = _chart(dropped="yes"), _chart()
 
     def holding() -> list[str]:
         return [path for path in chart if "dropped" in (_get(api, path)["metadata"].get("annotations") or {})]
 
-    if made != "new-cluster":
-        for path, doc in older.items():
-            _applied(api, path, doc, "helm")
-        if made == "by-the-helm-cli":
-            # Flux took the release over, then moved its chart, before jarvis up runs.
-            for path in older:
-                _applied(api, path, older[path], "helm-controller")
-                _applied(api, path, chart[path], "helm-controller")
-        else:
-            # helm-controller has touched each, without applying it whole.
-            for path in older:
-                status, answer = api.request("PATCH", f"{path}?fieldManager=helm-controller", {"metadata": {"labels": {"touched": "yes"}}},
-                                             content_type="application/merge-patch+json")
-                assert status == 200, answer
-        assert holding() == list(chart)
     env, _log = _helm(tmp_path, older)
     with _kubelet(api):
         run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
-    assert run.returncode == 0 and holding() == ([] if made == "by-the-helm-cli" else list(chart)), run.output
-    if made == "by-the-helm-cli":
-        again = _role(tmp_path, api.config, *_flux_operator_extra(api.config), tasks_from=("operator.yml",))
-        assert again.returncode == 0 and changed(again) == {"localhost": 0}, again.output
-    if made == "new-cluster":
-        for path, doc in chart.items():
-            _applied(api, path, doc, "helm-controller")
-        assert holding() == []
+    assert run.returncode == 0 and holding() == list(chart), run.output
+    for path, doc in chart.items():
+        _applied(api, path, doc, "helm-controller")
+    assert holding() == []
 
 
-def test_a_deleted_operator_comes_back_over_what_the_helm_cli_left(api: apiserver.Api, tmp_path: Path) -> None:
-    """docs/backups.md's repair, the operator's Deployment deleted, stops at a field the Helm CLI still owns with another value."""
+def test_a_deleted_operator_comes_back_over_a_hand_edit(api: apiserver.Api, tmp_path: Path) -> None:
+    """docs/backups.md's repair, the operator's Deployment deleted, stops at a field another manager holds with another value."""
     for path, doc in _chart(kept="old").items():
-        _applied(api, path, doc, "helm")
+        _applied(api, path, doc, "kubectl")
     assert api.request("DELETE", OPERATOR)[0] == 200
     env, _log = _helm(tmp_path, _chart(image="moved", kept="new"))
     with _kubelet(api):
