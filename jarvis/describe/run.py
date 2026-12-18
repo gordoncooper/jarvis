@@ -218,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("subject", nargs="?", help="nodes or cluster; none prints the brief")
     parser.add_argument("name", nargs="?", help="one of the subject's items, named exactly")
-    parser.add_argument("--json", action="store_true", help="the view's model as JSON; its keys change freely until v0.13.0")
+    parser.add_argument("--json", action="store_true", help="the view's model as JSON, whose keys aren't stable yet")
     args = parser.parse_args(argv)
     kubeconfig = kubeconfig_for(args.env)
 

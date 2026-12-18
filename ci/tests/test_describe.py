@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.describe import render
 from jarvis.describe import run as describe
 from jarvis.verify.platform import CORE_LAYERS
 from support import completed, write_env_marker
@@ -16,6 +15,14 @@ from support import completed, write_env_marker
 ENV = "env-test"
 NOW = datetime(2026, 12, 21, 18, 41, 7, tzinfo=UTC)
 LABELLED = {"kyverno": "platform", "platform-backups": "platform", "platform-app-hosting": "feature"}
+# The resource kubectl lists each fixture kind under.
+RESOURCES = {"Node": "nodes", "Namespace": "namespaces", "Deployment": "deployments", "StatefulSet": "statefulsets",
+             "DaemonSet": "daemonsets", "CronJob": "cronjobs", "PersistentVolumeClaim": "persistentvolumeclaims",
+             "Service": "services", "ReplicationSource": "replicationsources.volsync.backube",
+             "Gateway": "gateways.gateway.networking.k8s.io", "GitRepository": "gitrepositories.source.toolkit.fluxcd.io",
+             "FluxReport": "fluxreports.fluxcd.controlplane.io", "ETCDSnapshotFile": "etcdsnapshotfiles.k3s.cattle.io",
+             "App": "apps.hosting.jarvis.io", "HTTPRoute": "httproutes.gateway.networking.k8s.io",
+             "Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io"}
 
 
 def _obj(kind: str, name: str, namespace: str | None = None, *, labels: dict | None = None, **body: object) -> dict:
@@ -60,7 +67,7 @@ class Cluster:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
-        self.refused = ""
+        self.refused, self.env = "", ENV
         self.objects = [
             _node("node1", ["control_plane", "backup"], "v1.37.3+k3s1"), _node("node2", ["workers", "edge"], "v1.37.3+k3s1"),
             _node("node3", ["workers", "edge"], "v1.36.5+k3s1", ready="False"),
@@ -90,6 +97,7 @@ class Cluster:
             _obj("Gateway", "door", "platform-gateway", spec={"listeners": [
                 {"name": "core", "hostname": "*.home.lan", "port": 8443, "protocol": "HTTPS"},
                 {"name": "apps", "hostname": "*.apps.home.lan", "port": 8443, "protocol": "HTTPS"}]}),
+            _obj("GitRepository", "flux-system", "flux-system", status={"artifact": {"revision": "refs/heads/main@sha1:40ffb2d"}}),
             _obj("GitRepository", "core", "flux-system", status={"artifact": {"revision": "refs/tags/v9.9.9@sha1:5e6f7a8"}}),
             REPORT,
             *(_obj("ETCDSnapshotFile", f"local-{at}", spec={"nodeName": "node1"}, status={"creationTime": at})
@@ -97,45 +105,51 @@ class Cluster:
         ]
 
     def kubectl(self, args, input=None):
+        """kubectl get, as one cluster answers it: each kind asked for, and only those."""
         argv = list(args)
         self.calls.append(argv)
         if self.refused:
             return completed(argv, returncode=1, stderr=self.refused)
         if argv == ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]:
-            return completed(argv, {"data": {"jarvis_env": ENV}})
+            return completed(argv, {"data": {"jarvis_env": self.env}})
         if argv == ["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]:
             return completed(argv, {"items": [obj for obj in self.objects if obj["kind"] == "Namespace"
                                               and obj["metadata"].get("labels", {}).get("jarvis.io/layer") in ("platform", "feature")]})
-        if argv == ["get", describe.KINDS, "-A", "-o", "json"]:
-            return completed(argv, {"kind": "List", "items": self.objects})
-        return completed(argv, returncode=1, stderr=f"unexpected: {argv}")
+        asked = set(argv[1].split(",")) if argv[0] == "get" and argv[2:] == ["-A", "-o", "json"] else set()
+        if not asked or asked - set(RESOURCES.values()):
+            return completed(argv, returncode=1, stderr=f"unexpected: {argv}")
+        return completed(argv, {"kind": "List", "items": [obj for obj in self.objects if RESOURCES[obj["kind"]] in asked]})
 
 
-def _env(tmp_path: Path) -> Path:
-    env_dir = write_env_marker(tmp_path, ENV, core_git_ref="refs/tags/v9.9.9")
-    (env_dir / "values" / "switches.yaml").write_text("features: [app-dns]\n", encoding="utf-8")
+def _env(tmp_path: Path, switches: str = "features: [app-dns]\n", **values: object) -> Path:
+    env_dir = write_env_marker(tmp_path, ENV, **{"core_git_ref": "refs/tags/v9.9.9", **values})
+    (env_dir / "values" / "switches.yaml").write_text(switches, encoding="utf-8")
     return tmp_path
 
 
-def _describe(tmp_path: Path, cluster: Cluster, *args: str | None, capsys, as_json: bool = True) -> tuple[int, object]:
-    code = describe.run(tmp_path, ENV, cluster.kubectl, *args, as_json=as_json, now=NOW)
+def _describe(root: Path, kubectl, *args: str | None, capsys, as_json: bool = False, env: str = ENV) -> tuple[int, object]:
+    code = describe.run(root, env, kubectl, *args, as_json=as_json, now=NOW)
     out, _ = capsys.readouterr()
     return code, json.loads(out) if as_json and code == 0 else out
 
 
 def test_the_areas_are_exactly_verify_core_namespaces(tmp_path: Path, capsys) -> None:
     """An area is picked other than by core's layer label, kube-system and flux-system: by a name prefix, or with an app's."""
-    code, model = _describe(_env(tmp_path), Cluster(), "cluster", capsys=capsys)
+    code, model = _describe(_env(tmp_path), Cluster().kubectl, "cluster", capsys=capsys, as_json=True)
     assert code == 0
     assert {area: item["layer"] for area, item in model["cluster"].items()} == {**LABELLED, "kube-system": None, "flux-system": None}
     assert model["cluster"]["kyverno"]["workloads"] == [{"name": "kyverno-admission-controller", "ready": "1/1", "images": ["kyverno:v1.20.0"]}]
 
 
+SOURCES = """\
+Sources{pad}git ok
+       {pad}cluster ok
+"""
 BRIEF = {
     "core": {"pin": "v9.9.9", "source": "refs/tags/v9.9.9@sha1:5e6f7a8"},
     "features": ["app-dns"],
     "nodes": {"ready": 2, "total": 3, "k3s": {"v1.37.3+k3s1": 2, "v1.36.5+k3s1": 1},
-              "roles": {"control_plane": 1, "backup": 1, "workers": 2, "edge": 2}},
+              "roles": {"backup": 1, "control_plane": 1, "edge": 2, "workers": 2}},
     "flux": {"version": "v2.10.2", "operator": "v0.65.0", "controllers": {"ready": 2, "total": 3},
              "kustomizations": {"failing": 1, "running": 6, "suspended": 0},
              "helm_releases": {"failing": 0, "running": 4, "suspended": 0},
@@ -150,52 +164,134 @@ BRIEF = {
     "jobs": [{"name": "platform-backups/etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
              {"name": "platform-backups/restic-check", "schedule": "30 6 * * 3", "last_success": None}],
 }
+BRIEF_TEXT = """\
+env-test · read 2026-12-21T18:41:07Z
+Core            pin v9.9.9
+                source refs/tags/v9.9.9@sha1:5e6f7a8
+Features        app-dns
+Nodes           ready 2
+                total 3
+                k3s v1.37.3+k3s1 2, v1.36.5+k3s1 1
+                roles backup 1, control_plane 1, edge 2, workers 2
+Flux            version v2.10.2
+                operator v0.65.0
+                controllers ready 2, total 3
+                kustomizations failing 1, running 6, suspended 0
+                helm releases failing 0, running 4, suspended 0
+                sync path ./envs/env-test/flux, ready True
+                reported 2026-12-21T18:39:02Z
+Doors           core · hostname *.home.lan · protocol HTTPS
+                apps · hostname *.apps.home.lan · protocol HTTPS
+Load balancers  kube-system/traefik · ports 80/TCP, 443/TCP · addresses 192.0.2.22, 192.0.2.23
+                app-notes/lan-http · ports 8080/TCP · addresses none
+Volumes         app-notes/data · size 1Gi · backed up True · last sync 2026-12-21T01:02:00Z
+                platform-backups/store · size 1Gi · backed up True · last sync 2026-12-21T01:00:00Z
+Snapshots       count 2
+                nodes node1
+                newest 2026-12-21T18:00:05Z
+Jobs            platform-backups/etcd-snapshots · schedule 15 * * * * · last success 2026-12-21T18:15:03Z
+                platform-backups/restic-check · schedule 30 6 * * 3 · last success -
+""" + SOURCES.format(pad=" " * 9)
+NODES_TEXT = """\
+env-test · read 2026-12-21T18:41:07Z
+NAME   ROLES                  READY  K3S           CPU     MEMORY
+node1  backup, control_plane  True   v1.37.3+k3s1  11500m  31035400Ki
+node2  edge, workers          True   v1.37.3+k3s1  11500m  31035400Ki
+node3  edge, workers          False  v1.36.5+k3s1  11500m  31035400Ki
+""" + SOURCES.format(pad=" " * 2)
+NODE3 = {"roles": ["edge", "workers"], "ready": "False", "since": "2026-12-19T08:02:00Z", "k3s": "v1.36.5+k3s1",
+         "system": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-48-generic", "arch": "amd64", "addresses": ["192.0.2.21"],
+         "cpu": "11500m", "memory": "31035400Ki", "pods": "110"}
+NODE3_TEXT = """\
+node3 · env-test · read 2026-12-21T18:41:07Z
+Roles      edge, workers
+Ready      False
+Since      2026-12-19T08:02:00Z
+K3s        v1.36.5+k3s1
+System     Ubuntu 26.04.1 LTS
+Kernel     7.0.0-48-generic
+Arch       amd64
+Addresses  192.0.2.21
+Cpu        11500m
+Memory     31035400Ki
+Pods       110
+""" + SOURCES.format(pad=" " * 4)
+CLUSTER_TEXT = """\
+env-test · read 2026-12-21T18:41:07Z
+NAME                  LAYER     WORKLOADS  JOBS  VOLUMES  LOAD BALANCERS
+flux-system           -         none       none  none     none
+kube-system           -         1          none  none     1
+kyverno               platform  1          none  none     none
+platform-app-hosting  feature   none       none  none     none
+platform-backups      platform  1          2     2        none
+""" + SOURCES.format(pad=" " * 2)
+BACKUPS = {"layer": "platform", "workloads": [{"name": "rest-server", "ready": "1/1", "images": ["rest-server:0.15.0"]}],
+           "jobs": [{"name": "etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
+                    {"name": "restic-check", "schedule": "30 6 * * 3", "last_success": None}],
+           "volumes": [{"name": "cache", "size": "1Gi", "backed_up": False, "last_sync": None},
+                       {"name": "store", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:00:00Z"}],
+           "load_balancers": []}
+BACKUPS_TEXT = """\
+platform-backups · env-test · read 2026-12-21T18:41:07Z
+Layer           platform
+Workloads       rest-server · ready 1/1 · images rest-server:0.15.0
+Jobs            etcd-snapshots · schedule 15 * * * * · last success 2026-12-21T18:15:03Z
+                restic-check · schedule 30 6 * * 3 · last success -
+Volumes         cache · size 1Gi · backed up False · last sync -
+                store · size 1Gi · backed up True · last sync 2026-12-21T01:00:00Z
+Load balancers  none
+""" + SOURCES.format(pad=" " * 9)
 
 
-@pytest.mark.parametrize(("subject", "name", "expected"), [
-    (None, None, BRIEF),
-    ("nodes", None, None),
-    ("nodes", "node3", {"nodes": {"node3": {
-        "roles": ["edge", "workers"], "ready": "False", "since": "2026-12-19T08:02:00Z", "k3s": "v1.36.5+k3s1",
-        "system": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-48-generic", "arch": "amd64", "addresses": ["192.0.2.21"],
-        "cpu": "11500m", "memory": "31035400Ki", "pods": "110"}}}),
-    ("cluster", None, None),
-    ("cluster", "platform-backups", {"cluster": {"platform-backups": {
-        "layer": "platform", "workloads": [{"name": "rest-server", "ready": "1/1", "images": ["rest-server:0.15.0"]}],
-        "jobs": [{"name": "etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
-                 {"name": "restic-check", "schedule": "30 6 * * 3", "last_success": None}],
-        "volumes": [{"name": "cache", "size": "1Gi", "backed_up": False, "last_sync": None},
-                    {"name": "store", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:00:00Z"}],
-        "load_balancers": []}}}),
+@pytest.mark.parametrize(("args", "model", "text"), [
+    ((), BRIEF, BRIEF_TEXT),
+    (("nodes",), None, NODES_TEXT),
+    (("nodes", "node3"), {"nodes": {"node3": NODE3}}, NODE3_TEXT),
+    (("cluster",), None, CLUSTER_TEXT),
+    (("cluster", "platform-backups"), {"cluster": {"platform-backups": BACKUPS}}, BACKUPS_TEXT),
 ], ids=["brief", "nodes", "a-node", "cluster", "an-area"])
-def test_each_view_prints_its_model_as_text_or_json_and_only_reads(tmp_path: Path, capsys, subject, name, expected) -> None:
-    """A view's text says something its --json model doesn't, a fact isn't its object's, or describe ran more than kubectl get."""
-    cluster = Cluster()
-    code, model = _describe(_env(tmp_path), cluster, subject, name, capsys=capsys)
-    assert code == 0 and model["env"] == ENV and model["read_at"] == "2026-12-21T18:41:07Z"
-    assert model["sources"] == {"git": "ok", "cluster": "ok"}
-    if expected:
-        assert {key: model[key] for key in expected} == expected
-    if subject and not name:
-        assert sorted(model[subject]) == (["node1", "node2", "node3"] if subject == "nodes" else sorted([*LABELLED, "kube-system", "flux-system"]))
-    views = {view.subject: view for view in (describe.nodes(describe.Context({}, set())), describe.cluster(describe.Context({}, set())))}
-    _, text = _describe(tmp_path, cluster, subject, name, capsys=capsys, as_json=False)
-    assert text == render.text(model, subject, views[subject].columns if subject and not name else ()) + "\n"
+def test_each_view_states_its_objects_as_text_and_as_its_json_model(tmp_path: Path, capsys, args, model, text) -> None:
+    """A view states a fact other than its object's, its text or --json says something the other doesn't, or it writes."""
+    cluster, root = Cluster(), _env(tmp_path)
+    assert _describe(root, cluster.kubectl, *args, capsys=capsys) == (0, text)
+    code, found = _describe(root, cluster.kubectl, *args, capsys=capsys, as_json=True)
+    assert code == 0 and isinstance(found, dict)
+    if model is None:
+        # A list is each of its items, as each prints when named.
+        model = {args[0]: {name: _describe(root, cluster.kubectl, args[0], name, capsys=capsys, as_json=True)[1][args[0]][name]
+                           for name in found[args[0]]}}
+        assert list(model[args[0]]) == (["node1", "node2", "node3"] if args[0] == "nodes" else sorted([*LABELLED, "kube-system", "flux-system"]))
+    assert found == {"env": ENV, "read_at": "2026-12-21T18:41:07Z", **model, "sources": {"git": "ok", "cluster": "ok"}}
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
-def test_a_refused_cluster_leaves_the_values_lines_and_unreadable_values_exit_4(tmp_path: Path, capsys) -> None:
-    """A refused cluster stops describe or drops the values' lines, or values it can't read print as if read."""
+def test_a_refused_cluster_leaves_the_values_lines(tmp_path: Path, capsys) -> None:
+    """A refused cluster stops describe, drops the values' lines, or goes unnamed; or a node's name is refused, unread."""
     cluster = Cluster()
     cluster.refused = "The connection to the server 192.0.2.21:6443 was refused"
-    code, model = _describe(_env(tmp_path), cluster, capsys=capsys)
-    assert code == 0
-    assert model == {"env": ENV, "read_at": "2026-12-21T18:41:07Z", "core": {"pin": "v9.9.9"}, "features": ["app-dns"],
-                     "sources": {"git": "ok", "cluster": f"read cluster environment marker: {cluster.refused}"}}
-    assert describe.run(tmp_path, ENV, cluster.kubectl, "nodes", "node1", now=NOW) == 0
-    write_env_marker(tmp_path, ENV, marker="another-env", core_git_ref="refs/tags/v9.9.9")
+    reason = f"read cluster environment marker: {cluster.refused}"
+    assert _describe(_env(tmp_path), cluster.kubectl, capsys=capsys) == (0, f"""\
+env-test · read 2026-12-21T18:41:07Z
+Core      pin v9.9.9
+Features  app-dns
+Sources   git ok
+          cluster {reason}
+""")
+    assert _describe(tmp_path, cluster.kubectl, "nodes", "node1", capsys=capsys, as_json=True) == (0, {
+        "env": ENV, "read_at": "2026-12-21T18:41:07Z", "nodes": {}, "sources": {"git": "ok", "cluster": reason}})
+
+
+@pytest.mark.parametrize(("values", "said"), [
+    ({"marker": "another-env"}, "ENV=env-test does not match its repository marker"),
+    ({"switches": "- app-dns\n"}, "values/switches.yaml: expected a mapping with features"),
+    ({"core_git_ref": ""}, "core_git_ref is not set"),
+], ids=["another-env", "switches", "no-pin"])
+def test_values_it_cannot_read_exit_4(tmp_path: Path, capsys, values, said) -> None:
+    """The env's values that don't read print as if read, or exit other than 4."""
+    _env(tmp_path, **values)
     assert describe.run(tmp_path, ENV, Cluster().kubectl, now=NOW) == 4
-    assert "does not match its repository marker" in capsys.readouterr().err
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("jarvis describe: ") and err.rstrip().endswith(said)
 
 
 @pytest.mark.parametrize(("args", "said"), [
