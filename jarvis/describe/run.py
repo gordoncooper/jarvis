@@ -32,7 +32,6 @@ KINDS = ",".join(("nodes", "namespaces", "deployments", "statefulsets", "daemons
                   "services", "replicationsources.volsync.backube", "gateways.gateway.networking.k8s.io",
                   "gitrepositories.source.toolkit.fluxcd.io", "fluxreports.fluxcd.controlplane.io",
                   "etcdsnapshotfiles.k3s.cattle.io"))
-# Where each kind's line goes in an area.
 GROUPS = {"Deployment": "workloads", "StatefulSet": "workloads", "DaemonSet": "workloads", "CronJob": "jobs",
           "PersistentVolumeClaim": "volumes", "Service": "load_balancers"}
 

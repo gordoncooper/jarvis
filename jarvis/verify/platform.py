@@ -33,8 +33,8 @@ TRAEFIK_SERVICE = "traefik"
 APP_DNS_NAMESPACE = "platform-app-dns"
 # How long a pod may go without being Ready, or a new StatefulSet without its pods.
 NOT_READY_SECONDS = 300
-# Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
 LAYER = "jarvis.io/layer"
+# Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
 CORE_LAYERS = f"{LAYER} in (platform,feature)"
 # The two core runs on and doesn't label.
 UNLABELLED_CORE = {"kube-system", "flux-system"}
