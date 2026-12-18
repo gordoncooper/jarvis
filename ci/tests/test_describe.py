@@ -11,7 +11,7 @@ import pytest
 from jarvis.describe import render
 from jarvis.describe import run as describe
 from jarvis.verify.platform import CORE_LAYERS
-from support import completed, write_env_marker
+from support import completed, sample_root, write_env_marker
 
 ENV = "env-test"
 NOW = datetime(2026, 12, 21, 18, 41, 7, tzinfo=UTC)
@@ -178,7 +178,8 @@ def test_each_view_prints_its_model_as_text_or_json_and_only_reads(tmp_path: Pat
         assert {key: model[key] for key in expected} == expected
     if subject and not name:
         assert sorted(model[subject]) == (["node1", "node2", "node3"] if subject == "nodes" else sorted([*LABELLED, "kube-system", "flux-system"]))
-    views = {view.subject: view for view in (describe.nodes(describe.Context({}, set())), describe.cluster(describe.Context({}, set())))}
+    empty = describe.Context({}, set(), tmp_path, cluster.kubectl)
+    views = {view.subject: view for view in (describe.nodes(empty), describe.cluster(empty))}
     _, text = _describe(tmp_path, cluster, subject, name, capsys=capsys, as_json=False)
     assert text == render.text(model, subject, views[subject].columns if subject and not name else ()) + "\n"
     assert {call[0] for call in cluster.calls} == {"get"}
@@ -196,6 +197,48 @@ def test_a_refused_cluster_leaves_the_values_lines_and_unreadable_values_exit_4(
     write_env_marker(tmp_path, ENV, marker="another-env", core_git_ref="refs/tags/v9.9.9")
     assert describe.run(tmp_path, ENV, Cluster().kubectl, now=NOW) == 4
     assert "does not match its repository marker" in capsys.readouterr().err
+
+
+def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(capsys) -> None:
+    """An app's line isn't its entry's and its objects': web names built from its file rather than read from its routes."""
+    cluster = Cluster()
+    cluster.objects += [
+        _obj("App", "notes", "app-notes", spec={"network": {
+            "web": [{"service": "notes", "port": 80}], "needs": ["model"],
+            "ports": [{"name": "http", "service": "notes", "port": 80, "protocol": "TCP"}]}}),
+        _obj("HTTPRoute", "app-web", "app-notes", spec={"hostnames": ["notes.apps.home.lan"]}),
+        _obj("HTTPRoute", "files", "app-notes", spec={"hostnames": ["notes-files.apps.home.lan"]}),
+        _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
+        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": "refs/tags/notes/v0.4.0@sha1:194cd1e"}),
+    ]
+    apps_kinds = "apps.hosting.jarvis.io,httproutes.gateway.networking.k8s.io,kustomizations.kustomize.toolkit.fluxcd.io"
+    plain = cluster.kubectl
+
+    def kubectl(args, input=None):
+        if list(args) == ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]:
+            return completed(args, {"data": {"jarvis_env": "env-00"}})
+        return completed(args, {"items": cluster.objects}) if list(args) == ["get", apps_kinds, "-A", "-o", "json"] else plain(args)
+
+    root = sample_root("app-hosting")
+    assert describe.run(root, "env-00", kubectl, now=NOW, as_json=True) == 0
+    model = json.loads(capsys.readouterr().out)
+    assert model["apps"] == {"hello-web": "v0.4.0", "notes": "v0.4.0", "lan-demo": "v0.3.0"}
+    assert model["sources"] == {"git": "ok", "cluster": "ok", "apps": "ok"}
+    assert describe.run(root, "env-00", kubectl, "apps", now=NOW, as_json=True) == 0
+    found = json.loads(capsys.readouterr().out)["apps"]
+    assert found["notes"] == {
+        "version": "v0.4.0", "grants": [], "applied": "refs/tags/notes/v0.4.0@sha1:194cd1e",
+        "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"], "ports": ["http notes:80/TCP"], "needs": ["model"],
+        "workloads": [{"name": "notes", "ready": "0/1", "images": ["notes:0.4.0"]}],
+        "jobs": [{"name": "report", "schedule": "0 * * * *", "last_success": None}],
+        "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"},
+                    {"name": "volsync-src-data-cache", "size": "1Gi", "backed_up": False, "last_sync": None}],
+        "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
+    }
+    assert found["lan-demo"] | {"grants": None} == {
+        "version": "v0.3.0", "grants": None, "applied": None, "web": [], "ports": [], "needs": [], "workloads": [], "jobs": [],
+        "volumes": [], "load_balancers": []}
+    assert found["lan-demo"]["grants"] == ["lan-port http 18080"]
 
 
 @pytest.mark.parametrize(("args", "said"), [

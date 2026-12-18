@@ -1,8 +1,8 @@
 """What an env is, from its values and its cluster, in Jarvis's terms. It only reads, and judges nothing: verify does.
 
-With no subject it prints the brief. nodes, and cluster (core's areas: kube-system, flux-system and each namespace with
-core's layer label), print a table, or one item when it is named. Each fact comes from one object or file, in its units.
-It exits 0 once it has printed, whatever answered: Sources names what didn't.
+With no subject it prints the brief. nodes, cluster (core's areas: kube-system, flux-system and each namespace with core's
+layer label) and a listed feature's subject (app hosting's apps) print a table, or one item when it is named. Each fact
+comes from one object or file, in its units. It exits 0 once it has printed, whatever answered: Sources names what didn't.
 """
 
 from __future__ import annotations
@@ -11,12 +11,13 @@ import argparse
 import json
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Any
 
+from jarvis import features as _features
 from jarvis.describe import render
 from jarvis.env import switches as _switches
 from jarvis.env.pin import TAG_PREFIX, PinError, core_pin
@@ -39,20 +40,23 @@ GROUPS = {"Deployment": "workloads", "StatefulSet": "workloads", "DaemonSet": "w
 
 @dataclass(frozen=True)
 class Context:
-    """What a view reads: the cluster's objects by kind, none when it wasn't read, and core's areas among its namespaces."""
+    """What a view reads: the cluster's objects by kind, none when it wasn't read, core's areas, the env and kubectl."""
 
     objects: dict[str, list[dict[str, Any]]]
     areas: set[str]
+    env_dir: Path
+    kubectl: Kubectl
 
 
 @dataclass(frozen=True)
 class View:
-    """A subject: its lines in the brief, the keys its table shows, and its items by name."""
+    """A subject: its lines in the brief, the keys its table shows, its items by name, and any read of its own."""
 
     subject: str
     brief: dict[str, Any]
     columns: tuple[str, ...]
     items: dict[str, dict[str, Any]]
+    sources: dict[str, str] = field(default_factory=dict)
 
 
 def _meta(obj: dict) -> dict:
@@ -186,8 +190,11 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
         sources["cluster"] = "ok"
     except (CheckError, EnvError) as exc:
         found, areas, sources["cluster"] = {}, set(), str(exc)
-    ctx = Context(found, areas)
-    views = [nodes(ctx), cluster(ctx)]
+    ctx = Context(found, areas, env_dir, kubectl)
+    views = [nodes(ctx), cluster(ctx), *(hook(ctx) for feature in _switches.listed(env_dir)
+                                         if (hook := _features.hook(feature, "describe")))]
+    for view in views:
+        sources |= view.sources
     model: dict[str, Any] = {"env": env, "read_at": f"{(now or datetime.now(UTC)):%Y-%m-%dT%H:%M:%SZ}"}
     columns: tuple[str, ...] = ()
     if subject is None:
@@ -216,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis describe", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
-    parser.add_argument("subject", nargs="?", help="nodes or cluster; none prints the brief")
+    parser.add_argument("subject", nargs="?", help="nodes, cluster, or a listed feature's (apps); none prints the brief")
     parser.add_argument("name", nargs="?", help="one of the subject's items, named exactly")
     parser.add_argument("--json", action="store_true", help="the view's model as JSON; its keys change freely until v0.13.0")
     args = parser.parse_args(argv)
