@@ -29,7 +29,7 @@ Commands:
   up                     doctor, validate, secrets, site, wait for Flux, verify
   verify                 Standing checks of the running cluster; --smoke adds short-lived probes
   describe [<subject> [<name>]] [--json]
-                         The env from its values and cluster, judging nothing: its brief, nodes or cluster
+                         The env from its values and cluster, judging nothing: its brief, nodes, cluster or apps
   drill                  Scratch-volume and etcd restore drill
   restore (--namespace <ns> | --all) [--as-of <time>]
                          Restore backed-up volumes

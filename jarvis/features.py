@@ -37,6 +37,7 @@ class Row:
     smoke: str = ""  # (Context) -> checks: its probes (jarvis verify --smoke)
     secrets: str = ""  # (env_dir, sops=None, *, new_restic_password=False) -> lines: with sops, mints what the env lacks, by path (jarvis secrets); without, what it lacks (env-schema)
     namespaces: str = ""  # (env_dir) -> the namespaces whose volumes its own checks judge, not core's
+    describe: str = ""  # (Context) -> View: its subject in jarvis describe
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ ROWS: dict[str, Row] = {
     "app-hosting": Row(settings="apps.yaml", holds="apps", problems="jarvis.schema.env:apps_problems",
                        render="jarvis.apps.values:rendered", verify="jarvis.verify.apps:apps_checks",
                        smoke="jarvis.verify.smoke:admission_probes", secrets="jarvis.secrets.mint:app_credentials",
-                       namespaces="jarvis.verify.apps:app_namespaces"),
+                       namespaces="jarvis.verify.apps:app_namespaces", describe="jarvis.apps.describe:apps"),
     "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
 }
 

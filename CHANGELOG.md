@@ -16,6 +16,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   is named. It reads the cluster through the kubeconfig and reaches no host. `--json` prints the same model; its keys
   aren't stable yet, and a release that changes one says so here. The agent kit's deny lists block it, as they block
   `verify`: an instance repository with the kit takes the new lines by copying the kit's two lists again.
+- With app hosting on, `jarvis describe apps` prints each app the env lists: its version and grants as the env writes
+  them, the revision its app file was applied at, and its web names, named ports, needs, workloads, CronJobs, claims and
+  LoadBalancers. The brief lists each app's version.
 
 ## v0.9.1
 
