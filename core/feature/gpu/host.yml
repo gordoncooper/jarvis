@@ -122,17 +122,7 @@
         mode: "0644"
       when: gpu_install
 
-    # The driver loads at the next boot, which jarvis node update gives where this file exists.
-    - name: Mark the reboot the new driver needs
-      ansible.builtin.copy:
-        dest: /var/run/reboot-required
-        content: "*** System restart required ***\n"
-        force: false
-        owner: root
-        group: root
-        mode: "0644"
-      when: gpu_installing is changed
-
+    # The modules' install marks the reboot (/var/run/reboot-required), which jarvis node update gives.
     - name: Say the new driver needs a reboot
       ansible.builtin.debug:
         msg: >-

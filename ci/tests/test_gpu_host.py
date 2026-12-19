@@ -81,7 +81,7 @@ READS = ["uname -r", r"dpkg-query -W -f=${db:Status-Want} ${db:Status-Status} ${
 
 
 def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> None:
-    """A gpu host misses the driver, its holds or its reboot; a second run changes something; another host or kernel is touched; or the step's undo leaves a hold, the driver or its record."""
+    """A gpu host misses the driver, its holds or its reboot line; a second run changes something; another host or kernel is touched; or the step's undo leaves a hold, the driver or its record."""
     require_cli("ansible-playbook")
     bin_dir = tmp_path / "bin"
     for tool in ("uname", "dpkg-query", "apt-get", "apt-mark"):
@@ -89,14 +89,12 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
     hosts = {"gpu-1": "7.0.0-48-generic", "gpu-2": "7.0.0-48-generic", "low-1": "7.0.0-48-lowlatency", "wk-1": "7.0.0-48-generic"}
     for name, kernel in hosts.items():
         (tmp_path / name / "etc").mkdir(parents=True)
-        (tmp_path / name / "run").mkdir()
         # wk-1 runs its operator's own NVIDIA driver, which the step leaves alone.
         own = {"nvidia-utils-580-server": ["hold", DRIVER]} if name == "wk-1" else {}
         (tmp_path / name / "host.json").write_text(json.dumps({"kernel": kernel, "dpkg": {**KERNEL, **own}, "archive": ARCHIVE}),
                                                   encoding="utf-8")
     step = tmp_path / "host.yml"
     step.write_text(GPU_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/")
-                    .replace("/var/run/", f"{tmp_path}/{{{{ inventory_hostname }}}}/run/")
                     .replace("owner: root", f"owner: {getpass.getuser()}")
                     .replace("group: root", f"group: {grp.getgrgid(os.getgid()).gr_name}"), encoding="utf-8")
     [play] = [play for play in load_ansible("site.yml") if play["name"] == "Feature host steps"]
@@ -116,10 +114,10 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
                                              "Say what waits for jarvis node update")]
         return changed(run), calls, {name: [each[name] for each in told if each[name] != "skipped"] for name in hosts}
 
-    def state(name: str) -> tuple[dict, str | None, bool]:
-        holds, reboot = tmp_path / name / "etc" / "jarvis" / "holds", tmp_path / name / "run" / "reboot-required"
+    def state(name: str) -> tuple[dict, str | None]:
+        holds = tmp_path / name / "etc" / "jarvis" / "holds"
         dpkg = json.loads((tmp_path / name / "host.json").read_text(encoding="utf-8"))["dpkg"]
-        return dpkg, holds.read_text(encoding="utf-8") if holds.exists() else None, reboot.exists()
+        return dpkg, holds.read_text(encoding="utf-8") if holds.exists() else None
 
     simulate = "apt-get -s --allow-change-held-packages install --only-upgrade " + " ".join(KEPT)
     hold = "apt-mark -o DPkg::Lock::Timeout=600 hold " + " ".join(KEPT)
@@ -134,9 +132,9 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
               " Going on without it.")
     assert lines == {"gpu-1": [reboot.format("gpu-1"), waits.format("gpu-1")], "gpu-2": [reboot.format("gpu-2"), waits.format("gpu-2")],
                      "low-1": [warned], "wk-1": []}
-    assert [state(name) for name in hosts] == [(held, "\n".join(KEPT) + "\n", True)] * 2 + [
-        (KERNEL, None, False), ({**KERNEL, "nvidia-utils-580-server": ["hold", DRIVER]}, None, False)]
-    assert first == {"gpu-1": 5, "gpu-2": 5, "low-1": 0, "wk-1": 0}
+    assert [state(name) for name in hosts] == [(held, "\n".join(KEPT) + "\n")] * 2 + [
+        (KERNEL, None), ({**KERNEL, "nvidia-utils-580-server": ["hold", DRIVER]}, None)]
+    assert first == {"gpu-1": 4, "gpu-2": 4, "low-1": 0, "wk-1": 0}
 
     again, calls, lines = site(True, "gpu-1\ngpu-2\nlow-1")
     assert (again, calls["gpu-1"]) == ({name: 0 for name in hosts}, [*READS, READS[1], simulate])
@@ -152,4 +150,4 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
         off, calls, _ = site(listed, "gpu-1\nlow-1")
         assert (off, calls) == ({name: 3 if name == undone else 0 for name in hosts},
                                 {name: [] for name in hosts} | kept | {undone: undo})
-        assert state(undone) == (gone, None, True)
+        assert state(undone) == (gone, None)
