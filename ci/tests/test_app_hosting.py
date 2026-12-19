@@ -17,7 +17,7 @@ from jarvis.checks.flux_build import env_tree
 from jarvis.env import switches as _switches
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
-from support import REPO_ROOT, copy_sample, no_match, sample_root
+from support import REPO_ROOT, copy_sample, flux_envsubst, no_match, sample_root, yaml_docs
 
 
 def _tree(tmp_path: Path) -> Path:
@@ -37,7 +37,7 @@ def _env(**grants: list[str]) -> dict:
 
 _SETTINGS_SCHEMA = _features.folder("app-hosting") / _features.SETTINGS_SCHEMA
 _FORMS = _values.schema(_SETTINGS_SCHEMA)["properties"]["apps"]["additionalProperties"]["properties"]["grants"]["items"]["allOf"]
-_KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet', 'lan-all']"
+_KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet', 'lan-all', 'gpu']"
 
 
 @pytest.mark.parametrize(
@@ -124,6 +124,9 @@ _ASKS = {"risky": {"privileged": True, "root": True, "hostNetwork": True, "hostP
         pytest.param(_ASKS, "lan-port https 8443", True, id="lan-port-asked"),
         pytest.param(_ASKS, "lan-port http 8080", False, id="lan-port-not-a-named-port"),
         pytest.param({}, "internet", False, id="nothing-asked"),
+        pytest.param({"gpu": {}}, "gpu", True, id="any-gpu-asked"),
+        pytest.param({"gpu": {"memory": "16G"}}, "gpu", True, id="gpu-by-memory-asked"),
+        pytest.param(_ASKS, "gpu", False, id="gpu-not-asked"),
     ],
 )  # fmt: skip
 def test_each_grant_matches_its_own_ask(spec: dict, grant: str, asked: bool) -> None:
@@ -146,6 +149,9 @@ def test_each_grant_matches_its_own_ask(spec: dict, grant: str, asked: bool) -> 
         pytest.param({"network": {"egress": {"lan": True}}}, [], [], [
             "asks for the whole LAN (egress.lan), which stays closed until the env grants lan-all"], id="lan-all-closed"),
         pytest.param({"network": {"ports": _ASKS["network"]["ports"]}}, [], [], [], id="named-port-off-the-lan"),
+        pytest.param({"gpu": {"memory": "16G"}}, ["gpu"], [], [], id="gpu-granted"),
+        pytest.param({"gpu": {}}, [], ["asks for a GPU, which the env does not grant: add grant gpu, or pin a version that does not"
+                                       " ask for one"], [], id="gpu-ungranted"),
     ],
 )  # fmt: skip
 def test_an_ask_with_no_grant_fails_if_risky_and_warns_if_it_stays_closed(spec: dict, grants: list[str], refused: list[str],
@@ -325,6 +331,18 @@ def test_each_wiring_applies_the_apps_own_folder() -> None:
         "lan-demo": (template + "app", [("Service", "app-lan-demo", "lan-http"), ("NetworkPolicy", "app-lan-demo", "lan-http")])}  # fmt: skip
 
 
+@pytest.mark.parametrize(("grants", "flag", "devices"), [pytest.param(["gpu"], "true", "1", id="granted"),
+                                                          pytest.param(["internet"], "false", "0", id="not-granted")])
+def test_the_gpu_grant_is_the_namespaces_annotation_and_one_claim_in_its_quota(grants: list[str], flag: str, devices: str) -> None:
+    """An app without the grant gpu may hold a claim of NVIDIA's class, one with it more than one, or app-grants reads another flag."""
+    data = {"model": {"version": "v0.1.0", "grants": grants}}
+    docs = flux_envsubst([*yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/namespace.yaml"),
+                          *yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/gpu-quota.yaml")], {**_apps.substitutes(data, "model", {"repository": "https://example.invalid/o/apps"}), "dns_suffix": "home.lan"})
+    namespace, quota = docs
+    assert (namespace["metadata"]["annotations"]["hosting.jarvis.io/gpu"], quota["metadata"], quota["spec"]) == (
+        flag, {"name": "app-gpu", "namespace": "app-model"}, {"hard": {"gpu.nvidia.com.deviceclass.resource.k8s.io/devices": devices}})
+
+
 def _schema_errors(instance: Path) -> list[str]:
     try:
         env_schema.validate_one_env(instance, "env-00")
@@ -349,6 +367,7 @@ _APP_PIECES = {
     ("Deployment", "restic-apps"),
     ("Service", "restic-apps"),
     ("MutatingPolicy", "app-priority"),
+    ("MutatingPolicy", "app-gpu"),
     ("PriorityClass", "hosted-app"),
     ("Certificate", "wildcard-apps"),
     ("Namespace", "platform-app-hosting"),

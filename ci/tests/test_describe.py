@@ -313,18 +313,21 @@ def test_values_it_cannot_read_exit_4(tmp_path: Path, capsys, values, said) -> N
     assert capsys.readouterr() == ("", f"jarvis describe: {said}\n")
 
 
+SHA = "194cd1ed2700dfe96a42eed68d25359379e0d18e"
+
+
 def _apps_cluster() -> Cluster:
     """The sample env's cluster: core's objects, and notes' App, routes and app file's Kustomization."""
     cluster = Cluster()
     cluster.env = "env-00"
     cluster.objects += [
-        _obj("App", "notes", "app-notes", spec={"network": {
+        _obj("App", "notes", "app-notes", spec={"gpu": {"memory": "16G"}, "network": {
             "web": [{"service": "notes", "port": 80}], "needs": ["model"],
             "ports": [{"name": "http", "service": "notes", "port": 80, "protocol": "TCP"}]}}),
         _obj("HTTPRoute", "app-web", "app-notes", spec={"hostnames": ["notes.apps.home.lan"]}),
         _obj("HTTPRoute", "files", "app-notes", spec={"hostnames": ["notes-files.apps.home.lan"]}),
         _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
-        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": "refs/tags/notes/v0.4.0@sha1:194cd1e"}),
+        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": f"refs/tags/notes/v0.4.0@sha1:{SHA}"}),
     ]
     return cluster
 
@@ -339,20 +342,41 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
         "env": "env-00", "read_at": "2026-12-21T18:41:07Z", "apps": {app: entry["version"] for app, entry in entries.items()},
         "sources": {"git": "ok", "cluster": "ok", "apps": "ok"}}
     code, model = _describe(root, cluster.kubectl, "apps", capsys=capsys, as_json=True, env="env-00")
-    unread = {"applied": None, "web": [], "ports": [], "needs": [], "workloads": [], "jobs": [], "volumes": [], "load_balancers": []}
+    unread = {"applied": None, "web": [], "ports": [], "needs": [], "gpu": None, "workloads": [], "jobs": [], "volumes": [],
+              "load_balancers": []}
     expected = {app: {"version": entry["version"], "grants": entry.get("grants", []), **unread} for app, entry in entries.items()}
     expected["notes"] |= {
-        "applied": "refs/tags/notes/v0.4.0@sha1:194cd1e", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
-        "ports": ["http notes:80/TCP"], "needs": ["model"],
+        "applied": f"refs/tags/notes/v0.4.0@sha1:{SHA}", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
+        "ports": ["http notes:80/TCP"], "needs": ["model"], "gpu": "16G",
         "workloads": [{"name": "notes", "ready": "0/1"}],
         "jobs": [{"name": "report", "schedule": "0 * * * *", "last_success": None}],
         "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"}],
         "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
     }
     assert code == 0 and isinstance(model, dict) and model["apps"] == expected
-    for args in (("apps",), ("apps", "notes")):
-        code, text = _describe(root, cluster.kubectl, *args, capsys=capsys, env="env-00")
-        assert code == 0 and "notes" in str(text) and "approve" not in str(text)
+    sources = "Sources{pad}git ok\n       {pad}cluster ok\n       {pad}apps ok\n"
+    # The table's applied revision is its version and 12 hex; the named app's, whole. An image's text appears in neither.
+    assert _describe(root, cluster.kubectl, "apps", capsys=capsys, env="env-00") == (0, f"""\
+env-00 · read 2026-12-21T18:41:07Z
+NAME       VERSION  APPLIED              WORKLOADS  WEB                                             LOAD BALANCERS  VOLUMES
+hello-web  v0.4.0   -                    none       none                                            none            none
+notes      v0.4.0   v0.4.0@194cd1ed2700  1          notes.apps.home.lan, notes-files.apps.home.lan  1               1
+lan-demo   v0.3.0   -                    none       none                                            none            none
+{sources.format(pad="  ")}""")
+    assert _describe(root, cluster.kubectl, "apps", "notes", capsys=capsys, env="env-00") == (0, f"""\
+notes · env-00 · read 2026-12-21T18:41:07Z
+Version         v0.4.0
+Grants          none
+Applied         refs/tags/notes/v0.4.0@sha1:{SHA}
+Web             notes.apps.home.lan, notes-files.apps.home.lan
+Ports           http notes:80/TCP
+Needs           model
+Gpu             16G
+Workloads       notes · ready 0/1
+Jobs            report · schedule 0 * * * * · last success -
+Volumes         data · size 1Gi · backed up True · last sync 2026-12-21T01:02:00Z
+Load balancers  lan-http · ports 8080/TCP · addresses none
+{sources.format(pad=" " * 9)}""")
     assert {call[0] for call in cluster.calls} == {"get"}
 
 

@@ -1,0 +1,62 @@
+# Where the App asks for a GPU, each container's nvidia.com/gpu becomes the claim from app-derive's template, and the pod
+# may reach a node whose only role is gpu; the claim still picks the node. Its failurePolicy is Ignore, as app-priority's:
+# with Kyverno down, app-file refuses the nvidia.com/gpu left in place.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: app-gpu
+spec:
+  failurePolicy: Ignore
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
+  matchConditions:
+    - name: not-a-mover
+      expression: request.userInfo.username != 'system:serviceaccount:volsync:volsync'
+  variables:
+    - name: app
+      expression: resource.get("hosting.jarvis.io/v1alpha1", "apps", object.metadata.namespace, object.metadata.namespace.substring(4))
+    - name: template
+      expression: >-
+        string(variables.app.spec.?gpu.?memory.orValue("")) == "" ? "gpu" : "gpu-" + string(variables.app.spec.gpu.memory).lowerAscii()
+    - name: path
+      expression: >-
+        object.kind == "CronJob" ? "/spec/jobTemplate/spec/template/spec" : "/spec/template/spec"
+    - name: pod
+      expression: >-
+        object.kind == "CronJob" ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+    - name: marked
+      expression: >-
+        !has(variables.app.spec.gpu) ? [] :
+        variables.pod.containers.map(c, variables.pod.containers.indexOf(c)).filter(i,
+          "nvidia.com/gpu" in variables.pod.containers[i].?resources.?limits.orValue({}) ||
+          "nvidia.com/gpu" in variables.pod.containers[i].?resources.?requests.orValue({}))
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          size(variables.marked) == 0 ? [] :
+          variables.marked.map(i, ["limits", "requests"].filter(k,
+            "nvidia.com/gpu" in variables.pod.containers[i].?resources[?k].orValue({})).map(k,
+            JSONPatch{op: "remove", path: variables.path + "/containers/" + string(i) + "/resources/" + k + "/nvidia.com~1gpu"})
+            + [JSONPatch{op: "add", path: variables.path + "/containers/" + string(i) + "/resources/claims",
+                         value: [{"name": "gpu"}]}]).flatten()
+          + [JSONPatch{op: "add", path: variables.path + "/resourceClaims", value: [{"name": "gpu",
+                "resourceClaimTemplateName": variables.template}]},
+             JSONPatch{op: "add", path: variables.path + "/tolerations",
+                       value: variables.pod.?tolerations.orValue([]) + [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists",
+                                                                        "effect": "NoSchedule"}]}]

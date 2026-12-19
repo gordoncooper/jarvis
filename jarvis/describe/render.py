@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 # A Kubernetes quantity's suffix, in bytes.
@@ -56,21 +57,23 @@ def _fields(fields: dict[str, Any]) -> list[str]:
             for key, value in fields.items() for at, text in enumerate(_lines(_value(key, value)))]
 
 
-def _table(found: dict[str, dict[str, Any]], columns: tuple[str, ...]) -> list[str]:
+def _table(found: dict[str, dict[str, Any]], columns: tuple[str, ...], cells: dict[str, Callable[[Any], Any]]) -> list[str]:
     rows = [["NAME", *(_label(column).upper() for column in columns)]]
-    rows += [[name, *(_cell(_value(column, item.get(column))) for column in columns)] for name, item in found.items()]
+    rows += [[name, *(_cell(cells.get(column, lambda value, column=column: _value(column, value))(item.get(column)))
+                      for column in columns)] for name, item in found.items()]
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return ["  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip() for row in rows]
 
 
-def text(model: dict[str, Any], subject: str | None = None, columns: tuple[str, ...] = ()) -> str:
+def text(model: dict[str, Any], subject: str | None = None, columns: tuple[str, ...] = (),
+         cells: dict[str, Callable[[Any], Any]] | None = None) -> str:
     """The brief's fields; or the subject's items, as a table when columns are given, else its one item's fields."""
     body = {key: value for key, value in model.items() if key not in ("env", "read_at", "sources")}
     head, sources = [model["env"], f"read {model['read_at']}"], {"sources": model["sources"]}
     if subject is None:
         lines = _fields({**body, **sources})
     elif columns:
-        lines = [*(_table(body[subject], columns) if body[subject] else []), *_fields(sources)]
+        lines = [*(_table(body[subject], columns, cells or {}) if body[subject] else []), *_fields(sources)]
     else:
         head = [*body[subject], *head]
         lines = _fields({**next(iter(body[subject].values()), {}), **sources})

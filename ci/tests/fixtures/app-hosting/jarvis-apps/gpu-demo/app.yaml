@@ -1,0 +1,11 @@
+apiVersion: hosting.jarvis.io/v1alpha1
+kind: App
+metadata:
+  name: gpu-demo
+spec:
+  # One GPU of at least 16 GB (16x10^9 bytes, as cards are sold), which the env's grant gpu opens. Each
+  # container that asks for nvidia.com/gpu: 1 gets core's claim to it instead; gpu: {} would take any card.
+  gpu:
+    memory: 16G
+  # No volumes, no web entry and no risky item.
+  volumes: []

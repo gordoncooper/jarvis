@@ -8,6 +8,7 @@ resources:
   - policies/derive.yaml
   - backups
   - priority.yaml
+  - gpu.yaml
   - grant-revoke.yaml
   - certificate.yaml
   # Core's backups, read here and never applied (platform-backups/): the sources of the copies below.

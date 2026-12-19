@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,6 +56,7 @@ class View:
     columns: tuple[str, ...]
     items: dict[str, dict[str, Any]]
     sources: dict[str, str] = field(default_factory=dict)
+    cells: dict[str, Callable[[Any], Any]] = field(default_factory=dict)  # a column's value as its table shows it
 
 
 def _meta(obj: dict) -> dict:
@@ -196,6 +198,7 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
         sources |= view.sources
     model: dict[str, Any] = {"env": env, "read_at": f"{(now or datetime.now(UTC)):%Y-%m-%dT%H:%M:%SZ}"}
     columns: tuple[str, ...] = ()
+    cells: dict[str, Callable[[Any], Any]] = {}
     if subject is None:
         core = [obj for obj in found.get("GitRepository", []) if _name(obj, True) == "flux-system/core"]
         model |= {"core": {"pin": pin.removeprefix(TAG_PREFIX),
@@ -212,9 +215,9 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
             print(f"jarvis describe: no {subject} {name!r}; {subject}: {', '.join(chosen.items) or 'none'}", file=sys.stderr)
             return 2
         model[subject] = chosen.items if name is None else {key: item for key, item in chosen.items.items() if key == name}
-        columns = chosen.columns if name is None else ()
+        columns, cells = (chosen.columns, chosen.cells) if name is None else ((), {})
     model["sources"] = sources
-    print(json.dumps(model, indent=2) if as_json else render.text(model, subject, columns), flush=True)
+    print(json.dumps(model, indent=2) if as_json else render.text(model, subject, columns, cells), flush=True)
     return 0
 
 
