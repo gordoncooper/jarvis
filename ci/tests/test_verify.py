@@ -1027,7 +1027,7 @@ def _plugin_pod(node: str, ready: str) -> dict:
     return {"spec": {"nodeName": node}, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
 
 
-_A1000 = ("gpu-0", "gpu", "NVIDIA RTX A1000")
+_A1000 = ("gpu-0", "gpu", "Example GPU 8G")
 _NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, or a module that doesn't match"
            " its libraries)")
 
@@ -1036,12 +1036,12 @@ _NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due 
     pytest.param({"n1": {"workers"}}, [], [], "no gpu node", id="no-gpu-node"),
     pytest.param({"n1": {"workers"}, "n5": {"gpu"}, "n6": {"workers", "gpu"}},
                  [_plugin_pod("n5", "True"), _plugin_pod("n6", "True")],
-                 [_gpu_slice("n5", _A1000), _gpu_slice("n6", _A1000, ("gpu-1", "gpu", "NVIDIA RTX A1000"))],
-                 "n5: NVIDIA RTX A1000, 8188Mi, driver 580.196.7; n6: NVIDIA RTX A1000, 8188Mi, driver 580.196.7;"
-                 " NVIDIA RTX A1000, 8188Mi, driver 580.196.7", id="each-card"),
+                 [_gpu_slice("n5", _A1000), _gpu_slice("n6", _A1000, ("gpu-1", "gpu", "Example GPU 8G"))],
+                 "n5: Example GPU 8G, 8188Mi, driver 580.196.7; n6: Example GPU 8G, 8188Mi, driver 580.196.7;"
+                 " Example GPU 8G, 8188Mi, driver 580.196.7", id="each-card"),
     # Another driver's slice, and a device of another type, name no GPU.
     pytest.param({"n5": {"gpu"}}, [_plugin_pod("n5", "False")],
-                 [_gpu_slice("n5", _A1000, driver="other.example.com"), _gpu_slice("n5", ("mig-0", "mig", "NVIDIA RTX A1000"))],
+                 [_gpu_slice("n5", _A1000, driver="other.example.com"), _gpu_slice("n5", ("mig-0", "mig", "Example GPU 8G"))],
                  CheckError(_NO_GPU.format("n5")), id="no-gpu-published"),
     pytest.param({"n5": {"gpu"}, "n6": {"gpu"}}, [_plugin_pod("n5", "True"), _plugin_pod("n6", "False")],
                  [_gpu_slice("n5", _A1000), _gpu_slice("n6", _A1000)],

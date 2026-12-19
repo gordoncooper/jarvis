@@ -396,21 +396,21 @@ def test_the_gpus_view_lists_each_card_and_the_namespace_holding_it(tmp_path: Pa
     cluster, root = Cluster(), _env(tmp_path, "features: [gpu]\n")
     cluster.objects += [
         _obj("ResourceSlice", "node2-gpu", spec={"driver": "gpu.nvidia.com", "nodeName": "node2", "pool": {"name": "node2"}, "devices": [
-            _card("gpu-0", "NVIDIA RTX A1000", "8188Mi"), _card("gpu-1", "NVIDIA GeForce RTX 5060 Ti", "16311Mi"),
-            {**_card("mig-0", "NVIDIA RTX A1000", "4094Mi"), "attributes": {"type": {"string": "mig"}}}]}),
+            _card("gpu-0", "Example GPU 8G", "8188Mi"), _card("gpu-1", "Example GPU 16G", "16311Mi"),
+            {**_card("mig-0", "Example GPU 8G", "4094Mi"), "attributes": {"type": {"string": "mig"}}}]}),
         _obj("ResourceSlice", "node2-other", spec={"driver": "other.example.com", "nodeName": "node2", "pool": {"name": "node2"},
                                                     "devices": [_card("gpu-2", "Another card", "1Gi")]}),
         _allocated("app-model", "gpu.nvidia.com", "gpu-1"), _allocated("app-other", "other.example.com", "gpu-0"),
     ]
     card = {"node": "node2", "driver": "580.196.7"}
     assert _describe(root, cluster.kubectl, "gpus", capsys=capsys, as_json=True)[1]["gpus"] == {
-        "node2/gpu-0": {**card, "card": "NVIDIA RTX A1000", "memory": "8188Mi", "held_by": None},
-        "node2/gpu-1": {**card, "card": "NVIDIA GeForce RTX 5060 Ti", "memory": "16311Mi", "held_by": "app-model"}}
+        "node2/gpu-0": {**card, "card": "Example GPU 8G", "memory": "8188Mi", "held_by": None},
+        "node2/gpu-1": {**card, "card": "Example GPU 16G", "memory": "16311Mi", "held_by": "app-model"}}
     assert _describe(root, cluster.kubectl, "gpus", capsys=capsys) == (0, """\
 env-test · read 2026-12-21T18:41:07Z
-NAME         CARD                        MEMORY    DRIVER     HELD BY
-node2/gpu-0  NVIDIA RTX A1000            8.0 GiB   580.196.7  -
-node2/gpu-1  NVIDIA GeForce RTX 5060 Ti  15.9 GiB  580.196.7  app-model
+NAME         CARD             MEMORY    DRIVER     HELD BY
+node2/gpu-0  Example GPU 8G   8.0 GiB   580.196.7  -
+node2/gpu-1  Example GPU 16G  15.9 GiB  580.196.7  app-model
 Sources  git ok
          cluster ok
          gpus ok
