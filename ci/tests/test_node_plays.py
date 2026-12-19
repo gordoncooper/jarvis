@@ -110,6 +110,59 @@ def test_the_gate_between_nodes_stops_only_for_a_fail_this_run_brought(
     assert said(run, _STILL) == ({} if stops else {"localhost": warned}), run.output
 
 
+# apt-get and apt-mark on PATH, each call logged to $APT_LOG; an upgrade exits with $UPGRADE_RC.
+_APT = """
+import os, sys
+from pathlib import Path
+with Path(os.environ["APT_LOG"]).open("a", encoding="utf-8") as log:
+    log.write(" ".join([Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
+if sys.argv[1:2] == ["-s"]:
+    print("".join(f"Inst {name} [1] (2 Ubuntu:26.04/resolute-updates [amd64])\\n" for name in sys.argv[5:]), end="")
+sys.exit(int(os.environ["UPGRADE_RC"]) if sys.argv[1:2] == ["upgrade"] else 0)
+"""
+_LIFTED = ["apt-mark -o DPkg::Lock::Timeout=600 unhold linux-generic nvidia-utils-580-server", "apt-get upgrade",
+           "apt-mark -o DPkg::Lock::Timeout=600 hold linux-generic nvidia-utils-580-server"]
+
+
+@pytest.mark.parametrize(("flags", "upgrade_rc", "calls", "told"), [
+    pytest.param((), 0, {"held-1": _LIFTED, "plain-1": ["apt-get upgrade"]},
+                 {"held-1": "held-1: updated; no reboot", "plain-1": "plain-1: updated; no reboot"}, id="upgrades"),
+    pytest.param((), 100, {"held-1": _LIFTED, "plain-1": ["apt-get upgrade"]}, {}, id="a-failed-upgrade"),
+    pytest.param(("--check",), 0, {"held-1": ["apt-get -s --allow-change-held-packages install --only-upgrade linux-generic"
+                                              " nvidia-utils-580-server"], "plain-1": []},
+                 {"held-1": "held-1: linux-generic, nvidia-utils-580-server; no reboot", "plain-1": "plain-1: no updates; no reboot"},
+                 id="check"),
+])
+def test_node_update_lifts_jarviss_holds_for_its_upgrade_and_puts_them_back(
+    tmp_path: Path, flags: tuple[str, ...], upgrade_rc: int, calls: dict[str, list[str]], told: dict[str, str]
+) -> None:
+    """node update upgrades a held package, leaves it unheld after a failed upgrade, touches a host that holds nothing, or under --check changes a hold or hides what the holds keep back."""
+    require_cli("ansible-playbook")
+    for tool in ("apt-get", "apt-mark"):
+        fake_tool(tmp_path / "bin", tool, f"#!{sys.executable}\n{_APT}")
+    for host in calls:
+        (tmp_path / host).mkdir()
+        (tmp_path / host / "apt.log").write_text("", encoding="utf-8")
+    (tmp_path / "held-1" / "holds").write_text("linux-generic\nnvidia-utils-580-server\n", encoding="utf-8")
+    tasks = load_ansible("tasks/update-node.yml")
+    upgrade = _named(tasks, "Install the release's pending updates, and hold again what jarvis held")
+    # The apt module reads python-apt, not apt-get, so the upgrade is the fake's.
+    fake_upgrade = {"name": "Install the release's pending updates", "ansible.builtin.command": {"argv": ["apt-get", "upgrade"]},
+                    "register": "update_apt"}
+    steps = [*tasks[tasks.index(_named(tasks, "Read the packages jarvis holds")):tasks.index(upgrade)],
+             {**upgrade, "block": [fake_upgrade]}, _named(tasks, "Say what this node gets")]
+    at = f"{tmp_path}/{{{{ inventory_hostname }}}}/"
+    (play := tmp_path / "play.yml").write_text(json.dumps([{
+        "hosts": "all", "gather_facts": False, "environment": {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "APT_LOG": f"{at}apt.log"},
+        "tasks": steps}]).replace("/etc/jarvis/", at), encoding="utf-8")
+    extra = {"apt_lock_timeout": 600, "update_reboot": False, "update_renew": []}
+    run = playbook(play, "-i", "held-1,plain-1,", "-e", "ansible_connection=local", "-e", json.dumps(extra), *flags, json=True,
+                   env={"UPGRADE_RC": str(upgrade_rc)})
+    assert run.returncode == (2 if upgrade_rc else 0), run.output
+    assert {host: (tmp_path / host / "apt.log").read_text(encoding="utf-8").splitlines() for host in calls} == calls
+    assert said(run, "Say what this node gets") == told, run.output
+
+
 @pytest.mark.parametrize(
     ("address", "route", "reported", "warned"),
     [

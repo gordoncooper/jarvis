@@ -1,0 +1,44 @@
+# image.tag is pinned by digest, and moves with the chart in one Renovate PR (group dra-driver-nvidia-gpu).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: dra-driver-nvidia-gpu
+  namespace: flux-system
+spec:
+  interval: 30m
+  releaseName: dra-driver-nvidia-gpu
+  serviceAccountName: flux-platform
+  targetNamespace: platform-gpu
+  chartRef:
+    kind: OCIRepository
+    name: dra-driver-nvidia-gpu
+  # The chart's CRDs are compute domains', which are off, so switching the feature off leaves nothing behind.
+  install:
+    crds: Skip
+    remediation:
+      retries: 3
+  upgrade:
+    crds: Skip
+    remediation:
+      retries: 3
+  values:
+    image:
+      repository: registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu
+      tag: "v0.5.1@sha256:8cd8403d38467e11661b4118aeefec22c22ec573559bef2559ba36113219f63a"
+    # 0.5.1 refuses to serve whole GPUs without it, since NVIDIA's device plugin may run beside it; core runs none.
+    gpuResourcesEnabledOverride: true
+    # Multi-node NVLink, and with it the controller.
+    resources:
+      computeDomains:
+        enabled: false
+    # On the nodes with the gpu role, whatever else they hold.
+    kubeletPlugin:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.jarvis.io/gpu, operator: In, values: ["true"]}
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+        - {key: node-role.jarvis.io/dedicated, operator: Exists, effect: NoSchedule}

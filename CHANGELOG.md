@@ -7,6 +7,21 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- Feature `gpu`: on each host with the `gpu` role and a `-generic` kernel, `jarvis site` installs NVIDIA's driver from
+  Ubuntu's archive (the prebuilt open modules, branch `580-server`, and `nvidia-smi`; no container toolkit) and holds it
+  with the kernel's metapackages, naming them in `/etc/jarvis/holds`. The first install prints `REBOOT PENDING`, and
+  `site` names the held updates that wait. `jarvis node update` lifts those holds for its upgrade and puts them back,
+  even after a failed one, so the driver and the kernel move only with its reboot; `--check` names what they keep back.
+  Off, or on a host that loses the role, the step lifts its holds and purges the driver. On the cluster, NVIDIA's DRA
+  driver (chart 0.5.1, signature-checked) publishes each card, with its DeviceClass `gpu.nvidia.com`. `jarvis verify`
+  adds `GPUs`, and `jarvis describe gpus` lists each card, its memory, driver and the namespace holding it.
+
+### Changed
+
+- `jarvis describe` prints memory in GiB (`--json` keeps the object's quantity), and leaves out VolSync's cache claims.
+
 ## v0.10.0
 
 ### Added

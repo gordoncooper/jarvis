@@ -8,11 +8,43 @@
   changed_when: false
   check_mode: false
 
-- name: Install the release's pending updates
-  ansible.builtin.apt:
-    upgrade: safe
-    lock_timeout: "{{ apt_lock_timeout }}"
-  register: update_apt
+# A host step's holds (/etc/jarvis/holds, one package a line) move only here: lifted for the upgrade, then put back, even
+# after a failed one. In check mode a simulation names what they keep back.
+- name: Read the packages jarvis holds
+  ansible.builtin.slurp:
+    src: /etc/jarvis/holds
+  register: update_holds
+  failed_when: false
+
+- name: Record the packages jarvis holds
+  ansible.builtin.set_fact:
+    update_held: "{{ (update_holds.content | default('') | b64decode).split() }}"
+
+- name: Read the updates jarvis's holds keep back
+  ansible.builtin.command:
+    argv: "{{ ['apt-get', '-s', '--allow-change-held-packages', 'install', '--only-upgrade'] + update_held }}"
+  register: update_apt_held
+  changed_when: false
+  check_mode: false
+  when: ansible_check_mode and update_held | length > 0
+
+- name: Lift jarvis's holds for the upgrade
+  ansible.builtin.command:
+    argv: "{{ ['apt-mark', '-o', 'DPkg::Lock::Timeout=' ~ apt_lock_timeout, 'unhold'] + update_held }}"
+  when: update_held | length > 0
+
+- name: Install the release's pending updates, and hold again what jarvis held
+  block:
+    - name: Install the release's pending updates
+      ansible.builtin.apt:
+        upgrade: safe
+        lock_timeout: "{{ apt_lock_timeout }}"
+      register: update_apt
+  always:
+    - name: Hold again what jarvis held
+      ansible.builtin.command:
+        argv: "{{ ['apt-mark', '-o', 'DPkg::Lock::Timeout=' ~ apt_lock_timeout, 'hold'] + update_held }}"
+      when: update_held | length > 0
 
 - name: Read whether a reboot is pending
   ansible.builtin.stat:
@@ -38,7 +70,9 @@
 
 - name: Say what this node gets
   vars:
-    _updates: "{{ update_apt.stdout_lines | default([]) | select('match', '^Inst ') | map('split') | map(attribute=1) | join(', ') }}"
+    _updates: >-
+      {{ (update_apt.stdout_lines | default([]) + update_apt_held.stdout_lines | default([])) | select('match', '^Inst ')
+         | map('split') | map(attribute=1) | unique | join(', ') }}
     _applied: "{{ (_updates or 'no updates') if ansible_check_mode else ('updated' if update_apt is changed else 'no updates') }}"
     _then: "{{ 'a reboot' if update_reboot else ('a k3s restart, which renews ' ~ (update_renew | join(', '))) if update_renew else 'no reboot' }}"
   ansible.builtin.debug:
