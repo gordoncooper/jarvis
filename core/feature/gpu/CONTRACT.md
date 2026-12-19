@@ -33,4 +33,4 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 
 ## Turn it off
 
-Take `gpu` out of `features`, or a host's `gpu` role, then render, commit, push and `jarvis up`. Everything on the cluster prunes, and each host lifts the holds, purges the driver and deletes `/etc/jarvis/holds`. Its kernel metapackages stay, unheld.
+Take `gpu` out of `features`, or a host's `gpu` role, then render, commit, push and `jarvis up`. Everything on the cluster prunes, and each host lifts the holds, purges the driver and deletes `/etc/jarvis/holds`. Its kernel metapackages stay, unheld, and the driver's dependencies (its firmware among them) stay for `apt autoremove`.
