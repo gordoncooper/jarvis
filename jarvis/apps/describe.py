@@ -50,7 +50,6 @@ def apps(ctx: Context) -> View:
             "web": [host for route in _in(own, "HTTPRoute", namespace) for host in (route.get("spec") or {}).get("hostnames") or []],
             "ports": [f"{port['name']} {port['service']}:{port['port']}/{port['protocol']}" for port in network.get("ports") or []],
             "needs": network.get("needs") or [],
-            # The GPU its file asks for: its memory floor, or any card.
             "gpu": None if "gpu" not in spec else (spec["gpu"] or {}).get("memory", "any"),
             **lines,
         }

@@ -327,8 +327,8 @@ spec:
         variables.containers.all(c, ![c.?resources.?limits.orValue({}), c.?resources.?requests.orValue({})].exists(r,
           'nvidia.com/gpu' in r || r.exists(k, k.startsWith('deviceclass.resource.kubernetes.io/'))))
       message: >-
-        an app's container asks for a GPU as nvidia.com/gpu only where its file asks for gpu, and core makes that its
-        claim; no container asks for a device class's own resource
+        an app's container asks for a GPU only as nvidia.com/gpu: 1 in an app whose file asks for gpu, which core turns
+        into its claim; none is left after, and no container asks for a device class's own resource
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

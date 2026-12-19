@@ -217,12 +217,8 @@ def test_a_gpu_comes_only_through_cores_claim_and_the_envs_grant(tmp_path: Path)
         (app_pod("marker-unasked", "web-demo", containers=[_gpu_container(requests={"nvidia.com/gpu": "1"})]), FILE_FAILS),
         (app_pod("device-class", "model", containers=[_gpu_container(limits={"deviceclass.resource.kubernetes.io/gpu.nvidia.com": "1"})]),
          FILE_FAILS),
+        (app_pod("init-marker", "model", initContainers=[_gpu_container(limits={"nvidia.com/gpu": "1"})]), FILE_FAILS),
     ])
-
-
-def _gpu_context(*apps: str) -> tuple[dict, ...]:
-    """What app-gpu reads: each app's namespace and its App."""
-    return tuple(doc for app in apps for doc in (*(each for each in app_wiring(app, ENV[app][1]) if each["kind"] == "Namespace"), ENV[app][0]))
 
 
 def _claimed(doc: dict, template: str) -> dict:
@@ -239,19 +235,25 @@ def _claimed(doc: dict, template: str) -> dict:
 
 
 def test_app_gpu_turns_the_marker_into_cores_claim(tmp_path: Path) -> None:
-    """app-gpu leaves nvidia.com/gpu on a GPU app's workload, names another template or keeps it off a gpu-only node, or rewrites an app with no ask or VolSync's mover."""
-    marked = {"containers": [_container(), _gpu_container(limits={"nvidia.com/gpu": "1", "memory": "64Mi"}, requests={"nvidia.com/gpu": "1"})],
+    """app-gpu leaves nvidia.com/gpu: 1 on a GPU app's workload, names another template, keeps it off a gpu-only node or changes it twice, or rewrites an app with no ask, an ask for two, or VolSync's mover."""
+    marked = {"containers": [_container(), _gpu_container(limits={"nvidia.com/gpu": "1", "memory": "64Mi"}, requests={"nvidia.com/gpu": 1})],
               "tolerations": [{"key": "example.org/spot", "operator": "Exists"}]}
     workloads = [_workload(kind, kind.lower(), "model", **marked) for kind in ("Deployment", "StatefulSet", "Job", "CronJob")]
-    any_card, unasked = _workload("Deployment", "any", "anycard", **marked), _workload("Deployment", "web", "web-demo", **marked)
-    assert mutated(workloads, TENANT.format(app="model"), ("app-gpu",), _gpu_context("model")) == (
-        [_claimed(doc, "gpu-16g") for doc in workloads], "")
-    assert mutated([any_card], TENANT.format(app="anycard"), ("app-gpu",), _gpu_context("anycard")) == ([_claimed(any_card, "gpu")], "")
-    plain = _workload("Deployment", "plain", "model")
-    assert mutated([plain], TENANT.format(app="model"), ("app-gpu",), _gpu_context("model")) == ([plain], "")
-    assert mutated([unasked], TENANT.format(app="web-demo"), ("app-gpu",), _gpu_context("web-demo")) == ([unasked], "")
+    model, anycard, web = ({app: ENV[app]} for app in ("model", "anycard", "web-demo"))
+    claimed = app_mutated(model, workloads, names=("app-gpu",))
+    assert claimed == [_claimed(doc, "gpu-16g") for doc in workloads]
+    # A chart's upgrade puts its ask back on a workload app-gpu has changed: the same claim, toleration and nothing else.
+    again = copy.deepcopy(claimed[0])
+    again["spec"]["template"]["spec"]["containers"][1]["resources"]["limits"]["nvidia.com/gpu"] = "1"
+    assert app_mutated(model, [again], names=("app-gpu",)) == [claimed[0]]
+    any_card = _workload("Deployment", "any", "anycard", **marked)
+    assert app_mutated(anycard, [any_card], names=("app-gpu",)) == [_claimed(any_card, "gpu")]
+    two = _workload("Deployment", "two", "model", containers=[_gpu_container(limits={"nvidia.com/gpu": "2"})])
+    unasked, plain = _workload("Deployment", "web", "web-demo", **marked), _workload("Deployment", "plain", "model")
+    assert app_mutated(model, [two, plain], names=("app-gpu",)) == [two, plain]
+    assert app_mutated(web, [unasked], names=("app-gpu",)) == [unasked]
     mover = _workload("Job", "volsync-src-data", "model", **marked)
-    assert mutated([mover], VOLSYNC, ("app-gpu",), _gpu_context("model")) == ([mover], "")
+    assert app_mutated(model, [mover], VOLSYNC, ("app-gpu",)) == [mover]
 
 
 def test_claims_bind_only_to_what_the_cluster_provisions(tmp_path: Path) -> None:

@@ -331,16 +331,13 @@ def test_each_wiring_applies_the_apps_own_folder() -> None:
         "lan-demo": (template + "app", [("Service", "app-lan-demo", "lan-http"), ("NetworkPolicy", "app-lan-demo", "lan-http")])}  # fmt: skip
 
 
-@pytest.mark.parametrize(("grants", "flag", "devices"), [pytest.param(["gpu"], "true", "1", id="granted"),
-                                                          pytest.param(["internet"], "false", "0", id="not-granted")])
-def test_the_gpu_grant_is_the_namespaces_annotation_and_one_claim_in_its_quota(grants: list[str], flag: str, devices: str) -> None:
-    """An app without the grant gpu may hold a claim of NVIDIA's class, one with it more than one, or app-grants reads another flag."""
-    data = {"model": {"version": "v0.1.0", "grants": grants}}
-    docs = flux_envsubst([*yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/namespace.yaml"),
-                          *yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/gpu-quota.yaml")], {**_apps.substitutes(data, "model", {"repository": "https://example.invalid/o/apps"}), "dns_suffix": "home.lan"})
-    namespace, quota = docs
-    assert (namespace["metadata"]["annotations"]["hosting.jarvis.io/gpu"], quota["metadata"], quota["spec"]) == (
-        flag, {"name": "app-gpu", "namespace": "app-model"}, {"hard": {"gpu.nvidia.com.deviceclass.resource.k8s.io/devices": devices}})
+@pytest.mark.parametrize(("grants", "devices"), [pytest.param(["gpu"], "1", id="granted"), pytest.param(["internet"], "0", id="not-granted")])
+def test_the_gpu_grant_is_one_claim_in_the_namespaces_quota(grants: list[str], devices: str) -> None:
+    """An app without the grant gpu may hold a claim of NVIDIA's class, or one with it more than one."""
+    substitutes = _apps.substitutes({"model": {"version": "v0.1.0", "grants": grants}}, "model", {"repository": "https://example.invalid/o/apps"})
+    [quota] = flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/gpu-quota.yaml"), substitutes)
+    assert (quota["metadata"], quota["spec"]) == (
+        {"name": "app-gpu", "namespace": "app-model"}, {"hard": {"gpu.nvidia.com.deviceclass.resource.k8s.io/devices": devices}})
 
 
 def _schema_errors(instance: Path) -> list[str]:

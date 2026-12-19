@@ -549,8 +549,9 @@ jobs:
           apps '{version: v0.1.0, grants: [gpu]}' "granted a GPU"
           for attempt in $(seq 1 60); do
             claims="$(kubectl -n app-gpu-demo get resourceclaims -o json 2>/dev/null || echo '{"items": []}')"
-            refused="$(kubectl -n app-gpu-demo get events -o json 2>/dev/null | jq '[.items[] | select(.message | contains("exceeded quota: app-gpu"))] | length')"
-            [[ "$(jq '[.items[] | select(.status.allocation)] | length' <<<"${claims}")" == 1 && "${refused:-0}" -gt 0 ]] && break
+            events="$(kubectl -n app-gpu-demo get events -o json 2>/dev/null || echo '{"items": []}')"
+            refused="$(jq '[.items[] | select((.message // "") | contains("exceeded quota: app-gpu"))] | length' <<<"${events}")"
+            [[ "$(jq '[.items[] | select(.status.allocation)] | length' <<<"${claims}")" == 1 && "${refused}" -gt 0 ]] && break
             [ "${attempt}" -lt 60 ] || { kubectl -n app-gpu-demo get all,resourceclaims,events || true; exit 1; }
             sleep 10
           done

@@ -458,13 +458,14 @@ def app_deploy(apps: Path, app: str) -> list[dict]:
     return docs
 
 
-def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: str | None = None) -> list[dict]:
-    """docs as app-priority and app-gpu leave them at admission in env, written by user (default: the tenant of the first doc's namespace)."""
+def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: str | None = None,
+                names: tuple[str, ...] = ("app-priority", "app-gpu")) -> list[dict]:
+    """docs as the MutatingPolicies names leave them at admission in env, written by user (default: the tenant of the first doc's namespace)."""
     from jarvis.apps.app_file import mutated
 
     user = user or _TENANT.format(app=docs[0]["metadata"]["namespace"].removeprefix("app-"))
     namespaces = tuple(doc for app, (_doc, grants) in env.items() for doc in app_wiring(app, grants) if doc["kind"] == "Namespace")
-    found, error = mutated(docs, user, context=(*namespaces, *(doc for doc, _grants in env.values())))
+    found, error = mutated(docs, user, names, (*namespaces, *(doc for doc, _grants in env.values())))
     assert not error, error
     return found
 

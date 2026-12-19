@@ -1,7 +1,5 @@
-# What core derives from an app's App alone, in its namespace. The default-deny comes from the
-# trusted wiring, so if this policy has not run, the app gets no traffic rather than open traffic.
-# One policy makes every object for an App: an allow the file stops asking for is deleted on the
-# App's next update (synchronize), and so is everything once the App is gone.
+# What core derives from an App alone, in its namespace; with the wiring's default-deny, an app it hasn't run for gets no traffic.
+# One policy makes every object for an App, so synchronize deletes what the file stops asking for, and all of it once the App goes.
 # Prune stays off: deleting a policy deletes every object it generated.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy

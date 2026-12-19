@@ -39,12 +39,16 @@ spec:
     - name: pod
       expression: >-
         object.kind == "CronJob" ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+    # A container asking for one GPU; one asking for more keeps its ask, which app-file refuses.
     - name: marked
       expression: >-
         !has(variables.app.spec.gpu) ? [] :
         variables.pod.containers.map(c, variables.pod.containers.indexOf(c)).filter(i,
-          "nvidia.com/gpu" in variables.pod.containers[i].?resources.?limits.orValue({}) ||
-          "nvidia.com/gpu" in variables.pod.containers[i].?resources.?requests.orValue({}))
+          [variables.pod.containers[i].?resources.?limits.orValue({}), variables.pod.containers[i].?resources.?requests.orValue({})]
+          .exists(r, "nvidia.com/gpu" in r) &&
+          [variables.pod.containers[i].?resources.?limits.orValue({}), variables.pod.containers[i].?resources.?requests.orValue({})]
+          .all(r, !("nvidia.com/gpu" in r) || string(r["nvidia.com/gpu"]) == "1"))
+  # Each list it adds to keeps its other items and drops an earlier copy of its own, so a second pass changes nothing.
   mutations:
     - patchType: JSONPatch
       jsonPatch:
@@ -54,9 +58,11 @@ spec:
             "nvidia.com/gpu" in variables.pod.containers[i].?resources[?k].orValue({})).map(k,
             JSONPatch{op: "remove", path: variables.path + "/containers/" + string(i) + "/resources/" + k + "/nvidia.com~1gpu"})
             + [JSONPatch{op: "add", path: variables.path + "/containers/" + string(i) + "/resources/claims",
-                         value: [{"name": "gpu"}]}]).flatten()
-          + [JSONPatch{op: "add", path: variables.path + "/resourceClaims", value: [{"name": "gpu",
-                "resourceClaimTemplateName": variables.template}]},
+                         value: variables.pod.containers[i].?resources.?claims.orValue([]).filter(c, c.name != "gpu")
+                                + [{"name": "gpu"}]}]).flatten()
+          + [JSONPatch{op: "add", path: variables.path + "/resourceClaims",
+                       value: variables.pod.?resourceClaims.orValue([]).filter(c, c.name != "gpu")
+                              + [{"name": "gpu", "resourceClaimTemplateName": variables.template}]},
              JSONPatch{op: "add", path: variables.path + "/tolerations",
-                       value: variables.pod.?tolerations.orValue([]) + [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists",
-                                                                        "effect": "NoSchedule"}]}]
+                       value: variables.pod.?tolerations.orValue([]).filter(t, t.?key.orValue("") != "node-role.jarvis.io/dedicated")
+                              + [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}]}]
