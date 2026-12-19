@@ -252,6 +252,14 @@ def probe_admission(ctx: Context) -> None:
             raise CheckError(f"app-{app} admitted a pod with {grant}, which the env does not grant it")
         if "grant:" not in (proc.stderr or ""):
             raise CheckError(f"app-{app} refused the {grant} pod, but not for the grant: {reason(proc)}")
+        # A GPU only through core's claim: app-gpu turns a workload's nvidia.com/gpu into one, never a pod's.
+        gpu = copy.deepcopy(plain)
+        gpu["spec"]["containers"][0].setdefault("resources", {}).setdefault("limits", {})["nvidia.com/gpu"] = "1"
+        proc = _dry_run(ctx, gpu)
+        if not proc.returncode:
+            raise CheckError(f"app-{app} admitted a pod asking for nvidia.com/gpu outside core's claim")
+        if "'app-file'" not in (proc.stderr or ""):
+            raise CheckError(f"app-{app} refused the nvidia.com/gpu pod, but not app-file: {reason(proc)}")
         return
     raise CheckWarning("no listed app has a running pod to copy")
 
@@ -297,5 +305,6 @@ def app_dns_probes(ctx: Context) -> list[Check]:
 
 def admission_probes(ctx: Context) -> list[Check]:
     """App hosting's probe (its row in jarvis/features.py)."""
-    return [(30, "smoke: app admission admits a running pod's copy and refuses an ungranted risk and a tenant LoadBalancer",
+    return [(30, "smoke: app admission admits a running pod's copy and refuses an ungranted risk, a GPU outside a claim and a"
+                 " tenant LoadBalancer",
              lambda: probe_admission(ctx))]

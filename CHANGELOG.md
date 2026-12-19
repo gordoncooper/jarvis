@@ -18,9 +18,19 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   Off, or on a host that loses the role, the step lifts its holds and purges the driver. On the cluster, NVIDIA's DRA
   driver (chart 0.5.1, signature-checked) publishes each card, with its DeviceClass `gpu.nvidia.com`. `jarvis verify`
   adds `GPUs`, and `jarvis describe gpus` lists each card, its memory, driver and the namespace holding it.
+- A hosted app asks for a GPU in its file, `gpu: {memory: 16G}` (the least the card has, in 10⁹ bytes, as cards are sold;
+  `gpu: {}` takes any), and the env grants it with `gpu`. The app's containers ask for `nvidia.com/gpu: 1`, as GPU charts
+  do, and MutatingPolicy `app-gpu` turns that into a claim from the template app hosting derives (`gpu-16g`), matching only
+  cards that large, and lets the pod onto a node whose only role is `gpu`. Each app namespace gets ResourceQuota `app-gpu`:
+  one claim of NVIDIA's class with the grant, none without. Admission refuses `nvidia.com/gpu` left on a container, any
+  device class's own resource, and a claim without the grant, which `app-grant-revoke` then stops. `validate` fails a
+  `gpu` ask without its grant, and a grant without the ask. `jarvis describe apps` shows each app's GPU ask, and
+  `verify --smoke` proves a pod's `nvidia.com/gpu` is refused.
 
 ### Changed
 
+- App hosting's contract moves its grants and admission tables to `core/feature/app-hosting/GRANTS.md`.
+- `jarvis describe apps` shortens the table's applied revision to its version and 12 hex.
 - `jarvis describe` prints memory in GiB (`--json` keeps the object's quantity), and leaves out VolSync's cache claims.
 
 ## v0.10.0
