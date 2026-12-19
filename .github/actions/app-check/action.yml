@@ -15,7 +15,7 @@ runs:
     - name: Install mise
       uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       with:
-        version: 2026.12.7
+        version: 2026.12.9
         install: false
     # flux (it builds deploy/, and its CRDs are kubeconform's), kustomize, helm (an app with a chart renders it), kubeconform
     # and kyverno (the App's schema and app hosting's admission), and the jarvis package's Python dependencies, at this core's
