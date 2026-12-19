@@ -16,7 +16,7 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
 | The internet, or the whole LAN | `egress`, and the env's `internet` or `lan-all` grant |
 | Root, privileged mode, the host's network or a host path | Its `risky` item, and the env's grant of the same name |
-| A GPU | `gpu: {memory: 16G}` (at least the size it is sold as; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate` |
+| A GPU | `gpu: {memory: 16G}` (a floor in G, as cards are sold, so `16G` and not `16Gi`; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate` |
 
 Not as an app: cluster-wide objects or API rights (CRDs, operators, webhooks, DaemonSets), its own Ingress, LoadBalancer or NodePort, or a name outside `apps.<dns suffix>`.
 
