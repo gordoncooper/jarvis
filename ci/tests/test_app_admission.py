@@ -31,9 +31,11 @@ from support import (
     app_pod,
     app_route,
     app_wiring,
+    flux_built,
     hook_in_linked_worktree,
     kyverno_generated,
     run_admission,
+    sample_root,
     yaml_docs,
 )
 
@@ -670,6 +672,8 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
                      _SCHEMA + "at '/spec': missing property 'volumes'", id="required-field"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(web=[{"service": "web", "port": "eighty"}])),
                      _SCHEMA + "at '/spec/network/web/0/port': got string, want integer", id="bad-web-port"),
+        pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"].update(gpu={"memory": "16Gi"})),
+                     _SCHEMA + "at '/spec/gpu/memory': '16Gi' does not match pattern '^[1-9][0-9]*G$'", id="gpu-memory-in-gi"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(
                          web=[{"service": "web", "port": 80, "hostnames": ["web.example.org"]}])),
                      _SCHEMA + "at '/spec/network/web/0': additional properties 'hostnames' not allowed", id="custom-hostname"),
@@ -705,8 +709,11 @@ _DERIVED = {"quota": ("ResourceQuota", "app"), "web": ("NetworkPolicy", "app-web
 def _derive_test(tmp_path: Path, triggers: list[dict], apps: dict[str, list[str]],
                  results: list[tuple[str, tuple[dict, dict | None]]]) -> None:
     """Assert app-derive makes, for the triggers, exactly the objects results name, and nothing else."""
+    # As Flux builds it, with app-gpu's template name copied in.
+    [derive] = [doc for stage in ("platform-configs", "features") for doc in flux_built(sample_root("app-hosting"), "env-00", stage)
+                if doc["kind"] == "GeneratingPolicy" and doc["metadata"]["name"] == "app-derive"]
     made = {(doc["metadata"]["namespace"], doc["kind"], doc["metadata"]["name"]): doc
-            for doc in kyverno_generated(tmp_path / "derive", yaml_docs(POLICIES / "derive.yaml"), triggers, _namespaces(apps))}
+            for doc in kyverno_generated(tmp_path / "derive", [derive], triggers, _namespaces(apps))}
     expected = {}
     for item, (trigger, doc) in results:
         key = (trigger["metadata"]["namespace"], *_DERIVED[item])

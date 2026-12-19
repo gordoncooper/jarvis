@@ -532,7 +532,7 @@ jobs:
             devices:
               - {name: gpu-0, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}}
               - {name: gpu-1, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}}
-              - {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16384Mi}}}
+              - {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}
           EOF
           apps() {
             .venv/bin/python -c '

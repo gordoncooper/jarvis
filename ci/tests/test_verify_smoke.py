@@ -25,7 +25,8 @@ NO_PARAMS = ("ValidatingAdmissionPolicy 'app-file' with binding 'app-file' denie
              " found for policy binding with `Deny` parameterNotFoundAction")
 # app-file's answer to a pod asking for nvidia.com/gpu.
 GPU_REFUSAL = ("pods \"smoke\" is forbidden: ValidatingAdmissionPolicy 'app-file' with binding 'app-file' denied request: an app's"
-               " container asks for a GPU as nvidia.com/gpu only where its file asks for gpu")
+               " container asks for a GPU only as nvidia.com/gpu: 1 in an app whose file asks for gpu, which core turns into its"
+               " claim; none is left after, and no container asks for a device class's own resource")
 
 
 class Cluster:

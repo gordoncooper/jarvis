@@ -54,7 +54,7 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 | Check | Pass |
 | --- | --- |
 | `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready |
-| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline, risky grants, routes, LAN ports, needs and backups match the env; `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
+| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline, risky and `gpu` grants, routes, LAN ports, needs and backups match the env; `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
 | `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so are a pod's `nvidia.com/gpu` and a tenant's LoadBalancer |
 
 ## Limits

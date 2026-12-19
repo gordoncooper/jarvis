@@ -68,14 +68,18 @@ spec:
                    "hostnames": [object.metadata.name + r.suffix + "." + variables.appsDomain],
                    "rules": [{"backendRefs": [{"name": r.service, "port": r.port}]}]}}))
     # The GPU the App asks for: one claim template of NVIDIA's class, named for its memory floor, since a template can't
-    # change; app-gpu (../gpu.yaml) puts it on the app's pods.
+    # change; app-gpu (../gpu.yaml) puts it on the app's pods, and the build copies its name (template) here.
+    - name: app
+      expression: object
+    - name: template
+      expression: app-gpu's
     - name: gpuMemory
       expression: string(object.spec.?gpu.?memory.orValue(""))
     - name: gpu
       expression: >-
         !has(object.spec.gpu) ? [] :
         [dyn({"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",
-              "metadata": {"name": variables.gpuMemory == "" ? "gpu" : "gpu-" + variables.gpuMemory.lowerAscii(), "namespace": variables.ns},
+              "metadata": {"name": variables.template, "namespace": variables.ns},
               "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": variables.gpuMemory == ""
                 ? {"deviceClassName": "gpu.nvidia.com"}
                 : {"deviceClassName": "gpu.nvidia.com", "selectors": [{"cel": {"expression":
