@@ -1,12 +1,12 @@
-# On platform-configs while the env lists gpu: core's probes rule lets the DRA plugin through, since NVIDIA's
-# chart templates it a liveness probe and no readiness probe.
+# On platform-configs while the env lists gpu: core's probes and resources rules let the DRA plugin through, since
+# NVIDIA's chart gives it no readiness probe and its init container no resources, and takes no value for either.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 patches:
   - target:
       group: policies.kyverno.io
       kind: ValidatingPolicy
-      name: probes
+      name: probes|resources
     patch: |-
       - op: add
         path: /spec/matchConditions/-
