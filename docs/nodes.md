@@ -57,6 +57,14 @@ A node with an NVIDIA card takes the `gpu` role, alone or beside others: `--node
 2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`. It makes the env's Ansible user (`ssh_user`) on the node if that's another user.
 3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node. No `jarvis render` is needed: `flux/` doesn't read the inventory.
 
+## Remove a node
+
+1. If it has the `gpu` role, take the role off and run `jarvis up --env <env>`, so its driver and holds come off.
+2. Its volumes stay on its disk: back up each one now ([Back up a volume now](backups.md#back-up-a-volume-now)), and once the node is gone, restore its namespace onto another node with `--node` ([Restore one namespace](backups.md#restore-one-namespace)).
+3. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml drain <host> --ignore-daemonsets --delete-emptydir-data`, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>`.
+4. On the node, run k3s's uninstall script as [Start over](operations.md#start-over) does. Without k3s, the node can join any env.
+5. Take it out of `inventory/hosts.yml`, commit and push. If it was an edge node, the env's names must now resolve to the other edge nodes.
+
 ## A data disk
 
 Optional. Volumes and backups live under `/var/lib/jarvis`; to give them their own disk, mount it there by label. These commands erase the disk: check its `lsblk` line first.
