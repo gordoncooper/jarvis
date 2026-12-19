@@ -42,3 +42,13 @@ spec:
       tolerations:
         - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
         - {key: node-role.jarvis.io/dedicated, operator: Exists, effect: NoSchedule}
+      # The chart sets none; core's resources rule asks for requests and a memory limit.
+      containers:
+        init:
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+        gpus:
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}

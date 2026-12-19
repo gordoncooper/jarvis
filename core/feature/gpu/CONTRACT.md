@@ -10,6 +10,7 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 | Holds | apt holds the driver's packages and the kernel's metapackages, named in `/etc/jarvis/holds`. `jarvis node update` lifts them for its upgrade and puts them back, so the driver and the kernel move only there, with its reboot; `jarvis site` names the held updates waiting |
 | DeviceClass `gpu.nvidia.com` | The chart's: one whole GPU, also asked for as the extended resource `nvidia.com/gpu`. The chart's `mig.nvidia.com` and `vfio.gpu.nvidia.com` come with it |
 | HelmRelease `flux-system/dra-driver-nvidia-gpu` | OCI chart `registry.k8s.io/dra-driver-nvidia/charts/dra-driver-nvidia-gpu`, its signature checked, and its image, both pinned by digest, in namespace `platform-gpu` (layer `feature`, Pod Security `privileged`). Its kubelet plugin runs on `gpu` nodes, `dedicated` ones included, and publishes each card as a ResourceSlice. Compute domains are off |
+| `patches/` | Lets the plugin through core's `probes` rule, since the chart gives it a liveness probe and no readiness probe |
 
 ## Expects
 
