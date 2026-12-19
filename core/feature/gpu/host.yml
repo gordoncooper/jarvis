@@ -5,6 +5,7 @@
   vars:
     gpu_branch: 580-server
     gpu_on: "{{ 'gpu' in group_names and feature_listed | bool }}"
+    gpu_install: "{{ gpu_on and gpu_kernel.stdout.endswith('-generic') }}"
     # dpkg-query's line for a package it holds: the branch's driver, its modules' metapackage, the kernel's metapackages.
     gpu_kept: '^\S+ installed ((nvidia-graphics-drivers-{{ gpu_branch }}|linux-meta) \S+|\S+ linux-modules-nvidia-{{ gpu_branch }}-open-generic)$'
     gpu_dpkg_query: [dpkg-query, -W, "-f=${db:Status-Want} ${db:Status-Status} ${source:Package} ${Package}\n"]
@@ -23,17 +24,13 @@
         msg: >-
           WARN gpu host {{ inventory_hostname }} runs kernel {{ gpu_kernel.stdout }}: core installs NVIDIA's driver only
           for the -generic flavour. Going on without it.
-      when: gpu_on and not gpu_kernel.stdout.endswith('-generic')
+      when: gpu_on and not gpu_install
 
     - name: Read what this step holds
       ansible.builtin.slurp:
         src: /etc/jarvis/holds
       register: gpu_holds
       failed_when: false
-
-    - name: Record whether this host keeps the driver
-      ansible.builtin.set_fact:
-        gpu_install: "{{ gpu_on and gpu_kernel.stdout.endswith('-generic') }}"
 
     - name: Read the installed packages
       ansible.builtin.command:
