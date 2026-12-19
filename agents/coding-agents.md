@@ -59,7 +59,7 @@ Never change a gate in the PR that has to pass it: a required check, the CI job 
 - **One batch open at a time.** The next batch starts once the last one has merged. Two build side by side only when they share no files.
 - **One writer per branch.** Before you push, check that the branch head is still the commit you started from, or the one the review named. If someone else has pushed, unless the only new commits are clean **Update branch** merges of `main`, stop and say so.
 - **Answering a review.** Do every item under its Changes, or say why not. Take a Note only where it's a line or two in a file you already touch, and say why for each one you leave. Refresh the body, then post one PR comment listing each ask and what you did, with file and line.
-- **Proven on the test env.** A PR that changes what runs on a host is run on the test env the brief names before it opens. The PR says what the test env proved, in general words; the commands and output go in the env's instance-repo PR.
+- **Proven on the test env.** A PR that changes what runs on a host is run on the test env the brief names before it opens, and again when a later commit changes that host code. The PR says what the test env proved, in general words, and names what it couldn't reach (a GPU, a second node) for a run where it can; the commands and output go in the env's instance-repo PR.
 - **The main agent writes.** Subagents search, read, review and run long checks. The session's main agent writes each PR's code and tests, commits and pushes; it may hand independent PRs that share no files to parallel subagents, each in its own worktree, and reviews what each made before it pushes.
 - **Fake keys in tests:** the secret scan reads every commit on every branch, so make an age key or a private key at run time, or keep one PEM literal per file and reuse it by name.
 - **Before pushing:** `bash ci/run-checks`, `bash ci/lint`, the tests near the change, and `gitleaks git . --redact --verbose --log-opts=origin/main..HEAD`. CI at the head commit is the record. After two failures on the same problem, stop and report.
@@ -79,7 +79,7 @@ Every session is expected to have a view, and to make it easy to use:
 
 ## Report
 
-The PR body follows `.github/pull_request_template.md` and stays under about 400 words; the diff carries the detail. On a Renovate PR, Renovate owns the body, so an agent that pushes a fix puts the same sections in one PR comment, refreshed when it pushes again. When handing off, give each PR's link and merge order, then two short parts:
+The PR body follows `.github/pull_request_template.md` and stays under about 400 words; the diff carries the detail. On a Renovate PR, Renovate owns the body, so an agent that pushes a fix puts the same sections in one PR comment, refreshed when it pushes again. Besides that comment and your answer to a review, post no PR comments. The hand-off is your final reply: give each PR's link and merge order, then two short parts:
 
 - **For you:** what the owner must do, where, when and why, or "nothing beyond merging".
 - **Next:** the one next step you recommend, written as the brief for the next session.
