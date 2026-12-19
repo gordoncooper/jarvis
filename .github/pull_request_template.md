@@ -3,10 +3,6 @@ Growth in tests, docs or tooling: one sentence on what a user gets from it. Keep
 
 ## What and why
 
-## Behaviour
-
-<!-- jarvis render's diff between main and the head for the sample env, and any change in what validate, verify, restore or drill print or accept. A refactor's is empty; a docs-only PR says "None". -->
-
 ## Deviations
 
 <!-- Each departure from the brief, and what it gives up. Or "None". -->
