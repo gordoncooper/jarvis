@@ -84,7 +84,7 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     ("features", "values", "change", "problem"),
     [
         pytest.param(("app-hosting",), "switches", {"features": ["app-hosting", "observability"]},
-                     "features: unknown name 'observability' (known: alerts, app-dns, app-hosting, offsite-backup-copy)",
+                     "features: unknown name 'observability' (known: alerts, app-dns, app-hosting, gpu, offsite-backup-copy)",
                      id="unknown-feature"),
         pytest.param((), "switches", {"apps": ["notes"]}, "(top level): Additional properties are not allowed ('apps' was unexpected)",
                      id="apps-listed"),
@@ -116,6 +116,7 @@ def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: 
         ("alerts", "Alert", "alerts"),
         ("app-dns", "HelmRelease", "k8s-gateway"),
         ("app-hosting", "CustomResourceDefinition", "apps.hosting.jarvis.io"),
+        ("gpu", "HelmRelease", "dra-driver-nvidia-gpu"),
         ("offsite-backup-copy", "CronJob", "restic-offsite"),
     ],
 )
@@ -181,7 +182,7 @@ def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:
     with core_at(core), pytest.raises(ValidationError) as caught:
         validate_one_env(copy.root, copy.name)
     assert caught.value.messages == [
-        "envs/env-00/values/switches.yaml: features: unknown name 'app-dns' (known: alerts, app-hosting, offsite-backup-copy)"]
+        "envs/env-00/values/switches.yaml: features: unknown name 'app-dns' (known: alerts, app-hosting, gpu, offsite-backup-copy)"]
 
 
 def test_an_unlisted_feature_is_not_rendered(tmp_path: Path) -> None:

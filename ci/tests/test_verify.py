@@ -28,6 +28,7 @@ from jarvis.env import flux_state
 from jarvis.env.runtime import kubectl_command
 from jarvis.verify import apps as verify_apps
 from jarvis.verify import backups as verify_backups
+from jarvis.verify import gpu as verify_gpu
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
@@ -1013,3 +1014,53 @@ def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert done.returncode == 0 and done.stdout.startswith("usage: jarvis verify "), done
+
+
+def _gpu_slice(node: str, *devices: tuple[str, str, str], driver: str = "gpu.nvidia.com") -> dict:
+    return {"kind": "ResourceSlice", "spec": {"driver": driver, "nodeName": node, "pool": {"name": node}, "devices": [
+        {"name": name, "attributes": {"type": {"string": kind}, "productName": {"string": product},
+                                      "driverVersion": {"version": "580.196.7"}}, "capacity": {"memory": {"value": "7680Mi"}}}
+        for name, kind, product in devices]}}
+
+
+def _plugin_pod(node: str, ready: str) -> dict:
+    return {"spec": {"nodeName": node}, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
+
+
+_CARD = ("gpu-0", "gpu", "Example GPU 8G")
+_NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, a kernel core installs no driver"
+           " for, or a module that doesn't match its libraries)")
+
+
+@pytest.mark.parametrize(("roles", "pods", "slices", "said"), [
+    pytest.param({"node1": {"workers"}}, [], [], "no gpu node", id="no-gpu-node"),
+    pytest.param({"node1": {"workers"}, "node2": {"gpu"}, "node3": {"workers", "gpu"}},
+                 [_plugin_pod("node2", "True"), _plugin_pod("node3", "True")],
+                 [_gpu_slice("node2", _CARD), _gpu_slice("node3", _CARD, ("gpu-1", "gpu", "Example GPU 8G"))],
+                 "node2: Example GPU 8G, 7680Mi, driver 580.196.7; node3: Example GPU 8G, 7680Mi, driver 580.196.7;"
+                 " Example GPU 8G, 7680Mi, driver 580.196.7", id="each-card"),
+    # Another driver's slice, and a device of another type, name no GPU.
+    pytest.param({"node2": {"gpu"}}, [_plugin_pod("node2", "False")],
+                 [_gpu_slice("node2", _CARD, driver="other.example.com"), _gpu_slice("node2", ("mig-0", "mig", "Example GPU 8G"))],
+                 CheckError(_NO_GPU.format("node2")), id="no-gpu-published"),
+    pytest.param({"node2": {"gpu"}, "node3": {"gpu"}}, [_plugin_pod("node2", "True"), _plugin_pod("node3", "False")],
+                 [_gpu_slice("node2", _CARD), _gpu_slice("node3", _CARD)],
+                 CheckError("gpu node node3: its DRA plugin's pod isn't Ready"), id="plugin-not-ready"),
+])
+def test_gpus_names_each_card_and_fails_a_gpu_node_that_publishes_none(roles, pods, slices, said) -> None:
+    """GPUs passes a gpu node with no card or no Ready plugin, names a card from another driver or of another type, or reads with no gpu node."""
+    calls = []
+
+    def kubectl(args, input=None):
+        calls.append(list(args))
+        return completed(args, {"items": pods if args[1] == "pods" else slices})
+
+    if isinstance(said, CheckError):
+        with pytest.raises(CheckError) as caught:
+            verify_gpu.check_gpus(kubectl, roles)
+        assert str(caught.value) == str(said)
+    else:
+        assert verify_gpu.check_gpus(kubectl, roles) == said
+    assert calls == ([] if said == "no gpu node" else [
+        ["get", "pods", "-n", "platform-gpu", "-l", "dra-driver-nvidia-gpu-component=kubelet-plugin", "-o", "json"],
+        ["get", "resourceslices.resource.k8s.io", "-o", "json"]])
