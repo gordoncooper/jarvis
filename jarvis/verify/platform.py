@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import subprocess
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -268,10 +269,31 @@ def core_namespaces(kubectl: Kubectl) -> set[str]:
     return {str((item.get("metadata") or {}).get("name")) for item in listed}
 
 
+def _pods_by_workload(kubectl: Kubectl) -> dict[str | None, list[dict]]:
+    """Every pod, by the workload that owns it as "<Kind> <namespace>/<name>" (its DaemonSet or StatefulSet, or the Deployment owning its ReplicaSet); None for the rest."""
+    def controller(meta: dict) -> tuple[object, object]:
+        ref = next((ref for ref in meta.get("ownerReferences") or [] if ref.get("controller")), {})
+        return ref.get("kind"), ref.get("name")
+
+    deployments = {}
+    for replica_set in items(kubectl(["get", "replicasets", "-A", "-o", "json"]), "list replicasets"):
+        meta = replica_set.get("metadata") or {}
+        if (owner := controller(meta))[0] == "Deployment":
+            deployments[(meta.get("namespace"), meta.get("name"))] = owner[1]
+    pods: dict[str | None, list[dict]] = defaultdict(list)
+    for pod in items(kubectl(["get", "pods", "-A", "-o", "json"]), "list pods"):
+        meta = pod.get("metadata") or {}
+        namespace, (kind, name) = meta.get("namespace"), controller(meta)
+        if kind == "ReplicaSet" and (namespace, name) in deployments:
+            kind, name = "Deployment", deployments[(namespace, name)]
+        pods[f"{kind} {namespace}/{name}" if kind in ("Deployment", "DaemonSet", "StatefulSet") else None].append(pod)
+    return pods
+
+
 def check_workloads(kubectl: Kubectl) -> None:
-    """Every Deployment, StatefulSet and DaemonSet in core's namespaces has rolled out, as kubectl rollout status judges it."""
+    """Every Deployment, StatefulSet and DaemonSet in core's namespaces has rolled out, as kubectl rollout status judges it, naming each of its pods not Ready with its node."""
     core = core_namespaces(kubectl)
-    waiting = []
+    pods, waiting = None, []
     for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
         meta = item.get("metadata") or {}
         namespace, name, kind = str(meta.get("namespace")), str(meta.get("name")), str(item.get("kind"))
@@ -279,8 +301,13 @@ def check_workloads(kubectl: Kubectl) -> None:
             continue
         proc = kubectl(["rollout", "status", f"{kind.lower()}/{name}", "-n", namespace, f"--timeout={ROLLOUT_TIMEOUT}"])
         if proc.returncode:
-            lines = [line for line in f"{proc.stdout}\n{proc.stderr}".splitlines() if line.strip()]
-            waiting.append(f"{kind} {namespace}/{name}: {'; '.join(lines)}")
+            # Each workload is one "; "-separated part, so jarvis node update's gate (update-node.yml) compares only its name.
+            lines = " ".join(line for line in f"{proc.stdout}\n{proc.stderr}".splitlines() if line.strip())
+            pods = _pods_by_workload(kubectl) if pods is None else pods
+            unready = sorted(f"{(pod.get('spec') or {}).get('nodeName') or 'unscheduled'}: {why}"
+                             for pod in pods[f"{kind} {namespace}/{name}"] if (why := _unready(pod)[0]))
+            detail = f" ({', '.join(unready)})" if unready else ""
+            waiting.append(f"{kind} {namespace}/{name}: {lines}{detail}")
     if waiting:
         raise CheckError("; ".join(waiting))
 
@@ -323,20 +350,26 @@ def _older_than(stamp: object, now: datetime, seconds: int) -> bool:
     return (now.astimezone(UTC) - created.astimezone(UTC)).total_seconds() > seconds
 
 
-def _pod_problem(pod: dict, now: datetime) -> str | None:
-    """Why a pod that should be running isn't: a crash loop, or too long without being Ready, with what its container waits on."""
+def _unready(pod: dict) -> tuple[str, object]:
+    """Why a pod that should be running isn't Ready, and since when; "" when it is, has finished or is going."""
     meta, status = pod.get("metadata") or {}, pod.get("status") or {}
     if meta.get("deletionTimestamp") or status.get("phase") in ("Succeeded", "Failed"):
-        return None
+        return "", None
     containers = [*(status.get("initContainerStatuses") or []), *(status.get("containerStatuses") or [])]
     waits = [str(reason) for each in containers if (reason := ((each.get("state") or {}).get("waiting") or {}).get("reason"))]
-    if "CrashLoopBackOff" in waits:
-        return "CrashLoopBackOff"
     ready = next((c for c in status.get("conditions") or [] if c.get("type") == "Ready"), {})
     since = ready.get("lastTransitionTime") or meta.get("creationTimestamp")
-    if ready.get("status") == "True" or not _older_than(since, now, NOT_READY_SECONDS):
-        return None
-    return waits[0] if waits else "Pending" if status.get("phase") == "Pending" else f"not Ready since {since}"
+    if "CrashLoopBackOff" in waits:
+        return "CrashLoopBackOff", since
+    if ready.get("status") == "True":
+        return "", since
+    return waits[0] if waits else "Pending" if status.get("phase") == "Pending" else f"not Ready since {since}", since
+
+
+def _pod_problem(pod: dict, now: datetime) -> str | None:
+    """Why a pod that should be running isn't: a crash loop, or too long without being Ready."""
+    why, since = _unready(pod)
+    return why if why == "CrashLoopBackOff" or (why and _older_than(since, now, NOT_READY_SECONDS)) else None
 
 
 def _unmade(workload: dict, now: datetime) -> str | None:
@@ -352,14 +385,16 @@ def _unmade(workload: dict, now: datetime) -> str | None:
 
 
 def check_pods(kubectl: Kubectl, now: datetime) -> None:
-    """Every pod runs and every workload can make its pods: core's that don't fail, and any other's warn."""
+    """Every pod but a core workload's runs, and every workload can make its pods: core's that don't fail, and any other's warn."""
     labelled = core_namespaces(kubectl)
     core = labelled | UNLABELLED_CORE
     ours, others = [], []
-    for pod in items(kubectl(["get", "pods", "-A", "-o", "json"]), "list pods"):
-        meta = pod.get("metadata") or {}
-        if why := _pod_problem(pod, now):
-            (ours if meta.get("namespace") in core else others).append(f"{meta.get('namespace')}/{meta.get('name')}: {why}")
+    for owner, pods in _pods_by_workload(kubectl).items():
+        for pod in pods:
+            meta = pod.get("metadata") or {}
+            # check_workloads judges the labelled namespaces' workloads, and their pods with them.
+            if not (owner and meta.get("namespace") in labelled) and (why := _pod_problem(pod, now)):
+                (ours if meta.get("namespace") in core else others).append(f"{meta.get('namespace')}/{meta.get('name')}: {why}")
     for workload in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
         meta = workload.get("metadata") or {}
         # check_workloads judges the labelled namespaces'.

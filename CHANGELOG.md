@@ -32,6 +32,11 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - App hosting's contract moves its grants and admission tables to `core/feature/app-hosting/GRANTS.md`.
 - `jarvis describe apps` shortens the table's applied revision to its version and 12 hex.
 - `jarvis describe` prints memory in GiB (`--json` keeps the object's quantity), and leaves out VolSync's cache claims.
+- `jarvis verify`'s `pod health` leaves the pods of a Deployment, DaemonSet or StatefulSet in a namespace labelled
+  `jarvis.io/layer` to `core workloads available`. Its line for a workload not rolled out joins kubectl's lines with a
+  space and names each of its pods not Ready, with its node and why, at once:
+  `(node1: CrashLoopBackOff, unscheduled: Pending)`. So `jarvis node update` no longer stops when such a pod, not Ready
+  before its first node, passes `pod health`'s five minutes mid-run.
 
 ## v0.10.0
 

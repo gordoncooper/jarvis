@@ -70,7 +70,8 @@ _STILL = "Warn of a jarvis verify FAIL from before this run"
 _NODES = "FAIL nodes Ready: cp-1 runs k3s v1.36.5+k3s1, and the env pins v1.36.6+k3s1: run jarvis up --env env-00"
 _CORE = "FAIL core workloads available: deployment/traefik in kube-system: timed out waiting for the condition"
 _GPUS = "FAIL GPUs: gpu node {} publishes no GPU: its driver isn't loaded"
-_ROLLOUT = "FAIL core workloads available: DaemonSet platform-gpu/plugin: {} of 2 updated pods are available"
+_ROLLOUT = ('FAIL core workloads available: DaemonSet platform-gpu/plugin: Waiting for daemon set "plugin" rollout to finish: {}'
+            " of 3 updated pods are available... error: timed out waiting for the condition ({})")
 
 
 @pytest.mark.parametrize(
@@ -83,11 +84,12 @@ _ROLLOUT = "FAIL core workloads available: DaemonSet platform-gpu/plugin: {} of 
         # The same check, failing for more than it did: this node's own workloads, not back yet.
         pytest.param(([_CORE], 1), ([_CORE + "; deployment/coredns in kube-system: timed out waiting for the condition"], 1),
                      True, None, id="the-same-check-failing-more"),
-        # GPUs failing for fewer nodes, and a rollout's count moving, as nodes come back.
+        # GPUs failing for fewer nodes, and a rollout's count and its pods moving, as nodes come back.
         pytest.param(([_GPUS.format("node2") + "; " + _GPUS.format("node3")[11:]], 1), ([_GPUS.format("node3")], 1), False,
                      "WARN jarvis verify still fails after localhost as it did before the first node: GPUs. Going on: this"
                      " node's update brought no new FAIL.", id="the-same-check-failing-less"),
-        pytest.param(([_ROLLOUT.format(0)], 1), ([_ROLLOUT.format(1)], 1), False, "WARN jarvis verify still fails after localhost"
+        pytest.param(([_ROLLOUT.format(1, "node2: not Ready since 2026-12-19T06:20:00Z, node3: Pending")], 1),
+                     ([_ROLLOUT.format(2, "node3: CrashLoopBackOff")], 1), False, "WARN jarvis verify still fails after localhost"
                      " as it did before the first node: core workloads available. Going on: this node's update brought no new FAIL.",
                      id="a-failures-detail-moving"),
         pytest.param((["PASS nodes Ready"], 0), ([_NODES], 1), True, None, id="a-new-fail"),
