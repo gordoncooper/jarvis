@@ -385,7 +385,7 @@ def _unmade(workload: dict, now: datetime) -> str | None:
 
 
 def check_pods(kubectl: Kubectl, now: datetime) -> None:
-    """Every pod but a core workload's runs, and every workload can make its pods: core's that don't fail, and any other's warn."""
+    """Every pod runs and every workload can make its pods, but the labelled namespaces' workloads and their pods, which check_workloads judges: core's that don't fail, and any other's warn."""
     labelled = core_namespaces(kubectl)
     core = labelled | UNLABELLED_CORE
     ours, others = [], []
