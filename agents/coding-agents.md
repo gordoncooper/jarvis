@@ -79,7 +79,7 @@ Every session is expected to have a view, and to make it easy to use:
 
 ## Report
 
-The PR body follows `.github/pull_request_template.md` and stays under about 400 words; the diff carries the detail. On a Renovate PR, Renovate owns the body, so an agent that pushes a fix puts the same sections in one PR comment, refreshed when it pushes again. Besides that comment and your answer to a review, post no PR comments. The hand-off is your final reply: give each PR's link and merge order, then two short parts:
+The PR body follows `.github/pull_request_template.md` and stays under about 400 words; the diff carries the detail. Its **Behaviour** gives `jarvis render`'s diff between `main` and the head for the sample env (`ci/tests/sample.py`), and any change in what `validate`, `verify`, `restore` or `drill` print or accept: a refactor's is empty, and CHANGELOG names each change an env or operator can see. A PR that removes a test names it under **Deleted and set aside**, from `pytest --collect-only -q` on `main` and on the head. On a Renovate PR, Renovate owns the body, so an agent that pushes a fix puts the same sections in one PR comment, refreshed when it pushes again. Besides that comment and your answer to a review, post no PR comments. The hand-off is your final reply: give each PR's link and merge order, then two short parts:
 
 - **For you:** what the owner must do, where, when and why, or "nothing beyond merging".
 - **Next:** the one next step you recommend, written as the brief for the next session.
