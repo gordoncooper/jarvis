@@ -38,7 +38,7 @@ Without the [render App](deploy.md#renovate-and-ci), every core or app PR waits 
 
 ## Nodes
 
-Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis site` prints `REBOOT PENDING on <host>` where a reboot is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do.
+Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis site` prints `REBOOT PENDING on <host>` where a reboot is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do. On a `gpu` node it is the one thing that moves the NVIDIA driver and the kernel, held between runs; `jarvis site` names their updates waiting.
 
 ### While a node reboots
 

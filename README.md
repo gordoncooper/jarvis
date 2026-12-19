@@ -11,7 +11,7 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 ## Requirements
 
 - Nodes: as [docs/nodes.md](docs/nodes.md) says, with one control-plane node: there is no high-availability control plane.
-- GPUs: a `gpu` node is labelled; nothing in core uses its GPU.
+- GPUs: NVIDIA cards on `gpu` nodes with Ubuntu's `-generic` kernel, with feature `gpu` ([its contract](core/feature/gpu/CONTRACT.md)); a hosted app asks for one by its memory.
 - A controller: macOS or Linux, amd64 or arm64, with `curl` and `git`.
 - GitHub, for the instance repository's CI and Renovate.
 
