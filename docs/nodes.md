@@ -39,6 +39,10 @@ Every edge node answers for the env's names, so `*.home.lan` should resolve to e
 
 Run `jarvis node prep` once for each node before the first `jarvis up`.
 
+## A GPU node
+
+A node with an NVIDIA card takes the `gpu` role, alone or beside others: `--node node4.home.lan:gpu` keeps it for GPU apps and the pods its roles need, and `node4.home.lan:workers,gpu` runs other pods too. With feature `gpu` listed, `jarvis up` installs the driver, says `REBOOT PENDING` and ends with two FAILs, `GPUs` and `core workloads available` on the GPU plugin, since the driver loads only at the next boot; `jarvis node update --env <env>` gives that reboot, and `jarvis verify` then lists each card. The node's driver and kernel move only with `jarvis node update` ([GPUs](../core/feature/gpu/CONTRACT.md)).
+
 ## Add a node
 
 1. Add it to `envs/<env>/inventory/hosts.yml`, where `<env>` is the env's name, with its roles:
@@ -50,8 +54,8 @@ Run `jarvis node prep` once for each node before the first `jarvis up`.
          node_roles: [workers, edge]
    ```
 
-2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`.
-3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node.
+2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`. It makes the env's Ansible user (`ssh_user`) on the node if that's another user.
+3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node. No `jarvis render` is needed: `flux/` doesn't read the inventory.
 
 ## A data disk
 
