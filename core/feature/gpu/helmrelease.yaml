@@ -13,12 +13,15 @@ spec:
     kind: OCIRepository
     name: dra-driver-nvidia-gpu
   # The chart's CRDs are compute domains', which are off, so switching the feature off leaves nothing behind.
+  # No wait: a new gpu host's plugin is Ready only after its first reboot, and verify's GPUs judges it.
   install:
     crds: Skip
+    disableWait: true
     remediation:
       retries: 3
   upgrade:
     crds: Skip
+    disableWait: true
     remediation:
       retries: 3
   values:

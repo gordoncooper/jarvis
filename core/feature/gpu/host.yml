@@ -37,7 +37,7 @@
       register: gpu_packages
       changed_when: false
       check_mode: false
-      when: gpu_install or gpu_holds.content is defined
+      when: gpu_holds.content is defined
 
     # What it held and keeps no more: everything once it is off, or the old branch's packages after a new one.
     - name: Record what it lets go
@@ -47,7 +47,6 @@
         _keep: "{{ _lines | select('match', gpu_kept) | map('split') | map('last') | list if gpu_install else [] }}"
         _kernel: "{{ _lines | select('match', '^\\S+ installed linux-meta ') | map('split') | map('last') | list }}"
       ansible.builtin.set_fact:
-        gpu_installed: "{{ _installed }}"
         gpu_undo: "{{ (gpu_holds.content | default('') | b64decode).split() | intersect(_installed) | difference(_keep) | sort }}"
         gpu_purge: "{{ (gpu_holds.content | default('') | b64decode).split() | intersect(_installed) | difference(_keep) | difference(_kernel) | sort }}"
 
@@ -56,11 +55,14 @@
         argv: "{{ ['apt-mark'] + gpu_lock + ['unhold'] + gpu_undo }}"
       when: gpu_undo | length > 0
 
+    # Check mode skips the unhold above, so the purge may change its holds.
     - name: Purge the driver it lets go
-      ansible.builtin.command:
-        argv: "{{ ['apt-get', 'purge', '-y'] + gpu_lock + gpu_purge }}"
-      environment:
-        DEBIAN_FRONTEND: noninteractive
+      ansible.builtin.apt:
+        name: "{{ gpu_purge }}"
+        state: absent
+        purge: true
+        allow_change_held_packages: true
+        lock_timeout: "{{ apt_lock_timeout }}"
       when: gpu_purge | length > 0
 
     - name: Delete its record of holds
@@ -70,16 +72,15 @@
       when: not gpu_install
 
     - name: Install NVIDIA's driver
-      vars:
-        _missing: >-
-          {{ ['linux-modules-nvidia-' ~ gpu_branch ~ '-open-generic', 'nvidia-headless-no-dkms-' ~ gpu_branch ~ '-open',
-              'nvidia-utils-' ~ gpu_branch] | difference(gpu_installed) | sort }}
-      ansible.builtin.command:
-        argv: "{{ ['apt-get', 'install', '-y', '--no-install-recommends'] + gpu_lock + _missing }}"
-      environment:
-        DEBIAN_FRONTEND: noninteractive
+      ansible.builtin.apt:
+        name:
+          - "linux-modules-nvidia-{{ gpu_branch }}-open-generic"
+          - "nvidia-headless-no-dkms-{{ gpu_branch }}-open"
+          - "nvidia-utils-{{ gpu_branch }}"
+        install_recommends: false
+        lock_timeout: "{{ apt_lock_timeout }}"
       register: gpu_installing
-      when: gpu_install and _missing | length > 0
+      when: gpu_install
 
     - name: Read the packages it keeps
       ansible.builtin.command:
@@ -124,7 +125,7 @@
         msg: >-
           REBOOT PENDING on {{ inventory_hostname }}: NVIDIA's driver is installed, and loads at the next boot.
           Run jarvis node update --env {{ jarvis_env }}.
-      when: gpu_installing is changed
+      when: gpu_installing is changed and not ansible_check_mode
 
     - name: Read the updates its holds keep back
       ansible.builtin.command:
