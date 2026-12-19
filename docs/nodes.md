@@ -54,8 +54,8 @@ A node with an NVIDIA card takes the `gpu` role, alone or beside others: `--node
          node_roles: [workers, edge]
    ```
 
-2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`.
-3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node.
+2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`. It makes the env's Ansible user (`ssh_user`) on the node if that's another user.
+3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node. No `jarvis render` is needed: `flux/` doesn't read the inventory.
 
 ## A data disk
 
