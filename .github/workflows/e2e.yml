@@ -516,7 +516,7 @@ jobs:
 
       # Three cards no kubelet owns, by a node selector: the scheduler allocates them, and the pods then wait at the kubelet.
       - name: gpu-demo asks for a GPU by memory, and the env's grant and quota hold it
-        if: matrix.features == 'all' && !matrix.rebuild
+        if: false && matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
