@@ -57,6 +57,7 @@ ROWS: dict[str, Row] = {
                        render="jarvis.apps.values:rendered", verify="jarvis.verify.apps:apps_checks",
                        smoke="jarvis.verify.smoke:admission_probes", secrets="jarvis.secrets.mint:app_credentials",
                        namespaces="jarvis.verify.apps:app_namespaces", describe="jarvis.apps.describe:apps"),
+    "gpu": Row(verify="jarvis.verify.gpu:gpu_checks", describe="jarvis.describe.gpu:gpus"),
     "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
 }
 
