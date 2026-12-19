@@ -28,7 +28,7 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 ## Turn it on
 
 1. Give each GPU host the `gpu` role in `inventory/hosts.yml`, add `gpu` to `features`, render, commit and push.
-2. `jarvis up`: each `gpu` host gets the driver, and `REBOOT PENDING`.
+2. `jarvis up`: each `gpu` host gets the driver and `REBOOT PENDING`, and `GPUs` FAILs until step 3's reboot.
 3. `jarvis node update`: each reboots into it, and `jarvis verify` lists every card.
 
 ## Turn it off

@@ -42,8 +42,8 @@ def check_gpus(kubectl: Kubectl, roles: dict[str, set[str]]) -> str:
     published = cards(slices).values()
     found = {node: [f"{card['card']}, {card['memory']}, driver {card['driver']}" for card in published if card["node"] == node]
              for node in nodes}
-    problems = [f"gpu node {node} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, or a module that"
-                " doesn't match its libraries)" if not found[node] else f"gpu node {node}: its DRA plugin's pod isn't Ready"
+    problems = [f"gpu node {node} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, a kernel core"
+                " installs no driver for, or a module that doesn't match its libraries)" if not found[node] else f"gpu node {node}: its DRA plugin's pod isn't Ready"
                 for node in nodes if not found[node] or node not in ready]
     if problems:
         raise CheckError("; ".join(problems))

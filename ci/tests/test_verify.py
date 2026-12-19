@@ -1028,8 +1028,8 @@ def _plugin_pod(node: str, ready: str) -> dict:
 
 
 _CARD = ("gpu-0", "gpu", "Example GPU 8G")
-_NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, or a module that doesn't match"
-           " its libraries)")
+_NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, a kernel core installs no driver"
+           " for, or a module that doesn't match its libraries)")
 
 
 @pytest.mark.parametrize(("roles", "pods", "slices", "said"), [

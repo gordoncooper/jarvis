@@ -15,6 +15,17 @@ from conftest import require_cli
 
 GPU_HOST = ANSIBLE_DIR.parents[1] / "core" / "feature" / "gpu" / "host.yml"
 
+
+def _fake_apt(task: dict) -> dict:
+    """The apt module reads python-apt, not apt-get, so the step's apt tasks run the fake's apt-get with the same names."""
+    apt = task.pop("ansible.builtin.apt", None)
+    if apt is None:
+        return task
+    verb = "purge" if apt.get("state") == "absent" else "install"
+    return {**task, "vars": {**task.get("vars", {}), "_names": apt["name"]},
+            "ansible.builtin.command": {"argv": f"{{{{ ['apt-get', '{verb}', '-y'] + _names }}}}"},
+            "changed_when": f"'Setting up' in {task['register']}.stdout" if "register" in task else True}
+
 # One host's packages: dpkg's (name -> [want, source]) and the archive's (name -> [source, depends, has an update]).
 _FAKE = r"""
 import json, os, sys
@@ -35,11 +46,16 @@ elif tool == "apt-mark":
     for name in words[1:]:
         dpkg[name][0] = "hold" if words[0] == "hold" else "install"
 elif words[0] == "install" and "-s" in args:
-    print("".join(f"Inst {name} [1] (2 Ubuntu:26.04/resolute-updates [amd64])\n" for name in words[1:] if archive[name][2]), end="")
+    # As apt does, a held update lists what it brings in too, such as a new kernel's image.
+    updates = [name for name in words[1:] if archive[name][2]]
+    news = [each for name in updates for each in archive[name][1] if each not in dpkg]
+    print("".join(f"Inst {name} [1] (2 Ubuntu:26.04/resolute-updates [amd64])\n" for name in updates + news), end="")
 elif words[0] == "install":
     wanted = list(words[1:])
     while wanted:
         name = wanted.pop()
+        if name not in dpkg:
+            print(f"Setting up {name}")
         dpkg.setdefault(name, ["install", archive[name][0]])
         wanted += [each for each in archive[name][1] if each not in dpkg]
 elif words[0] == "purge":
@@ -55,6 +71,7 @@ DRIVER = "nvidia-graphics-drivers-580-server"
 MODULES = "linux-modules-nvidia-580-server-open-generic"
 ABI_MODULES = "linux-modules-nvidia-580-server-open-7.0.0-48-generic"
 FIRMWARE = "nvidia-firmware-580-server-580.196.07"
+NEW_IMAGE = "linux-image-7.0.0-49-generic"
 # Ubuntu's archive as the three packages pull it (no recommends), less two libraries from other sources.
 ARCHIVE = {
     MODULES: ["linux-restricted-modules", [ABI_MODULES], False],
@@ -68,7 +85,8 @@ ARCHIVE = {
     "nvidia-utils-580-server": [DRIVER, ["libnvidia-compute-580-server"], False],
     "libpciaccess0": ["libpciaccess", [], False],
     "linux-generic": ["linux-meta", ["linux-image-generic"], True],
-    "linux-image-generic": ["linux-meta", [], True],
+    "linux-image-generic": ["linux-meta", [NEW_IMAGE], True],
+    NEW_IMAGE: ["linux-signed", [], False],
     "tmux": ["tmux", [], True],
 }
 KERNEL = {"linux-generic": ["install", "linux-meta"], "linux-image-generic": ["install", "linux-meta"],
@@ -76,7 +94,7 @@ KERNEL = {"linux-generic": ["install", "linux-meta"], "linux-image-generic": ["i
 # What it holds on a gpu host: the driver's source, the modules' metapackage and the kernel's, none named for a version or ABI.
 KEPT = ["libnvidia-compute-580-server", "linux-generic", "linux-image-generic", MODULES, "nvidia-headless-no-dkms-580-server-open",
         "nvidia-kernel-common-580-server", "nvidia-kernel-source-580-server-open", "nvidia-utils-580-server"]
-INSTALL = f"apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=600 {MODULES} nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server"
+INSTALL = f"apt-get install -y {MODULES} nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server"
 READS = ["uname -r", r"dpkg-query -W -f=${db:Status-Want} ${db:Status-Status} ${source:Package} ${Package}\n"]
 
 
@@ -93,10 +111,11 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
         own = {"nvidia-utils-580-server": ["hold", DRIVER]} if name == "wk-1" else {}
         (tmp_path / name / "host.json").write_text(json.dumps({"kernel": kernel, "dpkg": {**KERNEL, **own}, "archive": ARCHIVE}),
                                                   encoding="utf-8")
-    step = tmp_path / "host.yml"
-    step.write_text(GPU_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/")
-                    .replace("owner: root", f"owner: {getpass.getuser()}")
-                    .replace("group: root", f"group: {grp.getgrgid(os.getgid()).gr_name}"), encoding="utf-8")
+    [block] = yaml.safe_load(GPU_HOST.read_text(encoding="utf-8").replace("/etc/", f"{tmp_path}/{{{{ inventory_hostname }}}}/etc/")
+                             .replace("owner: root", f"owner: {getpass.getuser()}")
+                             .replace("group: root", f"group: {grp.getgrgid(os.getgid()).gr_name}"))
+    (step := tmp_path / "host.yml").write_text(yaml.safe_dump([{**block, "block": [_fake_apt(task) for task in block["block"]]}]),
+                                               encoding="utf-8")
     [play] = [play for play in load_ansible("site.yml") if play["name"] == "Feature host steps"]
     host_file = f"{tmp_path}/{{{{ inventory_hostname }}}}/host.json"
     (play_file := tmp_path / "play.yml").write_text(yaml.safe_dump([{
@@ -126,7 +145,7 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
     waits = "gpu host {}: 3 held updates wait for jarvis node update: libnvidia-compute-580-server, linux-generic, linux-image-generic"
     reboot = "REBOOT PENDING on {}: NVIDIA's driver is installed, and loads at the next boot. Run jarvis node update --env env-00."
     first, calls, lines = site(True, "gpu-1\ngpu-2\nlow-1")
-    assert calls == {**{name: [*READS, INSTALL, READS[1], hold, simulate] for name in ("gpu-1", "gpu-2")},
+    assert calls == {**{name: [READS[0], INSTALL, READS[1], hold, simulate] for name in ("gpu-1", "gpu-2")},
                      "low-1": READS[:1], "wk-1": []}
     warned = ("WARN gpu host low-1 runs kernel 7.0.0-48-lowlatency: core installs NVIDIA's driver only for the -generic flavour."
               " Going on without it.")
@@ -137,15 +156,15 @@ def test_the_gpu_host_step_installs_holds_and_undoes_itself(tmp_path: Path) -> N
     assert first == {"gpu-1": 4, "gpu-2": 4, "low-1": 0, "wk-1": 0}
 
     again, calls, lines = site(True, "gpu-1\ngpu-2\nlow-1")
-    assert (again, calls["gpu-1"]) == ({name: 0 for name in hosts}, [*READS, READS[1], simulate])
+    assert (again, calls["gpu-1"]) == ({name: 0 for name in hosts}, [*READS, INSTALL, READS[1], simulate])
     assert lines == {"gpu-1": [waits.format("gpu-1")], "gpu-2": [waits.format("gpu-2")], "low-1": [warned], "wk-1": []}
 
-    purge = "apt-get purge -y -o DPkg::Lock::Timeout=600 " + " ".join(name for name in KEPT if ARCHIVE[name][0] != "linux-meta")
+    purge = "apt-get purge -y " + " ".join(name for name in KEPT if ARCHIVE[name][0] != "linux-meta")
     # The kernel's metapackages stay, and so do the driver's dependencies, for apt autoremove.
     gone = {name: ["install", ARCHIVE[name][0]] for name in ("linux-generic", "linux-image-generic", FIRMWARE, "libpciaccess0", "tmux")}
     undo = [READS[1], "apt-mark -o DPkg::Lock::Timeout=600 unhold " + " ".join(KEPT), purge]
     # gpu-2 loses its role, then the feature goes; gpu-2's second undo is a run with nothing to undo.
-    for listed, undone, kept in ((True, "gpu-2", {"gpu-1": [*READS, READS[1], simulate], "low-1": READS[:1]}), (False, "gpu-1", {})):
+    for listed, undone, kept in ((True, "gpu-2", {"gpu-1": [*READS, INSTALL, READS[1], simulate], "low-1": READS[:1]}), (False, "gpu-1", {})):
         off, calls, _ = site(listed, "gpu-1\nlow-1")
         assert (off, calls) == ({name: 3 if name == undone else 0 for name in hosts},
                                 {name: [] for name in hosts} | kept | {undone: undo})
