@@ -7,6 +7,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.11.1
+
 ### Added
 
 - `flux_git_try_ref` tries changes on an env before merging them: while it is set, the env's root source follows that
@@ -16,6 +18,11 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   ref than `flux_git_ref`, `describe`'s brief shows `Follows`, and `verify`'s `Flux Ready` WARNs with the way back,
   since merges to `flux_git_ref`'s branch, Renovate's included, don't reach the env. `doctor` checks the ref `up` reads,
   and names both ways out when it isn't on the remote.
+
+### Upgrading
+
+No steps beyond the pin and its render: an env without `flux_git_try_ref` renders only the new core pin in
+`flux/sync.yaml`, and an installed `v0.10.0` or `v0.11.0` CLI needs no reinstall.
 
 ## v0.11.0
 
