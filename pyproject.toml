@@ -2,7 +2,7 @@
 # A core release is its git tag, which `jarvis --version` reads from the install record, so the version stays 0.
 # uv builds it with its own backend, at any uv of mise.toml's minor, so building it fetches nothing.
 [build-system]
-requires = ["uv_build>=0.13.10,<0.14"]
+requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"
 
 [project]
