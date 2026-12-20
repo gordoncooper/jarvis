@@ -593,7 +593,7 @@ def _retry() -> dict[str, Any]:
     return {"disableWait": True, "strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
 
 
-def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None, release: str | None = None) -> list[dict[str, Any]]:
+def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None, release_name: str | None = None) -> list[dict[str, Any]]:
     """An app's chart: its source, values and release (named for its folder, so its objects' names are its file's), kept in flux-system."""
     name = f"app-{app}"
     meta = {"name": name, "namespace": "flux-system"}
@@ -608,7 +608,7 @@ def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] 
         "kind": "HelmRelease",
         "metadata": {**meta, "annotations": _VERBATIM},
         "spec": {
-            "interval": "10m", "releaseName": release or app, "serviceAccountName": name, "targetNamespace": name, "storageNamespace": name,
+            "interval": "10m", "releaseName": release_name or app, "serviceAccountName": name, "targetNamespace": name, "storageNamespace": name,
             "chartRef": {"kind": "OCIRepository", "name": name}, "install": _retry(), "upgrade": _retry(),
             "valuesFrom": [{"kind": "ConfigMap", "name": f"{name}-values"}], "postRenderers": [_KEEP_VOLUMES],
             **({"values": env_values} if env_values else {}),

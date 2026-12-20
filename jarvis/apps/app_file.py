@@ -37,14 +37,14 @@ def name_problem(name: str) -> str:
 
 
 def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None,
-                 network: dict[str, str] | None = None, app: str | None = None) -> list[str]:
+                 network: dict[str, str] | None = None, source: str | None = None) -> list[str]:
     """Every problem with one app folder, or none; given the env's chart values, k3s release and network ConfigMap, as the env runs it.
 
-    app is the folder's own name in the apps repository, where the env runs it as a copy under folder's name."""
+    source is the folder's own name in the apps repository, where the env runs it as a copy under folder's name."""
     folder = Path(folder)
     if not folder.is_dir():
         return [f"{folder}: not a folder"]
-    name, own = folder.name, app or folder.name
+    name, own = folder.name, source or folder.name
     errors: list[str] = []
     if problem := name_problem(name):
         errors.append(f"{name}: {problem}")
