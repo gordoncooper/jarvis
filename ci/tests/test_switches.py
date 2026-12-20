@@ -90,7 +90,7 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
                      id="apps-listed"),
         pytest.param(("app-hosting",), "apps", {"apps": {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}}},
                      "apps.hello-web.grants.0: 'trust' is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet',"
-                     " 'lan-all']", id="unknown-grant"),
+                     " 'lan-all', 'gpu']", id="unknown-grant"),
         pytest.param(("alerts",), "alerts", _MALFORMED, f"invalid YAML: {yaml_error(_MALFORMED)}", id="malformed-settings"),
         pytest.param(("alerts",), "alerts", "provider: discord\n",
                      "(top level): Additional properties are not allowed ('provider' was unexpected)", id="unknown-settings-key"),

@@ -322,6 +322,13 @@ spec:
             (request.userInfo.username in ['system:serviceaccount:kube-system:persistent-volume-binder', 'system:kube-controller-manager'] ||
              (oldObject != null && has(oldObject.spec.volumeName) && oldObject.spec.volumeName == s.volumeName)))))
       message: "an app's PVCs and claim templates set no volumeName, dataSource or dataSourceRef; the volume binder binds them"
+    # A GPU comes only through core's claim: app-gpu (../gpu.yaml) replaces nvidia.com/gpu where the App asks for gpu.
+    - expression: >-
+        variables.containers.all(c, ![c.?resources.?limits.orValue({}), c.?resources.?requests.orValue({})].exists(r,
+          'nvidia.com/gpu' in r || r.exists(k, k.startsWith('deviceclass.resource.kubernetes.io/'))))
+      message: >-
+        an app's container asks for a GPU only as nvidia.com/gpu: 1 in an app whose file asks for gpu, which core turns
+        into its claim; none is left after, and no container asks for a device class's own resource
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -483,6 +490,8 @@ spec:
       message: "grant: host network and host ports need the env's grant host-network"
     - expression: "!variables.usesHostPath || variables.grants[?'hosting.jarvis.io/host-path'].orValue('') == 'true'"
       message: "grant: hostPath volumes need the env's grant host-path"
+    - expression: "size(variables.podSpec.?resourceClaims.orValue([])) == 0 || variables.grants[?'hosting.jarvis.io/gpu'].orValue('') == 'true'"
+      message: "grant: a pod's resource claim needs the env's grant gpu"
     # A route with no hostnames takes its listener's: every name on the apps door.
     - expression: >-
         object.kind != 'HTTPRoute' ||

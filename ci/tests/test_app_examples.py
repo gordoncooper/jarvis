@@ -1,4 +1,4 @@
-"""The jarvis-apps examples env-00 lists (a snapshot in fixtures/app-hosting/jarvis-apps) against jarvis/apps/check.py, the env's wiring, env-schema and admission."""
+"""The jarvis-apps apps (a snapshot in fixtures/app-hosting/jarvis-apps: the examples env-00 lists, and gpu-demo) against jarvis/apps/check.py, the env's wiring, env-schema and admission."""
 
 from __future__ import annotations
 
@@ -11,7 +11,17 @@ import yaml
 from jarvis.apps import values as _apps
 from jarvis.apps.app_file import chart_objects, check_folder
 from jarvis.schema import env as env_schema
-from support import PASS, REPO_ROOT, app_deploy, app_doc, app_mutated, copy_sample, run_admission, sample_root
+from support import (
+    FILE_FAILS,
+    PASS,
+    REPO_ROOT,
+    app_deploy,
+    app_doc,
+    app_mutated,
+    copy_sample,
+    run_admission,
+    sample_root,
+)
 
 EXAMPLES = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "jarvis-apps"
 APPS = ["hello-web", "notes", "lan-demo"]
@@ -53,9 +63,9 @@ def _admission_env(values: dict) -> dict[str, tuple[dict, list[str]]]:
     return {app: (app_doc(EXAMPLES, app), _apps.grants_for(values, app)) for app in APPS}
 
 
-@pytest.mark.parametrize("app", APPS)
+@pytest.mark.parametrize("app", [*APPS, "gpu-demo"])
 def test_app_check_passes_each_example(app: str) -> None:
-    """Each example app file and its objects pass app-check."""
+    """Each app file and its objects pass app-check."""
     assert check_folder(EXAMPLES / app) == []
 
 
@@ -75,6 +85,18 @@ def test_examples_pass_admission_with_the_env_line(tmp_path: Path) -> None:
     env = _admission_env(values)
     docs = [doc for app in APPS for doc in _objects(app)]
     run_admission(tmp_path, env, "granted", None, [(doc, PASS) for doc in app_mutated(env, docs)])
+
+
+def test_gpu_demo_passes_admission_once_core_makes_its_claim(tmp_path: Path) -> None:
+    """gpu-demo is refused with the grant gpu once app-priority and app-gpu have run, or admitted as it ships."""
+    env = {"gpu-demo": (app_doc(EXAMPLES, "gpu-demo"), ["gpu"])}
+    docs = app_deploy(EXAMPLES, "gpu-demo")
+    claimed = app_mutated(env, docs)
+    assert [doc["spec"]["template"]["spec"]["resourceClaims"] for doc in claimed] == [
+        [{"name": "gpu", "resourceClaimTemplateName": "gpu-16g"}]] * 2
+    for doc in docs:
+        doc["metadata"]["name"] += "-as-shipped"
+    run_admission(tmp_path, env, "gpu-demo", None, [*((doc, PASS) for doc in claimed), *((doc, FILE_FAILS) for doc in docs)])
 
 
 def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> None:

@@ -8,3 +8,4 @@ resources:
   - grant-revoke.yaml
   - baseline.yaml
   - file.yaml
+  - gpu-quota.yaml

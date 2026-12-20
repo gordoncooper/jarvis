@@ -20,6 +20,15 @@ TENANT = "system:serviceaccount:flux-system:app-hello-web"
 TENANT_REFUSAL = "ValidatingAdmissionPolicy 'app-tenant' with binding 'app-tenant' denied request"
 
 
+# app-file's answer in an app namespace whose App is gone.
+NO_PARAMS = ("ValidatingAdmissionPolicy 'app-file' with binding 'app-file' denied request: failed to configure binding: no params"
+             " found for policy binding with `Deny` parameterNotFoundAction")
+# app-file's answer to a pod asking for nvidia.com/gpu.
+GPU_REFUSAL = ("pods \"smoke\" is forbidden: ValidatingAdmissionPolicy 'app-file' with binding 'app-file' denied request: an app's"
+               " container asks for a GPU only as nvidia.com/gpu: 1 in an app whose file asks for gpu, which core turns into its"
+               " claim; none is left after, and no container asks for a device class's own resource")
+
+
 class Cluster:
     """Just enough API server for the probes: kubectl argv in, CompletedProcess out; records each call and each change."""
 
@@ -31,6 +40,7 @@ class Cluster:
         self.reads = 0
         self.plain_rc, self.bad_rc = 0, 1
         self.bad_stderr = 'admission webhook denied: grant: anything beyond Pod Security restricted needs the env\'s "x: privileged"'
+        self.gpu_rc, self.gpu_stderr = 1, GPU_REFUSAL
         self.dry_runs: list[dict] = []
         # Each dry run's refusal in turn, "" admitting; None alternates plain and risky as above.
         self.refusals: list[str] | None = None
@@ -91,6 +101,8 @@ class Cluster:
         if args[:2] == ["create", "--dry-run=server"]:
             body = json.loads(input)
             self.dry_runs.append(body)
+            if "nvidia.com/gpu" in json.dumps(body):
+                return completed(args, "" if self.gpu_rc else "pod/x", returncode=self.gpu_rc, stderr=self.gpu_stderr if self.gpu_rc else "")
             if self.refusals is not None:
                 err = self.refusals.pop(0) if self.refusals else ""
                 return completed(args, "" if err else "pod/x", returncode=1 if err else 0, stderr=err)
@@ -228,7 +240,8 @@ def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, con
     cluster = Cluster()
     cluster.container = container
     smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
-    assert cluster.dry_runs == [_copy("app-hello-web", **container), _copy("app-hello-web", securityContext=risky)]
+    assert cluster.dry_runs == [_copy("app-hello-web", **container), _copy("app-hello-web", securityContext=risky),
+                                _copy("app-hello-web", **container, resources={"limits": {"nvidia.com/gpu": "1"}})]
     assert cluster.tenant_runs == [(TENANT, "app-hello-web", "ClusterIP"), (TENANT, "app-hello-web", "LoadBalancer")]
 
 
@@ -242,6 +255,13 @@ def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, con
                      id="refused-for-another-rule"),
         pytest.param(smoke.probe_admission, {"plain_rc": 1},
                      "a copy of running pod app-hello-web/hello-web-abc was refused: denied: other", id="copy-refused"),
+        # A gone App's answer, which is no API server still starting: one dry run, not a wait.
+        pytest.param(smoke.probe_admission, {"refusals": [NO_PARAMS]},
+                     f"a copy of running pod app-hello-web/hello-web-abc was refused: {NO_PARAMS}", id="copy-refused-for-no-app"),
+        pytest.param(smoke.probe_admission, {"gpu_rc": 0},
+                     "app-hello-web admitted a pod asking for nvidia.com/gpu outside core's claim", id="gpu-admitted"),
+        pytest.param(smoke.probe_admission, {"gpu_stderr": "denied: some other rule"},
+                     "app-hello-web refused the nvidia.com/gpu pod, but not app-file: denied: some other rule", id="gpu-refused-for-another-rule"),
         pytest.param(smoke.probe_admission, {"tenant_rc": {"ClusterIP": 0, "LoadBalancer": 0}},
                      "app-hello-web's tenant was admitted a LoadBalancer, which only core makes", id="tenant-loadbalancer-admitted"),
         pytest.param(smoke.probe_admission, {"tenant_stderr": "denied: other"},
@@ -276,7 +296,8 @@ def test_admission_waits_for_the_api_server_to_set_up_its_policies(tmp_path: Pat
     cluster.refusals = [UNSET, UNSET, "", cluster.bad_stderr]
     smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
     plain = _copy("app-hello-web")
-    assert cluster.dry_runs == [plain] * 3 + [_copy("app-hello-web", securityContext={"privileged": True, "allowPrivilegeEscalation": True})]
+    assert cluster.dry_runs == [plain] * 3 + [_copy("app-hello-web", securityContext={"privileged": True, "allowPrivilegeEscalation": True}),
+                                              _copy("app-hello-web", resources={"limits": {"nvidia.com/gpu": "1"}})]
     cluster = Cluster()
     cluster.refusals = [UNSET] * 40
     with pytest.raises(CheckError) as raised:
@@ -288,7 +309,7 @@ def test_admission_picks_a_risk_the_env_does_not_grant(tmp_path: Path) -> None:
     """The risky copy takes a risk the env does not grant the app; an app holding every grant warns."""
     cluster = Cluster()
     smoke.probe_admission(_ctx(tmp_path, cluster, APPS + "    grants:\n      - privileged\n"))
-    plain, risky = cluster.dry_runs
+    plain, risky, _gpu = cluster.dry_runs
     assert risky == {**plain, "spec": {**plain["spec"], "hostNetwork": True}}
     every = APPS + "    grants:\n" + "".join(f"      - {grant}\n" for grant, _ in smoke.RISKY)
     cluster = Cluster()
@@ -317,8 +338,8 @@ def test_core_admission_wants_each_copy_refused_for_its_own_reason(tmp_path: Pat
         pytest.param([], [], id="core-only"),
         # Alerts brings no probe.
         pytest.param(["alerts", "app-dns"], ["smoke: a new HTTPRoute name answers at App DNS"], id="app-dns"),
-        pytest.param(["app-hosting"], ["smoke: app admission admits a running pod's copy and refuses an ungranted risk and a tenant"
-                                       " LoadBalancer"], id="app-hosting"),
+        pytest.param(["app-hosting"], ["smoke: app admission admits a running pod's copy and refuses an ungranted risk, a GPU outside"
+                                       " a claim and a tenant LoadBalancer"], id="app-hosting"),
     ],
 )
 def test_a_listed_feature_brings_its_probe(tmp_path: Path, listed: list[str], labels: list[str]) -> None:

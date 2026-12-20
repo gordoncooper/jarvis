@@ -173,6 +173,8 @@ def asks(spec: dict[str, Any], grant: str) -> bool:
         return value.split(" ")[0] in _ports(spec)
     if kind == "provide":
         return value.split(" ")[0] in _needs(spec)
+    if kind == "gpu":
+        return "gpu" in spec
     return False
 
 
@@ -181,6 +183,8 @@ def unopened(spec: dict[str, Any], grants: list[str]) -> tuple[list[str], list[s
     risky = spec.get("risky") or {}
     refused = [f"asks for risky.{field}, which the env does not grant: add grant {grant}, or pin a version that does not ask for it"
                for grant, field in RISKY.items() if risky.get(field) is True and grant not in grants]
+    if "gpu" in spec and "gpu" not in grants:
+        refused.append("asks for a GPU, which the env does not grant: add grant gpu, or pin a version that does not ask for one")
     egress = (spec.get("network") or {}).get("egress") or {}
     closed = ["asks for the internet (egress.internet), which stays closed until the env grants internet"] if (
         egress.get("internet") is True and "internet" not in grants) else []
@@ -236,6 +240,7 @@ def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dic
         "app_name": app,
         "quote": '"',
         **{f"app_grant_{key.replace('-', '_')}": value for key, value in grants.items() if key != "apps-domain"},
+        "app_gpu_devices": "1" if grants["gpu"] == "true" else "0",
         "apps_git_repo_url": str(settings[REPOSITORY]),
         "app_ref": app_ref(data, app),
     }
@@ -251,7 +256,7 @@ def grant_data(data: dict[str, Any], app: str, dns_suffix: str) -> dict[str, str
     grants = grants_for(data, app)
     return {
         "apps-domain": f"apps.{dns_suffix}",
-        **{grant: _flag(grant in grants) for grant in RISKY},
+        **{grant: _flag(grant in grants) for grant in (*RISKY, "gpu")},
     }
 
 

@@ -31,9 +31,11 @@ from support import (
     app_pod,
     app_route,
     app_wiring,
+    flux_built,
     hook_in_linked_worktree,
     kyverno_generated,
     run_admission,
+    sample_root,
     yaml_docs,
 )
 
@@ -84,6 +86,8 @@ ENV = {
     "ungranted": (app_doc(APPS, "ungranted", risky={"privileged": True}), []),
     "lan": (app_doc(APPS, "lan", network={"ports": [{"name": "https", "service": "lan", "port": 8443, "protocol": "TCP"}]}),
             ["lan-port https 8443"]),
+    "model": (app_doc(APPS, "model", gpu={"memory": "16G"}), ["gpu"]),
+    "anycard": (app_doc(APPS, "anycard", gpu={}), ["gpu"]),
 }
 
 
@@ -199,6 +203,59 @@ def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
         (app_pod("other-class", "web-demo", priorityClassName="high"), FILE_FAILS),
         (app_pod("no-class", "web-demo", priorityClassName=None), FILE_FAILS),
     ])
+
+
+def _gpu_container(**resources: object) -> dict:
+    return {**_container(), "name": "gpu", "resources": resources}
+
+
+def test_a_gpu_comes_only_through_cores_claim_and_the_envs_grant(tmp_path: Path) -> None:
+    """A container keeps nvidia.com/gpu or names a device class's own resource, or a pod holds a claim the env doesn't grant."""
+    claim = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "gpu-16g"}]}
+    run_admission(tmp_path, ENV, "gpu", None, [
+        (app_pod("claimed", "model", containers=[_gpu_container(claims=[{"name": "gpu"}])], **claim), PASS),
+        (app_pod("claimed-ungranted", "web-demo", containers=[_gpu_container(claims=[{"name": "gpu"}])], **claim), GRANT_FAILS),
+        (app_pod("marker-left", "model", containers=[_gpu_container(limits={"nvidia.com/gpu": "1"})]), FILE_FAILS),
+        (app_pod("marker-unasked", "web-demo", containers=[_gpu_container(requests={"nvidia.com/gpu": "1"})]), FILE_FAILS),
+        (app_pod("device-class", "model", containers=[_gpu_container(limits={"deviceclass.resource.kubernetes.io/gpu.nvidia.com": "1"})]),
+         FILE_FAILS),
+        (app_pod("init-marker", "model", initContainers=[_gpu_container(limits={"nvidia.com/gpu": "1"})]), FILE_FAILS),
+    ])
+
+
+def _claimed(doc: dict, template: str) -> dict:
+    """doc as app-gpu leaves it: its gpu container's nvidia.com/gpu its claim from template, and the dedicated taint tolerated."""
+    doc = copy.deepcopy(doc)
+    pod = doc["spec"]["jobTemplate"]["spec"]["template"]["spec"] if doc["kind"] == "CronJob" else doc["spec"]["template"]["spec"]
+    resources = pod["containers"][1]["resources"]
+    for kind in ("limits", "requests"):
+        resources.get(kind, {}).pop("nvidia.com/gpu", None)
+    resources["claims"] = [{"name": "gpu"}]
+    pod["resourceClaims"] = [{"name": "gpu", "resourceClaimTemplateName": template}]
+    pod["tolerations"] = [*pod.get("tolerations", []), {"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}]
+    return doc
+
+
+def test_app_gpu_turns_the_marker_into_cores_claim(tmp_path: Path) -> None:
+    """app-gpu leaves nvidia.com/gpu: 1 on a GPU app's workload, names another template, keeps it off a gpu-only node or changes it twice, or rewrites an app with no ask, an ask for two, or VolSync's mover."""
+    marked = {"containers": [_container(), _gpu_container(limits={"nvidia.com/gpu": "1", "memory": "64Mi"}, requests={"nvidia.com/gpu": 1})],
+              "tolerations": [{"key": "example.org/spot", "operator": "Exists"}]}
+    workloads = [_workload(kind, kind.lower(), "model", **marked) for kind in ("Deployment", "StatefulSet", "Job", "CronJob")]
+    model, anycard, web = ({app: ENV[app]} for app in ("model", "anycard", "web-demo"))
+    claimed = app_mutated(model, workloads, names=("app-gpu",))
+    assert claimed == [_claimed(doc, "gpu-16g") for doc in workloads]
+    # A chart's upgrade puts its ask back on a workload app-gpu has changed: the same claim, toleration and nothing else.
+    again = copy.deepcopy(claimed[0])
+    again["spec"]["template"]["spec"]["containers"][1]["resources"]["limits"]["nvidia.com/gpu"] = "1"
+    assert app_mutated(model, [again], names=("app-gpu",)) == [claimed[0]]
+    any_card = _workload("Deployment", "any", "anycard", **marked)
+    assert app_mutated(anycard, [any_card], names=("app-gpu",)) == [_claimed(any_card, "gpu")]
+    two = _workload("Deployment", "two", "model", containers=[_gpu_container(limits={"nvidia.com/gpu": "2"})])
+    unasked, plain = _workload("Deployment", "web", "web-demo", **marked), _workload("Deployment", "plain", "model")
+    assert app_mutated(model, [two, plain], names=("app-gpu",)) == [two, plain]
+    assert app_mutated(web, [unasked], names=("app-gpu",)) == [unasked]
+    mover = _workload("Job", "volsync-src-data", "model", **marked)
+    assert app_mutated(model, [mover], VOLSYNC, ("app-gpu",)) == [mover]
 
 
 def test_claims_bind_only_to_what_the_cluster_provisions(tmp_path: Path) -> None:
@@ -615,6 +672,8 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
                      _SCHEMA + "at '/spec': missing property 'volumes'", id="required-field"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(web=[{"service": "web", "port": "eighty"}])),
                      _SCHEMA + "at '/spec/network/web/0/port': got string, want integer", id="bad-web-port"),
+        pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"].update(gpu={"memory": "16Gi"})),
+                     _SCHEMA + "at '/spec/gpu/memory': '16Gi' does not match pattern '^[1-9][0-9]*G$'", id="gpu-memory-in-gi"),
         pytest.param(lambda folder: _edit_app(folder, lambda app: app["spec"]["network"].update(
                          web=[{"service": "web", "port": 80, "hostnames": ["web.example.org"]}])),
                      _SCHEMA + "at '/spec/network/web/0': additional properties 'hostnames' not allowed", id="custom-hostname"),
@@ -643,14 +702,18 @@ def _namespaces(apps: dict[str, list[str]]) -> list[dict]:
 
 
 _DERIVED = {"quota": ("ResourceQuota", "app"), "web": ("NetworkPolicy", "app-web"), "route": ("HTTPRoute", "app-web"),
-            "route-admin": ("HTTPRoute", "app-web-admin")}
+            "route-admin": ("HTTPRoute", "app-web-admin"), "gpu": ("ResourceClaimTemplate", "gpu"),
+            "gpu-16g": ("ResourceClaimTemplate", "gpu-16g"), "gpu-8g": ("ResourceClaimTemplate", "gpu-8g")}
 
 
 def _derive_test(tmp_path: Path, triggers: list[dict], apps: dict[str, list[str]],
                  results: list[tuple[str, tuple[dict, dict | None]]]) -> None:
     """Assert app-derive makes, for the triggers, exactly the objects results name, and nothing else."""
+    # As Flux builds it, with app-gpu's template name copied in.
+    [derive] = [doc for stage in ("platform-configs", "features") for doc in flux_built(sample_root("app-hosting"), "env-00", stage)
+                if doc["kind"] == "GeneratingPolicy" and doc["metadata"]["name"] == "app-derive"]
     made = {(doc["metadata"]["namespace"], doc["kind"], doc["metadata"]["name"]): doc
-            for doc in kyverno_generated(tmp_path / "derive", yaml_docs(POLICIES / "derive.yaml"), triggers, _namespaces(apps))}
+            for doc in kyverno_generated(tmp_path / "derive", [derive], triggers, _namespaces(apps))}
     expected = {}
     for item, (trigger, doc) in results:
         key = (trigger["metadata"]["namespace"], *_DERIVED[item])
@@ -698,6 +761,30 @@ def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
         ("route", (lan, None)),
         ("route", (wiki, _derived_route("wiki", "app-web", [f"wiki.apps.{SUFFIX}"], "wiki", 80))),
         ("route-admin", (wiki, _derived_route("wiki", "app-web-admin", [f"wiki-admin.apps.{SUFFIX}"], "wiki-admin", 8080))),
+    ])  # fmt: skip
+
+
+def _template(app: str, name: str, selectors: list[str]) -> dict:
+    exactly = {"deviceClassName": "gpu.nvidia.com", **({"selectors": [{"cel": {"expression": each}} for each in selectors]} if selectors else {})}
+    return {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate", "metadata": {"name": name, "namespace": f"app-{app}"},
+            "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": exactly}]}}}}
+
+
+def test_derive_makes_one_gpu_template_named_for_its_memory_floor(tmp_path: Path) -> None:
+    """A GPU app's template takes a card under its floor or another class, keeps its name across floors, or an app with no ask gets one."""
+    model, anycard, web = (ENV[app][0] for app in ("model", "anycard", "web-demo"))
+    small = app_doc(APPS, "small", gpu={"memory": "8G"})
+    _derive_test(tmp_path, [model, anycard, small, web], {"model": ["gpu"], "anycard": ["gpu"], "small": ["gpu"], "web-demo": []}, [
+        *(("quota", (doc, _quota(doc["metadata"]["name"], "500m", "512Mi"))) for doc in (model, anycard, small, web)),
+        *(("route", (doc, _derived_route(doc["metadata"]["name"], "app-web", [f"{doc['metadata']['name']}.apps.{SUFFIX}"], "web", 80)))
+          for doc in (model, anycard, small)),
+        *(("web", (doc, _network_policy(doc["metadata"]["name"], "app-web", {"policyTypes": ["Ingress"], "ingress": [{"from": [
+            {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]}]}))) for doc in (model, anycard, small, web)),
+        ("gpu-16g", (model, _template("model", "gpu-16g", ["device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('16G')) >= 0"]))),
+        ("gpu-8g", (small, _template("small", "gpu-8g", ["device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('8G')) >= 0"]))),
+        ("gpu", (anycard, _template("anycard", "gpu", []))),
+        ("gpu-16g", (web, None)), ("gpu", (web, None)),
     ])  # fmt: skip
 
 

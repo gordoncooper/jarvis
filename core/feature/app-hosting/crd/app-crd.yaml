@@ -159,6 +159,15 @@ spec:
                     memory:
                       type: string
                       pattern: "^[0-9]+(Ki|Mi|Gi)$"
+                gpu:
+                  description: >-
+                    Asks for one GPU, which the env's grant gpu opens. memory is the least it may have, in G (10^9 bytes,
+                    as cards are sold); gpu: {} takes any. Its pods' nvidia.com/gpu: 1 becomes the claim.
+                  type: object
+                  properties:
+                    memory:
+                      type: string
+                      pattern: "^[1-9][0-9]*G$"
                 risky:
                   description: Items the app asks for. Each needs the env's matching grant.
                   type: object
