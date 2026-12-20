@@ -33,6 +33,7 @@ create() {
   (( ${#edges[@]} > 0 )) || { echo "no edge host in ${env_dir}/inventory/hosts.yml" >&2; exit 1; }
   [[ -z "${E2E_OFFSITE:-}" ]] || volumes+=(--volume "${E2E_OFFSITE}:${E2E_OFFSITE}@all")
   k3d cluster create "${E2E_ENV}" --image "${image}" --agents "${agents}" --wait --timeout 300s "${volumes[@]}" \
+    --registry-config ci/e2e/registries.yaml \
     --k3s-arg "--cluster-cidr=$(read_var pod_cidr)@server:0" \
     --k3s-arg "--service-cidr=$(read_var service_cidr)@server:0" \
     --k3s-arg "--cluster-init@server:0" \
