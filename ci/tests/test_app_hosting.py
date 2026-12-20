@@ -346,13 +346,21 @@ def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("entry", ["model", "model-big"])
 def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -> None:
-    """Flux's nameSuffix leaves a copy's App with its folder's name, renames more than the App, or reads another folder."""
+    """A copy's App keeps its folder's name, more than the App is renamed, a copy reads another folder, or an app gets an empty nameSuffix, which Flux's schema refuses."""
     from jarvis.checks import flux_build
+    from support import _kustomize_build
 
     data = {entry: {"app": "model", "version": "v0.1.0"}}
-    wiring = flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/file.yaml"), _apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}))
-    source, kustomization = wiring
+    shutil.copytree(REPO_ROOT / "core" / "feature" / "app-hosting", tmp_path / "core" / "feature" / "app-hosting")
+    for rel, text in _apps.app_files("env-00", entry, True, [], [], entry.removeprefix("model")).items():
+        (tmp_path / "envs" / "env-00" / "flux" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "envs" / "env-00" / "flux" / rel).write_text(text, encoding="utf-8")
+    built = yaml.safe_load_all(_kustomize_build(f"envs/env-00/flux/apps/{entry}", root=tmp_path))
+    wiring = flux_envsubst([doc for doc in built if doc["kind"] in ("GitRepository", "Kustomization") and doc["metadata"]["name"].endswith("-file")],
+                           {**_apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}), "dns_suffix": "x"})
+    source, kustomization = (next(doc for doc in wiring if doc["kind"] == kind) for kind in ("GitRepository", "Kustomization"))
     assert (source["spec"]["ref"]["name"], source["spec"]["ignore"].split()[-1]) == ("refs/tags/model/v0.1.0", "!/model/app.yaml")
+    assert kustomization["spec"].get("nameSuffix", "none") == ("-big" if entry == "model-big" else "none")
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "app.yaml").write_text(yaml.safe_dump(
         {"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "App", "metadata": {"name": "model"}, "spec": {"volumes": []}}), encoding="utf-8")

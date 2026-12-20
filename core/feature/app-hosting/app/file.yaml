@@ -1,5 +1,5 @@
 # The app file at its pinned tag, never a branch. Admission reads the App and refuses the app's
-# objects until it exists. A copy reads its app's folder, and nameSuffix gives its App the copy's name.
+# objects until it exists. A copy reads its app's folder, and render's nameSuffix patch gives its App the copy's name.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
@@ -28,7 +28,6 @@ spec:
   interval: 10m
   retryInterval: 1m
   path: ./${app_folder}
-  nameSuffix: ${quote}${app_suffix}${quote}
   prune: true
   serviceAccountName: app-${app_name}
   targetNamespace: app-${app_name}

@@ -303,8 +303,6 @@ def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dic
         "apps_git_repo_url": str(settings[REPOSITORY]),
         "app_ref": app_ref(data, app),
         "app_folder": folder(data, app),
-        # Flux's nameSuffix makes a copy's App, named for its folder in its file, the copy's.
-        "app_suffix": app.removeprefix(folder(data, app)),
     }
 
 
@@ -565,12 +563,17 @@ def resources_documents(data: dict[str, Any], app: str, spec: dict[str, Any]) ->
     return docs
 
 
-def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]], resources: list[dict[str, Any]]) -> dict[str, str]:
-    """The app's folder under flux/: a Kustomization of core's template, resources.yaml and, if the env opens anything, network.yaml."""
+def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]], resources: list[dict[str, Any]],
+              suffix: str = "") -> dict[str, str]:
+    """The app's folder under flux/: a Kustomization of core's template, resources.yaml and, if the env opens anything, network.yaml;
+    for a copy, Flux's nameSuffix on its app file's Kustomization, so its App, named for its folder in its file, is the copy's."""
     folder = app_folder(env, app)
     template = posixpath.relpath(DEPLOY_TEMPLATE if deploy else TEMPLATE, folder)
-    listing = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
-               "resources": [template, RESOURCES, *([NETWORK] if network else [])]}
+    listing: dict[str, Any] = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
+                               "resources": [template, RESOURCES, *([NETWORK] if network else [])]}
+    if suffix:
+        listing["patches"] = [{"target": {"group": "kustomize.toolkit.fluxcd.io", "kind": "Kustomization", "name": ".*-file"},
+                               "patch": yaml.safe_dump([{"op": "add", "path": "/spec/nameSuffix", "value": suffix}])}]
     rel = folder.removeprefix(f"envs/{env}/flux/")
     files = {f"{rel}/kustomization.yaml": _HEADER + "# The app's wiring: core's app template, and what the env sizes and opens for it.\n"
              + yaml.safe_dump(listing, sort_keys=False),
@@ -693,5 +696,6 @@ def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], setting
     for app in app_names(data):
         deploy = not specs[app].get("chart")
         extra = [network_config(app, variables(grants_for(data, app), resolver))] if deploy else []
-        files.update(app_files(env, app, deploy, docs_for[app] + extra, resources_documents(data, app, specs[app])))
+        files.update(app_files(env, app, deploy, docs_for[app] + extra, resources_documents(data, app, specs[app]),
+                               app.removeprefix(folder(data, app))))
     return files
