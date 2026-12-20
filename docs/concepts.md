@@ -22,6 +22,10 @@ An env is decisions only: `values/` holds what the owner decides (the DNS suffix
 
 Dependencies point down only, and Flux applies them in that order: `platform-controllers`, `platform-configs`, `features`, then each app. Turning a feature off removes it from the cluster and leaves everything below it working.
 
+## Hosted apps
+
+An app's own file says what it serves (web entries and named ports) and what it needs: another app's service, the internet, the LAN, a GPU, and anything beyond Pod Security's restricted level. The env grants each of these in `values/apps.yaml`. An ask with no grant opens nothing, so a new app release opens nothing the env hasn't granted, except its own web names. Admission holds each app to its file, its grants and its quota, and it has no Kubernetes rights of its own. Inside that box the app is its operator's: core limits its own settings only where they would reach core or another app. See [add-a-hosted-app.md](add-a-hosted-app.md).
+
 ## Nodes and roles
 
 Each host in `inventory/hosts.yml` takes one or more roles; no role implies another. Shapes: [nodes.md](nodes.md#shapes).
@@ -38,7 +42,7 @@ A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicat
 
 ## Pins
 
-Each env pins one core release, and each app one release of its own. Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools when the installed CLI is another, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
+Each env pins one core release, and each app one release of its own. Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools when the installed CLI is another, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it. Flux follows the instance repository's branch that `flux_git_ref` names; while you try a change, it can follow a work branch instead ([operations.md](operations.md#try-a-change-before-merging)).
 
 ## Checks
 
