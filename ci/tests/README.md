@@ -1,6 +1,6 @@
 # Tests
 
-The bar for each test a change adds or changes; a file's other tests wait for a change to them, though its docstrings and comments follow [agents/coding-agents.md](../../agents/coding-agents.md). [ci/README.md](../README.md) says how the suite runs.
+This is the bar for every test a change adds or changes; a file's other tests meet it when they're next changed. Docstrings and comments are the exception: [agents/coding-agents.md](../../agents/coding-agents.md) brings every file a change touches up to its bar. [ci/README.md](../README.md) says how the suite runs.
 
 ## What a test checks
 
@@ -41,7 +41,7 @@ It is **rewritten** if it passes for the wrong reason, or has:
 
 Each breaks something silently, or only on another machine.
 
-- **`ci/select-tests` reads the tests' text:** a Renovate pull request runs the `test_*.py` files that name a changed file's path, or for a file under `core/` its folder, and every test when none does. So a path a test names, docstrings included, stays one whole string in that file, not built from pieces or held in a helper. Read an `infra/ansible` file through `ansible_role_proof.load_ansible`, never by its whole path: each runs every test today, and naming one whole narrows its pull requests to one test file.
+- **`ci/select-tests` reads the tests' text:** a Renovate pull request runs the `test_*.py` files that name a changed file's path, or for a file under `core/` its folder, and every test when none does. So a path a test names, docstrings included, stays one whole string in that file, not built from pieces or held in a helper. Read an `infra/ansible` file through `ansible_role_proof.load_ansible`, never by its whole path: a change to any of them runs every test today, and naming one whole would narrow its pull requests to one test file.
 - **`ci/checks/sample-instance` validates what `sample.py --validate` builds,** so changing what it builds changes what that check covers: [a gate](../../agents/coding-agents.md#gates).
 - **`conftest.py`'s `ROLE_PROOFS`** lists exactly the test files that run `ansible-playbook`, in two halves of about equal time. A file left out slows `suite (checks)`.
 - **The secret scan reads every commit on every branch.** Gitleaks' private-key rule runs from a `BEGIN … PRIVATE KEY` line to any later `KEY-----`, however far: keep one PEM literal per file and reuse it by name, and make age keys at run time.
