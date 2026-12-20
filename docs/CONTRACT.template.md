@@ -32,4 +32,4 @@ A [feature](../core/feature/CONTRACT.md)'s, where that takes more than the switc
 
 A feature's: what stays on the cluster once it is off, and why.
 
-A contract changes with its component. Rationale goes in a code comment or the PR, runbooks in `docs/` (a feature's own, to turn it on, off or restore from it, in its contract), and rules in the tests that check them.
+A contract changes with its component. Offers list what something outside the component relies on, not how it's built: the manifests say that, and what a reader should know about it is a Limit. Each fact has one home, which a contract links to rather than repeats. Rationale goes in a code comment or the PR, history in CHANGELOG, runbooks in `docs/` (a feature's own, to turn it on, off or restore from it, in its contract), and rules in the tests that check them.
