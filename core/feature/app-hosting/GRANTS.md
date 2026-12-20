@@ -14,7 +14,7 @@ Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at it
 | `provide <need> <app>:<port>` | a need | `env-need-<need>` in the caller and `env-from-<caller>-<need>` in the provider, to that port only |
 | `provide <need> <cidr> <port>/<protocol>` | a need | `env-need-<need>` to that range and port, inside `lan_cidrs` |
 | `privileged`, `root`, `host-network`, `host-path` | its `risky` item | Admission passes it |
-| `gpu [<n>G] [<node>]` | `gpu` | One GPU of at least `<n>G` (the App's floor if none, never below it), on that inventory node if named: the namespace's quota `app-gpu` holds one claim of `gpu.nvidia.com` from template `gpu`, `app-gpu` sets the node, and admission passes a pod with core's claim |
+| `gpu [<n>G] [<node>]` | `gpu` | One GPU of at least `<n>G` (the App's floor if none, never below it), on that inventory node if named: the namespace's quota `app-gpu` holds one claim of `gpu.nvidia.com` from template `env-gpu`, `app-gpu` sets the node, and admission passes a pod with core's claim |
 
 ## What admission holds
 

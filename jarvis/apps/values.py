@@ -31,7 +31,7 @@ NETWORK = "network.yaml"
 # What the env sizes and places for the app, beside network.yaml: its quota, and with a GPU its claim template.
 RESOURCES = "resources.yaml"
 QUOTA = "env-quota"
-GPU_TEMPLATE = "gpu"
+GPU_TEMPLATE = "env-gpu"
 # An app's namespace cap when neither its entry nor its file sets one.
 DEFAULT_SIZE = {"cpu": "500m", "memory": "512Mi"}
 # Flux's annotations: keep a chart source when the app leaves the list, as every Flux source is
@@ -184,8 +184,6 @@ def validate(data: dict[str, Any], lan_cidrs: list[str] | None = None) -> list[s
     for app in app_names(data):
         if app != (name := folder(data, app)) and not app.startswith(f"{name}-"):
             errors.append(f"{app}: runs app {name}, so it is named {name}-<suffix>: a copy's name starts with its app's")
-        if len([grant for grant in grants_for(data, app) if grant.partition(" ")[0] == "gpu"]) > 1:
-            errors.append(f"{app}: grants: more than one gpu line; keep one gpu [<n>G] [<node>]")
         forms: dict[str, list[bool]] = {}
         for grant in grants_for(data, app):
             kind, _, value = grant.partition(" ")

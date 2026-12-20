@@ -7,13 +7,16 @@ import datetime
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
 from jarvis.apps.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
+from jarvis.apps.values import GPU_TEMPLATE
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from support import (
@@ -91,6 +94,7 @@ ENV = {
     "model": (app_doc(APPS, "model", gpu={"memory": "16G"}), ["gpu"]),
     "anycard": (app_doc(APPS, "anycard", gpu={}), ["gpu"]),
     "placed": (app_doc(APPS, "placed", gpu={"memory": "8G"}), ["gpu 16G node3"]),
+    "hostnet": (app_doc(APPS, "hostnet", risky={"hostNetwork": True}), ["host-network"]),
 }
 
 
@@ -238,6 +242,11 @@ def test_app_pods_keep_out_of_their_backups(tmp_path: Path) -> None:
         ({**app_pod("labelled", "notes"), "metadata": {"name": "labelled", "namespace": "app-notes", **mover}}, FILE_FAILS),
         ({**(deployment := _workload("Deployment", "labelled-template", "notes")),
           "spec": {"template": {"metadata": mover, "spec": deployment["spec"]["template"]["spec"]}}}, FILE_FAILS),
+        # A Job's pods are left to their Job, so its template carries the rule.
+        ({**(job := _workload("Job", "labelled-job", "notes")), "spec": {"template": {**job["spec"]["template"], "metadata": mover}}},
+         FILE_FAILS),
+        ({**(cron := _workload("CronJob", "labelled-cronjob", "notes")), "spec": {**cron["spec"], "jobTemplate": {"spec": {"template": {
+            **cron["spec"]["jobTemplate"]["spec"]["template"], "metadata": mover}}}}}, FILE_FAILS),
     ])
 
 
@@ -263,6 +272,7 @@ def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
         (app_pod("token-mounted", "notes", initContainers=[{**hold, "volumeMounts": [
             {"name": "kube-api-access-x", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"}]}]), PASS),
         (app_pod("unheld", "notes", initContainers=None), FILE_FAILS),
+        (app_pod("host-unheld", "hostnet", initContainers=None, hostNetwork=True), PASS),
         (app_pod("held-second", "notes", initContainers=[seed, hold]), FILE_FAILS),
         *((app_pod(f"changed-{key}", "notes", initContainers=[{**hold, key: value}]), FILE_FAILS) for key, value in (
             ("command", ["true"]), ("image", "registry.example/y@sha256:" + "1" * 64), ("args", ["x"]),
@@ -272,13 +282,36 @@ def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
     ])
 
 
+@pytest.mark.parametrize(
+    ("listening", "result"),
+    [
+        pytest.param((53,), (0, ""), id="policies-in"),
+        pytest.param((53, 9153), (1, "network-hold: the pod's network policies did not arrive within 60 s (kube-dns's 9153 still answers)"),
+                     id="policies-late"),
+        pytest.param((), (1, "network-hold: cluster DNS did not answer on 53 within 60 s"), id="dns-down"),
+    ],
+)  # fmt: skip
+def test_network_hold_waits_for_its_policies_and_says_what_failed(listening: tuple[int, ...], result: tuple[int, str]) -> None:
+    """The hold lets a pod start while kube-dns's metrics port still answers, or blames the policies when cluster DNS is down."""
+    script = network_hold()["command"][3].replace("+ 60", "+ 1")
+    servers = {port: socket.create_server(("127.0.0.1", 0)) for port in (53, 9153)}
+    for port, server in servers.items():
+        script = script.replace(f"answers({port})", f"answers({server.getsockname()[1]})")
+        if port not in listening:
+            server.close()
+    run = subprocess.run([sys.executable, "-I", "-c", script, "127.0.0.1"], capture_output=True, text=True, timeout=30, check=False)
+    for server in servers.values():
+        server.close()
+    assert (run.returncode, run.stderr.strip()) == result
+
+
 def _gpu_container(**resources: object) -> dict:
     return {**_container(), "name": "gpu", "resources": resources}
 
 
 def test_a_gpu_comes_only_through_cores_claim_and_the_envs_grant(tmp_path: Path) -> None:
     """A container keeps nvidia.com/gpu or names a device class's own resource, or a pod holds a claim the env doesn't grant, or off the node it names."""
-    claim = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "gpu"}]}
+    claim = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": GPU_TEMPLATE}]}
     claimed = {"containers": [_gpu_container(claims=[{"name": "gpu"}])], **claim}
     run_admission(tmp_path, ENV, "gpu", None, [
         (app_pod("claimed", "model", containers=[_gpu_container(claims=[{"name": "gpu"}])], **claim), PASS),
@@ -315,9 +348,9 @@ def test_app_gpu_turns_the_marker_into_cores_claim(tmp_path: Path) -> None:
     workloads = [_workload(kind, kind.lower(), "model", **marked) for kind in ("Deployment", "StatefulSet", "Job", "CronJob")]
     model, anycard, web, placed = ({app: ENV[app]} for app in ("model", "anycard", "web-demo", "placed"))
     claimed = app_mutated(model, workloads, names=("app-gpu",))
-    assert claimed == [_claimed(doc, "gpu") for doc in workloads]
+    assert claimed == [_claimed(doc, GPU_TEMPLATE) for doc in workloads]
     pinned = [_workload("Deployment", "pinned", "placed", **marked), _workload("Job", "job", "placed", nodeSelector={"disk": "ssd"}, **marked)]
-    expected = [_claimed(doc, "gpu") for doc in pinned]
+    expected = [_claimed(doc, GPU_TEMPLATE) for doc in pinned]
     expected[0]["spec"]["template"]["spec"]["nodeSelector"] = {"kubernetes.io/hostname": "node3"}
     expected[1]["spec"]["template"]["spec"]["nodeSelector"] = {"disk": "ssd", "kubernetes.io/hostname": "node3"}
     assert app_mutated(placed, pinned, names=("app-gpu",)) == expected
@@ -326,7 +359,7 @@ def test_app_gpu_turns_the_marker_into_cores_claim(tmp_path: Path) -> None:
     again["spec"]["template"]["spec"]["containers"][1]["resources"]["limits"]["nvidia.com/gpu"] = "1"
     assert app_mutated(model, [again], names=("app-gpu",)) == [claimed[0]]
     any_card = _workload("Deployment", "any", "anycard", **marked)
-    assert app_mutated(anycard, [any_card], names=("app-gpu",)) == [_claimed(any_card, "gpu")]
+    assert app_mutated(anycard, [any_card], names=("app-gpu",)) == [_claimed(any_card, GPU_TEMPLATE)]
     two = _workload("Deployment", "two", "model", containers=[_gpu_container(limits={"nvidia.com/gpu": "2"})])
     unasked, plain = _workload("Deployment", "web", "web-demo", **marked), _workload("Deployment", "plain", "model")
     assert app_mutated(model, [two, plain], names=("app-gpu",)) == [two, plain]

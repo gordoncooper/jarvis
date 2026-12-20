@@ -23,7 +23,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - An entry's `resources` (`cpu`, `memory`) sets its namespace's cap; render writes it as ResourceQuota `env-quota`. An app
   whose file asks above 500m CPU or 512Mi needs the line, and an entry below the app's ask warns. `verify` fails a listed
   app with no quota.
-- The `gpu` grant takes a floor and a node: `gpu [<n>G] [<node>]`. Render writes ResourceClaimTemplate `gpu` at that floor
+- The `gpu` grant takes a floor and a node: `gpu [<n>G] [<node>]`. Render writes ResourceClaimTemplate `env-gpu` at that floor
   (never below the app's own), `app-gpu` puts a named node's `kubernetes.io/hostname` on the app's GPU workloads, and
   `app-grants` refuses a claimed pod elsewhere. `validate` checks the node is in the inventory, warning without the `gpu`
   role; `verify` fails a claim on another node, and warns of a copy's claim waiting while another namespace holds a card
@@ -47,7 +47,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   the apps rest-server.
 - The grant reconciler's account writes only by dry run (ValidatingAdmissionPolicy `app-grant-revoke`); it still
   deletes.
-- `app-derive` no longer makes the quota `app` or the claim templates `gpu-<n>g`: `env-quota` and `gpu` come from render.
+- `app-derive` no longer makes the quota `app` or the claim templates `gpu` and `gpu-<n>g`: `env-quota` and `env-gpu`
+  come from render.
 - A run of the apps checkout no longer leaves its pinned view in the temporary folder.
 - The app check's failure ends saying each policy reports its first refusal per object.
 
@@ -59,13 +60,13 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - An entry with one copy changes nothing but its quota's and claim template's names. An app whose file asks above 500m
   CPU or 512Mi fails `validate` until its entry sets `resources`, the line the failure names. A `gpu` grant may now add a
   floor and a node. Renaming an entry into a copy is a new app: its volumes start empty.
-- On the move, Kyverno deletes each app's old quota `app` and template `gpu-<n>g`. If Kyverno restarts in the same minutes,
-  one can stay: `kubectl get resourcequota app -A` then lists it, and deleting it is safe. A chart app with a `gpu` ask
-  names the old template until helm-controller next upgrades it: `flux reconcile helmrelease -n flux-system app-<name>
-  --force` does that now.
+- On the move, Kyverno deletes each app's old quota `app` and template `gpu` or `gpu-<n>g`. If Kyverno restarts in the
+  same minutes, one can stay: `kubectl get resourcequota -A --field-selector metadata.name=app` then lists it, and
+  deleting it is safe. A chart app with a `gpu` ask names the old template until helm-controller next upgrades it:
+  `flux reconcile helmrelease -n flux-system app-<name> --force` does that now.
 - `jarvis render` pins each app's sources to its tag's commit, so an env's first render on this release changes every
-  app's wiring. A chart's values holding a literal `${…}` or `$$` now write
-  it `$${…}` or `$$$$`.
+  app's wiring. A chart's values, and an env's `values` for a chart app, holding a literal `${…}` or `$$` now write it
+  `$${…}` or `$$$$`.
 
 ## v0.11.1
 

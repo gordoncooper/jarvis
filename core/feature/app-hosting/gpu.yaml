@@ -62,7 +62,7 @@ spec:
                                 + [{"name": "gpu"}]}]).flatten()
           + [JSONPatch{op: "add", path: variables.path + "/resourceClaims",
                        value: variables.pod.?resourceClaims.orValue([]).filter(c, c.name != "gpu")
-                              + [{"name": "gpu", "resourceClaimTemplateName": "gpu"}]},
+                              + [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}]},
              JSONPatch{op: "add", path: variables.path + "/tolerations",
                        value: variables.pod.?tolerations.orValue([]).filter(t, t.?key.orValue("") != "node-role.jarvis.io/dedicated")
                               + [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}]}]
