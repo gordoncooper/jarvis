@@ -81,7 +81,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install the pinned CLIs (mise.lock), k3d included
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.7
           install_args: --locked
@@ -1022,7 +1022,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install the pinned CLIs (mise.lock), k3d included
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.7
           install_args: --locked
