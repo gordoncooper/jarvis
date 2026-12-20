@@ -1,6 +1,6 @@
 # CONTRACT: test app
 
-The platform canary at `https://testapp.<dns_suffix>/`. It depends on no service or app, and nothing depends on it.
+The platform canary at `https://testapp.<dns_suffix>/`. It calls no service or app. `jarvis verify` fetches it, App DNS's check looks up its name, and `--smoke` copies its running pod.
 
 ## Offers
 
@@ -9,7 +9,7 @@ The platform canary at `https://testapp.<dns_suffix>/`. It depends on no service
 | Namespace `platform-testapp` | Layer `platform`, Pod Security `restricted`. Deployment, ClusterIP Service on 8080 and HTTPRoute `testapp` |
 | `GET /` | ConfigMap `testapp` key `index.html`: `testapp` and a newline |
 | Image | `nginxinc/nginx-unprivileged` (uid 101), digest-pinned, read-only root, `/tmp` emptyDir; its busybox `nc` runs `verify --smoke`'s default-deny probe |
-| HTTPRoute | Hostname `testapp.${dns_suffix}` on the core door (`parentRefs` Gateway `platform-gateway/jarvis`, `sectionName: core`), no certificate of its own: the pattern every core service follows; the core door's first user |
+| HTTPRoute | Hostname `testapp.${dns_suffix}` on the core door (`parentRefs` Gateway `platform-gateway/jarvis`, `sectionName: core`), no certificate of its own |
 
 ## Expects
 
@@ -23,5 +23,5 @@ The platform canary at `https://testapp.<dns_suffix>/`. It depends on no service
 | Check | Pass |
 | --- | --- |
 | Deployment `testapp` | Ready (HTTP `GET /` on 8080) |
-| `jarvis verify` | the body above over HTTPS, chaining to the internal CA; by hand, `curl -fsS --cacert envs/<env>/ca.crt https://testapp.<dns_suffix>/` |
-| `jarvis verify --smoke` | a copy of its pod under a default-deny NetworkPolicy no longer reaches kube-dns's metrics port after 5 s; a first try that got through, the network plugin's gap, is a note |
+| `jarvis verify`'s `LAN HTTPS and certificate` | the body above over HTTPS at each of Traefik's addresses, chaining to `envs/<env>/ca.crt`; by hand, `curl -fsS --cacert envs/<env>/ca.crt --resolve testapp.<dns_suffix>:443:<edge address> https://testapp.<dns_suffix>/`, with an edge node's address for `<edge address>` |
+| `jarvis verify --smoke`'s `smoke: a new pod under default-deny is cut off from kube-dns's metrics port` | a copy of its pod under a default-deny NetworkPolicy no longer reaches kube-dns's metrics port after 5 s; a first try that got through, the network plugin's gap, is a note |

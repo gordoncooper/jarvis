@@ -1,6 +1,6 @@
 # CONTRACT: alerts
 
-Flux's notification-controller posts each failed reconcile to one target the env owner picks. A feature: `alerts` under `features`.
+Flux's notification-controller posts each failed Kustomization or HelmRelease reconcile to one target the env owner picks. A feature: `alerts` under `features`.
 
 ## Offers
 
