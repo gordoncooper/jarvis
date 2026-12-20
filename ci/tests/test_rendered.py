@@ -104,6 +104,7 @@ SEEDED = [
     (_applied("HelmRelease", "kyverno", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "flux-platform"}),
      f"flux-prune: flux-system/HelmRelease/kyverno: {PRUNED}"),
     (_applied("Namespace", "platform-demo"), f"flux-prune: Namespace/platform-demo: {PRUNED}"),
+    (_applied("Secret", "other-keys", namespace="app-web", by="app-other-wiring"), f"flux-prune: app-web/Secret/other-keys: {PRUNED}"),
     (_applied("FluxInstance", "flux", api="fluxcd.controlplane.io/v1", namespace="flux-system", annotations=KEPT,
               spec={"cluster": {"multitenant": False}}),
      "flux-identity: flux-system/FluxInstance/flux: spec.cluster.multitenant is not true: Flux's multi-tenancy lockdown is off"),
@@ -146,14 +147,15 @@ SOUND = [
              "containers": [{"name": "run", "image": PINNED, "resources": THROTTLED}]}}}),
     _deployment("init-throttled", init={"name": "init", "image": PINNED, "resources": THROTTLED}),
     _deployment("cert-manager-cainjector", "platform-cert-manager", livenessProbe=None, readinessProbe=None),
-    # Flux keeps its protected kinds, but not a chart's objects, a tenant's release, the canary's namespace or a
-    # feature's objects but its CRDs.
+    # Flux keeps its protected kinds, but not a chart's objects, a tenant's release, the canary's namespace, a
+    # feature's objects but its CRDs, or an app's own Secrets from its wiring.
     _applied("PersistentVolumeClaim", "kept", namespace="demo", annotations=KEPT),
     _applied("Namespace", "platform-app-dns", by="features"),
     _applied("CustomResourceDefinition", "doodads.example.io", api=CRD, by="features", annotations=KEPT),
     _applied("CustomResourceDefinition", "widgets.example.io", api=CRD, flux=False),
     _applied("HelmRelease", "app-web", api=RELEASE, namespace="flux-system", spec={"serviceAccountName": "app-web"}),
     _applied("Namespace", "platform-testapp"),
+    _applied("Secret", "web-keys", namespace="app-web", by="app-web-wiring"),
     # What the root applies (the stages, an app's wiring) and what the stages apply run as flux-platform; flux-system
     # decrypts; a tenant's health check may name another namespace, as Flux allows. (The root, as kustomize-controller,
     # is every env's own: jarvis init's passes every check in test_init.)

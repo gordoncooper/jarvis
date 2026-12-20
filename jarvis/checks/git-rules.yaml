@@ -56,6 +56,11 @@ spec:
         object.kind == 'CustomResourceDefinition'
         || object.metadata.?labels['kustomize.toolkit.fluxcd.io/name'].orValue('') != 'features'
         || object.metadata.?labels['kustomize.toolkit.fluxcd.io/namespace'].orValue('') != 'flux-system'
+    # A hosted app's own sealed Secret, which its wiring app-<name>-wiring applies in app-<name>, goes with its file.
+    - name: not-an-apps-own-secret
+      expression: >-
+        !(object.kind == 'Secret' && object.metadata.?namespace.orValue('').startsWith('app-')
+          && object.metadata.?labels['kustomize.toolkit.fluxcd.io/name'].orValue('') == object.metadata.namespace + '-wiring')
   validations:
     - expression: object.metadata.?annotations['kustomize.toolkit.fluxcd.io/prune'].orValue('') == 'disabled'
       message: "Flux keeps this kind: it carries kustomize.toolkit.fluxcd.io/prune: disabled, so a bad commit or a moved path cannot delete it"
