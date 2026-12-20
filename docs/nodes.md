@@ -41,7 +41,7 @@ Run `jarvis node prep` once for each node before the first `jarvis up`.
 
 ## A GPU node
 
-A node with an NVIDIA card takes the `gpu` role, alone or beside others: `--node node4.home.lan:gpu` keeps it for GPU apps and the pods its roles need, and `node4.home.lan:workers,gpu` runs other pods too. With feature `gpu` listed, `jarvis up` installs the driver, says `REBOOT PENDING` and ends with two FAILs, `GPUs` and `core workloads available` on the GPU plugin, since the driver loads only at the next boot; `jarvis node update --env <env>` gives that reboot, and `jarvis verify` then lists each card. The node's driver and kernel move only with `jarvis node update` ([GPUs](../core/feature/gpu/CONTRACT.md)).
+A node with an NVIDIA card takes the `gpu` role, alone or beside others: `--node node4.home.lan:gpu` keeps it for GPU apps and the pods its roles need, and `node4.home.lan:workers,gpu` runs other pods too. With feature `gpu` listed, `jarvis up` installs the driver, says `REBOOT PENDING` and ends with two FAILs, `GPUs` and `core workloads available` on the GPU plugin, since the driver loads only at the next boot; `jarvis node update` gives that reboot, and `jarvis verify` then lists each card. The node's driver and kernel move only with `jarvis node update` ([GPUs](../core/feature/gpu/CONTRACT.md)).
 
 ## Add a node
 
