@@ -1088,6 +1088,11 @@ jobs:
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
           sed -i "s|^core_git_ref:.*|core_git_ref: ${GITHUB_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
+          # This leg skips jarvis up's host step, which moves k3s, so the node keeps the release's k3s and the env pins it.
+          (cd "${E2E_RELEASE_DIR}" && .venv/bin/python -c 'from jarvis.env.k3s import core_release
+          print("k3s_version: %s\nk3s_sha256: %s" % core_release())') >> "envs/${E2E_ENV}/values/cluster-vars.yaml"
+          k3s="$(.venv/bin/python -m jarvis.env.k3s "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+          echo "k3s: ${k3s}, ${E2E_RELEASE}'s" | tee -a "${GITHUB_STEP_SUMMARY}"
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git diff --no-index --stat "${E2E_RELEASE_DIR}/envs/${E2E_ENV}" "envs/${E2E_ENV}" | tee -a "${GITHUB_STEP_SUMMARY}" || true
           .venv/bin/jarvis --env "${E2E_ENV}" validate
