@@ -2,6 +2,8 @@
 
 The ideas behind Jarvis. For the commands, start with the [Quickstart](quickstart.md).
 
+Jarvis informs; it doesn't control. A command runs what your checkout holds, and where something is unusual it says so in one line and goes on. It refuses only where a step can't work, would lose data, or would copy a secret where it can't be taken back. `jarvis validate` and `jarvis verify` report what's broken, and you decide what to do about it.
+
 ## Repositories and trust
 
 | Repository | Holds | Trust |
@@ -12,6 +14,17 @@ The ideas behind Jarvis. For the commands, start with the [Quickstart](quickstar
 
 An env is decisions only: `values/` holds what the owner decides (the DNS suffix, features, apps and their grants), `inventory/hosts.yml` the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is render output, which nobody edits.
 
+## How a change reaches the cluster
+
+Each env pins one core release, and each app one release of its own. A change starts in the instance repository: you edit an env's values, `jarvis render` writes its `flux/`, and `jarvis validate` checks the result, on commit through the hook `jarvis init` installs, and again in CI. Once it's merged, two paths apply it:
+
+- **Flux applies the cluster.** It follows the instance repository's branch that `flux_git_ref` names, or a work branch while you [try a change](operations.md#try-a-change-before-merging), and applies each new commit within minutes. A bad commit fails Flux's build, and Flux keeps the last good state applied.
+- **`jarvis up` applies the hosts.** It runs `jarvis site`, which sets up each node with Ansible (k3s and its settings, a GPU node's driver), then waits for Flux and ends with `jarvis verify`. A host setting reaches the nodes only through `jarvis site`. `jarvis up` refuses an env that fails validation, and `jarvis site` one that fails the env schema, whatever CI said.
+
+Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
+
+`jarvis verify` reads the cluster's state, and `--smoke` also runs short-lived probes: a certificate, core's admission, and App DNS and app hosting where listed. CI runs the same `jarvis validate`: a convenience, never the only safety.
+
 ## Layers
 
 | Layer | Where | On when | Examples |
@@ -21,6 +34,10 @@ An env is decisions only: `values/` holds what the owner decides (the DNS suffix
 | Hosted app | the apps repository | The env lists it in `values/apps.yaml` | Anything, held by admission |
 
 Dependencies point down only, and Flux applies them in that order: `platform-controllers`, `platform-configs`, `features`, then each app. Turning a feature off removes it from the cluster and leaves everything below it working.
+
+## Hosted apps
+
+An app's own file says what it serves (web entries and named ports) and what it needs: another app's service, the internet, the LAN, a GPU, and anything beyond Pod Security's restricted level. The env grants each of these in `values/apps.yaml`. An ask with no grant opens nothing, so a new app release opens nothing the env hasn't granted, except its own web names. Admission holds each app to its file, its grants and its quota, and an app gets no Kubernetes rights of its own. Inside that box the app is its operator's: core limits its own settings only where they would reach core or another app. See [add-a-hosted-app.md](add-a-hosted-app.md).
 
 ## Nodes and roles
 
@@ -36,18 +53,9 @@ Each host in `inventory/hosts.yml` takes one or more roles; no role implies anot
 
 A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need, and the pods of apps that ask for a GPU, run there.
 
-## Pins
+## Names and certificates
 
-Each env pins one core release, and each app one release of its own. Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools when the installed CLI is another, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
-
-## Checks
-
-1. **On commit:** the pre-commit hook `jarvis init` installs runs `jarvis validate`, render check included.
-2. **Before any change to a cluster:** `jarvis up` refuses an env that fails validation, and `jarvis site` one that fails the env schema, whatever CI said.
-3. **In the cluster:** a bad commit fails Flux's build, and Flux keeps the last good state applied.
-4. **Once it runs:** `jarvis verify` reads the cluster's state. `--smoke` also runs short-lived probes: a certificate, core's admission, and App DNS and app hosting where listed.
-
-CI runs the same `jarvis validate`: a convenience, never the only safety.
+Each env has its own DNS suffix (`dns_suffix`, such as `home.lan`). Core's web names are `<name>.<dns_suffix>`, such as its canary `testapp.home.lan`, and a hosted app's are `<app>.apps.<dns_suffix>`. Every certificate comes from the env's own CA, constrained to that suffix, whose root is `envs/<env>/ca.crt`. Two things must be true wherever you use those names: your devices trust that root, and the names resolve to an edge node's address. App DNS, a feature, can answer for the suffix on every edge node. How lookups reach it, or reach the names without it, is yours to choose: a router's forward or a hosts file ([Reach it](quickstart.md#7-reach-it)).
 
 ## Secrets
 
