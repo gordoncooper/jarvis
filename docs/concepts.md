@@ -34,7 +34,7 @@ Each host in `inventory/hosts.yml` takes one or more roles; no role implies anot
 | `workers` | any | Runs pods: core's and the apps' |
 | `gpu` | any | With feature `gpu`, gets NVIDIA's driver and offers its cards to apps ([nodes.md](nodes.md#a-gpu-node)); `jarvis site` warns when it has no NVIDIA device |
 
-A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need run there.
+A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need, and the pods of apps that ask for a GPU, run there.
 
 ## Pins
 
