@@ -502,7 +502,7 @@ def test_a_moved_gpu_node_lets_an_older_replicaset_scale_down_and_holds_each_new
     """Naming the grant's node refuses scaling down a ReplicaSet made before it, so Recreate never starts the new one; or admits a pod off it."""
     app, node = "moved", _denied("app-grants", "grant: a pod with a resource claim runs on the node the env's grant gpu names"
                                  " (nodeSelector kubernetes.io/hostname)")
-    claimed = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "gpu"}],
+    claimed = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}],
                "containers": [{**app_pod("t", app)["spec"]["containers"][0], "resources": {"claims": [{"name": "gpu"}]}}]}
     replicas = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "metadata": {"name": "web-1", "namespace": f"app-{app}"},
                 "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "web"}}, "template": {

@@ -66,12 +66,17 @@
             "pattern": "^v\\d+\\.\\d+\\.\\d+$"
           },
           "grants": {
-            "description": "What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan), gpu [<n>G] [<node>] (one GPU, its gpu: at least n G of memory, at or above the app's own floor, and on that inventory node if named), lan-port <named port> <number> (a network.ports name, on the LAN at that number), provide <need> <app or feature>:<named port> or provide <need> <cidr> <port>/<TCP|UDP> (a network.needs name, from inside the cluster or from a LAN address; a line per port). jarvis validate fails a grant the file does not ask for, and a risky or GPU ask with no grant.",
+            "description": "What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan), gpu [<n>G] [<node>] (one line: one GPU, its gpu: at least n G of memory, at or above the app's own floor, and on that inventory node if named), lan-port <named port> <number> (a network.ports name, on the LAN at that number), provide <need> <app or feature>:<named port> or provide <need> <cidr> <port>/<TCP|UDP> (a network.needs name, from inside the cluster or from a LAN address; a line per port). jarvis validate fails a grant the file does not ask for, and a risky or GPU ask with no grant.",
             "type": [
               "array",
               "null"
             ],
             "uniqueItems": true,
+            "contains": {
+              "pattern": "^gpu( |$)"
+            },
+            "minContains": 0,
+            "maxContains": 1,
             "items": {
               "type": "string",
               "allOf": [

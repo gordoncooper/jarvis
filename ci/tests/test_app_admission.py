@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from jarvis.apps.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
+from jarvis.apps.values import GPU_TEMPLATE
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from support import (
@@ -310,7 +311,7 @@ def _gpu_container(**resources: object) -> dict:
 
 def test_a_gpu_comes_only_through_cores_claim_and_the_envs_grant(tmp_path: Path) -> None:
     """A container keeps nvidia.com/gpu or names a device class's own resource, or a pod holds a claim the env doesn't grant, or off the node it names."""
-    claim = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "gpu"}]}
+    claim = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": GPU_TEMPLATE}]}
     claimed = {"containers": [_gpu_container(claims=[{"name": "gpu"}])], **claim}
     run_admission(tmp_path, ENV, "gpu", None, [
         (app_pod("claimed", "model", containers=[_gpu_container(claims=[{"name": "gpu"}])], **claim), PASS),
@@ -347,9 +348,9 @@ def test_app_gpu_turns_the_marker_into_cores_claim(tmp_path: Path) -> None:
     workloads = [_workload(kind, kind.lower(), "model", **marked) for kind in ("Deployment", "StatefulSet", "Job", "CronJob")]
     model, anycard, web, placed = ({app: ENV[app]} for app in ("model", "anycard", "web-demo", "placed"))
     claimed = app_mutated(model, workloads, names=("app-gpu",))
-    assert claimed == [_claimed(doc, "gpu") for doc in workloads]
+    assert claimed == [_claimed(doc, GPU_TEMPLATE) for doc in workloads]
     pinned = [_workload("Deployment", "pinned", "placed", **marked), _workload("Job", "job", "placed", nodeSelector={"disk": "ssd"}, **marked)]
-    expected = [_claimed(doc, "gpu") for doc in pinned]
+    expected = [_claimed(doc, GPU_TEMPLATE) for doc in pinned]
     expected[0]["spec"]["template"]["spec"]["nodeSelector"] = {"kubernetes.io/hostname": "node3"}
     expected[1]["spec"]["template"]["spec"]["nodeSelector"] = {"disk": "ssd", "kubernetes.io/hostname": "node3"}
     assert app_mutated(placed, pinned, names=("app-gpu",)) == expected
@@ -358,7 +359,7 @@ def test_app_gpu_turns_the_marker_into_cores_claim(tmp_path: Path) -> None:
     again["spec"]["template"]["spec"]["containers"][1]["resources"]["limits"]["nvidia.com/gpu"] = "1"
     assert app_mutated(model, [again], names=("app-gpu",)) == [claimed[0]]
     any_card = _workload("Deployment", "any", "anycard", **marked)
-    assert app_mutated(anycard, [any_card], names=("app-gpu",)) == [_claimed(any_card, "gpu")]
+    assert app_mutated(anycard, [any_card], names=("app-gpu",)) == [_claimed(any_card, GPU_TEMPLATE)]
     two = _workload("Deployment", "two", "model", containers=[_gpu_container(limits={"nvidia.com/gpu": "2"})])
     unasked, plain = _workload("Deployment", "web", "web-demo", **marked), _workload("Deployment", "plain", "model")
     assert app_mutated(model, [two, plain], names=("app-gpu",)) == [two, plain]

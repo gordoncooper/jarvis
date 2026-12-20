@@ -118,12 +118,20 @@ def test_the_gpu_grant_reads_as_its_floor_and_node(grants: list[str], expected: 
     assert _apps.gpu_grant(grants) == expected
 
 
-def test_a_copy_is_named_for_its_app_and_takes_one_gpu_line() -> None:
-    """A copy whose name doesn't start with its app's passes, so Flux's nameSuffix couldn't name its App; or a second gpu line."""
-    data = {"model-big": {"app": "model", "version": "v0.1.0", "grants": ["gpu", "gpu 16G node3"]},
-            "small": {"app": "model", "version": "v0.1.0"}, "model": {"app": "model", "version": "v0.1.0"}}
-    assert _apps.validate(data) == ["model-big: grants: more than one gpu line; keep one gpu [<n>G] [<node>]",
-                                    "small: runs app model, so it is named model-<suffix>: a copy's name starts with its app's"]
+def test_a_copy_is_named_for_its_app() -> None:
+    """A copy whose name doesn't start with its app's passes, so Flux's nameSuffix couldn't name its App."""
+    data = {"model-big": {"app": "model", "version": "v0.1.0"}, "small": {"app": "model", "version": "v0.1.0"},
+            "model": {"app": "model", "version": "v0.1.0"}}
+    assert _apps.validate(data) == ["small: runs app model, so it is named model-<suffix>: a copy's name starts with its app's"]
+
+
+@pytest.mark.parametrize(("grants", "refused"), [(["gpu", "gpu 16G node3"], True), (["gpu 16G node3", "internet"], False), ([], False)])
+def test_the_schema_holds_an_entry_to_one_gpu_line(grants: list[str], refused: bool) -> None:
+    """An entry with two gpu lines, whose floor and node would be ambiguous, passes; or one gpu line, or none, is refused."""
+    grants_schema = _values.schema(_SETTINGS_SCHEMA)["properties"]["apps"]["additionalProperties"]["properties"]["grants"]
+    expected = [f"apps.yaml: apps.web.grants: Too many items match the given schema (expected at most 1). {grants_schema['description']}"]
+    settings = {"repository": "https://example.invalid/o/apps", "apps": _env(web=grants)}
+    assert _values.problems(_SETTINGS_SCHEMA, settings, "apps.yaml") == (expected if refused else [])
 
 
 _ASKS = {"risky": {"privileged": True, "root": True, "hostNetwork": True, "hostPath": True},
@@ -380,7 +388,7 @@ def test_a_chart_copys_release_keeps_its_folders_name() -> None:
 
 
 _TEMPLATE = {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",
-             "metadata": {"name": "gpu", "namespace": "app-model", "annotations": {"kustomize.toolkit.fluxcd.io/force": "Enabled"}},
+             "metadata": {"name": "env-gpu", "namespace": "app-model", "annotations": {"kustomize.toolkit.fluxcd.io/force": "Enabled"}},
              "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu.nvidia.com", "selectors": [
                  {"cel": {"expression": "device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('16G')) >= 0"}}]}}]}}}}  # fmt: skip
 

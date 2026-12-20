@@ -514,7 +514,7 @@ jobs:
           done
           echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # Three cards no kubelet owns, by a node selector: the scheduler allocates them, and the pods then wait at the kubelet.
+      # Cards no driver serves: the scheduler allocates them, and the pods then wait at the kubelet.
       - name: Two copies of gpu-demo each take a card of their floor on their own node, and go one at a time
         if: matrix.features == 'all' && !matrix.rebuild
         run: |
@@ -575,7 +575,7 @@ jobs:
             # Each workload carries core's claim, the dedicated toleration and its node, and asks for no nvidia.com/gpu.
             for deployment in a b; do
               kubectl -n "app-${copy}" get deployment "${deployment}" -o json | jq -e --arg node "${node}" '.spec.template.spec
-                | .resourceClaims == [{name: "gpu", resourceClaimTemplateName: "gpu"}]
+                | .resourceClaims == [{name: "gpu", resourceClaimTemplateName: "env-gpu"}]
                 and ([.containers[].resources | (.limits // {}), (.requests // {}) | has("nvidia.com/gpu")] | any | not)
                 and ([.containers[].resources.claims] == [[{name: "gpu"}]])
                 and any(.tolerations[]; .key == "node-role.jarvis.io/dedicated") and .nodeSelector["kubernetes.io/hostname"] == $node' \
