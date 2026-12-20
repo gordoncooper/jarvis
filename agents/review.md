@@ -20,7 +20,7 @@ For a session that did not build the PR. Read the brief or charter you were give
 - **Changes, smallest first:** what must change before you approve, each with file and line and the fix you'd make.
 - **Notes, not send-backs:** your opinions and alternatives ([coding-agents.md](coding-agents.md), Have an opinion). They never hold up an APPROVE.
 
-An ask only about the PR's description, its wording or its numbers goes under Notes, and the PR is approved: it's fixed without a re-check. Anything that changes a file in the repository is a Change.
+An ask only about the PR's description, its wording or its numbers goes under Notes, and the PR is approved: it's fixed without a re-check. In docs, comments and docstrings, an ask about wording, style or polish is a Note; a line that's false, or that would lead a reader or a tool to a wrong result, is a Change. Anything else that changes a file in the repository is a Change.
 
 **A PR with an earlier review:** check that each change it asked for is done, then review only the commits since. A PR whose only commits since an APPROVE are clean **Update branch** merges of `main` (committer GitHub, no conflict resolved) needs no new review.
 
