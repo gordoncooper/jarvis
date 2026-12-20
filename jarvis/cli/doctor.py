@@ -102,6 +102,8 @@ def check_remote(env_dir: Path) -> list[tuple[str, str]]:
     reason = " ".join(line.strip() for line in proc.stderr.splitlines() if line.strip())
     if not reason:
         # git ls-remote --exit-code read the repository and found no such ref.
+        if values.get("flux_git_try_ref"):
+            return [("FAIL", f"flux_git_repo_url {url} has no {ref}: push that branch, or delete flux_git_try_ref, render and jarvis up")]
         return [("FAIL", f"flux_git_repo_url {url} has no {ref} yet: push the env first")]
     where = urlsplit(url)
     # The controller needs no ssh key of its own: Flux reads with the env's deploy key.

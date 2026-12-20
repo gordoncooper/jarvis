@@ -111,7 +111,7 @@
       ]
     },
     "flux_git_try_ref": {
-      "description": "A work branch's ref, refs/heads/<branch>, that the root source follows in place of flux_git_ref while it is set, to try changes on the env before merging them. jarvis up switches the env onto it and, once it is deleted, back; describe and verify name it while the env follows it. Delete it before the branch is merged.",
+      "description": "A work branch's ref, refs/heads/<branch>, that the root source follows in place of flux_git_ref while it is set, to try changes on the env before merging them. jarvis up switches the env onto it and, once it is deleted, back; while the env follows it, describe names it and verify warns. Delete it before the branch is merged.",
       "type": "string",
       "pattern": "\\S"
     },

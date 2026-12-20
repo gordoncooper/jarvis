@@ -487,9 +487,11 @@ _STATES = {
                                     "Ready for an older spec; reconciling; GitRepository flux-system/flux-system: its include core "
                                     "is not current: Ready for an older spec; reconciling; GitRepository flux-system/core: Ready "
                                     "for an older spec; reconciling")),
-    # An env tried on a work branch, run from that branch's checkout, then from main's, Flux not Ready: Flux Ready names it.
+    # An env tried on a work branch, run from that branch's checkout, then from main's, Flux not Ready: Flux Ready names it,
+    # and warns while merges to flux_git_ref's branch don't reach the env.
     "on-a-work-branch": ({"follows": "refs/heads/try", "try_ref": "refs/heads/try"},
-                         _out(flux="PASS Flux Ready (follows refs/heads/try, not flux_git_ref refs/heads/main)")),
+                         _out(flux="WARN Flux Ready: the env follows refs/heads/try, not flux_git_ref refs/heads/main, so merges there,"
+                              " Renovate's included, don't reach it until jarvis up --env env-test from that branch")),
     "on-a-work-branch-not-ready": ({"follows": "refs/heads/try", "flux_ready": False}, _out(flux="FAIL Flux Ready: Kustomization "
                                    "flux-system/flux-system: not Ready; GitRepository flux-system/flux-system: not Ready; HelmRelease "
                                    "flux-system/flux-system: not Ready; the env follows refs/heads/try, not flux_git_ref refs/heads/main")),

@@ -1,8 +1,8 @@
 """jarvis up: bring an env from its committed files to verify PASS.
 
-doctor, validate (render --check included), secrets (mints only what is missing), site, a wait
-for every Flux Kustomization and HelmRelease to be Ready, then verify. Each step must pass before the next starts;
-the first failure stops it with that step's exit code.
+doctor, validate (render --check included), secrets (mints only what is missing), site, a wait for every Flux
+Kustomization and HelmRelease to be Ready (Flux's root source first pointed at the ref the env names), then verify.
+Each step must pass before the next starts; the first failure stops it with that step's exit code.
 """
 
 from __future__ import annotations
@@ -127,18 +127,20 @@ def _request(env: str, name: str) -> None:
 
 
 def _follow(instance: Path, env: str, sources: list[dict]) -> str | None:
-    """Apply the env's flux/sync.yaml when its root source names another ref than the cluster's follows; why that failed, or None."""
+    """Apply the root source from the env's flux/sync.yaml when it names another ref than the cluster's follows; why that failed, or None."""
     sync = instance / "envs" / env / "flux" / SYNC_FILE
     rendered = next((doc for doc in yaml.safe_load_all(sync.read_text(encoding="utf-8")) if (doc or {}).get("kind") == "GitRepository"
                      and (doc.get("metadata") or {}).get("name") == ROOT_SOURCE), None)  # fmt: skip
     follows = flux_state.following(flux_state.source_index(sources).get(("GitRepository", "flux-system", ROOT_SOURCE)))
     if follows == flux_state.following(rendered):
         return None
-    print(f"up: Flux follows {follows}; applying envs/{env}/flux/sync.yaml, which names {flux_state.following(rendered)}", flush=True)
-    # Server-side as kustomize-controller, as Flux applies it from Git, so Flux alone goes on owning each field.
-    proc = kubectl(["apply", "--server-side", "--field-manager=kustomize-controller", "--force-conflicts", "-f", str(sync)],
-                   repo_root=PRODUCT_ROOT, kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip
-    return f"cannot apply envs/{env}/flux/sync.yaml: {reason(proc)}" if proc.returncode else None
+    where = f"GitRepository {ROOT_SOURCE} from envs/{env}/flux/{SYNC_FILE}"
+    print(f"up: Flux follows {follows}; applying {where}, which names {flux_state.following(rendered)}", flush=True)
+    # As kustomize-controller, so Flux alone goes on owning each field; only this source, so a checkout behind its
+    # branch can't move the core source, and Flux applies the rest of the pushed tip itself.
+    proc = kubectl(["apply", "--server-side", "--field-manager=kustomize-controller", "--force-conflicts", "-f", "-"],
+                   json.dumps(rendered), repo_root=PRODUCT_ROOT, kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip
+    return f"cannot apply {where}: {reason(proc)}" if proc.returncode else None
 
 
 def _server(env: str) -> str:
@@ -149,7 +151,7 @@ def _server(env: str) -> str:
 
 
 def wait_for_flux(instance: Path, env: str) -> int:
-    """Wait until everything the pushed commit's tree applies is current and Ready, so verify meets no chart still installing."""
+    """Move Flux's root source to the env's ref if it follows another, then wait until all the pushed tree applies is current and Ready."""
     # The pushed commit's tree, what Flux reads, says what to wait for, whatever this checkout holds, so
     # a layer that applies its children only once it is Ready is waited for like any other.
     revision, expected, error = _target(instance, env)

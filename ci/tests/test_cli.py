@@ -284,9 +284,10 @@ def _hangs(*_args, **kwargs):
     ("url", "try_ref", "run", "result"),
     [
         pytest.param("file://{remote}", "", None, ("PASS", "flux_git_repo_url {url} is readable"), id="readable"),
-        # up reads the work branch the env names in place of flux_git_ref.
+        # up reads the work branch the env names in place of flux_git_ref; deleting the key is the other way out.
         pytest.param("file://{remote}", "refs/heads/try", None,
-                     ("FAIL", "flux_git_repo_url {url} has no refs/heads/try yet: push the env first"), id="work-branch-not-pushed"),
+                     ("FAIL", "flux_git_repo_url {url} has no refs/heads/try: push that branch, or delete flux_git_try_ref, render"
+                      " and jarvis up"), id="work-branch-not-pushed"),
         pytest.param("", "", None, ("FAIL", "flux_git_repo_url is unset"), id="unset"),
         pytest.param("file:///nonexistent/instance", "", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}"),
                      id="unreadable"),
@@ -669,14 +670,14 @@ _RESOURCES = {"Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io", "He
               "GitRepository": "gitrepositories.source.toolkit.fluxcd.io"}
 
 
-def _polls(*listings, calls: list[str] | None = None, refused: str = ""):
-    """A kubectl for up answering each poll from the next listing (a CompletedProcess fails that poll), keeping each annotation and apply in calls; refused: an apply's error."""
+def _polls(*listings, calls: list | None = None, refused: str = ""):
+    """A kubectl for up answering each poll from the next listing (a CompletedProcess fails that poll), keeping each annotation, and each apply with what it sent, in calls."""
     queue = list(listings)
 
-    def kubectl(args, **_kwargs):
+    def kubectl(args, input=None, **_kwargs):
         if args[0] in ("annotate", "apply"):
             assert calls is not None
-            calls.append(" ".join(args))
+            calls.append(" ".join(args) if input is None else (" ".join(args), list(yaml.safe_load_all(input))))
             return subprocess.CompletedProcess(args, int(bool(refused)), "", refused)
         if args[0] == "config":
             return subprocess.CompletedProcess(args, 0, "https://cp-1:6443", "")
@@ -707,9 +708,9 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
     assert "HelmRelease/app-lan-demo-values" not in expected
 
 
-def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None,
+def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list | None = None,
           pushes: tuple[tuple[str, dict[str, bool], str | None], ...] = (), instance: Path | None = None, refused: str = "") -> int:
-    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps; pushes: what each later read of the tip finds (one is allowed without); instance: a copy of the sample, whose env's flux/sync.yaml up moves Flux's root source to (without one, up leaves it as Flux holds it)."""
+    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls) and its clock moving only as it sleeps."""
     tips = iter([(_SHA, expected, None), *(pushes or ((_SHA, expected, None),))])
     monkeypatch.setattr(up, "_target", lambda instance, env: next(tips))
     monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls, refused=refused))
@@ -771,40 +772,45 @@ def test_up_waits_for_each_helmrelease_to_be_ready(monkeypatch: pytest.MonkeyPat
 
 
 _TRY = "refs/heads/try"
-_FOLLOW = "up: Flux follows {}; applying envs/env-00/flux/sync.yaml, which names {}\n"
+_FOLLOW = "up: Flux follows {}; applying GitRepository flux-system from envs/env-00/flux/sync.yaml, which names {}\n"
 _WAITED = "up: waiting on flux-system\nPASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (1)\n"
 _FORBIDDEN = 'Error from server (Forbidden): gitrepositories.source.toolkit.fluxcd.io "flux-system" is forbidden'
+_REFUSED = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
 
 
 @pytest.mark.parametrize(
-    ("try_ref", "follows", "refused", "out"),
+    ("try_ref", "follows", "first", "refused", "out"),
     [
-        pytest.param(_TRY, "refs/heads/main", "", _FOLLOW.format("refs/heads/main", _TRY) + _WAITED, id="onto-a-work-branch"),
-        pytest.param(None, _TRY, "", _FOLLOW.format(_TRY, "refs/heads/main") + _WAITED, id="back"),
-        pytest.param(None, "refs/heads/main", "", _WAITED, id="already-there"),
-        pytest.param(_TRY, "refs/heads/main", _FORBIDDEN, _FOLLOW.format("refs/heads/main", _TRY)
-                     + f"FAIL up: cannot apply envs/env-00/flux/sync.yaml: {_FORBIDDEN}\n", id="refused"),
+        pytest.param(_TRY, "refs/heads/main", [], "", _FOLLOW.format("refs/heads/main", _TRY) + _WAITED, id="onto-a-work-branch"),
+        pytest.param(_TRY, "refs/heads/main", [_REFUSED], "", _FOLLOW.format("refs/heads/main", _TRY) + _WAITED,
+                     id="onto-after-a-failed-read"),
+        pytest.param(None, _TRY, [], "", _FOLLOW.format(_TRY, "refs/heads/main") + _WAITED, id="back"),
+        pytest.param(None, "refs/heads/main", [], "", _WAITED, id="already-there"),
+        pytest.param(_TRY, "refs/heads/main", [], _FORBIDDEN, _FOLLOW.format("refs/heads/main", _TRY)
+                     + f"FAIL up: cannot apply GitRepository flux-system from envs/env-00/flux/sync.yaml: {_FORBIDDEN}\n", id="refused"),
     ],
 )  # fmt: skip
-def test_up_moves_flux_onto_the_ref_the_envs_sync_yaml_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
-                                                             try_ref: str | None, follows: str, refused: str, out: str) -> None:
-    """up leaves Flux's root source on another ref than the env's flux/sync.yaml names, applies it other than as Flux does or more than once, or waits past a refused apply."""
+def test_up_moves_flux_onto_the_ref_the_envs_sync_yaml_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, try_ref: str | None,
+                                                             follows: str, first: list, refused: str, out: str) -> None:
+    """up leaves Flux's root source on another ref than the env's flux/sync.yaml names, applies more than that source, other than as Flux does or more than once, or waits past a refused apply."""
     instance = copy_sample(tmp_path)
     env_dir = instance / "envs" / sample.NAME
     if try_ref:
         values = env_dir / "values" / "cluster-vars.yaml"
         values.write_text(values.read_text(encoding="utf-8") + f"flux_git_try_ref: {try_ref}\n", encoding="utf-8")
         render_switches(env_dir, instance)
-    calls: list[str] = []
+    calls: list = []
     # Flux reads the new spec only after a poll, then fetches the tip of the ref it names.
-    code = _wait(monkeypatch, {"flux-system": True}, *[_listing(("flux-system", True, 2, "f" * 40), follows=follows)] * 2,
+    code = _wait(monkeypatch, {"flux-system": True}, *first, *[_listing(("flux-system", True, 2, "f" * 40), follows=follows)] * 2,
                  _listing(("flux-system", True, 2, _SHA), follows=try_ref or "refs/heads/main"), calls=calls, instance=instance,
                  refused=refused)  # fmt: skip
-    applied = f"apply --server-side --field-manager=kustomize-controller --force-conflicts -f {env_dir / 'flux' / 'sync.yaml'}"
+    # The root source alone, so a checkout behind its branch can't move the core source.
+    root = [doc for doc in yaml.safe_load_all((env_dir / "flux" / "sync.yaml").read_text(encoding="utf-8"))
+            if (doc["kind"], doc["metadata"]["name"]) == ("GitRepository", "flux-system")]  # fmt: skip
+    applied = ("apply --server-side --field-manager=kustomize-controller --force-conflicts -f -", root)
     assert (code, calls, capsys.readouterr().out) == (int(bool(refused)), [applied] if out != _WAITED else [], out)
 
 
-_REFUSED = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
 _POLLS = up.FLUX_READY_TIMEOUT_SECONDS // up.POLL_SECONDS
 
 

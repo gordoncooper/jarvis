@@ -143,8 +143,8 @@ def _inventory(repo_root: Path, env: str) -> dict[str, set[str]]:
         raise CheckError("inventory: invalid node_roles") from exc
 
 
-def check_flux(kubectl: Kubectl, flux_git_ref: str) -> str | None:
-    """Every Flux object is Ready for its current spec, and each Kustomization has applied its source's current artifact."""
+def check_flux(kubectl: Kubectl, flux_git_ref: str, env: str) -> None:
+    """Every Flux object is Ready for its current spec, and each Kustomization has applied its source's current artifact; a WARN while the env follows another ref than flux_git_ref."""
     listed = kubectl(["get", flux_state.SOURCES, "-A", "-o", "json"])
     sources = flux_state.source_index(items(listed, "list Flux sources"))
     follows = flux_state.followed(sources.get(("GitRepository", "flux-system", ROOT_SOURCE)), flux_git_ref)
@@ -160,7 +160,9 @@ def check_flux(kubectl: Kubectl, flux_git_ref: str) -> str | None:
                 behind.append(f"{item.get('kind')} {metadata.get('namespace')}/{metadata.get('name')}: {why}")
     if behind:
         raise CheckError("; ".join([*behind, *([f"the env follows {follows}"] if follows else [])]))
-    return f"follows {follows}" if follows else None
+    if follows:
+        raise CheckWarning(f"the env follows {follows}, so merges there, Renovate's included, don't reach it until jarvis up"
+                           f" --env {env} from that branch")
 
 
 def check_nodes(kubectl: Kubectl, roles: dict[str, set[str]]) -> None:
@@ -517,7 +519,7 @@ def app_dns_checks(ctx: Context) -> list[Check]:
 
 def platform_checks(ctx: Context) -> list[Check]:
     return [
-        (10, "Flux Ready", lambda: check_flux(ctx.kubectl, str(ctx.values["flux_git_ref"]))),
+        (10, "Flux Ready", lambda: check_flux(ctx.kubectl, str(ctx.values["flux_git_ref"]), ctx.env)),
         (
             30,
             "node roles and enablelb",
