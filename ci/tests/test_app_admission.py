@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import sample
 import yaml
 
 from jarvis.apps.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
@@ -527,6 +528,21 @@ def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, caps
     assert capsys.readouterr().out == (
         'wiki chart 1.0.0: chart values: ✗ variable not set (strict mode): "github_token"; an app\'s chart reads only the variables a deploy/'
         " app may, and writes a literal $${x}\napp-check: each policy reports its first refusal per object; fix it and run again for the next\n")
+
+
+@pytest.mark.parametrize(("network", "seen"), [(None, "https://lan-demo.apps.env.invalid:1/"), ({"lan_port_http": "18080"},
+                                                 "https://lan-demo.apps.env.invalid:18080/")], ids=["stand-ins", "the-envs"])
+def test_a_charts_values_and_the_envs_read_the_apps_variables(tmp_path: Path, network: dict | None, seen: str) -> None:
+    """A chart's values, or the env's for it, can't read ${app_host} or a named port's ${lan_port_<port>}, which a deploy/ app may."""
+    folder = shutil.copytree(sample.FIXTURE_APPS_REPO / "lan-demo", tmp_path / "lan-demo")
+    app = yaml.safe_load((folder / "app.yaml").read_text(encoding="utf-8"))
+    app["spec"]["chart"]["values"]["controllers"]["lan-demo"]["containers"]["whoami"]["env"] = {"APP_URL": "https://${app_host}:${lan_port_http}/"}
+    (folder / "app.yaml").write_text(yaml.safe_dump(app, sort_keys=False), encoding="utf-8")
+    env_values = {"controllers": {"lan-demo": {"containers": {"whoami": {"env": {"APP_HOST": "${app_host}"}}}}}}
+    assert check_folder(folder, env_values, network=network) == []
+    (deployment,) = [doc for doc in objects(folder, env_values, None, network or {"lan_port_http": "1"}) if doc["kind"] == "Deployment"]
+    assert {each["name"]: each["value"] for each in deployment["spec"]["template"]["spec"]["containers"][0]["env"]} == {
+        "APP_URL": seen, "APP_HOST": "lan-demo.apps.env.invalid"}
 
 
 @pytest.mark.parametrize("app", ["web-demo", "notes", "photos"])

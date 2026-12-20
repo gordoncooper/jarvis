@@ -356,7 +356,8 @@ def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("entry", ["model", "model-big"])
 def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -> None:
-    """A copy's App keeps its folder's name, more than the App is renamed, a copy reads another folder, or an app gets an empty nameSuffix, which Flux's schema refuses."""
+    """A copy's App keeps its folder's name, more than the App is renamed, a copy reads another folder, a source follows its tag past
+    the commit render read, or an app gets an empty nameSuffix, which Flux's schema refuses."""
     from jarvis.checks import flux_build
     from support import _kustomize_build
 
@@ -366,10 +367,14 @@ def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -
         (tmp_path / "envs" / "env-00" / "flux" / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "envs" / "env-00" / "flux" / rel).write_text(text, encoding="utf-8")
     built = yaml.safe_load_all(_kustomize_build(f"envs/env-00/flux/apps/{entry}", root=tmp_path))
-    wiring = flux_envsubst([doc for doc in built if doc["kind"] in ("GitRepository", "Kustomization") and doc["metadata"]["name"].endswith("-file")],
+    wiring = flux_envsubst([doc for doc in built if doc["kind"] in ("GitRepository", "Kustomization")],
                            {**_apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}, "c0ffee"), "dns_suffix": "x"})
-    source, kustomization = (next(doc for doc in wiring if doc["kind"] == kind) for kind in ("GitRepository", "Kustomization"))
-    assert (source["spec"]["ref"], source["spec"]["ignore"].split()[-1]) == ({"name": "refs/tags/model/v0.1.0", "commit": "c0ffee"}, "!/model/app.yaml")
+    pinned = {"name": "refs/tags/model/v0.1.0", "commit": "c0ffee"}
+    assert {doc["metadata"]["name"]: doc["spec"]["ref"] for doc in wiring if doc["kind"] == "GitRepository"} == {
+        f"app-{entry}": pinned, f"app-{entry}-file": pinned}
+    source, kustomization = (next(doc for doc in wiring if doc["kind"] == kind and doc["metadata"]["name"].endswith("-file"))
+                             for kind in ("GitRepository", "Kustomization"))
+    assert source["spec"]["ignore"].split()[-1] == "!/model/app.yaml"
     assert kustomization["spec"].get("nameSuffix", "none") == ("-big" if entry == "model-big" else "none")
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "app.yaml").write_text(yaml.safe_dump(

@@ -213,7 +213,7 @@ jobs:
             for source in ${sources}; do
               revision="$(kubectl -n flux-system get gitrepository "${source}" -o jsonpath='{.status.artifact.revision}')"
               echo "${source}: ${revision}"
-              # At the commit render read for the tag, not wherever the tag points now.
+              # At the tag and the commit render read for it.
               [[ -n "${commit}" && "${revision}" == "refs/tags/${folder}/${version}@sha1:${commit}" ]] \
                 || { echo "${source} is not at ${folder}/${version}, commit ${commit}"; exit 1; }
             done
@@ -365,7 +365,7 @@ jobs:
           for tenant in app-notes app-notes-file; do
             [[ -z "$(kubectl -n flux-system get kustomization "${tenant}" -o jsonpath='{.spec.decryption}')" ]] || fail "${tenant} decrypts"
           done
-          echo "app-notes holds its own sealed Secret through its wiring; lan-demo's chart read \${app_host} as ${host}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "app-notes holds its own sealed Secret through its wiring; the env's values for lan-demo's chart read \${app_host} as ${host}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # An app's tenant is flux-system/app-<name>, which kustomize-controller impersonates for it.
       - name: Each app's tenant stays in its namespace and on the kinds an app ships

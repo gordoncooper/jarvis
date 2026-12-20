@@ -364,8 +364,10 @@ def wiring_documents(env: str, data: dict[str, Any], settings: dict[str, Any], c
 
 def sealed_files(env_dir: Path, app: str) -> list[str]:
     """The app's own sealed Secrets, secrets/app-<name>/*.sops.yaml, but for its backup credential."""
-    folder = env_dir / "secrets" / f"app-{app}"
-    return sorted(path.name for path in folder.glob("*.sops.yaml") if path.name != f"backups-restic-app-{app}.sops.yaml")
+    from jarvis.apps import backups
+
+    credential = Path(backups.sealed_rel(env_dir.name, f"app-{app}")).name
+    return sorted(path.name for path in (env_dir / "secrets" / f"app-{app}").glob("*.sops.yaml") if path.name != credential)
 
 
 @dataclass(frozen=True)
