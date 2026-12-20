@@ -514,65 +514,88 @@ jobs:
           done
           echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # Three cards no kubelet owns, by a node selector: the scheduler allocates them, and the pods then wait at the kubelet.
-      - name: gpu-demo asks for a GPU by memory, and the env's grant and quota hold it
+      # Cards no driver serves: the scheduler allocates them, and the pods then wait at the kubelet.
+      - name: Two copies of gpu-demo each take a card of their floor on their own node, and go one at a time
         if: matrix.features == 'all' && !matrix.rebuild
         run: |
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
-          kubectl apply -f - <<EOF
+          agent0="k3d-${E2E_ENV}-agent-0" agent1="k3d-${E2E_ENV}-agent-1"
+          # Stand-ins for NVIDIA's driver: a 16G card on agent-0, an 8G and two 16G cards on agent-1, each node its own pool:
+          # only its node keeps the small copy off agent-1's free 16G card.
+          slice() {
+            kubectl apply -f - <<EOF
           apiVersion: resource.k8s.io/v1
           kind: ResourceSlice
-          metadata: {name: e2e-gpus}
+          metadata: {name: e2e-gpus-$1}
           spec:
             driver: gpu.nvidia.com
-            pool: {name: e2e-gpus, generation: 1, resourceSliceCount: 1}
-            nodeSelector:
-              nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [k3d-${E2E_ENV}-agent-1]}]}]
-            devices:
-              - {name: gpu-0, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}}
-              - {name: gpu-1, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}}
-              - {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}
+            nodeName: $1
+            pool: {name: $1, generation: 1, resourceSliceCount: 1}
+            devices: $2
           EOF
+          }
+          slice "${agent0}" '[{name: gpu-0, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}]'
+          slice "${agent1}" '[{name: gpu-1, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}},
+                              {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}},
+                              {name: gpu-3, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}]'
           apps() {
             .venv/bin/python -c '
           import sys, yaml
-          path, entry = sys.argv[1], yaml.safe_load(sys.argv[2])
+          path, entries = sys.argv[1], yaml.safe_load(sys.argv[2]) or {}
           values = yaml.safe_load(open(path))
-          values["apps"] = {name: each for name, each in values["apps"].items() if name != "gpu-demo"} | ({"gpu-demo": entry} if entry else {})
+          values["apps"] = {name: each for name, each in values["apps"].items() if not name.startswith("gpu-demo")} | entries
           open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
           ' "${env_dir}/values/apps.yaml" "$1"
             .venv/bin/jarvis --env "${E2E_ENV}" render
             ci/e2e/env-repo push "e2e: gpu-demo ${2}" >/dev/null
             kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
           }
-          apps '{version: v0.1.0, grants: [gpu]}' "granted a GPU"
-          for attempt in $(seq 1 60); do
-            claims="$(kubectl -n app-gpu-demo get resourceclaims -o json 2>/dev/null || echo '{"items": []}')"
-            events="$(kubectl -n app-gpu-demo get events -o json 2>/dev/null || echo '{"items": []}')"
-            refused="$(jq '[.items[] | select((.message // "") | contains("exceeded quota: app-gpu"))] | length' <<<"${events}")"
-            [[ "$(jq '[.items[] | select(.status.allocation)] | length' <<<"${claims}")" == 1 && "${refused}" -gt 0 ]] && break
-            [ "${attempt}" -lt 60 ] || { kubectl -n app-gpu-demo get all,resourceclaims,events || true; exit 1; }
-            sleep 10
+          big="{app: gpu-demo, version: v0.1.0, grants: [gpu 16G ${agent1}]}"
+          apps "{gpu-demo-big: ${big}, gpu-demo-small: {app: gpu-demo, version: v0.1.0, grants: [gpu ${agent0}]}}" "copies"
+          # Each copy: one claim made, on its node's 16G card; its other Deployment refused by its quota app-gpu.
+          held() {
+            local claims events refused
+            for attempt in $(seq 1 60); do
+              claims="$(kubectl -n "app-$1" get resourceclaims -o json 2>/dev/null || echo '{"items": []}')"
+              events="$(kubectl -n "app-$1" get events -o json 2>/dev/null || echo '{"items": []}')"
+              refused="$(jq '[.items[] | select((.message // "") | contains("exceeded quota: app-gpu"))] | length' <<<"${events}")"
+              [[ "$(jq '[.items[] | select(.status.allocation)] | length' <<<"${claims}")" == 1 && "${refused}" -gt 0 ]] && break
+              [ "${attempt}" -lt 60 ] || { kubectl -n "app-$1" get all,resourceclaims,events || true; exit 1; }
+              sleep 10
+            done
+            jq -r '[.items[].status.allocation.devices.results[]? | "\(.pool)/\(.device)"] | join(" ")' <<<"${claims}"
+          }
+          [[ "$(held gpu-demo-big)" =~ ^${agent1}/gpu-[23]$ ]] || { echo "::error::gpu-demo-big is not on a 16G card of ${agent1}"; exit 1; }
+          [[ "$(held gpu-demo-small)" == "${agent0}/gpu-0" ]] || { echo "::error::gpu-demo-small is not on ${agent0}"; exit 1; }
+          for copy in gpu-demo-big gpu-demo-small; do
+            node="${agent0}"; [[ "${copy}" == gpu-demo-small ]] || node="${agent1}"
+            kubectl -n "app-${copy}" get apps.hosting.jarvis.io "${copy}" >/dev/null || { echo "::error::app-${copy} holds no App ${copy}"; exit 1; }
+            kubectl -n "app-${copy}" get resourcequota env-quota >/dev/null
+            # Each workload carries core's claim, the dedicated toleration and its node, and asks for no nvidia.com/gpu.
+            for deployment in a b; do
+              kubectl -n "app-${copy}" get deployment "${deployment}" -o json | jq -e --arg node "${node}" '.spec.template.spec
+                | .resourceClaims == [{name: "gpu", resourceClaimTemplateName: "env-gpu"}]
+                and ([.containers[].resources | (.limits // {}), (.requests // {}) | has("nvidia.com/gpu")] | any | not)
+                and ([.containers[].resources.claims] == [[{name: "gpu"}]])
+                and any(.tolerations[]; .key == "node-role.jarvis.io/dedicated") and .nodeSelector["kubernetes.io/hostname"] == $node' \
+                >/dev/null || { echo "::error::app-${copy}/${deployment} does not carry core's claim"; exit 1; }
+            done
           done
-          # Each workload carries core's claim from gpu-16g and the dedicated toleration, and asks for no nvidia.com/gpu.
-          for deployment in a b; do
-            kubectl -n app-gpu-demo get deployment "${deployment}" -o json | jq -e '.spec.template.spec
-              | .resourceClaims == [{name: "gpu", resourceClaimTemplateName: "gpu-16g"}]
-              and ([.containers[].resources | (.limits // {}), (.requests // {}) | has("nvidia.com/gpu")] | any | not)
-              and ([.containers[].resources.claims] == [[{name: "gpu"}]])
-              and any(.tolerations[]; .key == "node-role.jarvis.io/dedicated")' >/dev/null \
-              || { echo "::error::deployment ${deployment} does not carry core's claim"; exit 1; }
-          done
-          # The one claim made took gpu-2, the 16G card, though two smaller ones were free; the quota refused the other.
-          held="$(jq -r '[.items[].status.allocation.devices.results[]?.device] | join(" ")' <<<"${claims}")"
-          [[ "$(jq '.items | length' <<<"${claims}")" == 1 && "${held}" == gpu-2 ]] \
-            || { echo "::error::gpu-demo holds '${held}' in $(jq '.items | length' <<<"${claims}") claims, not gpu-2 in one"; exit 1; }
-          echo "gpu-demo: one claim, on gpu-2 (16G); the other refused by quota app-gpu" | tee -a "${GITHUB_STEP_SUMMARY}"
+          out="$(.venv/bin/jarvis --env "${E2E_ENV}" verify 2>&1 || true)"
+          grep -q "^PASS hosted app GPU nodes (app-gpu-demo-big on ${agent1}, app-gpu-demo-small on ${agent0})$" <<<"${out}" \
+            || { echo "::error::verify: $(grep 'GPU nodes' <<<"${out}")"; exit 1; }
+          apps "{gpu-demo-big: ${big}}" "one copy gone"
+          kubectl -n app-gpu-demo-small wait --for=delete apps.hosting.jarvis.io/gpu-demo-small --timeout=10m
+          .venv/bin/jarvis --env "${E2E_ENV}" app remove gpu-demo-small
+          [[ "$(held gpu-demo-big)" =~ ^${agent1}/gpu-[23]$ ]] && kubectl -n app-gpu-demo-big get apps.hosting.jarvis.io gpu-demo-big >/dev/null \
+            || { echo "::error::removing gpu-demo-small took gpu-demo-big with it"; exit 1; }
+          echo "gpu-demo-big on ${agent1}'s 16G card, gpu-demo-small on ${agent0}; each its own quota and App; one removed, the other kept" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
           apps '' "turned off"
-          kubectl -n app-gpu-demo wait --for=delete apps.hosting.jarvis.io/gpu-demo --timeout=10m
-          .venv/bin/jarvis --env "${E2E_ENV}" app remove gpu-demo
-          kubectl delete resourceslice e2e-gpus
+          kubectl -n app-gpu-demo-big wait --for=delete apps.hosting.jarvis.io/gpu-demo-big --timeout=10m
+          .venv/bin/jarvis --env "${E2E_ENV}" app remove gpu-demo-big
+          kubectl delete resourceslice "e2e-gpus-${agent0}" "e2e-gpus-${agent1}"
 
       - name: A hosted app's volume backs up
         if: matrix.features == 'all'
@@ -1144,6 +1167,20 @@ jobs:
 
       - name: jarvis verify --smoke, after the move
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
+
+      # This release's move: Kyverno deletes the quota app-derive made, which render's env-quota replaces. The next
+      # release's PR takes the step out.
+      - name: Each app's old quota app goes, env-quota in its place
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            left="$(kubectl get resourcequota -A --field-selector metadata.name=app -o name)"
+            [[ -z "${left}" ]] && break
+            [ "${attempt}" -lt 30 ] || { echo "::error::Kyverno left quota app: ${left}"; exit 1; }
+            sleep 10
+          done
+          [[ -n "$(kubectl get resourcequota -A --field-selector metadata.name=env-quota -o name)" ]] || { echo "::error::no env-quota"; exit 1; }
+          echo "each app's old quota app is gone, env-quota in its place" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Show Flux state
         if: failure()

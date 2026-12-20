@@ -20,3 +20,4 @@ metadata:
     hosting.jarvis.io/host-network: ${quote}${app_grant_host_network}${quote}
     hosting.jarvis.io/host-path: ${quote}${app_grant_host_path}${quote}
     hosting.jarvis.io/gpu: ${quote}${app_grant_gpu}${quote}
+    hosting.jarvis.io/gpu-node: ${quote}${app_gpu_node}${quote}

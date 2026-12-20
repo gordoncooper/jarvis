@@ -16,6 +16,18 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   pods), and `app-file` refuses a new app pod without it, unchanged. It runs `app-grant-revoke`'s Python image at 32Mi.
 - `verify --smoke` tries kube-dns's metrics port from a new pod under default-deny in `platform-smoke`: it fails if the
   pod still connects after 5 s, and notes a first try that got through (the network plugin's gap).
+- Copies of a hosted app: an entry in `values/apps.yaml` may name its app's folder with `app:`, and is then named
+  `<app>-<suffix>`. Each copy has its own namespace, tenant, web names, backups and `app remove`; it reads its folder at
+  its own `version`, and Flux's `nameSuffix` gives its App the copy's name. Renovate's dependency is the folder, so one PR
+  moves every copy.
+- An entry's `resources` (`cpu`, `memory`) sets its namespace's cap; render writes it as ResourceQuota `env-quota`. An app
+  whose file asks above 500m CPU or 512Mi needs the line, and an entry below the app's ask warns. `verify` fails a listed
+  app with no quota.
+- The `gpu` grant takes a floor and a node: `gpu [<n>G] [<node>]`. Render writes ResourceClaimTemplate `env-gpu` at that floor
+  (never below the app's own), `app-gpu` puts a named node's `kubernetes.io/hostname` on the app's GPU workloads, and
+  `app-grants` refuses a claimed pod elsewhere. `validate` checks the node is in the inventory, warning without the `gpu`
+  role; `verify` fails a claim on another node, and warns of a copy's claim waiting while another namespace holds a card
+  on its node.
 
 ### Changed
 
@@ -25,12 +37,22 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   the apps rest-server.
 - The grant reconciler's account writes only by dry run (ValidatingAdmissionPolicy `app-grant-revoke`); it still
   deletes.
+- `app-derive` no longer makes the quota `app` or the claim templates `gpu` and `gpu-<n>g`: `env-quota` and `env-gpu`
+  come from render.
+- A run of the apps checkout no longer leaves its pinned view in the temporary folder.
 
 ### Upgrading
 
 - `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
   the move starts with `network-hold`, whose image each node pulls once.
 - An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.
+- An entry with one copy changes nothing but its quota's and claim template's names. An app whose file asks above 500m
+  CPU or 512Mi fails `validate` until its entry sets `resources`, the line the failure names. A `gpu` grant may now add a
+  floor and a node. Renaming an entry into a copy is a new app: its volumes start empty.
+- On the move, Kyverno deletes each app's old quota `app` and template `gpu` or `gpu-<n>g`. If Kyverno restarts in the
+  same minutes, one can stay: `kubectl get resourcequota -A --field-selector metadata.name=app` then lists it, and
+  deleting it is safe. A chart app with a `gpu` ask names the old template until helm-controller next upgrades it:
+  `flux reconcile helmrelease -n flux-system app-<name> --force` does that now.
 
 ## v0.11.1
 

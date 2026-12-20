@@ -1,5 +1,6 @@
-# What app-derive reads and writes, and app-gpu reads; Kyverno's chart roles aggregate this.
-# Prune stays off so a path move cannot drop the permissions under live policies.
+# What app-derive reads and writes, and app-gpu reads; Kyverno's chart roles aggregate this. Quotas and claim templates
+# keep only what synchronize needs to delete the ones app-derive made before render took them. Prune stays off so a path
+# move cannot drop the permissions under live policies.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -19,7 +20,7 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["resourcequotas"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "list", "watch", "delete"]
   - apiGroups: ["resource.k8s.io"]
     resources: ["resourceclaimtemplates"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "list", "watch", "delete"]

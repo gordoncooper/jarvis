@@ -54,6 +54,7 @@ PATHS = {
     "ValidatingAdmissionPolicyBinding": "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings",
     "App": "/apis/hosting.jarvis.io/v1alpha1/namespaces/{namespace}/apps",
     "Deployment": "/apis/apps/v1/namespaces/{namespace}/deployments",
+    "ReplicaSet": "/apis/apps/v1/namespaces/{namespace}/replicasets",
     "ClusterRole": "/apis/rbac.authorization.k8s.io/v1/clusterroles",
     "ClusterRoleBinding": "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings",
     "PriorityClass": "/apis/scheduling.k8s.io/v1/priorityclasses",
@@ -495,6 +496,25 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
 
     _grant(api, app, REVOCABLE)
     eventually(lambda: not api.refusal(replacement, as_user=RS_CONTROLLER), "the restored grant to admit the replacement")
+
+
+def test_a_moved_gpu_node_lets_an_older_replicaset_scale_down_and_holds_each_new_pod(api: Api) -> None:
+    """Naming the grant's node refuses scaling down a ReplicaSet made before it, so Recreate never starts the new one; or admits a pod off it."""
+    app, node = "moved", _denied("app-grants", "grant: a pod with a resource claim runs on the node the env's grant gpu names"
+                                 " (nodeSelector kubernetes.io/hostname)")
+    claimed = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}],
+               "containers": [{**app_pod("t", app)["spec"]["containers"][0], "resources": {"claims": [{"name": "gpu"}]}}]}
+    replicas = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "metadata": {"name": "web-1", "namespace": f"app-{app}"},
+                "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "web"}}, "template": {
+                    "metadata": {"labels": {"app": "web"}}, "spec": app_pod("t", app, **{"initContainers": None, **claimed})["spec"]}}}
+    _running(api, app, ["gpu"], [replicas], gpu={"memory": "8G"})
+    _grant(api, app, ["gpu 16G node3"])
+    eventually(lambda: api.refusal(app_pod("off-node", app, **claimed)) == node, "the grant's node to refuse a pod off it")
+    assert api.refusal(app_pod("on-node", app, nodeSelector={"kubernetes.io/hostname": "node3"}, **claimed)) == ""
+    scaled, changed = api.get(replicas), api.get(replicas)
+    scaled["spec"]["replicas"] = 0
+    changed["spec"]["template"]["metadata"]["labels"]["rev"] = "2"
+    assert (api.refusal(scaled, method="PUT"), api.refusal(changed, method="PUT")) == ("", node)
 
 
 def test_the_reconciler_writes_only_by_dry_run(api: Api) -> None:

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from jarvis.verify.apps import check_app_backups, check_app_baseline, check_copies, check_declared_unbacked
+from jarvis.verify.apps import (
+    check_app_backups,
+    check_app_baseline,
+    check_copies,
+    check_declared_unbacked,
+    check_gpu_nodes,
+)
 from jarvis.verify.common import CheckError, CheckWarning
 from support import completed
 
@@ -12,7 +18,7 @@ SUFFIX = "env-test.example"
 ENV = {"notes": {"version": "v0.1.0", "grants": ["lan-port http 8443", "internet"]}}
 # The env's grants for notes that admission reads, as its namespace's annotations carry them.
 GRANTS = {"apps-domain": f"apps.{SUFFIX}", "privileged": "false", "root": "false", "host-network": "false", "host-path": "false",
-          "gpu": "false"}
+          "gpu": "false", "gpu-node": ""}
 COPIED = {"hosting.jarvis.io/copied-from": "app-notes/notes:80/TCP"}
 
 
@@ -27,6 +33,8 @@ class Cluster:
                                          "annotations": {f"hosting.jarvis.io/{key}": value for key, value in GRANTS.items()}}}]
         self.policies = [_item("NetworkPolicy", "app-notes", name) for name in ("default-deny", "cluster-dns", "same-namespace")]
         self.ranges = [_item("LimitRange", "app-notes", "app")]
+        self.quotas = [_item("ResourceQuota", "app-notes", "env-quota")]
+        self.claims: list[dict] = []
         self.bindings = [{"metadata": {"name": "app-file"}}, {"metadata": {"name": "app-grants"}}]
         self.hosts = [f"notes.apps.{SUFFIX}"]
         self.routes = [_item("HTTPRoute", "app-notes", "app-web", spec={"hostnames": self.hosts})]
@@ -40,7 +48,8 @@ class Cluster:
         argv = list(args)
         self.calls.append(argv)
         lists = {
-            "namespaces": self.namespaces, "networkpolicies": self.policies, "limitranges": self.ranges,
+            "namespaces": self.namespaces, "networkpolicies": self.policies, "limitranges": self.ranges, "resourcequotas": self.quotas,
+            "resourceclaims.resource.k8s.io": self.claims,
             "validatingadmissionpolicybindings": self.bindings, "apps.hosting.jarvis.io": self.apps, "pvc": self.pvcs,
             "replicationsource": self.sources, "services": self.services,
             "httproutes.gateway.networking.k8s.io": self.routes,
@@ -74,10 +83,11 @@ def test_listed_app_with_its_baseline_and_grants_passes() -> None:
          "app-notes/app-web: hostname 'grafana.env-test.example' is not a web entry's"),
         (lambda c: c.hosts.append("notes.example.org"), "app-notes/app-web: hostname 'notes.example.org' is not a web entry's"),
         (lambda c: c.ranges.clear(), "app-notes: no LimitRange app"),
+        (lambda c: c.quotas.clear(), "app-notes: no ResourceQuota env-quota, so nothing caps the app"),
         (lambda c: c.routes.clear(), "app-notes: no HTTPRoute app-web"),
     ],
     ids=["no-default-deny", "no-cluster-dns", "no-same-namespace", "unlabelled", "no-file-binding", "no-grants-binding",
-         "grant-without-line", "no-annotations", "host-outside-apps", "custom-host", "no-limitrange",
+         "grant-without-line", "no-annotations", "host-outside-apps", "custom-host", "no-limitrange", "no-quota",
          "no-core-route"],
 )
 def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
@@ -87,6 +97,41 @@ def test_app_namespace_off_its_baseline_fails(seed, expected: str) -> None:
     with pytest.raises(CheckError) as raised:
         check_app_baseline(cluster.kubectl, env="env-00", data=ENV, dns_suffix=SUFFIX)
     assert str(raised.value) == expected
+
+
+def _claim(namespace: str, name: str, node: str | None) -> dict:
+    """A claim in namespace, allocated a card on node, or waiting."""
+    results = [{"driver": "gpu.nvidia.com", "pool": node, "device": "gpu-0"}] if node else []
+    return _item("ResourceClaim", namespace, name, status={"allocation": {"devices": {"results": results}}} if node else {})
+
+
+_PLACED = {"model-big": {"app": "model", "version": "v0.1.0", "grants": ["gpu 16G node3"]},
+           "model-small": {"app": "model", "version": "v0.1.0", "grants": ["gpu node1"]}, "notes": {"version": "v0.1.0"}}
+
+
+@pytest.mark.parametrize(
+    ("claims", "answer"),
+    [
+        pytest.param([_claim("app-model-big", "a", "node3"), _claim("app-model-small", "b", "node1"), _claim("app-other", "c", "node2")],
+                     "app-model-big on node3, app-model-small on node1", id="each-on-its-node"),
+        pytest.param([_claim("app-model-big", "a", "node1")],
+                     CheckError("app-model-big/a holds a card on node1, not node3, which the env's grant names; restart its workload so app-gpu"
+                                " sets the node"), id="on-another-node"),
+        pytest.param([_claim("app-model-big", "a", None), _claim("app-other", "c", "node3")],
+                     CheckWarning("app-model-big/a waits for a card on node3, which app-other holds (DRA doesn't preempt)"), id="card-taken"),
+        pytest.param([_claim("app-model-big", "a", None)], "app-model-big on node3, app-model-small on node1", id="waiting-for-a-free-card"),
+    ],
+)
+def test_each_copys_claim_holds_a_card_on_its_granted_node(claims: list[dict], answer) -> None:
+    """A claim off its granted node passes, a claim waiting on a card another namespace holds goes unnamed, or one waiting for nothing warns."""
+    cluster = Cluster()
+    cluster.claims = claims
+    if isinstance(answer, str):
+        assert check_gpu_nodes(cluster.kubectl, _PLACED) == answer
+    else:
+        with pytest.raises(type(answer)) as raised:
+            check_gpu_nodes(cluster.kubectl, _PLACED)
+        assert str(raised.value) == str(answer)
 
 
 def test_app_namespace_the_env_dropped_is_reported() -> None:
