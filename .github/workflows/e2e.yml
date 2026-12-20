@@ -521,7 +521,8 @@ jobs:
           set -euo pipefail
           env_dir="envs/${E2E_ENV}"
           agent0="k3d-${E2E_ENV}-agent-0" agent1="k3d-${E2E_ENV}-agent-1"
-          # Stand-ins for NVIDIA's driver: a 16G card on agent-0, an 8G and a 16G card on agent-1, each node its own pool.
+          # Stand-ins for NVIDIA's driver: a 16G card on agent-0, an 8G and two 16G cards on agent-1, each node its own pool:
+          # only its node keeps the small copy off agent-1's free 16G card.
           slice() {
             kubectl apply -f - <<EOF
           apiVersion: resource.k8s.io/v1
@@ -536,7 +537,8 @@ jobs:
           }
           slice "${agent0}" '[{name: gpu-0, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}]'
           slice "${agent1}" '[{name: gpu-1, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}},
-                              {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}]'
+                              {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}},
+                              {name: gpu-3, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}]'
           apps() {
             .venv/bin/python -c '
           import sys, yaml
@@ -564,7 +566,7 @@ jobs:
             done
             jq -r '[.items[].status.allocation.devices.results[]? | "\(.pool)/\(.device)"] | join(" ")' <<<"${claims}"
           }
-          [[ "$(held gpu-demo-big)" == "${agent1}/gpu-2" ]] || { echo "::error::gpu-demo-big is not on ${agent1}'s 16G card"; exit 1; }
+          [[ "$(held gpu-demo-big)" =~ ^${agent1}/gpu-[23]$ ]] || { echo "::error::gpu-demo-big is not on a 16G card of ${agent1}"; exit 1; }
           [[ "$(held gpu-demo-small)" == "${agent0}/gpu-0" ]] || { echo "::error::gpu-demo-small is not on ${agent0}"; exit 1; }
           for copy in gpu-demo-big gpu-demo-small; do
             node="${agent0}"; [[ "${copy}" == gpu-demo-small ]] || node="${agent1}"
@@ -586,7 +588,7 @@ jobs:
           apps "{gpu-demo-big: ${big}}" "one copy gone"
           kubectl -n app-gpu-demo-small wait --for=delete apps.hosting.jarvis.io/gpu-demo-small --timeout=10m
           .venv/bin/jarvis --env "${E2E_ENV}" app remove gpu-demo-small
-          [[ "$(held gpu-demo-big)" == "${agent1}/gpu-2" ]] && kubectl -n app-gpu-demo-big get apps.hosting.jarvis.io gpu-demo-big >/dev/null \
+          [[ "$(held gpu-demo-big)" =~ ^${agent1}/gpu-[23]$ ]] && kubectl -n app-gpu-demo-big get apps.hosting.jarvis.io gpu-demo-big >/dev/null \
             || { echo "::error::removing gpu-demo-small took gpu-demo-big with it"; exit 1; }
           echo "gpu-demo-big on ${agent1}'s 16G card, gpu-demo-small on ${agent0}; each its own quota and App; one removed, the other kept" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
