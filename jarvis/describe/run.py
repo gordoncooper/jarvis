@@ -20,10 +20,12 @@ from typing import Any
 
 from jarvis import features as _features
 from jarvis.describe import render
+from jarvis.env import flux_state
 from jarvis.env import switches as _switches
 from jarvis.env.pin import TAG_PREFIX, PinError, core_pin
 from jarvis.env.runtime import EnvError, Kubectl, instance_root, kubeconfig_for, repository_values, validate_cluster
 from jarvis.paths import PRODUCT_ROOT
+from jarvis.schema.env import ROOT_SOURCE
 from jarvis.verify.common import CheckError, items
 from jarvis.verify.platform import LAYER, UNLABELLED_CORE, core_namespaces, role_label_prefix
 from jarvis.verify.run import bound_kubectl
@@ -177,7 +179,7 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
         as_json: bool = False, now: datetime | None = None) -> int:
     env_dir = repo_root / "envs" / env
     try:
-        repository_values(repo_root, env)
+        values = repository_values(repo_root, env)
         switches, errors = _switches.load(env_dir)
         if errors:
             raise EnvError(f"{_switches.SWITCHES_FILE}: {'; '.join(errors)}")
@@ -200,10 +202,12 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
     columns: tuple[str, ...] = ()
     cells: dict[str, Callable[[Any], Any]] = {}
     if subject is None:
-        core = [obj for obj in found.get("GitRepository", []) if _name(obj, True) == "flux-system/core"]
+        repositories = {_name(obj, True): obj for obj in found.get("GitRepository", [])}
+        core = repositories.get("flux-system/core")
+        follows = flux_state.followed(repositories.get(f"flux-system/{ROOT_SOURCE}"), str(values.get("flux_git_ref") or ""))
         model |= {"core": {"pin": pin.removeprefix(TAG_PREFIX),
-                           **({"source": ((core[0].get("status") or {}).get("artifact") or {}).get("revision")} if core else {})},
-                  "features": _switches.names(switches)}
+                           **({"source": ((core.get("status") or {}).get("artifact") or {}).get("revision")} if core else {})},
+                  **({"follows": follows} if follows else {}), "features": _switches.names(switches)}
         for view in views:
             model |= view.brief
     else:
