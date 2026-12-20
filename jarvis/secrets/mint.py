@@ -485,6 +485,11 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
         f" delete the file and seal it again from a manifest that names {_app_backups.SECRET_NAMESPACE}"
         for path in sealed
         if _sops.clear_namespace(path) != _app_backups.SECRET_NAMESPACE
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app's own Secret is in its namespace, {path.parent.name}, which its wiring"
+        f" applies it to as core's account; delete the file and seal it again from a manifest that names {path.parent.name}"
+        for path in sorted(secrets.glob("app-*/*.sops.yaml"))
+        if path not in sealed and _sops.clear_namespace(path) != path.parent.name
     ]
 
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -49,31 +51,42 @@ def _fetch(url: str) -> tuple[Path, str]:
     return _FETCHED[url]
 
 
-_PINNED_VIEWS: dict[tuple[Path, tuple[tuple[str, str], ...]], Path] = {}
+_PINNED_VIEWS: dict[tuple[Path, tuple[tuple[str, str, str], ...]], Path] = {}
+# Each view's entries' commits, the tags' as the checkout reads them.
+_COMMITS: dict[Path, dict[str, str]] = {}
 
 
-def _archive(checkout: Path, tag: str, app: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", "-C", str(checkout), "archive", "--format=tar", tag, app],
+def _archive(checkout: Path, tag: str, folder: str, entry: str) -> subprocess.CompletedProcess[bytes]:
+    """folder at tag, under entry/: a copy's own name, so each listed entry reads as its own folder."""
+    return subprocess.run(["git", "-C", str(checkout), "archive", "--format=tar", f"--prefix={entry}/", f"{tag}:{folder}"],
                           capture_output=True, check=False, env=git_env())
 
 
 def _pinned_view(checkout: Path, env_dir: Path, then: str) -> Path:
-    """Each app the env lists at its pinned tag, never the tip; a pin the checkout lacks fails, ending with then."""
+    """Each app the env lists at its pinned tag, never the tip, under the entry's name; a pin the checkout lacks fails, ending with then."""
     data, _errors = _apps.load_values(env_dir)
-    pins = tuple(sorted((app, str(data[app].get("version"))) for app in _apps.app_names(data)))
+    pins = tuple(sorted((app, _apps.folder(data, app), str(data[app].get("version"))) for app in _apps.app_names(data)))
     key = (checkout, pins)
     if key in _PINNED_VIEWS:
         return _PINNED_VIEWS[key]
     view = Path(tempfile.mkdtemp(prefix="jarvis-apps-pinned-"))
-    for app, version in pins:
-        archive = _archive(checkout, f"refs/tags/{app}/{version}", app)
+    atexit.register(shutil.rmtree, view, ignore_errors=True)
+    commits = _COMMITS.setdefault(view, {})
+    for app, folder, version in pins:
+        archive = _archive(checkout, f"refs/tags/{folder}/{version}", folder, app)
         if archive.returncode:
-            raise AppsRepoError(f"{checkout}: no tag {app}/{version} with a {app}/ folder"
+            raise AppsRepoError(f"{checkout}: no tag {folder}/{version} with a {folder}/ folder"
                                 f" ({archive.stderr.decode(errors='replace').strip()}){then}")
+        commits[app] = _git(checkout, "rev-parse", f"refs/tags/{folder}/{version}^{{commit}}").stdout.strip()
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(view, filter="data")
     _PINNED_VIEWS[key] = view
     return view
+
+
+def pinned_commits(env_dir: Path) -> dict[str, str]:
+    """Each listed entry's commit: its folder's tag, as the apps checkout reads it now."""
+    return dict(_COMMITS.get(apps_repo_root(env_dir), {}))
 
 
 def apps_repo_root(env_dir: Path) -> Path:

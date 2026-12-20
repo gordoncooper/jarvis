@@ -44,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     problems = [problem for folder in folders for problem in check_folder(folder)]
     for problem in problems:
         print(problem)
+    if problems:
+        # As the API server does, the Kyverno CLI stops at each policy's first refusal of an object.
+        print("app-check: each policy reports its first refusal per object; fix it and run again for the next")
     if not problems:
         print(f"app-check: {len(folders)} app folder(s) OK: {', '.join(folder.name for folder in folders)}")
     return 1 if problems else 0

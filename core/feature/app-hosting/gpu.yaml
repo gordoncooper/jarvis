@@ -1,6 +1,6 @@
-# Where the App asks for a GPU, each container's nvidia.com/gpu becomes the claim from app-derive's template, and the pod
-# may reach a node whose only role is gpu; the claim still picks the node. Its failurePolicy is Ignore, as app-priority's:
-# with Kyverno down, app-file refuses the nvidia.com/gpu left in place.
+# Where the App asks for a GPU, each container's nvidia.com/gpu becomes the claim from the template render writes, the pod
+# may reach a node whose only role is gpu, and the env's node for it, if its grant names one, is the pod's. Its failurePolicy
+# is Ignore, as app-priority's: with Kyverno down, app-file refuses the nvidia.com/gpu left in place.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
@@ -30,9 +30,9 @@ spec:
   variables:
     - name: app
       expression: resource.get("hosting.jarvis.io/v1alpha1", "apps", object.metadata.namespace, object.metadata.namespace.substring(4))
-    - name: template
+    - name: node
       expression: >-
-        string(variables.app.spec.?gpu.?memory.orValue("")) == "" ? "gpu" : "gpu-" + string(variables.app.spec.gpu.memory).lowerAscii()
+        resource.get("v1", "namespaces", "", object.metadata.namespace).metadata.?annotations[?"hosting.jarvis.io/gpu-node"].orValue("")
     - name: path
       expression: >-
         object.kind == "CronJob" ? "/spec/jobTemplate/spec/template/spec" : "/spec/template/spec"
@@ -62,7 +62,10 @@ spec:
                                 + [{"name": "gpu"}]}]).flatten()
           + [JSONPatch{op: "add", path: variables.path + "/resourceClaims",
                        value: variables.pod.?resourceClaims.orValue([]).filter(c, c.name != "gpu")
-                              + [{"name": "gpu", "resourceClaimTemplateName": variables.template}]},
+                              + [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}]},
              JSONPatch{op: "add", path: variables.path + "/tolerations",
                        value: variables.pod.?tolerations.orValue([]).filter(t, t.?key.orValue("") != "node-role.jarvis.io/dedicated")
                               + [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}]}]
+          + (variables.node == "" ? [] : [variables.pod.?nodeSelector.hasValue()
+              ? JSONPatch{op: "add", path: variables.path + "/nodeSelector/kubernetes.io~1hostname", value: variables.node}
+              : JSONPatch{op: "add", path: variables.path + "/nodeSelector", value: {"kubernetes.io/hostname": variables.node}}])

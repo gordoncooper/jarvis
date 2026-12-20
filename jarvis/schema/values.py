@@ -51,7 +51,7 @@ def defaults(name: str | Path) -> dict[str, Any]:
 
 def _message(error: ValidationError) -> str:
     """What is wrong, and beside a pattern or a choice of them, which alone say little, the schema's own words for what fits."""
-    says = error.schema.get("description") if error.validator in ("pattern", "anyOf") and isinstance(error.schema, dict) else None
+    says = error.schema.get("description") if error.validator in ("pattern", "anyOf", "maxContains") and isinstance(error.schema, dict) else None
     return f"{error.message}. {says}" if says else error.message
 
 

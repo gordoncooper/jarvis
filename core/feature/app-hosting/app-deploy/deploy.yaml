@@ -8,15 +8,16 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  interval: 5m
+  interval: 1h
   url: ${apps_git_repo_url}
   ref:
     name: ${app_ref}
+    commit: ${app_commit}
   ignore: |
     /*
-    !/${app_name}/
-    /${app_name}/*
-    !/${app_name}/deploy/
+    !/${app_folder}/
+    /${app_folder}/*
+    !/${app_folder}/deploy/
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -26,7 +27,7 @@ metadata:
 spec:
   interval: 10m
   retryInterval: 1m
-  path: ./${app_name}/deploy
+  path: ./${app_folder}/deploy
   prune: true
   serviceAccountName: app-${app_name}
   targetNamespace: app-${app_name}

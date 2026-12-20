@@ -1,0 +1,39 @@
+# k3s programs a new pod's network policies only once its IP reaches the API, so core's network-hold goes first in each
+# new app pod until they arrive; app-file refuses an app pod without it, and defines it (kustomization replacements).
+# k3s hard-codes kube-router's --netpol-default-deny off; once k3s exposes that flag, this policy goes.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: app-network-hold
+spec:
+  failurePolicy: Ignore
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    namespaceSelector:
+      matchExpressions:
+        - key: hosting.jarvis.io/app
+          operator: Exists
+  # VolSync's movers (app-file refuses their label on an app's pods), and host-network pods, which no policy reaches.
+  matchConditions:
+    - name: not-a-mover
+      expression: object.metadata.?labels["app.kubernetes.io/created-by"].orValue("") != "volsync"
+    - name: not-host-network
+      expression: "!object.spec.?hostNetwork.orValue(false)"
+  variables:
+    - name: holdImage
+      expression: app-file's
+    - name: holdContainer
+      expression: app-file's
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/initContainers",
+                     value: [variables.holdContainer] + object.spec.?initContainers.orValue([]).filter(c, c.name != "network-hold")}]

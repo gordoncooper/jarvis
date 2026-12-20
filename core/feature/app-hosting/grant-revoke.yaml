@@ -39,7 +39,7 @@ subjects:
     namespace: platform-app-hosting
 ---
 # Each listed app's wiring binds this in app-<name> only (app/grant-revoke.yaml). patch is for the
-# dry run; a real patch still passes app-file and app-grants.
+# dry run; ValidatingAdmissionPolicy app-grant-revoke refuses a real one.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -192,6 +192,36 @@ data:
 
 
     sys.exit(main())
+---
+# The reconciler stops what it may by deleting, and asks the API server by dry run; this refuses any other write of its,
+# since every app's image and volumes would be its to change, through an image that moves on Renovate's digest PRs.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: app-grant-revoke
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*/*"]
+        scope: "*"
+  matchConditions:
+    - name: the-reconciler
+      expression: "request.userInfo.username == 'system:serviceaccount:platform-app-hosting:app-grant-revoke'"
+  validations:
+    - expression: request.dryRun
+      message: "app-grant-revoke writes only by dry run; it deletes what a removed grant no longer admits"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: app-grant-revoke
+spec:
+  policyName: app-grant-revoke
+  validationActions: [Deny]
 ---
 # Every five minutes, level-triggered: a revoke that lands while the cluster or this job is down
 # is still acted on at the next run.
