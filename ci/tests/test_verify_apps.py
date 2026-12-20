@@ -115,7 +115,8 @@ _PLACED = {"model-big": {"app": "model", "version": "v0.1.0", "grants": ["gpu 16
         pytest.param([_claim("app-model-big", "a", "node3"), _claim("app-model-small", "b", "node1"), _claim("app-other", "c", "node2")],
                      "app-model-big on node3, app-model-small on node1", id="each-on-its-node"),
         pytest.param([_claim("app-model-big", "a", "node1")],
-                     CheckError("app-model-big/a holds a card on node1, not node3, which the env's grant names"), id="on-another-node"),
+                     CheckError("app-model-big/a holds a card on node1, not node3, which the env's grant names; restart its workload so app-gpu"
+                                " sets the node"), id="on-another-node"),
         pytest.param([_claim("app-model-big", "a", None), _claim("app-other", "c", "node3")],
                      CheckWarning("app-model-big/a waits for a card on node3, which app-other holds (DRA doesn't preempt)"), id="card-taken"),
         pytest.param([_claim("app-model-big", "a", None)], "app-model-big on node3, app-model-small on node1", id="waiting-for-a-free-card"),

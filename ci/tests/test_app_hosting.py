@@ -118,11 +118,12 @@ def test_the_gpu_grant_reads_as_its_floor_and_node(grants: list[str], expected: 
     assert _apps.gpu_grant(grants) == expected
 
 
-def test_a_copy_is_named_for_its_app() -> None:
-    """A copy whose name doesn't start with its app's passes, so Flux's nameSuffix couldn't name its App."""
-    data = {"model-big": {"app": "model", "version": "v0.1.0"}, "small": {"app": "model", "version": "v0.1.0"},
-            "model": {"app": "model", "version": "v0.1.0"}}
-    assert _apps.validate(data) == ["small: runs app model, so it is named model-<suffix>: a copy's name starts with its app's"]
+def test_a_copy_is_named_for_its_app_and_takes_one_gpu_line() -> None:
+    """A copy whose name doesn't start with its app's passes, so Flux's nameSuffix couldn't name its App; or a second gpu line."""
+    data = {"model-big": {"app": "model", "version": "v0.1.0", "grants": ["gpu", "gpu 16G node3"]},
+            "small": {"app": "model", "version": "v0.1.0"}, "model": {"app": "model", "version": "v0.1.0"}}
+    assert _apps.validate(data) == ["model-big: grants: more than one gpu line; keep one gpu [<n>G] [<node>]",
+                                    "small: runs app model, so it is named model-<suffix>: a copy's name starts with its app's"]
 
 
 _ASKS = {"risky": {"privileged": True, "root": True, "hostNetwork": True, "hostPath": True},
@@ -419,7 +420,8 @@ def test_render_sizes_each_app_and_its_gpu(entry: dict, spec: dict, cap: tuple[s
                                                            " {cpu: '2', memory: '512Mi'} to its entry"], [], id="above-the-default"),
         pytest.param({"resources": {"cpu": "2", "memory": "4Gi"}}, {"cpu": "2", "memory": "8Gi"}, [],
                      ["resources give it memory 4Gi, below its file's ask of 8Gi"], id="below-the-ask"),
-        pytest.param({"resources": {"cpu": "100m", "memory": "64Mi"}}, {}, [], [], id="below-the-default-asking-nothing"),
+        pytest.param({"resources": {"cpu": "100m", "memory": "64Mi"}}, {}, [], ["resources give it cpu 100m and memory 64Mi, below its"
+                                                                                  " file's ask of 500m and 512Mi"], id="below-the-default-asking-nothing"),
     ],
 )  # fmt: skip
 def test_an_app_asking_above_the_default_needs_its_entrys_resources(entry: dict, asked: dict, errors: list[str], warnings: list[str]) -> None:
@@ -433,8 +435,8 @@ def test_an_app_asking_above_the_default_needs_its_entrys_resources(entry: dict,
     [
         pytest.param("gpu 16G node3", {"memory": "8G"}, [], [], id="fits"),
         pytest.param("gpu 8G", {"memory": "16G"}, ["grants: gpu 8G: below the app's own floor, 16G; grant gpu 16G or more"], [], id="floor-below"),
-        pytest.param("gpu node9", {}, ["grants: gpu node9: no node node9 in the inventory"], [], id="node-not-in-inventory"),
-        pytest.param("gpu node1", {}, [], ["grants: gpu node1: node node1 has no gpu role, so NVIDIA's driver isn't there"], id="node-not-gpu"),
+        pytest.param("gpu node9", {}, ["grants: gpu node9: no node node9 in the inventory; name a host in inventory/hosts.yml"], [], id="node-not-in-inventory"),
+        pytest.param("gpu node1", {}, [], ["grants: gpu node1: node node1 has no gpu role, so NVIDIA's driver isn't there; add gpu to its node_roles"], id="node-not-gpu"),
     ],
 )  # fmt: skip
 def test_a_gpu_grant_holds_its_floor_and_node_to_the_app_and_inventory(grant: str, ask: dict, errors: list[str], warnings: list[str]) -> None:
@@ -656,6 +658,33 @@ def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.M
     _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port http 18080\n", "      - lan-port http 18080\n  notes-admin:\n    version: v0.4.0\n")
     errors = _schema_errors(instance)
     assert any("notes-admin v0.4.0: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
+
+
+def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                                  capsys: pytest.CaptureFixture) -> None:
+    """A copy fails as its own folder's App, or its entry's size, floor and node go unchecked against the file and inventory."""
+    instance = _tree(tmp_path)
+    env_dir = instance / "envs" / "env-00"
+    apps = sample.apps_repo(tmp_path / "apps")
+    sample.tag_apps(apps, {"gpu-demo": "v0.3.1"})
+    monkeypatch.setenv("APPS_REPO", str(apps))
+    path = env_dir / _apps.APPS_VALUES
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    values["apps"] |= {"notes-two": {"app": "notes", "version": "v0.4.0", "backups": False, "resources": {"cpu": "100m", "memory": "64Mi"}},
+                       "gpu-demo-big": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu wk-2"]},
+                       "gpu-demo-small": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu 8G wk-9"]}}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    _apps.warn.cache_clear()
+    capsys.readouterr()
+    where = "envs/env-00/values/apps.yaml"
+    assert env_schema.apps_problems(env_dir, cluster_vars) == [
+        f"{where}: gpu-demo-small v0.3.1: grants: gpu 8G: below the app's own floor, 16G; grant gpu 16G or more",
+        f"{where}: gpu-demo-small v0.3.1: grants: gpu wk-9: no node wk-9 in the inventory; name a host in inventory/hosts.yml"]
+    assert capsys.readouterr().err == (
+        f"WARN apps: {where}: notes-two v0.4.0: resources give it cpu 100m and memory 64Mi, below its file's ask of 500m and 512Mi\n"
+        f"WARN apps: {where}: gpu-demo-big v0.3.1: grants: gpu wk-2: node wk-2 has no gpu role, so NVIDIA's driver isn't there;"
+        " add gpu to its node_roles\n")
 
 
 def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:

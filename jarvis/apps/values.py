@@ -32,7 +32,6 @@ NETWORK = "network.yaml"
 RESOURCES = "resources.yaml"
 QUOTA = "env-quota"
 GPU_TEMPLATE = "gpu"
-GPU_NODE = "hosting.jarvis.io/gpu-node"
 # An app's namespace cap when neither its entry nor its file sets one.
 DEFAULT_SIZE = {"cpu": "500m", "memory": "512Mi"}
 # Flux's annotations: keep a chart source when the app leaves the list, as every Flux source is
@@ -150,11 +149,11 @@ def size(data: dict[str, Any], app: str, spec: dict[str, Any]) -> dict[str, str]
 
 def size_problems(data: dict[str, Any], app: str, spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     """An app asking above core's default with no resources in its entry (errors), and an entry below the app's ask (warnings)."""
-    asked = {key: str(value) for key, value in (spec.get("resources") or {}).items()}
+    asked = {**DEFAULT_SIZE, **{key: str(value) for key, value in (spec.get("resources") or {}).items()}}
     entry = (data.get(app) or {}).get("resources")
     above = [key for key, value in asked.items() if quantity(value) > quantity(DEFAULT_SIZE[key])]
     if not entry:
-        line = ", ".join(f"{key}: {asked.get(key, DEFAULT_SIZE[key])!r}" for key in DEFAULT_SIZE)
+        line = ", ".join(f"{key}: {asked[key]!r}" for key in DEFAULT_SIZE)
         return ([f"its file asks for {' and '.join(f'{key} {asked[key]}' for key in above)}, above core's default"
                  f" {' and '.join(DEFAULT_SIZE.values())}: add resources: {{{line}}} to its entry"] if above else []), []
     below = [key for key, value in asked.items() if quantity(entry[key]) < quantity(value)]
@@ -185,6 +184,8 @@ def validate(data: dict[str, Any], lan_cidrs: list[str] | None = None) -> list[s
     for app in app_names(data):
         if app != (name := folder(data, app)) and not app.startswith(f"{name}-"):
             errors.append(f"{app}: runs app {name}, so it is named {name}-<suffix>: a copy's name starts with its app's")
+        if len([grant for grant in grants_for(data, app) if grant.partition(" ")[0] == "gpu"]) > 1:
+            errors.append(f"{app}: grants: more than one gpu line; keep one gpu [<n>G] [<node>]")
         forms: dict[str, list[bool]] = {}
         for grant in grants_for(data, app):
             kind, _, value = grant.partition(" ")

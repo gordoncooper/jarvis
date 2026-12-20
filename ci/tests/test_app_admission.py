@@ -768,6 +768,15 @@ def test_app_check_refuses_a_missing_invalid_or_misnamed_file(tmp_path: Path, ch
     assert [re.sub(r"file://\S*?/jarvis-schemas-\w+/", "", found) for found in check_folder(folder)] == [problem]
 
 
+def test_a_copys_web_host_label_is_held_to_63_under_the_copys_name(tmp_path: Path) -> None:
+    """A copy's web entry passes though the copy's name makes its host label longer than 63."""
+    copy = f"web-demo-{'b' * 50}"
+    shutil.copytree(APPS / "web-demo", tmp_path / copy)
+    _edit_app(tmp_path / copy, lambda app: app["spec"]["network"]["web"].append({"name": "admin", "service": "web", "port": 80}))
+    assert check_folder(tmp_path / copy, source="web-demo") == [
+        f"{copy}/app.yaml: spec.network.web: entry 'admin' makes host label {copy}-admin, longer than 63"]
+
+
 def _network_policy(app: str, name: str, spec: dict) -> dict:
     return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
             "metadata": {"name": name, "namespace": f"app-{app}"}, "spec": {"podSelector": {}, **spec}}

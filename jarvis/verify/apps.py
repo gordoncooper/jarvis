@@ -156,7 +156,8 @@ def check_gpu_nodes(kubectl: Kubectl, data: dict) -> str:
     held = {(_key(claim), result.get("pool")) for claim in claims
             for result in (((claim.get("status") or {}).get("allocation") or {}).get("devices") or {}).get("results") or []
             if result.get("driver") == "gpu.nvidia.com"}  # fmt: skip
-    problems = [f"{'/'.join(claim)} holds a card on {pool}, not {placed[claim[0]]}, which the env's grant names"
+    problems = [f"{'/'.join(claim)} holds a card on {pool}, not {placed[claim[0]]}, which the env's grant names;"
+                " restart its workload so app-gpu sets the node"
                 for claim, pool in sorted(held) if claim[0] in placed and pool != placed[claim[0]]]
     if problems:
         raise CheckError("; ".join(problems))

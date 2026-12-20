@@ -58,7 +58,7 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
     if len(docs) != 1 or not isinstance(docs[0], dict):
         return [*errors, f"{name}/{APP_FILE}: holds exactly one App"]
     app = docs[0]
-    errors.extend(f"{name}/{APP_FILE}: {problem}" for problem in app_problems(app, own, k3s))
+    errors.extend(f"{name}/{APP_FILE}: {problem}" for problem in app_problems(app, own, k3s, host=name))
     if errors:
         return errors
     # Flux's nameSuffix gives a copy's App the copy's name (core/feature/app-hosting/app/file.yaml).
@@ -122,8 +122,10 @@ def web_labels(folder: Path) -> list[str]:
             for entry in (spec.get("network") or {}).get("web") or []]
 
 
-def app_problems(app: dict, name: str, k3s: str | None = None) -> list[str]:
-    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD."""
+def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | None = None) -> list[str]:
+    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD.
+
+    host is the name the env runs it under, which starts its web host labels: a copy's, else the folder's."""
     from jarvis.env.k3s import core_release
 
     if app.get("apiVersion") != API_VERSION or app.get("kind") != KIND:
@@ -136,8 +138,8 @@ def app_problems(app: dict, name: str, k3s: str | None = None) -> list[str]:
     errors = list(_schema_problems(json.dumps(app, sort_keys=True, default=str), k3s or core_release()[0]))
     if not errors:
         for entry in ((app["spec"].get("network") or {}).get("web") or []):
-            if entry.get("name") and len(name) + 1 + len(entry["name"]) > 63:
-                errors.append(f"spec.network.web: entry {entry['name']!r} makes host label {name}-{entry['name']}, longer than 63")
+            if entry.get("name") and len(host or name) + 1 + len(entry["name"]) > 63:
+                errors.append(f"spec.network.web: entry {entry['name']!r} makes host label {host or name}-{entry['name']}, longer than 63")
     return errors
 
 
