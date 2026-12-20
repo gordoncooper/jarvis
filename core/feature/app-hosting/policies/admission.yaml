@@ -263,10 +263,12 @@ spec:
             return True
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            if answers(53) and not answers(9153):
+            dns, metrics = answers(53), answers(9153)
+            if dns and not metrics:
                 sys.exit()
             time.sleep(0.2)
-        sys.exit("network-hold: the pod's network policies did not arrive within 60 s")
+        sys.exit("network-hold: the pod's network policies did not arrive within 60 s (kube-dns's 9153 still answers)" if dns
+                 else "network-hold: cluster DNS did not answer on 53 within 60 s")
         ''', "${cluster_dns_ip}"]),
          "resources": dyn({"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "100m", "memory": "32Mi"}}),
          "securityContext": dyn({"runAsNonRoot": dyn(true), "runAsUser": dyn(65534), "allowPrivilegeEscalation": dyn(false),
