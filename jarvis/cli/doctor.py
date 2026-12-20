@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from jarvis.env.switches import root_ref
 from jarvis.paths import git_env
 
 # The commands jarvis runs on the controller: mise.toml's CLIs, Ansible from the venv, and the
@@ -88,7 +89,7 @@ def check_age_key(env_dir: Path) -> list[tuple[str, str]]:
 def check_remote(env_dir: Path) -> list[tuple[str, str]]:
     """This controller reads the repository Flux reads the env from, as jarvis up must."""
     values = _values(env_dir)
-    url, ref = (str(values.get(key) or "") for key in ("flux_git_repo_url", "flux_git_ref"))
+    url, ref = str(values.get("flux_git_repo_url") or ""), root_ref(values)
     if not url or not ref:
         return [("FAIL", f"{'flux_git_ref' if url else 'flux_git_repo_url'} is unset")]
     try:

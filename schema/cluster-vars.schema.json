@@ -94,7 +94,7 @@
       "pattern": "^(?!.*\\.local$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
     },
     "flux_git_ref": {
-      "description": "The root source's Git ref, e.g. refs/heads/main.",
+      "description": "The root source's Git ref, e.g. refs/heads/main: the branch the env follows, unless flux_git_try_ref is set.",
       "type": "string",
       "pattern": "\\S"
     },
@@ -109,6 +109,11 @@
           "pattern": "^ssh://([^@/?#\\s:]+@)?[^@/?#\\s:]+(:\\d+)?(/[^/?#\\s]+){2,}/?$"
         }
       ]
+    },
+    "flux_git_try_ref": {
+      "description": "A work branch's ref, refs/heads/<branch>, that the root source follows in place of flux_git_ref while it is set, to try changes on the env before merging them. jarvis up switches the env onto it and, once it is deleted, back; describe and verify name it while the env follows it. Delete it before the branch is merged.",
+      "type": "string",
+      "pattern": "\\S"
     },
     "flux_known_hosts": {
       "description": "SSH known_hosts lines Flux trusts for an ssh:// root; the root's host must be among them. The default is GitHub's published key (api.github.com/meta), which serves only github.com. Host-only (Ansible).",

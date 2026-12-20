@@ -7,6 +7,14 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- `flux_git_try_ref` tries changes on an env before merging them: while it is set, the env's root source follows that
+  work branch in place of `flux_git_ref`. `jarvis up` applies `flux/sync.yaml` server-side as `kustomize-controller`
+  when it names another ref than the cluster's root source follows, then waits for Flux as before, so one `up` switches
+  the env onto the branch and, once the key is deleted, back. While the env follows another ref than `flux_git_ref`,
+  `describe`'s brief shows `Follows` and `verify`'s `Flux Ready` line names it. `doctor` checks the ref `up` reads.
+
 ## v0.11.0
 
 ### Added

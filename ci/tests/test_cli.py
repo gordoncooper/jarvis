@@ -24,7 +24,7 @@ from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
 from jarvis.env.pin import pin_problem
 from jarvis.node import site
-from support import REPO_ROOT, copy_sample, git, sample_root, serve_as
+from support import REPO_ROOT, copy_sample, git, render_switches, sample_root, serve_as
 
 
 def _repo(root: Path) -> Path:
@@ -281,26 +281,29 @@ def _hangs(*_args, **kwargs):
 
 
 @pytest.mark.parametrize(
-    ("url", "run", "result"),
+    ("url", "try_ref", "run", "result"),
     [
-        pytest.param("file://{remote}", None, ("PASS", "flux_git_repo_url {url} is readable"), id="readable"),
-        pytest.param("", None, ("FAIL", "flux_git_repo_url is unset"), id="unset"),
-        pytest.param("file:///nonexistent/instance", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}"),
+        pytest.param("file://{remote}", "", None, ("PASS", "flux_git_repo_url {url} is readable"), id="readable"),
+        # up reads the work branch the env names in place of flux_git_ref.
+        pytest.param("file://{remote}", "refs/heads/try", None,
+                     ("FAIL", "flux_git_repo_url {url} has no refs/heads/try yet: push the env first"), id="work-branch-not-pushed"),
+        pytest.param("", "", None, ("FAIL", "flux_git_repo_url is unset"), id="unset"),
+        pytest.param("file:///nonexistent/instance", "", None, ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}"),
                      id="unreadable"),
         # git ls-remote --exit-code says nothing when the repository has no such ref: up reads the env's, not the default branch.
-        pytest.param("file://{unborn}", None, ("PASS", "flux_git_repo_url {url} is readable"), id="unborn-default-branch"),
-        pytest.param("file://{empty}", None, ("FAIL", "flux_git_repo_url {url} has no refs/heads/main yet: push the env first"), id="empty"),
-        pytest.param("https://forge.example/o/r", _hangs,
+        pytest.param("file://{unborn}", "", None, ("PASS", "flux_git_repo_url {url} is readable"), id="unborn-default-branch"),
+        pytest.param("file://{empty}", "", None, ("FAIL", "flux_git_repo_url {url} has no refs/heads/main yet: push the env first"), id="empty"),
+        pytest.param("https://forge.example/o/r", "", _hangs,
                      ("FAIL", "cannot read flux_git_repo_url {url} from here: git ls-remote had no answer in 60 s"), id="no-answer"),
         # A controller may reach the forge over https only: the line names the setting that makes git do so.
-        pytest.param("ssh://git@forge.invalid:2222/o/r", None,
+        pytest.param("ssh://git@forge.invalid:2222/o/r", "", None,
                      ("FAIL", "cannot read flux_git_repo_url {url} from here: {git}. To read it over https here: git config --global"
                       ' url."https://forge.invalid/".insteadOf "ssh://git@forge.invalid:2222/"'), id="ssh"),
     ],
 )  # fmt: skip
-def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, run,
+def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, try_ref: str, run,
                                                     result: tuple[str, str]) -> None:
-    """doctor's remote check fails a readable repository, or gives a bare FAIL or a traceback instead of git's reason."""
+    """doctor's remote check fails a readable repository, passes a work branch up can't read, or gives a bare FAIL or a traceback instead of git's reason."""
     remote = _repo(tmp_path / "remote")
     git(remote, "commit", "-q", "--allow-empty", "-m", "one")
     git(remote, "branch", "-M", "main")
@@ -309,7 +312,8 @@ def test_doctor_says_why_it_cannot_read_the_remote(tmp_path: Path, monkeypatch: 
     url = url.format(remote=remote, unborn=tmp_path / "unborn", empty=_repo(tmp_path / "empty"))
     env_dir = tmp_path / "envs" / "home"
     (env_dir / "values").mkdir(parents=True)
-    (env_dir / "values" / "cluster-vars.yaml").write_text(f"flux_git_repo_url: '{url}'\nflux_git_ref: refs/heads/main\n", encoding="utf-8")
+    values = f"flux_git_repo_url: '{url}'\nflux_git_ref: refs/heads/main\n" + (f"flux_git_try_ref: {try_ref}\n" if try_ref else "")
+    (env_dir / "values" / "cluster-vars.yaml").write_text(values, encoding="utf-8")
     status, message = result
     if "{git}" in message:
         message = message.replace("{git}", _git_reason("ls-remote", "--exit-code", url, "refs/heads/main").rstrip("."))
@@ -569,6 +573,14 @@ def _forge_gone(clone: Path) -> None:
     values.write_text(f"flux_git_repo_url: {clone.parent / 'gone.git'}\nflux_git_ref: refs/heads/main\n", encoding="utf-8")
 
 
+def _onto_a_work_branch(clone: Path) -> None:
+    """The env names a work branch one commit past main as the one Flux follows, pushed."""
+    values = clone / "envs" / "home" / "values" / "cluster-vars.yaml"
+    values.write_text(values.read_text(encoding="utf-8") + "flux_git_try_ref: refs/heads/try\n", encoding="utf-8")
+    _commit_here(clone)
+    git(clone, "push", "-q", "origin", "HEAD:try")
+
+
 def _clone_state(clone: Path) -> tuple[str, str, str, bool]:
     """What a checkout, commit or fetch in the clone would change: its HEAD, status, refs and FETCH_HEAD."""
     return (git(clone, "rev-parse", "HEAD"), git(clone, "status", "--porcelain"), git(clone, "for-each-ref"),
@@ -576,17 +588,18 @@ def _clone_state(clone: Path) -> tuple[str, str, str, bool]:
 
 
 @pytest.mark.parametrize(
-    ("change", "unread"),
+    ("change", "branch", "unread"),
     [
-        pytest.param(lambda clone: None, "", id="at-the-tip"),
-        pytest.param(_commit_here, "", id="a-local-commit"),
+        pytest.param(lambda clone: None, "main", "", id="at-the-tip"),
+        pytest.param(_commit_here, "main", "", id="a-local-commit"),
         pytest.param(lambda clone: (_commit_here(clone), git(clone, "push", "-q", "origin", "HEAD:main"),
-                                    git(clone, "checkout", "-q", "--detach", "HEAD~1")), "", id="behind"),
-        pytest.param(_forge_gone, "cannot read refs/heads/main from {gone}: {why}", id="forge-gone"),
+                                    git(clone, "checkout", "-q", "--detach", "HEAD~1")), "main", "", id="behind"),
+        pytest.param(_forge_gone, "main", "cannot read refs/heads/main from {gone}: {why}", id="forge-gone"),
+        pytest.param(_onto_a_work_branch, "try", "", id="a-work-branch"),
     ],
 )
-def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path: Path, change, unread: str) -> None:
-    """up waits for this checkout's commit instead of the tip of flux_git_ref, changes the checkout, or fails without git's reason."""
+def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path: Path, change, branch: str, unread: str) -> None:
+    """up waits for this checkout's commit instead of the tip of the branch Flux follows, changes the checkout, or fails without git's reason."""
     clone = _pushed_instance(tmp_path)
     change(clone)
     left = _clone_state(clone)
@@ -595,8 +608,8 @@ def test_up_waits_for_the_commit_flux_reads_whatever_the_checkout_holds(tmp_path
     git(tmp_path / "oracle", "init", "-q")
     why = subprocess.run(["git", "-C", str(tmp_path / "oracle"), "fetch", "-q", "--depth", "1", str(gone), "refs/heads/main"],
                          capture_output=True, text=True, check=False).stderr.splitlines()[0]  # fmt: skip
-    pushed = [Path(path).name for path in git(origin, "ls-tree", "--name-only", "main", "envs/home/values/").splitlines()]
-    expected = (("", unread.format(gone=gone, why=why)), None) if unread else ((git(origin, "rev-parse", "main"), ""), pushed)
+    pushed = [Path(path).name for path in git(origin, "ls-tree", "--name-only", branch, "envs/home/values/").splitlines()]
+    expected = (("", unread.format(gone=gone, why=why)), None) if unread else ((git(origin, "rev-parse", branch), ""), pushed)
     tip.mkdir()
     read = up.read_tip(clone, "home", tip)
     values = tip / "envs" / "home" / "values"
@@ -626,8 +639,8 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:00:00Z",
-             releases: tuple[tuple[str, bool, int], ...] = (), sources: tuple[dict, ...] = ()):
-    """up's two kubectl lists for one poll: the Kustomizations and HelmReleases at generation 2, and the root source, Ready at the newest revision unless sources are given."""
+             releases: tuple[tuple[str, bool, int], ...] = (), sources: tuple[dict, ...] = (), follows: str = "refs/heads/main"):
+    """up's two kubectl lists for one poll: the Kustomizations and HelmReleases at generation 2, and the root source following follows, Ready at the newest revision unless sources are given."""
 
     def revision(sha: str) -> str:
         return f"refs/heads/main@sha1:{sha}"
@@ -646,6 +659,7 @@ def _listing(*items: tuple[str, bool, int, str], archived: str = "2026-11-19T08:
     ]  # fmt: skip
     newest = revision(_SHA if any(sha == _SHA for *_, sha in items) else items[-1][3])
     source = {"kind": "GitRepository", "metadata": {"name": "flux-system", "namespace": "flux-system", "generation": 1},
+              "spec": {"ref": {"name": follows}},
               "status": {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": "True"}],
                          "artifact": {"revision": newest, "lastUpdateTime": archived}}}  # fmt: skip
     return [subprocess.CompletedProcess([], 0, json.dumps({"items": listed}), "") for listed in (body, sources or [source])]
@@ -655,15 +669,15 @@ _RESOURCES = {"Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io", "He
               "GitRepository": "gitrepositories.source.toolkit.fluxcd.io"}
 
 
-def _polls(*listings, calls: list[str] | None = None):
-    """A kubectl for up answering each poll from the next listing (a CompletedProcess fails that poll), keeping each annotation in calls."""
+def _polls(*listings, calls: list[str] | None = None, refused: str = ""):
+    """A kubectl for up answering each poll from the next listing (a CompletedProcess fails that poll), keeping each annotation and apply in calls; refused: an apply's error."""
     queue = list(listings)
 
     def kubectl(args, **_kwargs):
-        if args[0] == "annotate":
+        if args[0] in ("annotate", "apply"):
             assert calls is not None
             calls.append(" ".join(args))
-            return subprocess.CompletedProcess(args, 0, "", "")
+            return subprocess.CompletedProcess(args, int(bool(refused)), "", refused)
         if args[0] == "config":
             return subprocess.CompletedProcess(args, 0, "https://cp-1:6443", "")
         poll = queue[0]
@@ -694,17 +708,19 @@ def test_up_waits_for_everything_the_env_tree_applies() -> None:
 
 
 def _wait(monkeypatch: pytest.MonkeyPatch, expected: dict[str, bool], *listings, calls: list[str] | None = None,
-          pushes: tuple[tuple[str, dict[str, bool], str | None], ...] = ()) -> int:
-    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps; pushes: what each later read of the tip finds (one is allowed without)."""
+          pushes: tuple[tuple[str, dict[str, bool], str | None], ...] = (), instance: Path | None = None, refused: str = "") -> int:
+    """up's Flux wait for expected at _SHA, kubectl answering from listings (_polls), its clock moving only as it sleeps; pushes: what each later read of the tip finds (one is allowed without); instance: a copy of the sample, whose env's flux/sync.yaml up moves Flux's root source to (without one, up leaves it as Flux holds it)."""
     tips = iter([(_SHA, expected, None), *(pushes or ((_SHA, expected, None),))])
     monkeypatch.setattr(up, "_target", lambda instance, env: next(tips))
-    monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls))
+    monkeypatch.setattr(up, "kubectl", _polls(*listings, calls=calls, refused=refused))
+    if instance is None:
+        monkeypatch.setattr(up, "_follow", lambda *_args: None)
     monkeypatch.setattr(up, "_now", lambda: datetime(2026, 11, 19, 8, 50, tzinfo=UTC))
     monkeypatch.setenv("HOME", "/home/op")
     now = [0.0]
     monkeypatch.setattr(up, "_clock", lambda: now[0])
     monkeypatch.setattr(up, "_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
-    return up.wait_for_flux(Path("."), "home")
+    return up.wait_for_flux(instance or Path("."), sample.NAME if instance else "home")
 
 
 def test_up_is_done_only_when_each_is_ready_for_its_spec_at_the_pushed_commit(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -752,6 +768,40 @@ def test_up_waits_for_each_helmrelease_to_be_ready(monkeypatch: pytest.MonkeyPat
         "up: waiting on HelmRelease/k8s-gateway\n"
         "PASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (3)\n"
     ))
+
+
+_TRY = "refs/heads/try"
+_FOLLOW = "up: Flux follows {}; applying envs/env-00/flux/sync.yaml, which names {}\n"
+_WAITED = "up: waiting on flux-system\nPASS up: every Flux Kustomization and HelmRelease is Ready at 0123456789ab (1)\n"
+_FORBIDDEN = 'Error from server (Forbidden): gitrepositories.source.toolkit.fluxcd.io "flux-system" is forbidden'
+
+
+@pytest.mark.parametrize(
+    ("try_ref", "follows", "refused", "out"),
+    [
+        pytest.param(_TRY, "refs/heads/main", "", _FOLLOW.format("refs/heads/main", _TRY) + _WAITED, id="onto-a-work-branch"),
+        pytest.param(None, _TRY, "", _FOLLOW.format(_TRY, "refs/heads/main") + _WAITED, id="back"),
+        pytest.param(None, "refs/heads/main", "", _WAITED, id="already-there"),
+        pytest.param(_TRY, "refs/heads/main", _FORBIDDEN, _FOLLOW.format("refs/heads/main", _TRY)
+                     + f"FAIL up: cannot apply envs/env-00/flux/sync.yaml: {_FORBIDDEN}\n", id="refused"),
+    ],
+)  # fmt: skip
+def test_up_moves_flux_onto_the_ref_the_envs_sync_yaml_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
+                                                             try_ref: str | None, follows: str, refused: str, out: str) -> None:
+    """up leaves Flux's root source on another ref than the env's flux/sync.yaml names, applies it other than as Flux does or more than once, or waits past a refused apply."""
+    instance = copy_sample(tmp_path)
+    env_dir = instance / "envs" / sample.NAME
+    if try_ref:
+        values = env_dir / "values" / "cluster-vars.yaml"
+        values.write_text(values.read_text(encoding="utf-8") + f"flux_git_try_ref: {try_ref}\n", encoding="utf-8")
+        render_switches(env_dir, instance)
+    calls: list[str] = []
+    # Flux reads the new spec only after a poll, then fetches the tip of the ref it names.
+    code = _wait(monkeypatch, {"flux-system": True}, *[_listing(("flux-system", True, 2, "f" * 40), follows=follows)] * 2,
+                 _listing(("flux-system", True, 2, _SHA), follows=try_ref or "refs/heads/main"), calls=calls, instance=instance,
+                 refused=refused)  # fmt: skip
+    applied = f"apply --server-side --field-manager=kustomize-controller --force-conflicts -f {env_dir / 'flux' / 'sync.yaml'}"
+    assert (code, calls, capsys.readouterr().out) == (int(bool(refused)), [applied] if out != _WAITED else [], out)
 
 
 _REFUSED = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")

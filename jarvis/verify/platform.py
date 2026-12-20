@@ -18,6 +18,7 @@ from jarvis.env import flux_state
 from jarvis.env.k3s import release
 from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, kubectl_command, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
+from jarvis.schema.env import ROOT_SOURCE
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Fetch, Issuer, Kubectl, items
 
 REPO_ROOT = PRODUCT_ROOT
@@ -142,10 +143,11 @@ def _inventory(repo_root: Path, env: str) -> dict[str, set[str]]:
         raise CheckError("inventory: invalid node_roles") from exc
 
 
-def check_flux(kubectl: Kubectl) -> None:
+def check_flux(kubectl: Kubectl, flux_git_ref: str) -> str | None:
     """Every Flux object is Ready for its current spec, and each Kustomization has applied its source's current artifact."""
     listed = kubectl(["get", flux_state.SOURCES, "-A", "-o", "json"])
     sources = flux_state.source_index(items(listed, "list Flux sources"))
+    follows = flux_state.followed(sources.get(("GitRepository", "flux-system", ROOT_SOURCE)), flux_git_ref)
     behind = []
     for resource in FLUX_RESOURCES:
         found = items(kubectl(["get", resource, "-A", "-o", "json"]), f"list {resource}")
@@ -157,7 +159,8 @@ def check_flux(kubectl: Kubectl) -> None:
                 metadata = item.get("metadata") or {}
                 behind.append(f"{item.get('kind')} {metadata.get('namespace')}/{metadata.get('name')}: {why}")
     if behind:
-        raise CheckError("; ".join(behind))
+        raise CheckError("; ".join([*behind, *([f"the env follows {follows}"] if follows else [])]))
+    return f"follows {follows}" if follows else None
 
 
 def check_nodes(kubectl: Kubectl, roles: dict[str, set[str]]) -> None:
@@ -514,7 +517,7 @@ def app_dns_checks(ctx: Context) -> list[Check]:
 
 def platform_checks(ctx: Context) -> list[Check]:
     return [
-        (10, "Flux Ready", lambda: check_flux(ctx.kubectl)),
+        (10, "Flux Ready", lambda: check_flux(ctx.kubectl, str(ctx.values["flux_git_ref"]))),
         (
             30,
             "node roles and enablelb",

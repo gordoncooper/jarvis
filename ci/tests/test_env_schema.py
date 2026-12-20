@@ -111,6 +111,7 @@ def test_each_cluster_vars_rule_refuses_its_value(tmp_path: Path, change: dict, 
                       "flux_known_hosts": DEFAULTS["flux_known_hosts"] + "\ngitlab.com ssh-ed25519 AAAAC3NzaB"},
                      id="known-hosts-several-lines"),
         pytest.param({"flux_git_repo_url": "ssh://git@github.com/o/r"}, id="known-hosts-unset-on-github"),
+        pytest.param({"flux_git_try_ref": "refs/heads/try"}, id="on-a-work-branch"),
     ],
 )  # fmt: skip
 def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: dict) -> None:

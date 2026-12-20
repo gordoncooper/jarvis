@@ -105,7 +105,8 @@ class Cluster:
             _obj("Gateway", "door", "platform-gateway", spec={"listeners": [
                 {"name": "core", "hostname": "*.home.lan", "port": 8443, "protocol": "HTTPS"},
                 {"name": "apps", "hostname": "*.apps.home.lan", "port": 8443, "protocol": "HTTPS"}]}),
-            _obj("GitRepository", "flux-system", "flux-system", status={"artifact": {"revision": "refs/heads/main@sha1:40ffb2d"}}),
+            _obj("GitRepository", "flux-system", "flux-system", spec={"ref": {"name": "refs/heads/main"}},
+                 status={"artifact": {"revision": "refs/heads/main@sha1:40ffb2d"}}),
             _obj("GitRepository", "core", "flux-system", status={"artifact": {"revision": "refs/tags/v9.9.9@sha1:5e6f7a8"}}),
             REPORT,
             *(_obj("ETCDSnapshotFile", f"local-{at}", spec={"nodeName": "node1"}, status={"creationTime": at})
@@ -132,7 +133,7 @@ class Cluster:
 
 
 def _env(tmp_path: Path, switches: str = "features: [app-dns]\n", **values: object) -> Path:
-    env_dir = write_env_marker(tmp_path, ENV, **{"core_git_ref": "refs/tags/v9.9.9", **values})
+    env_dir = write_env_marker(tmp_path, ENV, **{"core_git_ref": "refs/tags/v9.9.9", "flux_git_ref": "refs/heads/main", **values})
     (env_dir / "values" / "switches.yaml").write_text(switches, encoding="utf-8")
     return tmp_path
 
@@ -278,6 +279,16 @@ def test_each_view_states_its_objects_as_text_and_as_its_json_model(tmp_path: Pa
         assert list(model[args[0]]) == (["node1", "node2", "node3"] if args[0] == "nodes" else sorted([*LABELLED, "kube-system", "flux-system"]))
     assert found == {"env": ENV, "read_at": "2026-12-21T18:41:07Z", **model, "sources": {"git": "ok", "cluster": "ok"}}
     assert {call[0] for call in cluster.calls} == {"get"}
+
+
+def test_the_brief_names_a_work_branch_the_env_follows(tmp_path: Path, capsys) -> None:
+    """The brief hides that the env's root source follows a ref other than flux_git_ref, or says so other than in one line."""
+    cluster, root = Cluster(), _env(tmp_path)
+    next(obj for obj in cluster.objects if obj["kind"] == "GitRepository")["spec"]["ref"]["name"] = "refs/heads/try"
+    follows = "refs/heads/try, not flux_git_ref refs/heads/main"
+    assert _describe(root, cluster.kubectl, capsys=capsys) == (0, BRIEF_TEXT.replace("Features ", f"Follows         {follows}\nFeatures "))
+    assert _describe(root, cluster.kubectl, capsys=capsys, as_json=True) == (0, {
+        "env": ENV, "read_at": "2026-12-21T18:41:07Z", **BRIEF, "follows": follows, "sources": {"git": "ok", "cluster": "ok"}})
 
 
 @pytest.mark.parametrize(("knob", "value", "reason"), [
