@@ -3,7 +3,7 @@
 A cluster foundation you run on day 1. Each cluster lives in a git repository you own and pins one core release; it moves when you merge the pull request that bumps the pin.
 
 - **The platform:** k3s on Ubuntu Server nodes, with Flux applying everything from your repository; a Gateway API front door with certificates from the cluster's own CA; admission policies; sealed secrets (SOPS and age); and backups of every volume, with restore and a drill that proves it.
-- **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, and an off-host copy of the backups.
+- **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, GPUs, and an off-host copy of the backups.
 - **Hosted apps:** anyone's software, each in its own namespace, held there by admission and opened only where your cluster grants it.
 
 It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says what a cluster must do to move to it.
@@ -11,7 +11,7 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 ## Requirements
 
 - Nodes: as [docs/nodes.md](docs/nodes.md) says, with one control-plane node: there is no high-availability control plane.
-- GPUs: a `gpu` node is labelled; nothing in core uses its GPU.
+- GPUs: NVIDIA cards on `gpu` nodes with Ubuntu's `-generic` kernel, with feature `gpu` ([its contract](core/feature/gpu/CONTRACT.md)); a hosted app asks for one by its memory.
 - A controller: macOS or Linux, amd64 or arm64, with `curl` and `git`.
 - GitHub, for the instance repository's CI and Renovate.
 

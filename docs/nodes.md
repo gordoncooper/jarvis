@@ -1,6 +1,6 @@
 # Nodes
 
-What a node needs, a cluster's shapes, adding a node, and a data disk. What each role does: [concepts](concepts.md#nodes-and-roles).
+What a node needs, a cluster's shapes, a GPU node, adding and removing a node, and a data disk. What each role does: [concepts](concepts.md#nodes-and-roles).
 
 ## What a node needs
 
@@ -39,6 +39,10 @@ Every edge node answers for the env's names, so `*.home.lan` should resolve to e
 
 Run `jarvis node prep` once for each node before the first `jarvis up`.
 
+## A GPU node
+
+A node with an NVIDIA card takes the `gpu` role, alone or beside others: `--node node4.home.lan:gpu` keeps it for GPU apps and the pods its roles need, and `node4.home.lan:workers,gpu` runs other pods too. With feature `gpu` listed, `jarvis up` installs the driver, says `REBOOT PENDING` and ends with two FAILs, `GPUs` and `core workloads available` on the GPU plugin, since the driver loads only at the next boot; `jarvis node update` gives that reboot, and `jarvis verify` then lists each card. The node's driver and kernel move only with `jarvis node update` ([GPUs](../core/feature/gpu/CONTRACT.md)).
+
 ## Add a node
 
 1. Add it to `envs/<env>/inventory/hosts.yml`, where `<env>` is the env's name, with its roles:
@@ -50,8 +54,18 @@ Run `jarvis node prep` once for each node before the first `jarvis up`.
          node_roles: [workers, edge]
    ```
 
-2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`.
-3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node.
+2. `jarvis node prep node4.home.lan --env <env> --login-user <user>`, where `<user>` is the node's login that can `sudo`. It makes the env's Ansible user (`ssh_user`) on the node if that's another user.
+3. Commit and push, then `jarvis up --env <env>`, which joins and labels the node. No `jarvis render` is needed: `flux/` doesn't read the inventory.
+
+## Remove a node
+
+For any node but the env's control plane, backup node and only edge node, `<host>` being its inventory name:
+
+1. If it has the `gpu` role, take the role off and run `jarvis up --env <env>`, so its driver and holds come off. A node whose only role is `gpu` takes `workers` for that run, since a node needs a role.
+2. Its volumes stay on its disk, and each claim stays bound to it, so their apps can't start on another node. Back up each one first ([Back up a volume now](backups.md#back-up-a-volume-now)): core has no step that moves a bound claim to another node.
+3. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml drain <host> --ignore-daemonsets --delete-emptydir-data`, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>`.
+4. On the node, run k3s's uninstall script as [Start over](operations.md#start-over)'s step 1 does. Without k3s, the node can join any env.
+5. Take it out of `inventory/hosts.yml`, commit and push. If it was an edge node, the env's names must now resolve to the other edge nodes.
 
 ## A data disk
 

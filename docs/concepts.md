@@ -17,7 +17,7 @@ An env is decisions only: `values/` holds what the owner decides (the DNS suffix
 | Layer | Where | On when | Examples |
 | --- | --- | --- | --- |
 | Platform | `core/platform/` | Always | Flux, Traefik, cert-manager and the cluster CA, Kyverno, backups, the `testapp` canary |
-| Feature | `core/feature/` | The env lists it under `features` | Alerts, App DNS, app hosting, the off-host backup copy |
+| Feature | `core/feature/` | The env lists it under `features` | Alerts, App DNS, app hosting, GPUs, the off-host backup copy |
 | Hosted app | the apps repository | The env lists it in `values/apps.yaml` | Anything, held by admission |
 
 Dependencies point down only, and Flux applies them in that order: `platform-controllers`, `platform-configs`, `features`, then each app. Turning a feature off removes it from the cluster and leaves everything below it working.
@@ -32,9 +32,9 @@ Each host in `inventory/hosts.yml` takes one or more roles; no role implies anot
 | `backup` | exactly one | Keeps every restic repository on its disk, served by the backup servers |
 | `edge` | at least one | Answers on its own address for every LoadBalancer: Traefik's 80 and 443, App DNS, each app's LAN port |
 | `workers` | any | Runs pods: core's and the apps' |
-| `gpu` | any | Labels the node; `jarvis site` warns when it has no NVIDIA device. Nothing in core uses its GPU |
+| `gpu` | any | With feature `gpu`, gets NVIDIA's driver and offers its cards to apps ([nodes.md](nodes.md#a-gpu-node)); `jarvis site` warns when it has no NVIDIA device |
 
-A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need run there.
+A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need, and the pods of apps that ask for a GPU, run there.
 
 ## Pins
 

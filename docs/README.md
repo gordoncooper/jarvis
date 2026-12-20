@@ -6,7 +6,7 @@
 | --- | --- |
 | [quickstart.md](quickstart.md) | One node to a verified cluster |
 | [concepts.md](concepts.md) | How it fits together |
-| [nodes.md](nodes.md) | What a node needs, shapes, adding a node, a data disk |
+| [nodes.md](nodes.md) | What a node needs, shapes, a GPU node, adding and removing a node, a data disk |
 | [deploy.md](deploy.md) | Beyond the quickstart: more envs, Renovate and CI, address ranges |
 | [operations.md](operations.md) | Updates, the monthly and yearly routine, reboots, starting over, what ages |
 | [backups.md](backups.md) | Restore, drill, reset, roll back, rebuild, rotate |
@@ -17,7 +17,7 @@
 | Doc | For |
 | --- | --- |
 | [add-a-hosted-app.md](add-a-hosted-app.md) | Package an app, and turn it on in an env |
-| [App hosting's contract](../core/feature/app-hosting/CONTRACT.md) | The app file and what admission holds |
+| [App hosting's contract](../core/feature/app-hosting/CONTRACT.md) | The app file, and [its grants and admission](../core/feature/app-hosting/GRANTS.md) |
 
 ## Change core
 
@@ -32,4 +32,4 @@
 ## Reference
 
 - [reference.md](reference.md): every key of an env's values files, generated from the schemas.
-- Contracts, one per component: [features](../core/feature/CONTRACT.md) ([alerts](../core/feature/alerts/CONTRACT.md), [App DNS](../core/feature/app-dns/CONTRACT.md), [app hosting](../core/feature/app-hosting/CONTRACT.md), [off-host copy](../core/feature/offsite-backup-copy/CONTRACT.md)); platform ([backups](../core/platform/backups/CONTRACT.md), [cert-manager](../core/platform/cert-manager/CONTRACT.md), [configs](../core/platform/configs/CONTRACT.md), [Flux Operator](../core/platform/flux-operator/CONTRACT.md), [Kyverno](../core/platform/kyverno/CONTRACT.md), [testapp](../core/platform/testapp/CONTRACT.md), [Traefik](../core/platform/traefik/CONTRACT.md)); [the env schema](../schema/CONTRACT.md); [code delivery](code-delivery/CONTRACT.md); [the template](CONTRACT.template.md).
+- Contracts, one per component: [features](../core/feature/CONTRACT.md) ([alerts](../core/feature/alerts/CONTRACT.md), [App DNS](../core/feature/app-dns/CONTRACT.md), [app hosting](../core/feature/app-hosting/CONTRACT.md), [GPUs](../core/feature/gpu/CONTRACT.md), [off-host copy](../core/feature/offsite-backup-copy/CONTRACT.md)); platform ([backups](../core/platform/backups/CONTRACT.md), [cert-manager](../core/platform/cert-manager/CONTRACT.md), [configs](../core/platform/configs/CONTRACT.md), [Flux Operator](../core/platform/flux-operator/CONTRACT.md), [Kyverno](../core/platform/kyverno/CONTRACT.md), [testapp](../core/platform/testapp/CONTRACT.md), [Traefik](../core/platform/traefik/CONTRACT.md)); [the env schema](../schema/CONTRACT.md); [code delivery](code-delivery/CONTRACT.md); [the template](CONTRACT.template.md).
