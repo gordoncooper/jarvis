@@ -330,9 +330,11 @@ def probe_default_deny(ctx: Context) -> str | None:
     probe = _copy(pod, f"smoke-{_token()}")
     probe["metadata"].update(namespace=NAMESPACE, labels={"app.kubernetes.io/name": "smoke"})
     container = probe["spec"]["containers"][0]
-    for key in ("livenessProbe", "readinessProbe", "startupProbe", "ports", "args"):
+    # testapp's volumes are its namespace's; the probe writes nothing.
+    for key in ("livenessProbe", "readinessProbe", "startupProbe", "ports", "args", "volumeMounts"):
         container.pop(key, None)
     container["command"] = ["sh", "-c", _TRIES, "sh", address, str(port)]
+    probe["spec"].pop("volumes", None)
     probe["spec"].update(restartPolicy="Never", containers=[container])
     _apply(ctx, probe, "create the default-deny probe pod")
     name = probe["metadata"]["name"]

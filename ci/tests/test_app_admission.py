@@ -254,6 +254,8 @@ def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
     assert [pod["spec"].get("initContainers") for pod in held] == [[hold], [hold, seed], None, None, None]
     assert held[4] == deployment
     assert hold["command"][-1] == "${cluster_dns_ip}" and hold["securityContext"]["runAsNonRoot"] is True
+    # The namespace's quota needs every container's CPU and memory limits, and LimitRanger runs before Kyverno adds the hold.
+    assert {kind: set(values) for kind, values in hold["resources"].items()} == {"limits": {"cpu", "memory"}, "requests": {"cpu", "memory"}}
     run_admission(tmp_path, ENV, "hold", None, [
         (app_pod("held", "notes"), PASS),
         (app_pod("held-with-own", "notes", initContainers=[hold, seed]), PASS),

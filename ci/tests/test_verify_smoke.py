@@ -45,8 +45,9 @@ class Cluster:
         # Each dry run's refusal in turn, "" admitting; None alternates plain and risky as above.
         self.refusals: list[str] | None = None
         self.route_accepted = {"type": "Accepted", "status": "True", "reason": "Accepted"}
-        # More fields of the running pod's container.
+        # More fields of the running pod's container, and of its spec.
         self.container: dict = {}
+        self.spec: dict = {}
         # The tenant's Service dry runs, (user, namespace, type), and each type's answer.
         self.tenant_runs: list[tuple[str, str, str]] = []
         self.tenant_rc = {"ClusterIP": 0, "LoadBalancer": 1}
@@ -97,7 +98,7 @@ class Cluster:
                     "labels": {"app": "hello-web", "pod-template-hash": "abc"},
                     "ownerReferences": [{"kind": "ReplicaSet", "name": "hello-web-abc"}],
                 },
-                "spec": {"nodeName": "node1", "containers": [{"name": "web", "image": IMAGE, **self.container}]},
+                "spec": {"nodeName": "node1", "containers": [{"name": "web", "image": IMAGE, **self.container}], **self.spec},
                 "status": {"phase": "Running"},
             }
             return completed(args, {"items": [pod]})
@@ -378,6 +379,8 @@ def test_verify_smoke_removes_the_namespace_even_when_a_probe_fails(tmp_path: Pa
 def test_the_default_deny_probe_tries_kube_dns_metrics_from_a_pod_under_default_deny(tmp_path: Path) -> None:
     """The probe pod is not under default-deny, not in platform-smoke, or not aimed at kube-dns's metrics port from its first try."""
     cluster = Cluster()
+    cluster.container = {"volumeMounts": [{"name": "html", "mountPath": "/html"}], "readinessProbe": {"httpGet": {"port": 8080}}}
+    cluster.spec = {"volumes": [{"name": "html", "configMap": {"name": "testapp"}}]}
     assert smoke.probe_default_deny(_ctx(tmp_path, cluster)) is None
     deny, pod = cluster.changes
     assert (deny["kind"], deny["metadata"]["namespace"], deny["spec"]) == (
@@ -385,6 +388,8 @@ def test_the_default_deny_probe_tries_kube_dns_metrics_from_a_pod_under_default_
     container = pod["spec"]["containers"][0]
     assert (pod["metadata"]["namespace"], pod["spec"]["restartPolicy"], container["image"]) == ("platform-smoke", "Never", IMAGE)
     assert container["command"][:2] == ["sh", "-c"] and container["command"][-2:] == ["10.43.0.10", "9153"]
+    # testapp's ConfigMap is its own namespace's: a copied mount would hold the pod in ContainerCreating.
+    assert "volumes" not in pod["spec"] and "volumeMounts" not in container and "readinessProbe" not in container
 
 
 @pytest.mark.parametrize(
