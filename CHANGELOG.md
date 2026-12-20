@@ -28,6 +28,16 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   `app-grants` refuses a claimed pod elsewhere. `validate` checks the node is in the inventory, warning without the `gpu`
   role; `verify` fails a claim on another node, and warns of a copy's claim waiting while another namespace holds a card
   on its node.
+- An app's sources are pinned to the commit its tag names when render reads it: a moved tag reaches the cluster only
+  through a render, which `render --check` shows on the next instance PR. A chart may give a `digest` (`sha256:`), which
+  the cluster pulls in place of the version's tag.
+- A chart's values, and the env's, read the variables a `deploy/` app may (`${app_host}`, `${need_<need>}`,
+  `${lan_port_<port>}`): render substitutes them, and `validate` and the app check hold each to that set. A literal
+  `${x}` is written `$${x}`.
+- An app's own sealed Secrets: each `secrets/app-<name>/*.sops.yaml` but its backup credential is applied in
+  `app-<name>` by its wiring, which decrypts only for an app that has one. `jarvis encrypt` marks each Secret it seals
+  `kustomize.toolkit.fluxcd.io/substitute: disabled`, and `validate` fails an app's file in another namespace. After
+  re-sealing one, restart the pods that read it.
 
 ### Changed
 
@@ -39,6 +49,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   deletes.
 - `app-derive` no longer makes the quota `app` or the claim templates `gpu-<n>g`: `env-quota` and `gpu` come from render.
 - A run of the apps checkout no longer leaves its pinned view in the temporary folder.
+- The app check's failure ends saying each policy reports its first refusal per object.
 
 ### Upgrading
 
@@ -52,6 +63,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   one can stay: `kubectl get resourcequota app -A` then lists it, and deleting it is safe. A chart app with a `gpu` ask
   names the old template until helm-controller next upgrades it: `flux reconcile helmrelease -n flux-system app-<name>
   --force` does that now.
+- `jarvis render` pins each app's sources to its tag's commit, so an env's first render on this release changes every
+  app's wiring. A chart's values holding a literal `${…}` now write it `$${…}`.
 
 ## v0.11.1
 

@@ -51,6 +51,8 @@ def seal(
     meta["name"] = name
     if namespace is not None:
         meta["namespace"] = namespace
+    # Flux decrypts before it substitutes, so a value holding ${x} would change on apply.
+    meta["annotations"] = {**(meta.get("annotations") or {}), "kustomize.toolkit.fluxcd.io/substitute": "disabled"}
     doc["metadata"] = meta
 
     sops = sops_bin or _sops.require_sops()

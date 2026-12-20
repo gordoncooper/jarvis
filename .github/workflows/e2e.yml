@@ -190,12 +190,15 @@ jobs:
           env_dir="envs/${E2E_ENV}"
           pins="$(.venv/bin/python -c '
           import sys, yaml
-          charts = {d["metadata"]["name"] for d in yaml.safe_load_all(open(sys.argv[2])) if d and d["kind"] == "HelmRelease"}
+          docs = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+          charts = {d["metadata"]["name"] for d in docs if d["kind"] == "HelmRelease"}
+          wired = {d["metadata"]["name"]: d["spec"]["postBuild"]["substitute"] for d in docs if d["kind"] == "Kustomization"}
           for app, entry in yaml.safe_load(open(sys.argv[1]))["apps"].items():
-              print(app, entry["version"], "helmrelease" if f"app-{app}" in charts else "kustomization")
+              found = wired[f"app-{app}-wiring"]
+              print(app, entry["version"], "helmrelease" if f"app-{app}" in charts else "kustomization", found["app_folder"], found["app_commit"])
           ' "${env_dir}/values/apps.yaml" "${env_dir}/flux/generated/apps.yaml")"
           [[ -n "${pins}" ]] || { echo "no app pins"; exit 1; }
-          while read -r app version kind; do
+          while read -r app version kind folder commit; do
             # The wiring makes each object in turn: wait for it to exist, then for Ready.
             for object in "kustomization/app-${app}-file" "${kind}/app-${app}"; do
               for attempt in $(seq 1 60); do
@@ -210,7 +213,9 @@ jobs:
             for source in ${sources}; do
               revision="$(kubectl -n flux-system get gitrepository "${source}" -o jsonpath='{.status.artifact.revision}')"
               echo "${source}: ${revision}"
-              [[ "${revision}" == "refs/tags/${app}/${version}@sha1:"* ]] || { echo "${source} is not at ${app}/${version}"; exit 1; }
+              # At the commit render read for the tag, not wherever the tag points now.
+              [[ -n "${commit}" && "${revision}" == "refs/tags/${folder}/${version}@sha1:${commit}" ]] \
+                || { echo "${source} is not at ${folder}/${version}, commit ${commit}"; exit 1; }
             done
             kubectl -n "app-${app}" wait --for=condition=Available deployment --all --timeout=10m
           done <<<"${pins}"
@@ -327,6 +332,38 @@ jobs:
           echo "hello-web: internet and files open with the env's grants, closed without them, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # An app's tenant is flux-system/app-<name>, which kustomize-controller impersonates for it.
+      - name: An app's own sealed Secret lands in its namespace, and a chart's values read the app's variables
+        if: matrix.features == 'all' && !matrix.rebuild
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          env_dir="envs/${E2E_ENV}"
+          host="lan-demo.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+          printf '%s\n' 'apiVersion: v1' 'kind: Secret' 'metadata: {name: notes-e2e, namespace: app-notes}' 'stringData: {token: "${e2e}"}' \
+            | .venv/bin/jarvis --env "${E2E_ENV}" encrypt --folder app-notes --name notes-e2e
+          .venv/bin/python -c '
+          import sys, yaml
+          path = sys.argv[1]
+          values = yaml.safe_load(open(path))
+          values["apps"]["lan-demo"]["values"] = {"controllers": {"lan-demo": {"containers": {"whoami": {"env": {"APP_HOST": "${app_host}"}}}}}}
+          open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
+          ' "${env_dir}/values/apps.yaml"
+          .venv/bin/jarvis --env "${E2E_ENV}" render
+          ci/e2e/env-repo push "e2e: notes' own Secret, lan-demo's host" >/dev/null
+          kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
+          for attempt in $(seq 1 60); do
+            token="$(kubectl -n app-notes get secret notes-e2e -o jsonpath='{.data.token}' 2>/dev/null | base64 -d || true)"
+            seen="$(kubectl -n app-lan-demo get deployment lan-demo -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="APP_HOST")].value}' 2>/dev/null || true)"
+            [[ -n "${token}" && "${seen}" == "${host}" ]] && break
+            [ "${attempt}" -lt 60 ] || fail "notes-e2e holds '${token}', lan-demo's APP_HOST '${seen}'"
+            sleep 10
+          done
+          # Sealed as jarvis encrypt seals, Flux decrypts it and substitutes nothing in it.
+          [[ "${token}" == '${e2e}' ]] || fail "notes-e2e's token changed on its way in: ${token}"
+          [[ "$(kubectl -n flux-system get kustomization app-notes-wiring -o jsonpath='{.spec.decryption.secretRef.name}')" == sops-age ]] \
+            || fail "app-notes-wiring does not decrypt"
+          echo "app-notes holds its own sealed Secret through its wiring; lan-demo's chart read \${app_host} as ${host}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
       - name: Each app's tenant stays in its namespace and on the kinds an app ships
         if: matrix.features == 'all' && !matrix.rebuild
         run: |

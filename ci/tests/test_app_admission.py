@@ -478,6 +478,21 @@ def test_app_namespaces_and_apps_keep_their_names(tmp_path: Path) -> None:
         "app-identity: app-notes/App/photos: an App lives in its own namespace app-<name> and is named <name>"]
 
 
+def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A chart's values read a variable no deploy/ app may, or the check's failure doesn't say each policy reports its first refusal."""
+    from jarvis.apps import check
+
+    folder = tmp_path / "wiki"
+    folder.mkdir()
+    chart = {"url": "oci://example.invalid/wiki", "version": "1.0.0", "values": {"token": "${github_token}", "literal": "$${HOME}"}}
+    (folder / "app.yaml").write_text(yaml.safe_dump({"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "App", "metadata": {"name": "wiki"},
+                                                     "spec": {"volumes": [], "chart": chart}}), encoding="utf-8")
+    assert check.main([str(folder)]) == 1
+    assert capsys.readouterr().out == (
+        'wiki chart 1.0.0: chart values: ✗ variable not set (strict mode): "github_token"; an app\'s chart reads only the variables a deploy/'
+        " app may, and writes a literal $${x}\napp-check: each policy reports its first refusal per object; fix it and run again for the next\n")
+
+
 @pytest.mark.parametrize("app", ["web-demo", "notes", "photos"])
 def test_app_check_passes_the_sample_apps(app: str) -> None:
     """jarvis/apps/check.py passes each sample app folder."""

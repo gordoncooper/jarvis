@@ -128,6 +128,19 @@ def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path
     assert caught.value.messages == [message]
 
 
+@pytest.mark.parametrize(("namespace", "lines"), [
+    pytest.param(APP, [], id="its-own"),
+    pytest.param("platform-backups", [f"envs/env-00/secrets/{APP}/keys.sops.yaml: an app's own Secret is in its namespace, {APP}, which its"
+                                      f" wiring applies it to as core's account; delete the file and seal it again from a manifest that"
+                                      f" names {APP}"], id="core's"),
+])
+def test_an_apps_own_sealed_secret_stays_in_its_namespace(tmp_path: Path, namespace: str, lines: list[str]) -> None:
+    """An app's own sealed Secret in another namespace passes, which its wiring would apply there as core's account."""
+    env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
+    (env_dir / "secrets" / APP / "keys.sops.yaml").write_text(f"kind: Secret\nmetadata:\n    name: keys\n    namespace: {namespace}\n", encoding="utf-8")
+    assert mint.app_credentials(env_dir) == lines
+
+
 @pytest.fixture
 def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A copy of the sample, as the instance jarvis secrets mints into."""

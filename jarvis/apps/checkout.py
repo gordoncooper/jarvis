@@ -52,6 +52,8 @@ def _fetch(url: str) -> tuple[Path, str]:
 
 
 _PINNED_VIEWS: dict[tuple[Path, tuple[tuple[str, str, str], ...]], Path] = {}
+# Each view's entries' commits, the tags' as the checkout reads them.
+_COMMITS: dict[Path, dict[str, str]] = {}
 
 
 def _archive(checkout: Path, tag: str, folder: str, entry: str) -> subprocess.CompletedProcess[bytes]:
@@ -69,15 +71,22 @@ def _pinned_view(checkout: Path, env_dir: Path, then: str) -> Path:
         return _PINNED_VIEWS[key]
     view = Path(tempfile.mkdtemp(prefix="jarvis-apps-pinned-"))
     atexit.register(shutil.rmtree, view, ignore_errors=True)
+    commits = _COMMITS.setdefault(view, {})
     for app, folder, version in pins:
         archive = _archive(checkout, f"refs/tags/{folder}/{version}", folder, app)
         if archive.returncode:
             raise AppsRepoError(f"{checkout}: no tag {folder}/{version} with a {folder}/ folder"
                                 f" ({archive.stderr.decode(errors='replace').strip()}){then}")
+        commits[app] = _git(checkout, "rev-parse", f"refs/tags/{folder}/{version}^{{commit}}").stdout.strip()
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(view, filter="data")
     _PINNED_VIEWS[key] = view
     return view
+
+
+def pinned_commits(env_dir: Path) -> dict[str, str]:
+    """Each listed entry's commit: its folder's tag, as the apps checkout reads it now."""
+    return dict(_COMMITS.get(apps_repo_root(env_dir), {}))
 
 
 def apps_repo_root(env_dir: Path) -> Path:
