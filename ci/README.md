@@ -6,11 +6,27 @@ Before you push: `bash ci/run-checks`, `bash ci/lint` and the tests near your ch
 
 `ci/run-checks` runs every check listed in `ci/rule-checks.txt`, each described by the first comment in `ci/checks/<name>`, and fails if any fails. `ci/tests/` holds the pytest suite. Core holds no env: the tests and the env-level checks run on a sample instance written by `jarvis init`'s own code (`ci/tests/sample.py`), so they check exactly what a new env is. The env-level checks live in `jarvis/env/validate.py`; `jarvis validate` runs them on an instance, and `ci/checks/sample-instance` on the sample.
 
-CI picks the tests by the files a pull request changes (`ci/select-tests`): a docs-only PR runs the rule checks and no pytest; a Renovate PR (`renovate/*`) runs `make deps`, the rule checks, and the tests that name its changed files, or every test when it can't place one; any other PR, and every push to `main`, runs the whole suite.
-
 The suite runs in three jobs side by side: `suite (checks)` (the rule checks, lint, and every test but the Ansible role proofs), and the role proofs (`-m roles`, the files in `ROLE_PROOFS` in `ci/tests/conftest.py`) in two halves, `suite (roles_k3s)` and `suite (roles_others)`. The `ci` check passes only when all three do. pytest runs on every CPU (`-n auto`). Each test gets its own `tmp_path`, so tests never share a fixed path; where the temp dir must sit inside a worktree, use `pytest --basetemp=.scratch/tmp`.
 
 A command that reads an app file fetches the env's apps `repository`'s tags (`jarvis/apps/checkout.py`); `APPS_REPO`, a checkout with the tags, stands in for it, and the tests tag a copy of the fixture apps repository.
+
+## What a change runs
+
+`ci/select-tests` decides for `ci`, `e2e` and `quickstart` alike, from the files a pull request changes and, for a lock or pin, what moved in it:
+
+| A change to | Tests | e2e | quickstart |
+| --- | --- | --- | --- |
+| `*.md` and `LICENSE`, `docs/quickstart.md` aside | none (the rule checks run) | no | no |
+| `docs/quickstart.md`, `ci/quickstart/` | all | no | yes |
+| `ci/e2e/`, `ci/tests/sample.py` | all | yes | no |
+| `core/`, `jarvis/`, `schema/`, `infra/inventory/`, Ansible's `group_vars/` and its `flux-operator`, `backups` and `k3s` roles | all | yes | yes |
+| Any other `infra/` file | all | no | yes |
+| A package the CLI runs (`[project]`'s dependencies, Ansible, what they pull in), a tool in `mise.toml`, the Python version | all | yes | yes |
+| `k3d`, the `kubernetes` package | all | yes | no |
+| Any other package or tool (pytest, ruff, etcd), or a setting of pytest or ruff | all | no | no |
+| Nightly, a tag, `main`, by hand | all | yes | yes |
+
+A Renovate PR (`renovate/*`) runs only the tests that name its changed files, or every test when it can't place one. A workflow's own file starts it, and `ci/select-tests` starts both.
 
 ## End to end
 
@@ -20,7 +36,7 @@ A command that reads an app file fetches the env's apps `repository`'s tags (`ja
 - **rebuilt from the off-host copy**, on the same nodes and features: once an app's volume is backed up, the etcd copy taken and the off-host copy made, the cluster is rebuilt from that copy, its backup folder lost, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;
 - **core only**, on one node: `jarvis verify --smoke`, `jarvis describe` and `jarvis drill`, then App DNS switched on and off again.
 
-It runs nightly, by hand, on every `v*` tag and on every pull request; one that touches nothing its `changes` job lists runs no cluster leg, and `e2e` passes. Another job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
+It runs nightly, by hand, on every `v*` tag and on every pull request; one whose change reaches no cluster (above) runs no cluster leg, and `e2e` passes. A leg's wait ends as soon as Flux reports a stalled resource, and prints each not-ready pod's waiting reason and message (`ci/e2e/stalled`). Another job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
 
 ## Quickstart
 

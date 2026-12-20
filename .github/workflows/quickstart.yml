@@ -45,12 +45,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          run=true
-          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
-            changed="$(git diff --no-renames --name-only "origin/${BASE_REF}...HEAD")"
-            pattern='^(core/|infra/|jarvis/|schema/|docs/quickstart\.md$|ci/quickstart/|\.github/workflows/quickstart\.yml$|mise(\.dev)?\.(toml|lock)$|uv\.lock$|pyproject\.toml$|\.python-version$)'
-            grep -Eq "${pattern}" <<<"${changed}" || run=false
-          fi
+          run="$(python3 ci/select-tests quickstart --event "${GITHUB_EVENT_NAME}" --base "origin/${BASE_REF}")"
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
           echo "quickstart runs: ${run}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
