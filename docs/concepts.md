@@ -63,4 +63,4 @@ Secrets are sealed in git with SOPS and age, each to two keys: a **working key**
 
 ## Backups
 
-Every volume is backed up unless marked otherwise. VolSync copies each one with restic to the `backup` node, and an off-host copy can follow. `jarvis drill` restores a scratch volume to prove the chain, and `jarvis restore` puts real volumes back. See [backups.md](backups.md).
+Every volume in core's namespaces is backed up unless marked `backup: none`, and a hosted app's as its app file says; `jarvis verify` warns about one in any other namespace that isn't so marked. VolSync copies each one with restic to the `backup` node, and an off-host copy can follow. `jarvis drill` restores a scratch volume to prove the chain, and `jarvis restore` puts real volumes back. See [backups.md](backups.md).
