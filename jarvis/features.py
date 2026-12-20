@@ -132,7 +132,7 @@ _APP_DNS_HOST = 53
 _STATIC_BAND_PREFIX = 22
 
 
-def _service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+def service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
         return ipaddress.ip_network(str(cluster_vars.get("service_cidr", "")).strip(), strict=True)
     except ValueError:
@@ -140,12 +140,12 @@ def _service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipad
 
 
 def app_dns_address(env_dir: Path, cluster_vars: dict[str, Any]) -> Rendered:
-    network = _service_range(cluster_vars)
+    network = service_range(cluster_vars)
     return Rendered(substitute={"app_dns_cluster_ip": str(network.network_address + _APP_DNS_HOST)} if network else {})
 
 
 def app_dns_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    network = _service_range(cluster_vars)
+    network = service_range(cluster_vars)
     if network is None or network.prefixlen <= _STATIC_BAND_PREFIX:
         return []
     return [

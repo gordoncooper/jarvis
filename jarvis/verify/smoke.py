@@ -291,10 +291,69 @@ def probe_core_admission(ctx: Context) -> None:
         _until(f"{TESTAPP_NAMESPACE} still admitted the {what} copy", refused)
 
 
+# kube-dns's metrics port, which no NetworkPolicy of core's or grant opens (k3s's manifests/coredns.yaml).
+DNS_METRICS = "metrics"
+DENY_SECONDS = 5
+# Busybox's nc in testapp's image: the first try at once, then each 200 ms until DENY_SECONDS have passed.
+_TRIES = (f'try() {{ nc -z -w 1 "$1" "$2" && echo open || echo closed; }}; echo "first $(try "$1" "$2")"; '
+          f'end=$(($(date +%s) + {DENY_SECONDS})); while [ "$(date +%s)" -lt "$end" ]; do sleep 0.2; last=$(try "$1" "$2"); done; '
+          'echo "last $last"')
+
+
+def _dns_metrics(ctx: Context) -> tuple[str, int]:
+    proc = ctx.kubectl(["get", "service", "kube-dns", "-n", "kube-system", "-o", "json"])
+    if proc.returncode:
+        raise CheckError(f"read Service kube-system/kube-dns: {reason(proc)}")
+    spec = json_object(proc, "Service kube-dns").get("spec") or {}
+    port = next((item.get("port") for item in spec.get("ports") or [] if item.get("name") == DNS_METRICS), None)
+    if not spec.get("clusterIP") or not port:
+        raise CheckError(f"Service kube-system/kube-dns has no port {DNS_METRICS}")
+    return str(spec["clusterIP"]), int(port)
+
+
+def _phase(ctx: Context, name: str) -> str:
+    proc = ctx.kubectl(["get", "pod", name, "-n", NAMESPACE, "-o", "json"])
+    if proc.returncode:
+        raise CheckError(f"read Pod {NAMESPACE}/{name}: {reason(proc)}")
+    return str((json_object(proc, f"Pod {name}").get("status") or {}).get("phase") or "")
+
+
+def probe_default_deny(ctx: Context) -> str | None:
+    """A new pod under default-deny is cut off from kube-dns's metrics port; a note if its first try got through."""
+    address, port = _dns_metrics(ctx)
+    pod = _running_pod(ctx, TESTAPP_NAMESPACE)
+    if pod is None:
+        raise CheckError(f"{TESTAPP_NAMESPACE} has no running pod to copy")
+    deny = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": "default-deny", "namespace": NAMESPACE},
+            "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}}
+    _apply(ctx, deny, "create NetworkPolicy default-deny")
+    probe = _copy(pod, f"smoke-{_token()}")
+    probe["metadata"].update(namespace=NAMESPACE, labels={"app.kubernetes.io/name": "smoke"})
+    container = probe["spec"]["containers"][0]
+    for key in ("livenessProbe", "readinessProbe", "startupProbe", "ports", "args"):
+        container.pop(key, None)
+    container["command"] = ["sh", "-c", _TRIES, "sh", address, str(port)]
+    probe["spec"].update(restartPolicy="Never", containers=[container])
+    _apply(ctx, probe, "create the default-deny probe pod")
+    name = probe["metadata"]["name"]
+    _until(f"Pod {NAMESPACE}/{name} did not finish", lambda: _phase(ctx, name) in ("Succeeded", "Failed"))
+    logs = ctx.kubectl(["logs", name, "-n", NAMESPACE])
+    tries = dict(line.split(" ", 1) for line in (logs.stdout or "").splitlines() if line.startswith(("first ", "last ")))
+    if logs.returncode or set(tries) != {"first", "last"}:
+        raise CheckError(f"the default-deny probe gave no answer: {reason(logs) if logs.returncode else logs.stdout.strip()!r}")
+    if tries["last"] != "closed":
+        raise CheckError(f"a pod under default-deny still reached kube-dns {address}:{port} after {DENY_SECONDS} s: the network"
+                         " plugin enforces no NetworkPolicy")
+    if tries["first"] != "closed":
+        return "its first try got through before default-deny reached it, the network plugin's gap; app pods wait in network-hold"
+    return None
+
+
 def platform_probes(ctx: Context) -> list[Check]:
     return [
         (10, f"smoke: Certificate from {ISSUER} Ready", lambda: probe_certificate(ctx)),
         (15, "smoke: core admission admits testapp's copy and refuses it unpinned or privileged", lambda: probe_core_admission(ctx)),
+        (17, f"smoke: a new pod under default-deny is cut off from kube-dns's {DNS_METRICS} port", lambda: probe_default_deny(ctx)),
     ]
 
 

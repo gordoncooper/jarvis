@@ -428,6 +428,53 @@ _APP_SETTINGS = {"repository": "https://example.invalid/apps"}
 _RESTRICTED = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
 
 
+@functools.cache
+def _hosting_built() -> str:
+    folder = REPO_ROOT / "core" / "feature" / "app-hosting"
+    return _kustomize_build(str(folder), root=folder)
+
+
+def hosting_built(*kinds: str) -> list[dict]:
+    """App hosting's objects of kinds as kustomize builds them, its replacements made (Flux's variables left in)."""
+    import yaml
+
+    return [doc for doc in yaml.safe_load_all(_hosting_built()) if isinstance(doc, dict) and doc["kind"] in kinds]
+
+
+def hosting_mutated(docs: list[dict], names: tuple[str, ...], namespaces: Iterable[str]) -> list[dict]:
+    """docs as app hosting's built MutatingPolicies names leave them at admission, namespaces labelled as app namespaces."""
+    import yaml
+
+    from jarvis.apps.app_file import _namespace_values, userinfo
+
+    kyverno = shutil.which("kyverno") or pytest.fail("kyverno CLI not found on PATH (run make deps)")
+    policies = [doc for doc in hosting_built("MutatingPolicy") if doc["metadata"]["name"] in names]
+    labelled = [{"name": name, "labels": {"kubernetes.io/metadata.name": name, "hosting.jarvis.io/app": name.removeprefix("app-")}}
+                for name in namespaces]  # fmt: skip
+    with tempfile.TemporaryDirectory(prefix="jarvis-mutate-") as work:
+        files = {"policy": policies, "resources": docs, "userinfo": [userinfo("test-admin")], "values": [_namespace_values(labelled)]}
+        for key, value in files.items():
+            (Path(work) / f"{key}.yaml").write_text(yaml.safe_dump_all(value, sort_keys=False), encoding="utf-8")
+        out = Path(work) / "out.yaml"
+        proc = subprocess.run([kyverno, "apply", f"{work}/policy.yaml", "--resource", f"{work}/resources.yaml", "--remove-color",
+                               "--userinfo", f"{work}/userinfo.yaml", "--values-file", f"{work}/values.yaml", "-o", str(out)],
+                              capture_output=True, text=True, check=False)  # fmt: skip
+        assert proc.returncode == 0 and ", error: 0," in proc.stdout, proc.stdout + proc.stderr
+        changed = {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(out.read_text(encoding="utf-8")) if doc} if out.is_file() else {}
+    return [changed.get((doc["kind"], doc["metadata"]["name"]), doc) for doc in docs]
+
+
+@functools.cache
+def _network_hold() -> str:
+    pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p", "namespace": "app-x"}, "spec": {"containers": [{"name": "c", "image": "i"}]}}
+    return json.dumps(hosting_mutated([pod], ("app-network-hold",), ["app-x"])[0]["spec"]["initContainers"][0])
+
+
+def network_hold() -> dict:
+    """Core's init container network-hold, as app-network-hold puts it first in each new app pod."""
+    return json.loads(_network_hold())
+
+
 def app_doc(apps: Path, name: str, **spec: object) -> dict:
     """App name from apps, or a new one, as the cluster holds it (in its namespace), spec's keys set."""
     path = apps / name / "app.yaml"
@@ -471,10 +518,11 @@ def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: 
 
 
 def app_pod(name: str, app: str, *, owner_job: bool = False, **pod: object) -> dict:
-    """A Pod Security restricted pod in app's namespace at the hosted-app class; pod's keys replace the spec's, a None one drops it."""
+    """A Pod Security restricted pod in app's namespace at the hosted-app class, core's network-hold first; pod's keys replace the spec's, a None one drops it."""
     spec = {
         "priorityClassName": "hosted-app",
         "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+        "initContainers": [network_hold()],
         "containers": [{"name": "c", "image": "registry.example/x@sha256:" + "0" * 64,
                         "securityContext": copy.deepcopy(_RESTRICTED)}],
         **pod,
@@ -489,11 +537,11 @@ def app_pod(name: str, app: str, *, owner_job: bool = False, **pod: object) -> d
 
 
 def app_job(name: str, app: str, **pod: object) -> dict:
-    """A VolSync-labelled Job in app's namespace, its pod app_pod's."""
+    """A VolSync-labelled Job in app's namespace, its pod app_pod's but for network-hold, which only a pod gets."""
     return {
         "apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": name, "namespace": f"app-{app}", "labels": {"app.kubernetes.io/created-by": "volsync"}},
-        "spec": {"template": {"spec": app_pod("t", app, **pod)["spec"]}},
+        "spec": {"template": {"spec": app_pod("t", app, **{"initContainers": None, **pod})["spec"]}},
     }  # fmt: skip
 
 
@@ -518,8 +566,9 @@ def run_admission(
     work = tmp_path / label
     work.mkdir()
     namespaces = [doc for app, (_doc, grants) in env.items() for doc in app_wiring(app, grants)]
-    policies = [doc for doc in yaml_docs(POLICIES / "admission.yaml")
-                if (doc["kind"], doc["metadata"]["name"]) != ("ValidatingAdmissionPolicyBinding", "app-file")]  # fmt: skip
+    own = {(doc["kind"], doc["metadata"]["name"]) for doc in yaml_docs(POLICIES / "admission.yaml")} - {("ValidatingAdmissionPolicyBinding", "app-file")}
+    policies = [doc for doc in hosting_built("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")
+                if (doc["kind"], doc["metadata"]["name"]) in own]  # fmt: skip
     annotations = {doc["metadata"]["name"]: doc["metadata"]["annotations"] for doc in namespaces}
     for policy in policies:
         if (policy["kind"], policy["metadata"]["name"]) == ("ValidatingAdmissionPolicy", "app-grants"):

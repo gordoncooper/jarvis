@@ -41,6 +41,8 @@ _PRIVATE_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in _PRIVATE_RANGES)
 # Never the internet: private, shared and link-local ranges, and the env's own (added per env).
 _NOT_INTERNET = (*_PRIVATE_RANGES, "100.64.0.0/10", "169.254.0.0/16")
+# k3s's cluster DNS: service_cidr's tenth address, its --cluster-dns default, which core keeps. network-hold reaches it.
+CLUSTER_DNS_HOST = 10
 # Ports no lan-port grant takes: an app's LAN port shares each edge node's address with core's doors and what k3s opens
 # there with core's config (infra/ansible/roles/k3s/templates). 53 is the node's stub resolver's, App DNS on or off:
 # ServiceLB's hostPort would capture the node's own lookups at 127.0.0.53.
@@ -548,7 +550,7 @@ _Dumper.add_representer(
 
 
 def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
-    """App hosting's render hook: each listed app's wiring and folder at its pinned tag, and each sealed credential's registration."""
+    """App hosting's render hook: each listed app's wiring and folder at its pinned tag, each sealed credential's registration, and kube-dns's address."""
     from jarvis import features  # noqa: F811
     from jarvis.apps import backups, checkout
     from jarvis.schema.env import resolve_cluster_vars
@@ -557,14 +559,17 @@ def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
     namespaces = backups.registered(env_dir, data)
     entries = tuple(backups.registration_entry(namespace) for namespace in namespaces)
     files = backups.registration_files(namespaces)
+    resolved = resolve_cluster_vars(cluster_vars)
     if app_names(data):
         settings = features.settings(env_dir, "app-hosting")[0]
         apps_root = checkout.apps_repo_root(env_dir)
         specs = {app: app_spec(apps_root, app) for app in app_names(data)}
         allows = {app: backups.allow(f"app-{app}") for app in app_names(data) if f"app-{app}" in namespaces}
-        resolved = resolve_cluster_vars(cluster_vars)
         files.update(render(env_dir.name, data, resolved, settings, specs, allows, providers(env_dir, data, specs, resolved)))
-    return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries)
+    network = features.service_range(resolved)
+    dns = {"cluster_dns_ip": str(network.network_address + CLUSTER_DNS_HOST)} if network else {}
+    return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries,
+                             substitute=dns)
 
 
 def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, Any]], cluster_vars: dict[str, Any]) -> Providers:

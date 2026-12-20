@@ -51,6 +51,8 @@ class Cluster:
         self.tenant_runs: list[tuple[str, str, str]] = []
         self.tenant_rc = {"ClusterIP": 0, "LoadBalancer": 1}
         self.tenant_stderr = TENANT_REFUSAL
+        # The default-deny probe pod's log.
+        self.deny_log = "first closed\nlast closed\n"
 
     def __call__(self, args, input=None):  # noqa: A002 - kubectl's own keyword
         args = list(args)
@@ -76,6 +78,12 @@ class Cluster:
         if args[:2] == ["get", "httproute"]:
             parent = {"parentRef": {"name": "jarvis", "namespace": "platform-gateway", "sectionName": "core"}}
             return completed(args, {"status": {"parents": [{**parent, "conditions": [self.route_accepted]}]}})
+        if args[:3] == ["get", "service", "kube-dns"]:
+            return completed(args, {"spec": {"clusterIP": "10.43.0.10", "ports": [{"name": "dns", "port": 53}, {"name": "metrics", "port": 9153}]}})
+        if args[:2] == ["get", "pod"]:
+            return completed(args, {"status": {"phase": "Succeeded"}})
+        if args[:1] == ["logs"]:
+            return completed(args, self.deny_log)
         if args[:3] == ["get", "service", "-n"]:
             return completed(args, {"status": {"loadBalancer": {"ingress": [{"ip": address} for address in EDGES]}}})
         if args[:2] == ["get", "services"]:
@@ -348,6 +356,7 @@ def test_a_listed_feature_brings_its_probe(tmp_path: Path, listed: list[str], la
     assert [label for label, _ in probes] == [
         "smoke: Certificate from internal-ca Ready",
         "smoke: core admission admits testapp's copy and refuses it unpinned or privileged",
+        "smoke: a new pod under default-deny is cut off from kube-dns's metrics port",
         *labels,
     ]
 
@@ -360,6 +369,41 @@ def test_verify_smoke_removes_the_namespace_even_when_a_probe_fails(tmp_path: Pa
     assert capsys.readouterr().out == (
         "FAIL smoke: Certificate from internal-ca Ready: Certificate platform-smoke/smoke from internal-ca was not Ready "
         "within 180 s\nPASS smoke: core admission admits testapp's copy and refuses it unpinned or privileged\n"
+        "PASS smoke: a new pod under default-deny is cut off from kube-dns's metrics port\n"
         "PASS smoke: namespace platform-smoke removed\n"
     )
     assert cluster.namespace is None
+
+
+def test_the_default_deny_probe_tries_kube_dns_metrics_from_a_pod_under_default_deny(tmp_path: Path) -> None:
+    """The probe pod is not under default-deny, not in platform-smoke, or not aimed at kube-dns's metrics port from its first try."""
+    cluster = Cluster()
+    assert smoke.probe_default_deny(_ctx(tmp_path, cluster)) is None
+    deny, pod = cluster.changes
+    assert (deny["kind"], deny["metadata"]["namespace"], deny["spec"]) == (
+        "NetworkPolicy", "platform-smoke", {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
+    container = pod["spec"]["containers"][0]
+    assert (pod["metadata"]["namespace"], pod["spec"]["restartPolicy"], container["image"]) == ("platform-smoke", "Never", IMAGE)
+    assert container["command"][:2] == ["sh", "-c"] and container["command"][-2:] == ["10.43.0.10", "9153"]
+
+
+@pytest.mark.parametrize(
+    ("log", "answer"),
+    [
+        pytest.param("first open\nlast closed\n", "its first try got through before default-deny reached it, the network plugin's gap;"
+                     " app pods wait in network-hold", id="first-through"),
+        pytest.param("first open\nlast open\n", CheckError("a pod under default-deny still reached kube-dns 10.43.0.10:9153 after 5 s:"
+                                                            " the network plugin enforces no NetworkPolicy"), id="not-enforced"),
+        pytest.param("first closed\n", CheckError("the default-deny probe gave no answer: 'first closed'"), id="no-answer"),
+    ],
+)
+def test_the_default_deny_probe_notes_the_gap_and_fails_an_unenforced_policy(tmp_path: Path, log: str, answer) -> None:
+    """A first try that got through fails verify, or a pod still connected after 5 s, or one with no answer, passes."""
+    cluster = Cluster()
+    cluster.deny_log = log
+    if isinstance(answer, CheckError):
+        with pytest.raises(CheckError) as raised:
+            smoke.probe_default_deny(_ctx(tmp_path, cluster))
+        assert str(raised.value) == str(answer)
+    else:
+        assert smoke.probe_default_deny(_ctx(tmp_path, cluster)) == answer

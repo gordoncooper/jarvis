@@ -7,6 +7,31 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- Each new hosted-app pod starts in core's init container `network-hold`, which waits until its NetworkPolicies are in
+  place: until kube-dns answers on 53 and not on 9153, its metrics port, which no grant opens; it fails after 60 s. Until
+  now a new pod could connect anywhere in its first fraction of a second, since k3s keeps kube-router's
+  `--netpol-default-deny` off. MutatingPolicy `app-network-hold` puts it first (not in backup movers or host-network
+  pods), and `app-file` refuses a new app pod without it, unchanged. It runs `app-grant-revoke`'s Python image at 32Mi.
+- `verify --smoke` tries kube-dns's metrics port from a new pod under default-deny in `platform-smoke`: it fails if the
+  pod still connects after 5 s, and notes a first try that got through (the network plugin's gap).
+
+### Changed
+
+- `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
+  as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
+  movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
+  the apps rest-server.
+- The grant reconciler's account writes only by dry run (ValidatingAdmissionPolicy `app-grant-revoke`); it still
+  deletes.
+
+### Upgrading
+
+- `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
+  the move starts with `network-hold`, whose image each node pulls once.
+- An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.
+
 ## v0.11.1
 
 ### Added
