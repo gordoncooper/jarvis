@@ -122,10 +122,10 @@ def chart_objects(
 
     reads = {**(network or {}), "app_host": f"{name}.apps.{FOLDER_ZONE}"}
     values = []
-    for each in (chart.get("values") or {}, env_values or {}):
+    for where, each in (("chart values", chart.get("values") or {}), ("the env's values", env_values or {})):
         found, error = substituted(each, reads, strict=True)
         if error:
-            return [], f"chart values: {error}; an app's chart reads only the variables a deploy/ app may, and writes a literal $${{x}}"
+            return [], f"{where}: {error}; an app's chart reads only the variables a deploy/ app may, and writes a literal $${{x}}"
         values.append(yaml.safe_dump(found))
     kube = (k3s or core_release()[0]).split("+")[0]
     pull = (f"{chart['url']}@{chart['digest']}",) if chart.get("digest") else (chart["url"], "--version", chart["version"])

@@ -331,7 +331,6 @@ jobs:
           until_ reach
           echo "hello-web: internet and files open with the env's grants, closed without them, open again" | tee -a "${GITHUB_STEP_SUMMARY}"
 
-      # An app's tenant is flux-system/app-<name>, which kustomize-controller impersonates for it.
       - name: An app's own sealed Secret lands in its namespace, and a chart's values read the app's variables
         if: matrix.features == 'all' && !matrix.rebuild
         run: |
@@ -362,8 +361,13 @@ jobs:
           [[ "${token}" == '${e2e}' ]] || fail "notes-e2e's token changed on its way in: ${token}"
           [[ "$(kubectl -n flux-system get kustomization app-notes-wiring -o jsonpath='{.spec.decryption.secretRef.name}')" == sops-age ]] \
             || fail "app-notes-wiring does not decrypt"
+          # The tenant's own two Kustomizations never hold the key.
+          for tenant in app-notes app-notes-file; do
+            [[ -z "$(kubectl -n flux-system get kustomization "${tenant}" -o jsonpath='{.spec.decryption}')" ]] || fail "${tenant} decrypts"
+          done
           echo "app-notes holds its own sealed Secret through its wiring; lan-demo's chart read \${app_host} as ${host}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
+      # An app's tenant is flux-system/app-<name>, which kustomize-controller impersonates for it.
       - name: Each app's tenant stays in its namespace and on the kinds an app ships
         if: matrix.features == 'all' && !matrix.rebuild
         run: |

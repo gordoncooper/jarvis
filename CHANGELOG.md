@@ -33,7 +33,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   the cluster pulls in place of the version's tag.
 - A chart's values, and the env's, read the variables a `deploy/` app may (`${app_host}`, `${need_<need>}`,
   `${lan_port_<port>}`): render substitutes them, and `validate` and the app check hold each to that set. A literal
-  `${x}` is written `$${x}`.
+  `${x}` is written `$${x}`, and `$$` as `$$$$`.
 - An app's own sealed Secrets: each `secrets/app-<name>/*.sops.yaml` but its backup credential is applied in
   `app-<name>` by its wiring, which decrypts only for an app that has one. `jarvis encrypt` marks each Secret it seals
   `kustomize.toolkit.fluxcd.io/substitute: disabled`, and `validate` fails an app's file in another namespace. After
@@ -64,7 +64,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   names the old template until helm-controller next upgrades it: `flux reconcile helmrelease -n flux-system app-<name>
   --force` does that now.
 - `jarvis render` pins each app's sources to its tag's commit, so an env's first render on this release changes every
-  app's wiring. A chart's values holding a literal `${…}` now write it `$${…}`.
+  app's wiring. A chart's values holding a literal `${…}` or `$$` now write
+  it `$${…}` or `$$$$`.
 
 ## v0.11.1
 

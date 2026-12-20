@@ -389,9 +389,14 @@ def test_render_pins_each_source_to_the_commit_its_tag_names(tmp_path: Path, mon
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "after the tag"], check=True, capture_output=True)
     monkeypatch.setenv("APPS_REPO", str(apps))
     env_dir = instance / "envs" / "env-00"
+    path = env_dir / _apps.APPS_VALUES
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    values["apps"]["hello-web-two"] = {**values["apps"]["hello-web"], "app": "hello-web"}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
     files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
     wirings = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL]) if doc["kind"] == "Kustomization"}
-    assert wirings["app-hello-web-wiring"]["spec"]["postBuild"]["substitute"]["app_commit"] == tagged
+    assert {name: wirings[f"app-{name}-wiring"]["spec"]["postBuild"]["substitute"]["app_commit"] for name in ("hello-web", "hello-web-two")} == {
+        "hello-web": tagged, "hello-web-two": tagged}
 
 
 _DIGEST = "sha256:" + "a" * 64
@@ -418,11 +423,23 @@ def test_render_writes_a_charts_digest_its_variables_and_an_apps_own_secrets() -
 
 
 def test_an_apps_own_sealed_secrets_are_its_wirings_but_for_its_backup_credential(tmp_path: Path) -> None:
-    """Render lists the app's backup credential in its wiring (backups register it), or leaves its other sealed files out."""
+    """Render lists the app's backup credential in its wiring (backups register it), or leaves its other sealed files out, or reads
+    a copy's from its folder's."""
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     (env_dir / "secrets" / "app-notes" / "notes-keys.sops.yaml").write_text("kind: Secret\n", encoding="utf-8")
     assert (env_dir / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").is_file()
-    assert _apps.sealed_files(env_dir, "notes") == ["notes-keys.sops.yaml"]
+    # A copy's are under its own name, as its backup credential is.
+    (env_dir / "secrets" / "app-notes-two").mkdir()
+    for name in ("backups-restic-app-notes-two.sops.yaml", "two-keys.sops.yaml"):
+        (env_dir / "secrets" / "app-notes-two" / name).write_text("kind: Secret\n", encoding="utf-8")
+    path = env_dir / _apps.APPS_VALUES
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    values["apps"]["notes-two"] = {**values["apps"]["notes"], "app": "notes"}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    assert {app: [item for item in yaml.safe_load(files[f"apps/{app}/kustomization.yaml"])["resources"] if item.endswith(".sops.yaml")]
+            for app in ("notes", "notes-two")} == {"notes": ["../../../secrets/app-notes/notes-keys.sops.yaml"],
+                                                   "notes-two": ["../../../secrets/app-notes-two/two-keys.sops.yaml"]}
 
 
 _TEMPLATE = {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",

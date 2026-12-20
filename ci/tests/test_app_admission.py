@@ -478,10 +478,13 @@ def test_app_namespaces_and_apps_keep_their_names(tmp_path: Path) -> None:
         "app-identity: app-notes/App/photos: an App lives in its own namespace app-<name> and is named <name>"]
 
 
-def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A chart's values read a variable no deploy/ app may, or the check's failure doesn't say each policy reports its first refusal."""
+def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chart's values read a variable no deploy/ app may, even one the process holds, or the check's failure doesn't say each policy
+    reports its first refusal."""
     from jarvis.apps import check
 
+    monkeypatch.setenv("github_token", "leaked")
     folder = tmp_path / "wiki"
     folder.mkdir()
     chart = {"url": "oci://example.invalid/wiki", "version": "1.0.0", "values": {"token": "${github_token}", "literal": "$${HOME}"}}

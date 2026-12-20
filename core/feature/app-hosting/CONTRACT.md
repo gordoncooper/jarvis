@@ -18,7 +18,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 | `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
 | `chart` | `url` (`oci://`), `version`, `values`, and an optional `digest` (`sha256:`), which the cluster pulls: an upstream chart in place of `deploy/` |
 
-A `deploy/` app, and a chart's values and the env's, may read only these, with a default (`${name:=value}`) where an env may not set one; render substitutes a chart's, and a literal `${x}` is written `$${x}`.
+A `deploy/` app, and a chart's values and the env's, may read only these, with a default (`${name:=value}`) where an env may not set one; render substitutes a chart's, and a literal `${x}` is written `$${x}`, `$$` as `$$$$`.
 
 | Variable | Value |
 | --- | --- |

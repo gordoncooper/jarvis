@@ -624,7 +624,7 @@ def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] 
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {**meta, "annotations": _KEEP},
               "spec": {"interval": "30m", "url": chart["url"], "ref": ref,
                        "layerSelector": {"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"}}}
-    # A variable the env sets no value for renders empty; validate holds each to the app's own (CONTRACT.md).
+    # A variable the env sets no value for renders null; validate holds each to the app's own (CONTRACT.md).
     own, env_values = (substituted(each, variables or {}, strict=False)[0] for each in (chart.get("values") or {}, env_values or {}))
     values = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": f"{name}-values", "namespace": "flux-system", "annotations": _VERBATIM,
                                                                     "labels": {"reconcile.fluxcd.io/watch": "Enabled"}},
