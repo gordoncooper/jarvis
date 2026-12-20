@@ -26,6 +26,7 @@ def check_app_baseline(kubectl: Kubectl, *, env: str, data: dict, dns_suffix: st
     namespaces = {_key(item)[1]: item for item in _list(kubectl, "namespaces", "list namespaces")}
     policies = {_key(item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies")}
     ranges = {_key(item) for item in _list(kubectl, "limitranges", "list LimitRanges")}
+    quotas = {_key(item) for item in _list(kubectl, "resourcequotas", "list ResourceQuotas")}
     bindings = {_key(item)[1] for item in _list(kubectl, "validatingadmissionpolicybindings", "list admission bindings")}
     routes = _list(kubectl, "httproutes.gateway.networking.k8s.io", "list HTTPRoutes")
     web = {_key(app)[0]: ((app.get("spec") or {}).get("network") or {}).get("web") or []
@@ -44,6 +45,8 @@ def check_app_baseline(kubectl: Kubectl, *, env: str, data: dict, dns_suffix: st
         problems.extend(f"{namespace}: no NetworkPolicy {name}" for name in BASELINE_POLICIES if (namespace, name) not in policies)
         if (namespace, "app") not in ranges:
             problems.append(f"{namespace}: no LimitRange app")
+        if (namespace, _apps.QUOTA) not in quotas:
+            problems.append(f"{namespace}: no ResourceQuota {_apps.QUOTA}, so nothing caps the app")
         annotations = meta.get("annotations") or {}
         for key, value in _apps.grant_annotations(data, app, dns_suffix).items():
             if annotations.get(key) != value:
@@ -146,6 +149,30 @@ def check_copies(kubectl: Kubectl) -> None:
         raise CheckWarning("; ".join(waiting))
 
 
+def check_gpu_nodes(kubectl: Kubectl, data: dict) -> str:
+    """Each listed app's claim holds a card on the node its gpu grant names; a claim left waiting while another namespace holds a card there warns."""
+    placed = {f"app-{app}": gpu[1] for app in _apps.app_names(data) if (gpu := _apps.gpu_grant(_apps.grants_for(data, app))) and gpu[1]}
+    claims = _list(kubectl, "resourceclaims.resource.k8s.io", "list ResourceClaims")
+    held = {(_key(claim), result.get("pool")) for claim in claims
+            for result in (((claim.get("status") or {}).get("allocation") or {}).get("devices") or {}).get("results") or []
+            if result.get("driver") == "gpu.nvidia.com"}  # fmt: skip
+    problems = [f"{'/'.join(claim)} holds a card on {pool}, not {placed[claim[0]]}, which the env's grant names;"
+                " restart its workload so app-gpu sets the node"
+                for claim, pool in sorted(held) if claim[0] in placed and pool != placed[claim[0]]]
+    if problems:
+        raise CheckError("; ".join(problems))
+    allocated, waiting = {claim for claim, _pool in held}, []
+    for claim in map(_key, claims):
+        if claim[0] not in placed or claim in allocated:
+            continue
+        others = sorted({other[0] for other, pool in held if pool == placed[claim[0]] and other[0] != claim[0]})
+        if others:
+            waiting.append(f"{'/'.join(claim)} waits for a card on {placed[claim[0]]}, which {', '.join(others)} holds (DRA doesn't preempt)")
+    if waiting:
+        raise CheckWarning("; ".join(waiting))
+    return ", ".join(f"{namespace} on {node}" for namespace, node in sorted(placed.items()))
+
+
 def app_namespaces(env_dir: Path) -> set[str]:
     """The listed apps' namespaces, whose volumes these checks judge."""
     return {f"app-{app}" for app in _apps.app_names(_apps.load_values(env_dir)[0])}
@@ -165,4 +192,6 @@ def apps_checks(ctx: Context) -> list[Check]:
         (73, "hosted app LAN ports and needs", lambda: check_copies(ctx.kubectl)),
         (74, "hosted app revoked grants", lambda: scheduled_job(ctx.kubectl, "app-grant-revoke", "app-grant-revoke", kubectl_command(
             kubeconfig_for(ctx.env)), ctx.now, namespace="platform-app-hosting")),
+        *([(75, "hosted app GPU nodes", lambda: check_gpu_nodes(ctx.kubectl, data))]
+          if any((_apps.gpu_grant(_apps.grants_for(data, app)) or ("", ""))[1] for app in _apps.app_names(data)) else []),
     ]

@@ -54,11 +54,11 @@
     },
     {
       "customType": "jsonata",
-      "description": "Each hosted app's pinned release in an env's values/apps.yaml: its version, v<version>, the tag <app>/v<version> in the repository the file names.",
+      "description": "Each hosted app's pinned release in an env's values/apps.yaml: its version, v<version>, the tag <app>/v<version> in the repository the file names, <app> the entry's app or its key. Copies of one app share a depName, so one PR moves each.",
       "fileFormat": "yaml",
       "managerFilePatterns": ["/^envs\\/[^/]+\\/values\\/apps\\.yaml$/"],
       "matchStrings": [
-        "($file := $[0]; $keys($file.apps)[$contains($lookup($file.apps, $).version, /^v\\d+\\.\\d+\\.\\d+$/)].{\"depName\": $, \"currentValue\": $lookup($file.apps, $).version, \"packageName\": $file.repository})"
+        "($file := $[0]; $keys($file.apps)[$contains($lookup($file.apps, $).version, /^v\\d+\\.\\d+\\.\\d+$/)].{\"depName\": $exists($lookup($file.apps, $).app) ? $lookup($file.apps, $).app : $, \"currentValue\": $lookup($file.apps, $).version, \"packageName\": $file.repository})"
       ],
       "datasourceTemplate": "git-tags",
       "extractVersionTemplate": "^{{{depName}}}/(?<version>v\\d+\\.\\d+\\.\\d+)$",

@@ -28,6 +28,13 @@ def _doc(name: str | None, namespace: str | None = "demo", token: str = "PLAINTE
     return {"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "type": "Opaque", "stringData": {"token": token}}
 
 
+def _sealed(name: str | None, namespace: str | None = "demo", token: str = "PLAINTEXT-MARKER") -> dict:
+    """The Secret as jarvis encrypt seals it: Flux substitutes nothing in it, since it decrypts first."""
+    doc = _doc(name, namespace, token)
+    doc["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/substitute"] = "disabled"
+    return doc
+
+
 def _secret(name: str | None, namespace: str | None = "demo", token: str = "PLAINTEXT-MARKER") -> str:
     return yaml.safe_dump(_doc(name, namespace, token), sort_keys=False)
 
@@ -78,7 +85,7 @@ def test_seal_writes_each_secret_where_the_env_reads_it(
     assert [path for path in _paths(root) if path.startswith("envs/") and (root / path).is_file()] == [rel]
     text = (root / rel).read_text(encoding="utf-8")
     assert "PLAINTEXT-MARKER" not in text and yaml.safe_load(text)["stringData"]["token"].startswith("ENC[")
-    assert _opened(root, rel) == _doc(*sealed)
+    assert _opened(root, rel) == _sealed(*sealed)
 
 
 @pytest.mark.parametrize(
@@ -215,7 +222,7 @@ def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
     assert (root / rel).read_bytes() == sealed
 
     assert encrypt.main([*argv, "--force"]) == 0
-    assert _opened(root, rel) == _doc(name, namespace, token="SECOND-VALUE")
+    assert _opened(root, rel) == _sealed(name, namespace, token="SECOND-VALUE")
 
 
 @pytest.mark.parametrize(
@@ -242,4 +249,4 @@ def test_a_replaced_secret_keeps_its_namespace(root: Path, namespace: str | None
         assert (refused.value.code, (root / rel).read_bytes()) == (NAMESPACE.format(root / rel), sealed)
     else:
         assert encrypt.main(argv) == 0
-        assert _opened(root, rel) == _doc(CREDENTIAL, outcome, token="SECOND-VALUE")
+        assert _opened(root, rel) == _sealed(CREDENTIAL, outcome, token="SECOND-VALUE")

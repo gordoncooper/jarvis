@@ -1,6 +1,6 @@
 # CONTRACT: App DNS
 
-A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRoute hostnames, and cluster DNS forwards the zone to it. A feature: `app-dns` under `features`. Without it, the LAN's own DNS names services ([traefik](../../platform/traefik/CONTRACT.md)).
+A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRoute hostnames, and cluster DNS forwards the zone to it. A feature: `app-dns` under `features`. Without it, the names resolve however the env's owner makes them ([traefik](../../platform/traefik/CONTRACT.md)).
 
 ## Offers
 
@@ -16,10 +16,10 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | What | From |
 | --- | --- |
 | `dns_suffix`; `service_cidr` of /22 or larger, so its 53rd address sits in Kubernetes' static ClusterIP band (validate) | `values/cluster-vars.yaml` |
-| Clients' lookups of `${dns_suffix}` reaching App DNS, at every edge node's address so names resolve while one is down; the controller reaching port 53 there, for `jarvis verify` | the env's owner |
+| Clients that use App DNS reaching it at an edge node's address; the controller reaching port 53 at each, for `jarvis verify` | the env's owner |
 | A node named inside `${dns_suffix}` still resolves wherever [its name must](../../../docs/nodes.md#what-a-node-needs): whatever holds that name there answers it before App DNS is asked | the env's owner |
 | Gateway `platform-gateway/jarvis`, whose status carries Traefik's address | [traefik](../../platform/traefik/CONTRACT.md) |
-| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis site` (tags `feature-hosts`, `resolved`); with the feature off, it puts a host back on the stub |
+| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`, `/etc/resolv.conf` linked to resolved's upstream list), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis site` (tags `feature-hosts`, `resolved`); with the feature off, it puts a host back on the stub |
 
 ## Health
 
@@ -27,7 +27,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | --- | --- |
 | Deployment `k8s-gateway` | Ready (`/health` on 8080, `/ready` on 8181) |
 | `jarvis verify` | `App DNS names`: App DNS answers `testapp.${dns_suffix}` with Traefik's addresses at every edge address; a `WARN` when none answers, which a network that keeps the controller from port 53 looks like too; a note where the controller's own DNS doesn't |
-| `jarvis verify --smoke` | a new HTTPRoute that the core door reads `Accepted` is answered at every edge address |
+| `jarvis verify --smoke`'s `smoke: a new HTTPRoute name answers at App DNS` | a new HTTPRoute that the core door reads `Accepted` is answered at every edge address |
 
 ## Turn it on
 
@@ -37,7 +37,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 
 ## Turn it off
 
-1. Have something else answer clients for `*.<dns_suffix>` with the edge nodes' addresses. App DNS's answers stop at the next step, and `jarvis verify`, which reaches the cluster by address, stays green.
+1. Wherever clients use the names, make `*.<dns_suffix>` resolve to an edge node's address without App DNS. App DNS's answers stop at the next step, and `jarvis verify`, which reaches the cluster by address, stays green.
 2. Take `app-dns` out of `features`, render, commit and push. Everything prunes, since it stores nothing; cluster DNS may forward the zone to nothing for a moment.
 3. Wait until `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get namespace platform-app-dns` says NotFound: ServiceLB no longer holds port 53.
 4. `jarvis up`: edge hosts go back on the stub.

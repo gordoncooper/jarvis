@@ -7,6 +7,67 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- Each new hosted-app pod starts in core's init container `network-hold`, which waits until its NetworkPolicies are in
+  place: until kube-dns answers on 53 and not on 9153, its metrics port, which no grant opens; it fails after 60 s. Until
+  now a new pod could connect anywhere in its first fraction of a second, since k3s keeps kube-router's
+  `--netpol-default-deny` off. MutatingPolicy `app-network-hold` puts it first (not in backup movers or host-network
+  pods), and `app-file` refuses a new app pod without it, unchanged. It runs `app-grant-revoke`'s Python image at 32Mi.
+- `verify --smoke` tries kube-dns's metrics port from a new pod under default-deny in `platform-smoke`: it fails if the
+  pod still connects after 5 s, and notes a first try that got through (the network plugin's gap).
+- Copies of a hosted app: an entry in `values/apps.yaml` may name its app's folder with `app:`, and is then named
+  `<app>-<suffix>`. Each copy has its own namespace, tenant, web names, backups and `app remove`; it reads its folder at
+  its own `version`, and Flux's `nameSuffix` gives its App the copy's name. Renovate's dependency is the folder, so one PR
+  moves every copy.
+- An entry's `resources` (`cpu`, `memory`) sets its namespace's cap; render writes it as ResourceQuota `env-quota`. An app
+  whose file asks above 500m CPU or 512Mi needs the line, and an entry below the app's ask warns. `verify` fails a listed
+  app with no quota.
+- The `gpu` grant takes a floor and a node: `gpu [<n>G] [<node>]`. Render writes ResourceClaimTemplate `env-gpu` at that floor
+  (never below the app's own), `app-gpu` puts a named node's `kubernetes.io/hostname` on the app's GPU workloads, and
+  `app-grants` refuses a claimed pod elsewhere. `validate` checks the node is in the inventory, warning without the `gpu`
+  role; `verify` fails a claim on another node, and warns of a copy's claim waiting while another namespace holds a card
+  on its node.
+- An app's sources are pinned to the commit its tag names when render reads it: a moved tag reaches the cluster only
+  through a render, which `render --check` shows on the next instance PR. A chart may give a `digest` (`sha256:`), which
+  the cluster pulls in place of the version's tag.
+- A chart's values, and the env's, read the variables a `deploy/` app may (`${app_host}`, `${need_<need>}`,
+  `${lan_port_<port>}`): render substitutes them, and `validate` and the app check hold each to that set. A literal
+  `${x}` is written `$${x}`, and `$$` as `$$$$`.
+- An app's own sealed Secrets: each `secrets/app-<name>/*.sops.yaml` but its backup credential is applied in
+  `app-<name>` by its wiring, which decrypts only for an app that has one. `jarvis encrypt` marks each Secret it seals
+  `kustomize.toolkit.fluxcd.io/substitute: disabled`, and `validate` fails an app's file in another namespace. After
+  re-sealing one, restart the pods that read it.
+
+### Changed
+
+- `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
+  as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
+  movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
+  the apps rest-server.
+- The grant reconciler's account writes only by dry run (ValidatingAdmissionPolicy `app-grant-revoke`); it still
+  deletes.
+- `app-derive` no longer makes the quota `app` or the claim templates `gpu` and `gpu-<n>g`: `env-quota` and `env-gpu`
+  come from render.
+- A run of the apps checkout no longer leaves its pinned view in the temporary folder.
+- The app check's failure ends saying each policy reports its first refusal per object.
+
+### Upgrading
+
+- `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
+  the move starts with `network-hold`, whose image each node pulls once.
+- An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.
+- An entry with one copy changes nothing but its quota's and claim template's names. An app whose file asks above 500m
+  CPU or 512Mi fails `validate` until its entry sets `resources`, the line the failure names. A `gpu` grant may now add a
+  floor and a node. Renaming an entry into a copy is a new app: its volumes start empty.
+- On the move, Kyverno deletes each app's old quota `app` and template `gpu` or `gpu-<n>g`. If Kyverno restarts in the
+  same minutes, one can stay: `kubectl get resourcequota -A --field-selector metadata.name=app` then lists it, and
+  deleting it is safe. A chart app with a `gpu` ask names the old template until helm-controller next upgrades it:
+  `flux reconcile helmrelease -n flux-system app-<name> --force` does that now.
+- `jarvis render` pins each app's sources to its tag's commit, so an env's first render on this release changes every
+  app's wiring. A chart's values, and an env's `values` for a chart app, holding a literal `${…}` or `$$` now write it
+  `$${…}` or `$$$$`.
+
 ## v0.11.1
 
 ### Added

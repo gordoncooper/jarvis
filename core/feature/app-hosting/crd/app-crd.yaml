@@ -198,7 +198,15 @@ spec:
                       type: string
                       maxLength: 128
                       pattern: "^[0-9A-Za-z][0-9A-Za-z.+_-]*$"
+                    digest:
+                      description: >-
+                        The chart artifact's digest, which the cluster pulls in place of the version's tag, so a re-pushed
+                        tag changes nothing.
+                      type: string
+                      pattern: "^sha256:[a-f0-9]{64}$"
                     values:
-                      description: The chart's values.
+                      description: >-
+                        The chart's values. Render substitutes the variables a deploy/ app may read (app_host,
+                        need_<need>, lan_port_<port>, each in a dollar and braces); a literal one doubles its dollar.
                       type: object
                       x-kubernetes-preserve-unknown-fields: true

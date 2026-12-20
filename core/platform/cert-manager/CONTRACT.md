@@ -20,4 +20,4 @@ cert-manager signs every certificate from the env's internal CA, the Gateway's w
 | Check | Pass |
 | --- | --- |
 | controller, webhook, cainjector | Ready |
-| `jarvis verify --smoke` | `internal-ca` issues a new Certificate |
+| `jarvis verify --smoke`'s `smoke: Certificate from internal-ca Ready` | `internal-ca` issues a new Certificate under `dns_suffix` |
