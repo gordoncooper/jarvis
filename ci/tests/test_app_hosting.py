@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import os
 import shutil
@@ -37,7 +38,7 @@ def _env(**grants: list[str]) -> dict:
 
 _SETTINGS_SCHEMA = _features.folder("app-hosting") / _features.SETTINGS_SCHEMA
 _FORMS = _values.schema(_SETTINGS_SCHEMA)["properties"]["apps"]["additionalProperties"]["properties"]["grants"]["items"]["allOf"]
-_KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet', 'lan-all', 'gpu']"
+_KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet', 'lan-all']"
 
 
 @pytest.mark.parametrize(
@@ -54,6 +55,9 @@ _KNOWN = "is not one of ['privileged', 'root', 'host-network', 'host-path', 'int
         pytest.param("provide nas 10.200.0.10/32", no_match("provide nas 10.200.0.10/32", _FORMS[1]["then"]),
                      id="lan-address-without-port"),
         pytest.param("provide nas 10.200.0.10/32 445/SCTP", no_match("provide nas 10.200.0.10/32 445/SCTP", _FORMS[1]["then"]), id="bad-protocol"),
+        pytest.param("gpu 16Gi", no_match("gpu 16Gi", _FORMS[2]["then"]), id="gpu-floor-in-gib"),
+        pytest.param("gpu node1 16G", no_match("gpu node1 16G", _FORMS[2]["then"]), id="gpu-node-before-floor"),
+        pytest.param("gpu 0G", no_match("gpu 0G", _FORMS[2]["then"]), id="gpu-floor-zero"),
     ],
 )  # fmt: skip
 def test_the_schema_holds_each_grant_to_its_form(grant: str, message: str) -> None:
@@ -98,9 +102,27 @@ def test_env_grants_that_fit_pass() -> None:
     """Each known grant passes the schema and the env's rules."""
     lines = ["privileged", "root", "host-network", "host-path", "internet", "lan-port http 8443", "lan-all",
              "provide nas 10.200.0.10/32 445/TCP", "provide nas 10.200.0.10/32 137/UDP", "provide db postgres:sql"]
-    data = _env(web=lines)
+    data = {**_env(web=lines), **{f"web-{n}": {"app": "web", "version": "v0.1.0", "grants": [grant], "resources": {"cpu": "2", "memory": "4Gi"}}
+                                  for n, grant in enumerate(["gpu", "gpu 16G", "gpu node1", "gpu 16G node-3.lan"])}}
     settings = {"repository": "https://example.invalid/o/apps", "apps": data}
     assert (_values.problems(_SETTINGS_SCHEMA, settings, "apps.yaml"), _apps.validate(data, ["10.200.0.0/24"])) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("grants", "expected"),
+    [(["internet"], None), (["gpu"], ("", "")), (["gpu 16G"], ("16G", "")), (["gpu node1"], ("", "node1")),
+     (["internet", "gpu 8G node1"], ("8G", "node1"))],
+)
+def test_the_gpu_grant_reads_as_its_floor_and_node(grants: list[str], expected: tuple[str, str] | None) -> None:
+    """A gpu grant's floor reads as its node, or a node as its floor."""
+    assert _apps.gpu_grant(grants) == expected
+
+
+def test_a_copy_is_named_for_its_app() -> None:
+    """A copy whose name doesn't start with its app's passes, so Flux's nameSuffix couldn't name its App."""
+    data = {"model-big": {"app": "model", "version": "v0.1.0"}, "small": {"app": "model", "version": "v0.1.0"},
+            "model": {"app": "model", "version": "v0.1.0"}}
+    assert _apps.validate(data) == ["small: runs app model, so it is named model-<suffix>: a copy's name starts with its app's"]
 
 
 _ASKS = {"risky": {"privileged": True, "root": True, "hostNetwork": True, "hostPath": True},
@@ -320,6 +342,97 @@ def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     cluster_vars = {**yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")), "service_cidr": "10.96.0.0/12"}
     assert _apps.rendered(env_dir, cluster_vars).substitute == {"cluster_dns_ip": "10.96.0.10"}
+
+
+@pytest.mark.parametrize("entry", ["model", "model-big"])
+def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -> None:
+    """Flux's nameSuffix leaves a copy's App with its folder's name, renames more than the App, or reads another folder."""
+    from jarvis.checks import flux_build
+
+    data = {entry: {"app": "model", "version": "v0.1.0"}}
+    wiring = flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/file.yaml"), _apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}))
+    source, kustomization = wiring
+    assert (source["spec"]["ref"]["name"], source["spec"]["ignore"].split()[-1]) == ("refs/tags/model/v0.1.0", "!/model/app.yaml")
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "app.yaml").write_text(yaml.safe_dump(
+        {"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "App", "metadata": {"name": "model"}, "spec": {"volumes": []}}), encoding="utf-8")
+    docs, error = flux_build.build(tmp_path, kustomization, {})
+    assert error is None and [(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]) for doc in docs] == [("App", f"app-{entry}", entry)]
+
+
+def test_a_chart_copys_release_keeps_its_folders_name() -> None:
+    """A chart copy's Helm release takes the copy's name, so its objects' names would no longer match its file's services."""
+    data = {"wiki-two": {"app": "wiki", "version": "v0.1.0"}}
+    chart = {"url": "oci://example.invalid/wiki", "version": "1.0.0"}
+    files = _apps.render("env-00", data, {**_RANGES, "dns_suffix": "env-00.example"}, {"repository": "https://example.invalid/apps"},
+                         {"wiki-two": {"chart": chart, "volumes": []}}, {}, _resolver())
+    release = next(doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL]) if doc["kind"] == "HelmRelease")
+    assert (release["metadata"]["name"], release["spec"]["releaseName"], release["spec"]["targetNamespace"]) == ("app-wiki-two", "wiki", "app-wiki-two")
+
+
+_TEMPLATE = {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",
+             "metadata": {"name": "gpu", "namespace": "app-model", "annotations": {"kustomize.toolkit.fluxcd.io/force": "Enabled"}},
+             "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu.nvidia.com", "selectors": [
+                 {"cel": {"expression": "device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('16G')) >= 0"}}]}}]}}}}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("entry", "spec", "cap", "floor"),
+    [
+        pytest.param({}, {}, ("500m", "512Mi"), None, id="default"),
+        pytest.param({}, {"resources": {"cpu": "250m", "memory": "1Gi"}}, ("250m", "1Gi"), None, id="the-files-ask"),
+        pytest.param({"resources": {"cpu": "6", "memory": "12Gi"}}, {"resources": {"cpu": "1"}}, ("6", "12Gi"), None, id="the-entrys"),
+        pytest.param({"grants": ["gpu 16G node3"]}, {"gpu": {"memory": "8G"}}, ("500m", "512Mi"), "16G", id="the-grants-floor"),
+        pytest.param({"grants": ["gpu node1"]}, {"gpu": {"memory": "8G"}}, ("500m", "512Mi"), "8G", id="the-files-floor"),
+        pytest.param({"grants": ["gpu"]}, {"gpu": {}}, ("500m", "512Mi"), "", id="any-card"),
+        pytest.param({"grants": ["gpu"]}, {}, ("500m", "512Mi"), None, id="no-ask"),
+    ],
+)  # fmt: skip
+def test_render_sizes_each_app_and_its_gpu(entry: dict, spec: dict, cap: tuple[str, str], floor: str | None) -> None:
+    """An app's quota isn't its entry's, else its file's, else core's default; or its claim template's floor isn't its grant's, else its file's."""
+    data = {"model": {"version": "v0.1.0", **entry}}
+    quota, *template = _apps.resources_documents(data, "model", spec)
+    cpu, memory = cap
+    assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {"hard": {
+        "limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory, "services.nodeports": "0"}}}
+    expected = copy.deepcopy(_TEMPLATE)
+    selector = expected["spec"]["spec"]["devices"]["requests"][0]["exactly"]
+    selector["selectors"][0]["cel"]["expression"] = selector["selectors"][0]["cel"]["expression"].replace("16G", floor or "")
+    if floor == "":
+        selector.pop("selectors")
+    assert template == ([] if floor is None else [expected])
+
+
+@pytest.mark.parametrize(
+    ("entry", "asked", "errors", "warnings"),
+    [
+        pytest.param({}, {"cpu": "500m", "memory": "512Mi"}, [], [], id="at-the-default"),
+        pytest.param({}, {"cpu": "2", "memory": "512Mi"}, ["its file asks for cpu 2, above core's default 500m and 512Mi: add resources:"
+                                                           " {cpu: '2', memory: '512Mi'} to its entry"], [], id="above-the-default"),
+        pytest.param({"resources": {"cpu": "2", "memory": "4Gi"}}, {"cpu": "2", "memory": "8Gi"}, [],
+                     ["resources give it memory 4Gi, below its file's ask of 8Gi"], id="below-the-ask"),
+        pytest.param({"resources": {"cpu": "100m", "memory": "64Mi"}}, {}, [], [], id="below-the-default-asking-nothing"),
+    ],
+)  # fmt: skip
+def test_an_app_asking_above_the_default_needs_its_entrys_resources(entry: dict, asked: dict, errors: list[str], warnings: list[str]) -> None:
+    """An app asking above core's default passes with no entry resources, or an entry below the app's ask goes unwarned."""
+    data = {"model": {"version": "v0.1.0", **entry}}
+    assert _apps.size_problems(data, "model", {"resources": asked} if asked else {}) == (errors, warnings)
+
+
+@pytest.mark.parametrize(
+    ("grant", "ask", "errors", "warnings"),
+    [
+        pytest.param("gpu 16G node3", {"memory": "8G"}, [], [], id="fits"),
+        pytest.param("gpu 8G", {"memory": "16G"}, ["grants: gpu 8G: below the app's own floor, 16G; grant gpu 16G or more"], [], id="floor-below"),
+        pytest.param("gpu node9", {}, ["grants: gpu node9: no node node9 in the inventory"], [], id="node-not-in-inventory"),
+        pytest.param("gpu node1", {}, [], ["grants: gpu node1: node node1 has no gpu role, so NVIDIA's driver isn't there"], id="node-not-gpu"),
+    ],
+)  # fmt: skip
+def test_a_gpu_grant_holds_its_floor_and_node_to_the_app_and_inventory(grant: str, ask: dict, errors: list[str], warnings: list[str]) -> None:
+    """A floor below the app's own, or a node the inventory lacks, passes; a node without the gpu role goes unwarned."""
+    nodes = {"node1": ["workers"], "node3": ["gpu"]}
+    assert env_schema._gpu_problems({"gpu": ask}, [grant], nodes) == (errors, warnings)
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:

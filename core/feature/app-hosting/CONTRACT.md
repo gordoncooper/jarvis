@@ -4,7 +4,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 
 ## The app file
 
-`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1alpha1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`.
+`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1alpha1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`. An env may run it as several copies, each `<name>-<suffix>`: Flux's `nameSuffix` gives each copy's App the copy's name.
 
 | Field | Meaning |
 | --- | --- |
@@ -13,7 +13,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 | `network.needs[]` | What the app must reach, by names it picks |
 | `network.egress` | `internet`, `lan`; default false |
 | `volumes[]` (required) | Every PVC or claim template: `name`, `backup` |
-| `resources` | `cpu`, `memory`: the cap on the namespace's summed requests, and on its summed limits, a rollout's extra pod and a backup's mover included; default 500m, 512Mi |
+| `resources` | `cpu`, `memory`: what the app asks the namespace's cap to be (its summed requests, and its summed limits, a rollout's extra pod and a backup's mover included); default 500m, 512Mi. Above that the env's entry sets the cap |
 | `gpu` | One GPU; `memory` (`<n>G`, in 10⁹ bytes) is the least it has, and `{}` takes any. Each container's `nvidia.com/gpu: 1` becomes core's claim |
 | `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
 | `chart` | `url` (`oci://`), `version`, `values`: an upstream chart in place of `deploy/` |
@@ -36,7 +36,8 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 
 | What | Detail |
 | --- | --- |
-| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `app`, and `app-gpu` (one claim of `gpu.nvidia.com` with the grant `gpu`, none without); with a `gpu` ask, ResourceClaimTemplate `gpu-<n>g` (`gpu` for any card) |
+| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `env-quota`, the entry's `resources` (else the App's), and `app-gpu` (one claim of `gpu.nvidia.com` with the grant `gpu`, none without); with a granted `gpu` ask, ResourceClaimTemplate `gpu` at the grant's floor (else the App's), and the grant's node on the namespace |
+| A copy | An entry with `app: <folder>` and the key `<folder>-<suffix>` runs that folder at its tag: its sources, Helm release name and Renovate's dependency are the folder's; everything else is the copy's |
 | Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder, and which only the app's backup movers reach (NetworkPolicy `env-backups`) |
 | Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits; it writes nothing else (ValidatingAdmissionPolicy `app-grant-revoke` refuses all but dry runs) |
 
@@ -46,7 +47,7 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 | --- | --- |
 | The apps repository at `repository`, https with no credential; each app at tag `<name>/v<x.y.z>` | the env |
 | Its objects meet admission at its tag; a chart's host needs no credential; no Service named `lan-<port>`; no two listed apps make one web name | the app, checked by `jarvis validate` and the app-check Action (`.github/actions/app-check`) |
-| Every risky or `gpu` ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN | the env, checked by `jarvis validate` |
+| Every risky or `gpu` ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN; `resources` for an app asking above 500m or 512Mi (one below the ask warns); a `gpu` grant's floor at or above the App's, its node in the inventory (one without the `gpu` role warns); a copy named `<folder>-<suffix>` | the env, checked by `jarvis validate` |
 | DeviceClass `gpu.nvidia.com` for a `gpu` ask; without it, the app's pods wait | [gpu](../gpu/CONTRACT.md) |
 
 ## Health
@@ -54,7 +55,7 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 | Check | Pass |
 | --- | --- |
 | `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready |
-| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline, risky and `gpu` grants, routes, LAN ports, needs and backups match the env; `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
+| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline and quota, risky and `gpu` grants, routes, LAN ports, needs and backups match the env; each claim holds a card on its grant's node (a claim waiting while another namespace holds a card there warns); `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
 | `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so are a pod's `nvidia.com/gpu` and a tenant's LoadBalancer |
 
 ## Limits
@@ -69,6 +70,7 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 - `host-network` voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports; `lan-all`, or a LAN range holding a node, reaches those ports as any LAN device can.
 - Movers in app namespaces run privileged, and core's backup login can delete an app's repository, not read it.
 - A busy app can slow core: both doors share Traefik.
+- A card is held by whichever claim gets it first, since DRA doesn't preempt: a copy keeps its card from other apps only where every `gpu` grant names a node.
 
 ## Turn it off
 

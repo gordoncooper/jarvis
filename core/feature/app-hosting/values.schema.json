@@ -39,7 +39,7 @@
       }
     },
     "apps": {
-      "description": "The hosted apps the env runs, one entry each, keyed by the app's folder name in the repository. Listing an app turns it on and grants it nothing.",
+      "description": "The hosted apps the env runs, one entry each, keyed by the app's folder name in the repository, or by a copy's name, <app>-<suffix>, with app naming the folder. Listing an app turns it on and grants it nothing.",
       "type": [
         "object",
         "null"
@@ -55,13 +55,18 @@
           "version"
         ],
         "properties": {
+          "app": {
+            "description": "The folder in the apps repository this entry runs, when the entry is a copy: its key is then <app>-<suffix>, the copy's namespace, web names and backups its own. Default: the key.",
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$"
+          },
           "version": {
             "description": "The app's release: v<x.y.z>, the apps repository's tag <app>/v<x.y.z>. The env runs that tag until this moves.",
             "type": "string",
             "pattern": "^v\\d+\\.\\d+\\.\\d+$"
           },
           "grants": {
-            "description": "What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan), gpu (one GPU, its gpu), lan-port <named port> <number> (a network.ports name, on the LAN at that number), provide <need> <app or feature>:<named port> or provide <need> <cidr> <port>/<TCP|UDP> (a network.needs name, from inside the cluster or from a LAN address; a line per port). jarvis validate fails a grant the file does not ask for, and a risky or GPU ask with no grant.",
+            "description": "What the env opens for the app, one item per line, each matching an ask in the app's file at its tag: privileged, root, host-network, host-path (its risky field), internet (egress.internet), lan-all (egress.lan), gpu [<n>G] [<node>] (one GPU, its gpu: at least n G of memory, at or above the app's own floor, and on that inventory node if named), lan-port <named port> <number> (a network.ports name, on the LAN at that number), provide <need> <app or feature>:<named port> or provide <need> <cidr> <port>/<TCP|UDP> (a network.needs name, from inside the cluster or from a LAN address; a line per port). jarvis validate fails a grant the file does not ask for, and a risky or GPU ask with no grant.",
             "type": [
               "array",
               "null"
@@ -90,8 +95,17 @@
                 },
                 {
                   "if": {
+                    "pattern": "^gpu( |$)"
+                  },
+                  "then": {
+                    "description": "A GPU's grant is gpu, gpu <n>G, gpu <node> or gpu <n>G <node>.",
+                    "pattern": "^gpu( [1-9][0-9]*G)?( [a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?)?$"
+                  }
+                },
+                {
+                  "if": {
                     "not": {
-                      "pattern": "^(lan-port|provide) "
+                      "pattern": "^(lan-port |provide |gpu( |$))"
                     }
                   },
                   "then": {
@@ -101,12 +115,30 @@
                       "host-network",
                       "host-path",
                       "internet",
-                      "lan-all",
-                      "gpu"
+                      "lan-all"
                     ]
                   }
                 }
               ]
+            }
+          },
+          "resources": {
+            "description": "The cap on the app's namespace: its summed CPU and memory requests, and its summed limits, a rollout's extra pod and a backup's mover included. Default: the app file's resources, or 500m CPU and 512Mi; an app whose file asks for more needs this line.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cpu",
+              "memory"
+            ],
+            "properties": {
+              "cpu": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?m?$"
+              },
+              "memory": {
+                "type": "string",
+                "pattern": "^[0-9]+(Ki|Mi|Gi)$"
+              }
             }
           },
           "backups": {

@@ -93,7 +93,7 @@ def test_gpu_demo_passes_admission_once_core_makes_its_claim(tmp_path: Path) -> 
     docs = app_deploy(EXAMPLES, "gpu-demo")
     claimed = app_mutated(env, docs)
     assert [doc["spec"]["template"]["spec"]["resourceClaims"] for doc in claimed] == [
-        [{"name": "gpu", "resourceClaimTemplateName": "gpu-16g"}]] * 2
+        [{"name": "gpu", "resourceClaimTemplateName": "gpu"}]] * 2
     for doc in docs:
         doc["metadata"]["name"] += "-as-shipped"
     run_admission(tmp_path, env, "gpu-demo", None, [*((doc, PASS) for doc in claimed), *((doc, FILE_FAILS) for doc in docs)])
