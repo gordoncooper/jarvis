@@ -18,6 +18,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   ref than `flux_git_ref`, `describe`'s brief shows `Follows`, and `verify`'s `Flux Ready` WARNs with the way back,
   since merges to `flux_git_ref`'s branch, Renovate's included, don't reach the env. `doctor` checks the ref `up` reads,
   and names both ways out when it isn't on the remote.
+  [Try a change before merging](docs/operations.md#try-a-change-before-merging) walks through it.
 
 ### Upgrading
 
