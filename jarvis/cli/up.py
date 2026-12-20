@@ -2,8 +2,7 @@
 
 doctor, validate (render --check included), secrets (mints only what is missing), site, a wait
 for every Flux Kustomization and HelmRelease to be Ready, then verify. Each step must pass before the next starts;
-the first failure stops it with that step's exit code. The wait first moves Flux's root source onto the ref flux/sync.yaml
-names when it follows another, so one up switches an env onto a work branch and back.
+the first failure stops it with that step's exit code.
 """
 
 from __future__ import annotations
@@ -127,21 +126,15 @@ def _request(env: str, name: str) -> None:
             repo_root=PRODUCT_ROOT, kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip
 
 
-def _ref(source: dict | None) -> dict:
-    return ((source or {}).get("spec") or {}).get("ref") or {}
-
-
 def _follow(instance: Path, env: str, sources: list[dict]) -> str | None:
     """Apply the env's flux/sync.yaml when its root source names another ref than the cluster's follows; why that failed, or None."""
     sync = instance / "envs" / env / "flux" / SYNC_FILE
     rendered = next((doc for doc in yaml.safe_load_all(sync.read_text(encoding="utf-8")) if (doc or {}).get("kind") == "GitRepository"
                      and (doc.get("metadata") or {}).get("name") == ROOT_SOURCE), None)  # fmt: skip
-    root = flux_state.source_index(sources).get(("GitRepository", "flux-system", ROOT_SOURCE))
-    # A cluster without it is new, and jarvis site applies sync.yaml there.
-    if root is None or _ref(root) == _ref(rendered):
+    follows = flux_state.following(flux_state.source_index(sources).get(("GitRepository", "flux-system", ROOT_SOURCE)))
+    if follows == flux_state.following(rendered):
         return None
-    print(f"up: Flux follows {_ref(root).get('name')}; applying envs/{env}/flux/sync.yaml, which names {_ref(rendered).get('name')}",
-          flush=True)
+    print(f"up: Flux follows {follows}; applying envs/{env}/flux/sync.yaml, which names {flux_state.following(rendered)}", flush=True)
     # Server-side as kustomize-controller, as Flux applies it from Git, so Flux alone goes on owning each field.
     proc = kubectl(["apply", "--server-side", "--field-manager=kustomize-controller", "--force-conflicts", "-f", str(sync)],
                    repo_root=PRODUCT_ROOT, kubeconfig=kubeconfig_for(env), request_timeout=REQUEST_TIMEOUT)  # fmt: skip

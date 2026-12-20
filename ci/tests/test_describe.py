@@ -281,9 +281,10 @@ def test_each_view_states_its_objects_as_text_and_as_its_json_model(tmp_path: Pa
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
-def test_the_brief_names_a_work_branch_the_env_follows(tmp_path: Path, capsys) -> None:
-    """The brief hides that the env's root source follows a ref other than flux_git_ref, or says so other than in one line."""
-    cluster, root = Cluster(), _env(tmp_path)
+@pytest.mark.parametrize("checkout", [pytest.param({"flux_git_try_ref": "refs/heads/try"}, id="the-work-branchs"), pytest.param({}, id="mains")])
+def test_the_brief_names_a_work_branch_the_env_follows(tmp_path: Path, capsys, checkout: dict) -> None:
+    """The brief hides that the env's root source follows a ref other than flux_git_ref, from either branch's checkout, or says so other than in one line."""
+    cluster, root = Cluster(), _env(tmp_path, **checkout)
     next(obj for obj in cluster.objects if obj["kind"] == "GitRepository")["spec"]["ref"]["name"] = "refs/heads/try"
     follows = "refs/heads/try, not flux_git_ref refs/heads/main"
     assert _describe(root, cluster.kubectl, capsys=capsys) == (0, BRIEF_TEXT.replace("Features ", f"Follows         {follows}\nFeatures "))
