@@ -385,14 +385,13 @@ def _unmade(workload: dict, now: datetime) -> str | None:
 
 
 def check_pods(kubectl: Kubectl, now: datetime) -> None:
-    """Every pod runs and every workload can make its pods, but the labelled namespaces' workloads and their pods, which check_workloads judges: core's that don't fail, and any other's warn."""
+    """Every pod runs and every Deployment and StatefulSet can make its pods: core's that don't fail, and any other's warn. check_workloads judges the labelled namespaces' workloads and their pods."""
     labelled = core_namespaces(kubectl)
     core = labelled | UNLABELLED_CORE
     ours, others = [], []
     for owner, pods in _pods_by_workload(kubectl).items():
         for pod in pods:
             meta = pod.get("metadata") or {}
-            # check_workloads judges the labelled namespaces' workloads, and their pods with them.
             if not (owner and meta.get("namespace") in labelled) and (why := _pod_problem(pod, now)):
                 (ours if meta.get("namespace") in core else others).append(f"{meta.get('namespace')}/{meta.get('name')}: {why}")
     for workload in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
