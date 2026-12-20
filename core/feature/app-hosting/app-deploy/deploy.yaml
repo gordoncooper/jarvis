@@ -14,9 +14,9 @@ spec:
     name: ${app_ref}
   ignore: |
     /*
-    !/${app_name}/
-    /${app_name}/*
-    !/${app_name}/deploy/
+    !/${app_folder}/
+    /${app_folder}/*
+    !/${app_folder}/deploy/
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -26,7 +26,7 @@ metadata:
 spec:
   interval: 10m
   retryInterval: 1m
-  path: ./${app_name}/deploy
+  path: ./${app_folder}/deploy
   prune: true
   serviceAccountName: app-${app_name}
   targetNamespace: app-${app_name}

@@ -177,6 +177,12 @@ spec:
           (has(object.spec.template.metadata) && has(object.spec.template.metadata.annotations) ?
            object.spec.template.metadata.annotations : {}) :
         {}
+    - name: podLabels
+      expression: >-
+        object.kind == 'Pod' ? object.metadata.?labels.orValue({}) :
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.?metadata.?labels.orValue({}) :
+        object.kind in ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet', 'Job'] ? object.spec.template.?metadata.?labels.orValue({}) :
+        {}
     - name: podSeccompSet
       expression: >-
         has(variables.podSecurity.seccompProfile) && variables.podSecurity.seccompProfile.type in ['RuntimeDefault', 'Localhost']
@@ -229,6 +235,45 @@ spec:
         !variables.containers.all(c,
           (has(c.securityContext) && has(c.securityContext.runAsNonRoot)) ? c.securityContext.runAsNonRoot :
           (has(variables.podSecurity.runAsNonRoot) && variables.podSecurity.runAsNonRoot))
+    # Every Secret the pod reads, to hold it from backups' credential for each declared volume, restic-<claim>
+    # (core/platform/backups/enrollment.yaml; a StatefulSet's claims are <volume>-<set>-<n>), which only movers read.
+    - name: secretsRead
+      expression: >-
+        variables.podSpec.?volumes.orValue([]).map(v, [v.?secret.?secretName.orValue(''), v.?csi.?nodePublishSecretRef.?name.orValue('')] +
+          v.?projected.?sources.orValue([]).map(s, s.?secret.?name.orValue(''))).flatten() +
+        variables.containers.map(c, c.?env.orValue([]).map(e, e.?valueFrom.?secretKeyRef.?name.orValue('')) +
+          c.?envFrom.orValue([]).map(e, e.?secretRef.?name.orValue(''))).flatten()
+    - name: readsBackupCredential
+      expression: >-
+        variables.secretsRead.exists(s, params.spec.volumes.exists(v, s == 'restic-' + v.name || s.matches('^restic-' + v.name + '-.+-[0-9]+$')))
+    # Core's init container (../network-hold.yaml puts it first): it waits until kube-dns:53 answers and kube-dns:9153, its
+    # metrics port, which no grant opens, doesn't, so the pod's policies are in place; at 60 s it fails. Render writes
+    # kube-dns's address; the image is app-grant-revoke's (../kustomization.yaml).
+    - name: holdImage
+      expression: '"app-grant-revoke''s"'
+    - name: holdContainer
+      expression: |
+        {"name": dyn("network-hold"), "image": dyn(variables.holdImage), "imagePullPolicy": dyn("IfNotPresent"),
+         "command": dyn(["python3", "-I", "-c", '''import socket, sys, time
+        def answers(port):
+            try:
+                socket.create_connection((sys.argv[1], port), timeout=1).close()
+            except OSError:
+                return False
+            return True
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            dns, metrics = answers(53), answers(9153)
+            if dns and not metrics:
+                sys.exit()
+            time.sleep(0.2)
+        sys.exit("network-hold: the pod's network policies did not arrive within 60 s (kube-dns's 9153 still answers)" if dns
+                 else "network-hold: cluster DNS did not answer on 53 within 60 s")
+        ''', "${cluster_dns_ip}"]),
+         "resources": dyn({"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "100m", "memory": "32Mi"}}),
+         "securityContext": dyn({"runAsNonRoot": dyn(true), "runAsUser": dyn(65534), "allowPrivilegeEscalation": dyn(false),
+                                 "readOnlyRootFilesystem": dyn(true), "capabilities": dyn({"drop": ["ALL"]}),
+                                 "seccompProfile": dyn({"type": "RuntimeDefault"})})}
     - name: hosts
       expression: "object.kind == 'HTTPRoute' && has(object.spec.hostnames) ? object.spec.hostnames : []"
     - name: grants
@@ -303,6 +348,20 @@ spec:
         !has(variables.podSpec.containers) ||
         (has(variables.podSpec.priorityClassName) && variables.podSpec.priorityClassName == 'hosted-app')
       message: "an app's pods run at PriorityClass hosted-app, which core sets on its workloads; no other class"
+    # Backups' credential and movers' label stay out of an app's pods: the backup disk and restic-check's run are core's.
+    - expression: "!variables.readsBackupCredential"
+      message: "an app's pods read no backup credential (Secret restic-<claim> of a declared volume), which only backup movers read"
+    - expression: "variables.podLabels[?'app.kubernetes.io/created-by'].orValue('') != 'volsync'"
+      message: "an app's pods carry no label app.kubernetes.io/created-by: volsync, which marks backup movers"
+    # MutatingPolicy app-network-hold adds core's init container to each new app pod; this refuses one without it.
+    - expression: >-
+        object.kind != 'Pod' || request.operation != 'CREATE' || object.spec.?hostNetwork.orValue(false) ||
+        size(object.spec.?initContainers.orValue([])) > 0 &&
+        [object.spec.initContainers[0]].all(c, c.name == variables.holdContainer.name && c.image == variables.holdContainer.image &&
+          c.?command.orValue([]) == variables.holdContainer.command &&
+          !has(c.args) && !has(c.env) && !has(c.envFrom) && !has(c.restartPolicy) &&
+          c.?volumeMounts.orValue([]).all(m, m.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount'))
+      message: "an app's pod starts with core's init container network-hold, unchanged, which core adds to each new pod"
     # A container's memory request is its limit, so an app never uses more of a node than the scheduler set aside.
     # A limit alone passes (Kubernetes copies it); a pod with neither gets the LimitRange's pair.
     - expression: >-
@@ -492,6 +551,14 @@ spec:
       message: "grant: hostPath volumes need the env's grant host-path"
     - expression: "size(variables.podSpec.?resourceClaims.orValue([])) == 0 || variables.grants[?'hosting.jarvis.io/gpu'].orValue('') == 'true'"
       message: "grant: a pod's resource claim needs the env's grant gpu"
+    # The node the env's gpu grant names, which app-gpu sets on the workload, holds the claim's card. A controller may still
+    # scale down an older ReplicaSet, a write that leaves its pods as they were; each new pod is held to the node.
+    - expression: >-
+        size(variables.podSpec.?resourceClaims.orValue([])) == 0 || variables.grants[?'hosting.jarvis.io/gpu-node'].orValue('') == '' ||
+        variables.podSpec.?nodeSelector.orValue({})[?'kubernetes.io/hostname'].orValue('') == variables.grants['hosting.jarvis.io/gpu-node'] ||
+        (request.operation == 'UPDATE' && object.kind in ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet'] &&
+         object.spec.template == oldObject.spec.template)
+      message: "grant: a pod with a resource claim runs on the node the env's grant gpu names (nodeSelector kubernetes.io/hostname)"
     # A route with no hostnames takes its listener's: every name on the apps door.
     - expression: >-
         object.kind != 'HTTPRoute' ||

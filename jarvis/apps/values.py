@@ -5,9 +5,11 @@ from __future__ import annotations
 import functools
 import ipaddress
 import posixpath
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +28,12 @@ APPS_REL = "apps"
 TEMPLATE = "core/feature/app-hosting/app"
 DEPLOY_TEMPLATE = "core/feature/app-hosting/app-deploy"
 NETWORK = "network.yaml"
+# What the env sizes and places for the app, beside network.yaml: its quota, and with a GPU its claim template.
+RESOURCES = "resources.yaml"
+QUOTA = "env-quota"
+GPU_TEMPLATE = "env-gpu"
+# An app's namespace cap when neither its entry nor its file sets one.
+DEFAULT_SIZE = {"cpu": "500m", "memory": "512Mi"}
 # Flux's annotations: keep a chart source when the app leaves the list, as every Flux source is
 # kept; and apply the app's and the env's chart values as written, with no substitution.
 _KEEP = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
@@ -41,6 +49,8 @@ _PRIVATE_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 _PRIVATE = tuple(ipaddress.IPv4Network(net) for net in _PRIVATE_RANGES)
 # Never the internet: private, shared and link-local ranges, and the env's own (added per env).
 _NOT_INTERNET = (*_PRIVATE_RANGES, "100.64.0.0/10", "169.254.0.0/16")
+# k3s's cluster DNS: service_cidr's tenth address, its --cluster-dns default, which core keeps. network-hold reaches it.
+CLUSTER_DNS_HOST = 10
 # Ports no lan-port grant takes: an app's LAN port shares each edge node's address with core's doors and what k3s opens
 # there with core's config (infra/ansible/roles/k3s/templates). 53 is the node's stub resolver's, App DNS on or off:
 # ServiceLB's hostPort would capture the node's own lookups at 127.0.0.53.
@@ -106,6 +116,51 @@ def lan_cidrs_problems(value: Any, pod_cidr: Any, service_cidr: Any) -> list[str
     return errors
 
 
+def folder(data: dict[str, Any], app: str) -> str:
+    """The apps-repository folder an entry runs: its app, or its own name."""
+    return str((data.get(app) or {}).get("app") or app)
+
+
+def gpu_grant(grants: list[str]) -> tuple[str, str] | None:
+    """The env's gpu grant as (floor, node), each '' where it names none; None without one."""
+    for grant in grants:
+        kind, _, rest = grant.partition(" ")
+        if kind == "gpu":
+            words = rest.split()
+            floor = next((word for word in words if re.fullmatch(r"[1-9][0-9]*G", word)), "")
+            return floor, next((word for word in words if word != floor), "")
+    return None
+
+
+_UNITS = {"m": Decimal("0.001"), "": Decimal(1), "Ki": Decimal(2**10), "Mi": Decimal(2**20), "Gi": Decimal(2**30)}
+
+
+def quantity(value: str) -> Decimal:
+    """A CPU or memory quantity in the forms the app file and the entry take (500m, 2, 1.5, 512Mi)."""
+    number, unit = re.fullmatch(r"([0-9.]+)(m|Ki|Mi|Gi)?", str(value)).groups()  # type: ignore[union-attr]
+    return Decimal(number) * _UNITS[unit or ""]
+
+
+def size(data: dict[str, Any], app: str, spec: dict[str, Any]) -> dict[str, str]:
+    """The app's namespace cap: its entry's resources, else its file's, else core's default."""
+    asked = {**DEFAULT_SIZE, **{key: str(value) for key, value in (spec.get("resources") or {}).items()}}
+    return {key: str(value) for key, value in ((data.get(app) or {}).get("resources") or asked).items()}
+
+
+def size_problems(data: dict[str, Any], app: str, spec: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """An app asking above core's default with no resources in its entry (errors), and an entry below the app's ask (warnings)."""
+    asked = {**DEFAULT_SIZE, **{key: str(value) for key, value in (spec.get("resources") or {}).items()}}
+    entry = (data.get(app) or {}).get("resources")
+    above = [key for key, value in asked.items() if quantity(value) > quantity(DEFAULT_SIZE[key])]
+    if not entry:
+        line = ", ".join(f"{key}: {asked[key]!r}" for key in DEFAULT_SIZE)
+        return ([f"its file asks for {' and '.join(f'{key} {asked[key]}' for key in above)}, above core's default"
+                 f" {' and '.join(DEFAULT_SIZE.values())}: add resources: {{{line}}} to its entry"] if above else []), []
+    below = [key for key, value in asked.items() if quantity(entry[key]) < quantity(value)]
+    return [], ([f"resources give it {' and '.join(f'{key} {entry[key]}' for key in below)}, below its file's ask of"
+                 f" {' and '.join(asked[key] for key in below)}"] if below else [])
+
+
 def lan_networks(settings: dict[str, Any]) -> list[str]:
     value = settings.get(LAN_CIDRS)
     return [str(item) for item in value] if isinstance(value, list) else []
@@ -127,6 +182,8 @@ def validate(data: dict[str, Any], lan_cidrs: list[str] | None = None) -> list[s
     errors: list[str] = []
     lan = _networks(lan_cidrs or [])
     for app in app_names(data):
+        if app != (name := folder(data, app)) and not app.startswith(f"{name}-"):
+            errors.append(f"{app}: runs app {name}, so it is named {name}-<suffix>: a copy's name starts with its app's")
         forms: dict[str, list[bool]] = {}
         for grant in grants_for(data, app):
             kind, _, value = grant.partition(" ")
@@ -183,7 +240,7 @@ def unopened(spec: dict[str, Any], grants: list[str]) -> tuple[list[str], list[s
     risky = spec.get("risky") or {}
     refused = [f"asks for risky.{field}, which the env does not grant: add grant {grant}, or pin a version that does not ask for it"
                for grant, field in RISKY.items() if risky.get(field) is True and grant not in grants]
-    if "gpu" in spec and "gpu" not in grants:
+    if "gpu" in spec and gpu_grant(grants) is None:
         refused.append("asks for a GPU, which the env does not grant: add grant gpu, or pin a version that does not ask for one")
     egress = (spec.get("network") or {}).get("egress") or {}
     closed = ["asks for the internet (egress.internet), which stays closed until the env grants internet"] if (
@@ -229,8 +286,8 @@ def backups_on(data: dict[str, Any], app: str) -> bool:
 
 
 def app_ref(data: dict[str, Any], app: str) -> str:
-    """The apps-repository ref Flux reads the app at: its pinned tag."""
-    return f"refs/tags/{app}/{data[app]['version']}"
+    """The apps-repository ref Flux reads the app at: its folder's pinned tag."""
+    return f"refs/tags/{folder(data, app)}/{data[app]['version']}"
 
 
 def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dict[str, str]:
@@ -239,10 +296,12 @@ def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dic
     return {
         "app_name": app,
         "quote": '"',
-        **{f"app_grant_{key.replace('-', '_')}": value for key, value in grants.items() if key != "apps-domain"},
+        **{f"app_grant_{key.replace('-', '_')}": value for key, value in grants.items() if key not in ("apps-domain", "gpu-node")},
         "app_gpu_devices": "1" if grants["gpu"] == "true" else "0",
+        "app_gpu_node": grants["gpu-node"],
         "apps_git_repo_url": str(settings[REPOSITORY]),
         "app_ref": app_ref(data, app),
+        "app_folder": folder(data, app),
     }
 
 
@@ -253,10 +312,12 @@ def grant_annotations(data: dict[str, Any], app: str, dns_suffix: str) -> dict[s
 
 def grant_data(data: dict[str, Any], app: str, dns_suffix: str) -> dict[str, str]:
     """The env's apps domain and the grants admission reads for the app, by grant."""
-    grants = grants_for(data, app)
+    grants, gpu = grants_for(data, app), gpu_grant(grants_for(data, app))
     return {
         "apps-domain": f"apps.{dns_suffix}",
-        **{grant: _flag(grant in grants) for grant in (*RISKY, "gpu")},
+        **{grant: _flag(grant in grants) for grant in RISKY},
+        "gpu": _flag(gpu is not None),
+        "gpu-node": gpu[1] if gpu else "",
     }
 
 
@@ -484,14 +545,39 @@ def network_config(app: str, values: dict[str, str]) -> dict[str, Any]:
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": f"app-{app}-network", "namespace": "flux-system"}, "data": values}
 
 
-def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]]) -> dict[str, str]:
-    """The app's folder under flux/: a Kustomization of core's template and, if the env opens anything, network.yaml."""
+def resources_documents(data: dict[str, Any], app: str, spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """The app's quota at its size, and with a granted GPU ask its claim template at the grant's floor, else the file's."""
+    cap, gpu, namespace = size(data, app, spec), gpu_grant(grants_for(data, app)), f"app-{app}"
+    docs = [{"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": QUOTA, "namespace": namespace},
+             "spec": {"hard": {"limits.cpu": cap["cpu"], "limits.memory": cap["memory"], "requests.cpu": cap["cpu"],
+                               "requests.memory": cap["memory"], "services.nodeports": "0"}}}]
+    if gpu is not None and "gpu" in spec:
+        floor = gpu[0] or str((spec["gpu"] or {}).get("memory") or "")
+        memory = f"device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('{floor}')) >= 0"
+        # A template can't change in place, so Flux replaces it when its floor moves.
+        docs.append({"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",
+                     "metadata": {"name": GPU_TEMPLATE, "namespace": namespace, "annotations": {"kustomize.toolkit.fluxcd.io/force": "Enabled"}},
+                     "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": {
+                         "deviceClassName": "gpu.nvidia.com", **({"selectors": [{"cel": {"expression": memory}}]} if floor else {})}}]}}}})
+    return docs
+
+
+def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]], resources: list[dict[str, Any]],
+              suffix: str = "") -> dict[str, str]:
+    """The app's folder under flux/: a Kustomization of core's template, resources.yaml and, if the env opens anything, network.yaml;
+    for a copy, Flux's nameSuffix on its app file's Kustomization, so its App, named for its folder in its file, is the copy's."""
     folder = app_folder(env, app)
     template = posixpath.relpath(DEPLOY_TEMPLATE if deploy else TEMPLATE, folder)
-    listing = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": [template, *([NETWORK] if network else [])]}
+    listing: dict[str, Any] = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
+                               "resources": [template, RESOURCES, *([NETWORK] if network else [])]}
+    if suffix:
+        listing["patches"] = [{"target": {"group": "kustomize.toolkit.fluxcd.io", "kind": "Kustomization", "name": ".*-file"},
+                               "patch": yaml.safe_dump([{"op": "add", "path": "/spec/nameSuffix", "value": suffix}])}]
     rel = folder.removeprefix(f"envs/{env}/flux/")
-    files = {f"{rel}/kustomization.yaml": _HEADER + "# The app's wiring: core's app template, and what the env opens for it.\n"
-             + yaml.safe_dump(listing, sort_keys=False)}
+    files = {f"{rel}/kustomization.yaml": _HEADER + "# The app's wiring: core's app template, and what the env sizes and opens for it.\n"
+             + yaml.safe_dump(listing, sort_keys=False),
+             f"{rel}/{RESOURCES}": _HEADER + "# What the env sizes and places for this app.\n"
+             + yaml.safe_dump_all(resources, sort_keys=False, explicit_start=True)}
     if network:
         files[f"{rel}/{NETWORK}"] = (_HEADER + "# What the env opens for this app.\n"
                                      + yaml.safe_dump_all(network, sort_keys=False, explicit_start=True))
@@ -509,8 +595,8 @@ def _retry() -> dict[str, Any]:
     return {"disableWait": True, "strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
 
 
-def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """An app's chart: its source, values and release, kept in flux-system, where the app's tenant writes nothing."""
+def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None, release_name: str | None = None) -> list[dict[str, Any]]:
+    """An app's chart: its source, values and release (named for its folder, so its objects' names are its file's), kept in flux-system."""
     name = f"app-{app}"
     meta = {"name": name, "namespace": "flux-system"}
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {**meta, "annotations": _KEEP},
@@ -524,7 +610,7 @@ def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] 
         "kind": "HelmRelease",
         "metadata": {**meta, "annotations": _VERBATIM},
         "spec": {
-            "interval": "10m", "releaseName": app, "serviceAccountName": name, "targetNamespace": name, "storageNamespace": name,
+            "interval": "10m", "releaseName": release_name or app, "serviceAccountName": name, "targetNamespace": name, "storageNamespace": name,
             "chartRef": {"kind": "OCIRepository", "name": name}, "install": _retry(), "upgrade": _retry(),
             "valuesFrom": [{"kind": "ConfigMap", "name": f"{name}-values"}], "postRenderers": [_KEEP_VOLUMES],
             **({"values": env_values} if env_values else {}),
@@ -548,7 +634,7 @@ _Dumper.add_representer(
 
 
 def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
-    """App hosting's render hook: each listed app's wiring and folder at its pinned tag, and each sealed credential's registration."""
+    """App hosting's render hook: each listed app's wiring and folder at its pinned tag, each sealed credential's registration, and kube-dns's address."""
     from jarvis import features  # noqa: F811
     from jarvis.apps import backups, checkout
     from jarvis.schema.env import resolve_cluster_vars
@@ -557,14 +643,17 @@ def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
     namespaces = backups.registered(env_dir, data)
     entries = tuple(backups.registration_entry(namespace) for namespace in namespaces)
     files = backups.registration_files(namespaces)
+    resolved = resolve_cluster_vars(cluster_vars)
     if app_names(data):
         settings = features.settings(env_dir, "app-hosting")[0]
         apps_root = checkout.apps_repo_root(env_dir)
         specs = {app: app_spec(apps_root, app) for app in app_names(data)}
         allows = {app: backups.allow(f"app-{app}") for app in app_names(data) if f"app-{app}" in namespaces}
-        resolved = resolve_cluster_vars(cluster_vars)
         files.update(render(env_dir.name, data, resolved, settings, specs, allows, providers(env_dir, data, specs, resolved)))
-    return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries)
+    network = features.service_range(resolved)
+    dns = {"cluster_dns_ip": str(network.network_address + CLUSTER_DNS_HOST)} if network else {}
+    return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries,
+                             substitute=dns)
 
 
 def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, Any]], cluster_vars: dict[str, Any]) -> Providers:
@@ -579,7 +668,8 @@ def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, An
 
     def objects(app: str) -> list[dict[str, Any]]:
         values = variables(grants_for(data, app), found) if not specs[app].get("chart") else {}
-        return app_file.objects(checkout.apps_repo_root(env_dir) / app, (data[app] or {}).get("values"), release(cluster_vars)[0], values)
+        return app_file.objects(checkout.apps_repo_root(env_dir) / app, (data[app] or {}).get("values"), release(cluster_vars)[0], values,
+                                folder(data, app))
 
     found = Providers(specs, objects, {name: features.ROWS[name].provides for name in listed}, features.objects)
     return found
@@ -592,7 +682,7 @@ def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], setting
     found = {app: spec["chart"] for app, spec in specs.items() if spec.get("chart")}
     docs = wiring_documents(env, data, settings)
     for app, chart in found.items():
-        docs += chart_documents(app, chart, (data[app] or {}).get("values"))
+        docs += chart_documents(app, chart, (data[app] or {}).get("values"), folder(data, app))
     files = {GENERATED_REL: header + yaml.dump_all(docs, Dumper=_Dumper, sort_keys=False, default_flow_style=False, explicit_start=True)}
     opened, _ = resolve(data, specs, resolver)
     # A provide line's other half lands with the providing app, whose wiring makes its namespace; a feature's
@@ -605,5 +695,6 @@ def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], setting
     for app in app_names(data):
         deploy = not specs[app].get("chart")
         extra = [network_config(app, variables(grants_for(data, app), resolver))] if deploy else []
-        files.update(app_files(env, app, deploy, docs_for[app] + extra))
+        files.update(app_files(env, app, deploy, docs_for[app] + extra, resources_documents(data, app, specs[app]),
+                               app.removeprefix(folder(data, app))))
     return files

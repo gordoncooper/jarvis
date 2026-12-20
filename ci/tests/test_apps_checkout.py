@@ -144,6 +144,34 @@ def test_a_tag_moved_upstream_is_read_where_it_now_points(tmp_path: Path, cache:
     assert capsys.readouterr().err == ""
 
 
+def test_a_copy_reads_its_apps_folder_at_its_own_tag_under_its_own_name(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy reads another folder than its app's, or its app's at another entry's tag, or isn't found under its own name."""
+    from jarvis.apps import checkout as _checkout
+
+    remote = tmp_path / "remote"
+    url = _apps_remote(remote, monkeypatch)
+    _retag(remote, "moved")
+    git(remote, "tag", "-a", "notes/v0.0.9", "-m", "old", "notes/v0.1.0^")
+    env_dir = _write_env(tmp_path / "instance", "env-b", url, [])
+    (env_dir / "values" / "apps.yaml").write_text(yaml.safe_dump({"repository": url, "apps": {
+        "notes": {"version": "v0.1.0"}, "notes-old": {"app": "notes", "version": "v0.0.9"}}}), encoding="utf-8")
+    view = _checkout.apps_repo_root(env_dir)
+    assert sorted(path.name for path in view.iterdir()) == ["notes", "notes-old"]
+    assert [((view / name / "app.yaml").is_file(), (view / name / "moved").is_file()) for name in ("notes", "notes-old")] == [
+        (True, True), (True, False)]
+
+
+def test_the_pinned_view_goes_when_the_run_ends(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run leaves its pinned view of the apps in the temporary folder."""
+    url = _apps_remote(tmp_path / "remote", monkeypatch)
+    env_dir = _write_env(tmp_path / "instance", "env-b", url, ["notes"])
+    script = "import sys; from pathlib import Path; from jarvis.apps.checkout import apps_repo_root; print(apps_repo_root(Path(sys.argv[1])))"
+    proc = subprocess.run([RUN_MODULE[0], "-c", script, str(env_dir)], cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+                          env={**os.environ, "APPS_REPO": str(tmp_path / "remote")})
+    assert proc.returncode == 0, proc.stderr
+    assert not Path(proc.stdout.strip()).exists()
+
+
 def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, cache: Path,
                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     """The apps checkout from a git hook in a linked worktree writes into the instance's repository through the exported GIT_DIR and GIT_INDEX_FILE."""
@@ -191,7 +219,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     (env_dir / "values" / "apps.yaml").write_text(f"repository: {url}\napps:\n  notes:\n    version: v9.9.9\n", encoding="utf-8")
     with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
-    missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
+    missing = _git_reason(checkout, "archive", "--prefix=notes/", "refs/tags/notes/v9.9.9:notes")
     assert str(raised.value) == (f"{checkout}: no tag notes/v9.9.9 with a notes/ folder ({missing}); it is not cached, and {url}"
                                  f" could not be reached ({reason}): pin a version cached there, or retry once it is reachable")
 
@@ -206,7 +234,7 @@ def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch
     with pytest.raises(_checkout.AppsRepoError) as raised:
         _checkout.apps_repo_root(env_dir)
     [checkout] = cache.iterdir()
-    missing = _git_reason(checkout, "archive", "refs/tags/notes/v9.9.9", "notes")
+    missing = _git_reason(checkout, "archive", "--prefix=notes/", "refs/tags/notes/v9.9.9:notes")
     assert str(raised.value) == f"{checkout}: no tag notes/v9.9.9 with a notes/ folder ({missing}); pin a version that {url} tags"
 
 

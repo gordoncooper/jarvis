@@ -46,10 +46,14 @@ def registered(env_dir: Path, data: dict[str, Any]) -> list[str]:
     ]
 
 
+# VolSync's label on its movers' pods; app-file refuses it on an app's own (core/feature/app-hosting/policies/admission.yaml).
+MOVER_LABEL = {"app.kubernetes.io/created-by": "volsync"}
+
+
 def allow(namespace: str) -> dict[str, Any]:
-    """NetworkPolicy env-backups: the app's pods, its movers among them, reach the apps server."""
+    """NetworkPolicy env-backups: the app's backup movers, and none of its own pods, reach the apps server."""
     return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": "env-backups", "namespace": namespace},
-            "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
+            "spec": {"podSelector": {"matchLabels": MOVER_LABEL}, "policyTypes": ["Egress"], "egress": [{
                 "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": SECRET_NAMESPACE}},
                         "podSelector": {"matchLabels": {"app.kubernetes.io/name": APPS_SERVER}}}],
                 "ports": [{"port": APPS_PORT, "protocol": "TCP"}]}]}}  # fmt: skip

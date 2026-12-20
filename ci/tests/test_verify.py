@@ -333,7 +333,8 @@ class Cluster:
         # App hosting's reads (jarvis/verify/apps.py): its bindings, and a namespace for each volume's.
         hosting = {"namespaces": [{"metadata": {"name": namespace}} for namespace in dict.fromkeys(ns for ns, _ in self.pvcs)],
                    "validatingadmissionpolicybindings": [{"metadata": {"name": name}} for name in ("app-file", "app-grants")],
-                   "networkpolicies": [], "limitranges": [], "httproutes.gateway.networking.k8s.io": [], "apps.hosting.jarvis.io": [],
+                   "networkpolicies": [], "limitranges": [], "resourcequotas": [], "httproutes.gateway.networking.k8s.io": [],
+                   "apps.hosting.jarvis.io": [],
                    "services": []}
         if argv[0] == "get" and argv[1] in hosting and argv[2:] == ["-A", "-o", "json"]:
             return completed(argv, {"items": hosting[argv[1]]})
@@ -419,6 +420,7 @@ def test_smoke_runs_the_probes_of_each_feature_the_env_lists(tmp_path: Path, mon
     assert _run(tmp_path, Cluster(switches="features: [app-dns]\n"), monkeypatch, smoke=True) == 0
     assert reported[-1] == ["smoke: Certificate from internal-ca Ready",
                             "smoke: core admission admits testapp's copy and refuses it unpinned or privileged",
+                            "smoke: a new pod under default-deny is cut off from kube-dns's metrics port",
                             "smoke: a new HTTPRoute name answers at App DNS"]
 
 

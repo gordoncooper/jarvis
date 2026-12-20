@@ -37,12 +37,14 @@ def name_problem(name: str) -> str:
 
 
 def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None,
-                 network: dict[str, str] | None = None) -> list[str]:
-    """Every problem with one app folder, or none; given the env's chart values, k3s release and network ConfigMap, as the env runs it."""
+                 network: dict[str, str] | None = None, source: str | None = None) -> list[str]:
+    """Every problem with one app folder, or none; given the env's chart values, k3s release and network ConfigMap, as the env runs it.
+
+    source is the folder's own name in the apps repository, where the env runs it as a copy under folder's name."""
     folder = Path(folder)
     if not folder.is_dir():
         return [f"{folder}: not a folder"]
-    name = folder.name
+    name, own = folder.name, source or folder.name
     errors: list[str] = []
     if problem := name_problem(name):
         errors.append(f"{name}: {problem}")
@@ -56,15 +58,17 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
     if len(docs) != 1 or not isinstance(docs[0], dict):
         return [*errors, f"{name}/{APP_FILE}: holds exactly one App"]
     app = docs[0]
-    errors.extend(f"{name}/{APP_FILE}: {problem}" for problem in app_problems(app, name, k3s))
+    errors.extend(f"{name}/{APP_FILE}: {problem}" for problem in app_problems(app, own, k3s, host=name))
     if errors:
         return errors
+    # Flux's nameSuffix gives a copy's App the copy's name (core/feature/app-hosting/app/file.yaml).
+    app = {**app, "metadata": {"name": name}}
     chart = app["spec"].get("chart")
     if chart and (folder / DEPLOY_DIR).exists():
         return [f"{name}/{DEPLOY_DIR}: an app with a chart ships no {DEPLOY_DIR}/; its objects are the chart's"]
     where = f"{name} chart {chart['version']}" if chart else f"{name}/{DEPLOY_DIR}"
     found, error = _objects(str(folder), json.dumps(env_values, sort_keys=True), k3s, json.dumps(
-        _stand_ins(app["spec"], name) if network is None else network, sort_keys=True))
+        _stand_ins(app["spec"], name) if network is None else network, sort_keys=True), own)
     if error:
         return [f"{where}: {error}"]
     errors.extend(f"{where}: named port {port['name']}: {problem}"
@@ -81,31 +85,31 @@ def _stand_ins(spec: dict, name: str) -> dict[str, str]:
             **{_apps.var("lan_port", port["name"]): "1" for port in network.get("ports") or []}}
 
 
-def objects(folder: Path, env_values: dict | None, k3s: str | None, network: dict[str, str]) -> list[dict]:
-    """The app's objects as the env runs them; none if they fail to build, which validate reports."""
-    return _objects(str(folder), json.dumps(env_values, sort_keys=True), k3s, json.dumps(network, sort_keys=True))[0]
+def objects(folder: Path, env_values: dict | None, k3s: str | None, network: dict[str, str], app: str | None = None) -> list[dict]:
+    """The app's objects as the env runs them (app: the folder's own name, for a copy); none if they fail to build, which validate reports."""
+    return _objects(str(folder), json.dumps(env_values, sort_keys=True), k3s, json.dumps(network, sort_keys=True), app or folder.name)[0]
 
 
 # validate's env-schema and render each read every listed app's objects in one process, so each build is kept by its input.
 @functools.cache
-def _objects(folder: str, env_values: str, k3s: str | None, network: str) -> tuple[list[dict], str | None]:
+def _objects(folder: str, env_values: str, k3s: str | None, network: str, own: str) -> tuple[list[dict], str | None]:
     path = Path(folder)
     chart = yaml.safe_load((path / APP_FILE).read_text(encoding="utf-8"))["spec"].get("chart")
     if chart:
-        return chart_objects(path.name, chart, json.loads(env_values), k3s)
-    return _deploy_objects(path / DEPLOY_DIR, path.name, json.loads(network))
+        return chart_objects(path.name, chart, json.loads(env_values), k3s, own)
+    return _deploy_objects(path / DEPLOY_DIR, path.name, json.loads(network), own)
 
 
 def chart_objects(
-    name: str, chart: dict, env_values: dict | None = None, k3s: str | None = None
+    name: str, chart: dict, env_values: dict | None = None, k3s: str | None = None, release: str | None = None
 ) -> tuple[list[dict], str | None]:
-    """The chart's objects as helm-controller installs them for app name, at the env's k3s release or core's."""
+    """The chart's objects as helm-controller installs them for app name (its release named for the app's folder), at the env's k3s release or core's."""
     from jarvis.checks.rendered import helm_template
     from jarvis.env.k3s import core_release
 
     values = (yaml.safe_dump(chart.get("values") or {}), yaml.safe_dump(env_values or {}))
     kube = (k3s or core_release()[0]).split("+")[0]
-    out, error = helm_template(name, f"app-{name}", (chart["url"], "--version", chart["version"]), values, kube)
+    out, error = helm_template(release or name, f"app-{name}", (chart["url"], "--version", chart["version"]), values, kube)
     if error:
         return [], f"helm template failed: {error}"
     return [doc for doc in yaml.safe_load_all(out) if isinstance(doc, dict)], None
@@ -118,8 +122,10 @@ def web_labels(folder: Path) -> list[str]:
             for entry in (spec.get("network") or {}).get("web") or []]
 
 
-def app_problems(app: dict, name: str, k3s: str | None = None) -> list[str]:
-    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD."""
+def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | None = None) -> list[str]:
+    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD.
+
+    host is the name the env runs it under, which starts its web host labels: a copy's, else the folder's."""
     from jarvis.env.k3s import core_release
 
     if app.get("apiVersion") != API_VERSION or app.get("kind") != KIND:
@@ -132,8 +138,8 @@ def app_problems(app: dict, name: str, k3s: str | None = None) -> list[str]:
     errors = list(_schema_problems(json.dumps(app, sort_keys=True, default=str), k3s or core_release()[0]))
     if not errors:
         for entry in ((app["spec"].get("network") or {}).get("web") or []):
-            if entry.get("name") and len(name) + 1 + len(entry["name"]) > 63:
-                errors.append(f"spec.network.web: entry {entry['name']!r} makes host label {name}-{entry['name']}, longer than 63")
+            if entry.get("name") and len(host or name) + 1 + len(entry["name"]) > 63:
+                errors.append(f"spec.network.web: entry {entry['name']!r} makes host label {host or name}-{entry['name']}, longer than 63")
     return errors
 
 
@@ -153,17 +159,17 @@ def _kustomizations(folder: Path) -> list[Path]:
     return [found for child in sorted(folder.iterdir()) if child.is_dir() for found in _kustomizations(child)]
 
 
-def _deploy_objects(deploy: Path, name: str, network: dict[str, str]) -> tuple[list[dict], str | None]:
-    """deploy/'s objects as the app's own Flux Kustomization builds them from its source, which holds deploy/ alone, without links."""
+def _deploy_objects(deploy: Path, name: str, network: dict[str, str], own: str) -> tuple[list[dict], str | None]:
+    """deploy/'s objects as app name's own Flux Kustomization builds them from its source, which holds deploy/ alone (in folder own), without links."""
     from jarvis.checks import flux_build
     from jarvis.checks.rendered import _tool
 
     if deploy.is_symlink() or not deploy.is_dir():
         return [], f"missing; the app's objects live in {DEPLOY_DIR}/"
-    wiring = (HOSTING / "app-deploy" / "deploy.yaml").read_text(encoding="utf-8").replace("${app_name}", name)
+    wiring = (HOSTING / "app-deploy" / "deploy.yaml").read_text(encoding="utf-8").replace("${app_name}", name).replace("${app_folder}", own)
     kustomization = next(doc for doc in yaml.safe_load_all(wiring) if flux_build.is_flux_kustomization(doc))
     with tempfile.TemporaryDirectory(prefix="jarvis-app-") as work:
-        stage = Path(work) / name / DEPLOY_DIR
+        stage = Path(work) / own / DEPLOY_DIR
         shutil.copytree(deploy, stage, ignore=lambda folder, names: [item for item in names if Path(folder, item).is_symlink()])
         # The flux CLI reads any file or folder a kustomization names, where the cluster's Flux reads its source alone, so kustomize
         # localize goes first and refuses one outside its scope: no app puts the operator's own files in its objects. Its verify
