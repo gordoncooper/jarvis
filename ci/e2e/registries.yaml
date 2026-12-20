@@ -1,0 +1,6 @@
+# Docker Hub's images through Google's public mirror first; k3s falls back to Docker Hub itself.
+# Docker Hub refuses shared runner addresses with 429 at times, and core pins every image by digest.
+mirrors:
+  docker.io:
+    endpoint:
+      - https://mirror.gcr.io
