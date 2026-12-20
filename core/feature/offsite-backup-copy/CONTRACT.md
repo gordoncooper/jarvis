@@ -19,13 +19,13 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | Check | Pass |
 | --- | --- |
-| `restic-offsite` | as core's own backup jobs ([backups](../../platform/backups/CONTRACT.md#health)) |
+| `jarvis verify`'s `off-host copy` | CronJob `restic-offsite`, judged as core's own backup jobs ([backups](../../platform/backups/CONTRACT.md#health)) |
 
 ## Turn it on
 
 Needs the age public key only.
 
-1. Set up the target: an empty bucket, or a rest-server only this env writes, run without `--private-repos` from a binary its own service owns (not the jarvis CLI's tool copy, whose path moves with each release).
+1. Set up the target: an empty bucket, or a rest-server path only this env writes, whose login may create repositories under `RESTIC_REPOSITORY`.
 2. Write a mode `0600` manifest outside the repo, with a new password (`openssl rand -base64 32`) and the backend's login:
 
    ```yaml
@@ -51,7 +51,7 @@ Put the off-host restic password on the offline keep-safe list ([secrets.md](../
 
 Part of [Rebuild a dead node](../../../docs/backups.md#rebuild-a-dead-node), with `sops` and `restic` from the pinned core ([backups.md](../../../docs/backups.md)).
 
-1. On the controller, read each password with the env's working key, `SOPS_AGE_KEY_FILE=<age_key_file> sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>`: core's (`secrets/backups-restic.sops.yaml`), the off-host copy's (`secrets/backups-offsite.sops.yaml`, which also holds its login and `RESTIC_REPOSITORY`, the `<target>` below) and each app's (`secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
+1. On the controller, read each password with the env's working key, `SOPS_AGE_KEY_FILE=<age_key_file> sops -d --extract '["stringData"]["RESTIC_PASSWORD"]' <file>`: core's (`envs/<env>/secrets/backups-restic.sops.yaml`), the off-host copy's (`envs/<env>/secrets/backups-offsite.sops.yaml`, which also holds its login and `RESTIC_REPOSITORY`, the `<target>` below) and each app's (`envs/<env>/secrets/app-<name>/backups-restic-app-<name>.sops.yaml`). Put each in a mode `0600` file on the backup node.
 2. As root there, with the target's login exported, for `host-etcd-snapshots` and the `ns-<namespace>/pvc-<pvc>` of each PVC the env still has that isn't `backup: none` (not the drill's or a retired app's, or `restore --all` keeps the hold):
 
    ```bash
