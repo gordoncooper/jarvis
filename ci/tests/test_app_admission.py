@@ -7,7 +7,9 @@ import datetime
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -90,6 +92,7 @@ ENV = {
             ["lan-port https 8443"]),
     "model": (app_doc(APPS, "model", gpu={"memory": "16G"}), ["gpu"]),
     "anycard": (app_doc(APPS, "anycard", gpu={}), ["gpu"]),
+    "hostnet": (app_doc(APPS, "hostnet", risky={"hostNetwork": True}), ["host-network"]),
 }
 
 
@@ -237,6 +240,11 @@ def test_app_pods_keep_out_of_their_backups(tmp_path: Path) -> None:
         ({**app_pod("labelled", "notes"), "metadata": {"name": "labelled", "namespace": "app-notes", **mover}}, FILE_FAILS),
         ({**(deployment := _workload("Deployment", "labelled-template", "notes")),
           "spec": {"template": {"metadata": mover, "spec": deployment["spec"]["template"]["spec"]}}}, FILE_FAILS),
+        # A Job's pods are left to their Job, so its template carries the rule.
+        ({**(job := _workload("Job", "labelled-job", "notes")), "spec": {"template": {**job["spec"]["template"], "metadata": mover}}},
+         FILE_FAILS),
+        ({**(cron := _workload("CronJob", "labelled-cronjob", "notes")), "spec": {**cron["spec"], "jobTemplate": {"spec": {"template": {
+            **cron["spec"]["jobTemplate"]["spec"]["template"], "metadata": mover}}}}}, FILE_FAILS),
     ])
 
 
@@ -262,6 +270,7 @@ def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
         (app_pod("token-mounted", "notes", initContainers=[{**hold, "volumeMounts": [
             {"name": "kube-api-access-x", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"}]}]), PASS),
         (app_pod("unheld", "notes", initContainers=None), FILE_FAILS),
+        (app_pod("host-unheld", "hostnet", initContainers=None, hostNetwork=True), PASS),
         (app_pod("held-second", "notes", initContainers=[seed, hold]), FILE_FAILS),
         *((app_pod(f"changed-{key}", "notes", initContainers=[{**hold, key: value}]), FILE_FAILS) for key, value in (
             ("command", ["true"]), ("image", "registry.example/y@sha256:" + "1" * 64), ("args", ["x"]),
@@ -269,6 +278,29 @@ def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
             ("env", [{"name": "LD_PRELOAD", "value": "/x.so"}]), ("envFrom", [{"configMapRef": {"name": "x"}}]))),
         (deployment, PASS),
     ])
+
+
+@pytest.mark.parametrize(
+    ("listening", "result"),
+    [
+        pytest.param((53,), (0, ""), id="policies-in"),
+        pytest.param((53, 9153), (1, "network-hold: the pod's network policies did not arrive within 60 s (kube-dns's 9153 still answers)"),
+                     id="policies-late"),
+        pytest.param((), (1, "network-hold: cluster DNS did not answer on 53 within 60 s"), id="dns-down"),
+    ],
+)  # fmt: skip
+def test_network_hold_waits_for_its_policies_and_says_what_failed(listening: tuple[int, ...], result: tuple[int, str]) -> None:
+    """The hold lets a pod start while kube-dns's metrics port still answers, or blames the policies when cluster DNS is down."""
+    script = network_hold()["command"][3].replace("+ 60", "+ 1")
+    servers = {port: socket.create_server(("127.0.0.1", 0)) for port in (53, 9153)}
+    for port, server in servers.items():
+        script = script.replace(f"answers({port})", f"answers({server.getsockname()[1]})")
+        if port not in listening:
+            server.close()
+    run = subprocess.run([sys.executable, "-I", "-c", script, "127.0.0.1"], capture_output=True, text=True, timeout=30, check=False)
+    for server in servers.values():
+        server.close()
+    assert (run.returncode, run.stderr.strip()) == result
 
 
 def _gpu_container(**resources: object) -> dict:
