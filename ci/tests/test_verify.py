@@ -419,6 +419,7 @@ def test_smoke_runs_the_probes_of_each_feature_the_env_lists(tmp_path: Path, mon
     assert _run(tmp_path, Cluster(switches="features: [app-dns]\n"), monkeypatch, smoke=True) == 0
     assert reported[-1] == ["smoke: Certificate from internal-ca Ready",
                             "smoke: core admission admits testapp's copy and refuses it unpinned or privileged",
+                            "smoke: a new pod under default-deny is cut off from kube-dns's metrics port",
                             "smoke: a new HTTPRoute name answers at App DNS"]
 
 

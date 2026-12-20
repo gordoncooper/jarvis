@@ -23,7 +23,7 @@ Each env pins one core release, and each app one release of its own. A change st
 
 Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
 
-`jarvis verify` reads the cluster's state, and `--smoke` also runs short-lived probes: a certificate, core's admission, and App DNS and app hosting where listed. CI runs the same `jarvis validate`: a convenience, never the only safety.
+`jarvis verify` reads the cluster's state, and `--smoke` also runs short-lived probes: a certificate, core's admission, a new pod under default-deny, and App DNS and app hosting where listed. CI runs the same `jarvis validate`: a convenience, never the only safety.
 
 ## Layers
 

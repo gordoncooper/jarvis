@@ -309,6 +309,17 @@ def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, mon
         pods, [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-hello-web"}}}], "ports": port}])
     assert config["data"] == {"need_files": "restic-apps.platform-backups.svc.cluster.local:8000"}
     assert [doc["metadata"]["name"] for doc in docs["notes"]] == ["env-backups", "app-notes-network"]
+    # Only the backup movers reach the apps server: app-file keeps their label off an app's own pods.
+    backups = docs["notes"][0]["spec"]
+    assert (backups["podSelector"], backups["egress"][0]["to"][0]["podSelector"]) == (
+        {"matchLabels": {"app.kubernetes.io/created-by": "volsync"}}, pods)
+
+
+def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
+    """The features stage gives network-hold another address than k3s's cluster DNS, service_cidr's tenth, which kubelet hands pods."""
+    env_dir = _tree(tmp_path) / "envs" / "env-00"
+    cluster_vars = {**yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")), "service_cidr": "10.96.0.0/12"}
+    assert _apps.rendered(env_dir, cluster_vars).substitute == {"cluster_dns_ip": "10.96.0.10"}
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
@@ -374,6 +385,9 @@ _APP_PIECES = {
     ("ClusterRoleBinding", "app-grant-revoke-namespaces"),
     ("ConfigMap", "app-grant-revoke"),
     ("CronJob", "app-grant-revoke"),
+    ("ValidatingAdmissionPolicy", "app-grant-revoke"),
+    ("ValidatingAdmissionPolicyBinding", "app-grant-revoke"),
+    ("MutatingPolicy", "app-network-hold"),
 }
 
 

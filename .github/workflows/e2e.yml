@@ -604,6 +604,18 @@ jobs:
           repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
           [[ -n "${app_password}" && "${app_password}" != "${core_password}" && "${repository}" == rest:http://restic-apps.* ]] \
             || { echo "::error::core's backup credential reached app-notes"; exit 1; }
+          # Only VolSync's movers read that credential: an app workload that mounts it is refused.
+          out="$(kubectl --as=system:serviceaccount:flux-system:app-notes -n app-notes create --dry-run=server -f - 2>&1 <<'EOF'
+          {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "e2e-reads-backups"},
+           "spec": {"selector": {"matchLabels": {"app": "e2e"}}, "template": {"metadata": {"labels": {"app": "e2e"}}, "spec": {
+             "priorityClassName": "hosted-app", "securityContext": {"runAsNonRoot": true, "seccompProfile": {"type": "RuntimeDefault"}},
+             "volumes": [{"name": "backups", "secret": {"secretName": "restic-data"}}],
+             "containers": [{"name": "c", "image": "e2e.invalid/x@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+               "volumeMounts": [{"name": "backups", "mountPath": "/backups"}],
+               "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}}}
+          EOF
+          )" && { echo "::error::app-notes may mount its backup credential"; exit 1; }
+          [[ "${out}" == *"'app-file'"*"an app's pods read no backup credential"* ]] || { echo "::error::app-notes: ${out}"; exit 1; }
 
       - name: A hosted app's volume restores
         if: matrix.features == 'all' && !matrix.rebuild
@@ -647,6 +659,31 @@ jobs:
           [[ " ${WORKERS} " == *" ${volume} "* ]] || { echo "::error::notes' restored volume is on ${volume}, not a workers host (${WORKERS})"; exit 1; }
           echo "notes: ${url} backed up, then restored deleted and with its volume lost; its volume on ${volume}, the apps rest-server on ${server:-?}" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: A new app pod that connects out at once waits in network-hold, and is refused
+        if: matrix.features == 'all' && !matrix.rebuild
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          restic="$(kubectl -n platform-backups get service restic -o jsonpath='{.spec.clusterIP}')"
+          image="$(kubectl -n platform-testapp get deployment testapp -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          # Core's restic, which app-notes is never granted: busybox's nc in testapp's image, at the container's first instant.
+          kubectl -n app-notes create -f - <<EOF
+          {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "e2e-connects-out"}, "spec": {
+            "restartPolicy": "Never", "priorityClassName": "hosted-app",
+            "securityContext": {"runAsNonRoot": true, "runAsUser": 101, "seccompProfile": {"type": "RuntimeDefault"}},
+            "containers": [{"name": "out", "image": "${image}", "command": ["sh", "-c", "nc -z -w 1 ${restic} 8000 && echo reached || echo refused"],
+              "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"memory": "16Mi"}},
+              "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}
+          EOF
+          kubectl -n app-notes wait --for=jsonpath='{.status.phase}'=Succeeded pod/e2e-connects-out --timeout=3m \
+            || { kubectl -n app-notes describe pod e2e-connects-out || true; fail "the pod did not finish"; }
+          hold="$(kubectl -n app-notes get pod e2e-connects-out -o jsonpath='{.spec.initContainers[0].name} {.status.initContainerStatuses[0].state.terminated.exitCode}')"
+          log="$(kubectl -n app-notes logs e2e-connects-out -c out)"
+          kubectl -n app-notes delete pod e2e-connects-out --wait=false
+          [[ "${hold}" == "network-hold 0" ]] || fail "the pod's first init container and its exit: ${hold}"
+          [[ "${log}" == refused ]] || fail "a new app pod reached core's restic at its first instant: ${log}"
+          echo "a new app-notes pod waited in network-hold, then its first connection out was refused" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: jarvis verify --smoke
         if: ${{ !matrix.rebuild }}

@@ -7,7 +7,9 @@ import datetime
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,7 +35,9 @@ from support import (
     app_wiring,
     flux_built,
     hook_in_linked_worktree,
+    hosting_mutated,
     kyverno_generated,
+    network_hold,
     run_admission,
     sample_root,
     yaml_docs,
@@ -71,8 +75,8 @@ def _container(**security: object) -> dict:
 
 
 def _workload(kind: str, name: str, app: str, **pod: object) -> dict:
-    """A Deployment, StatefulSet, Job or CronJob in app's namespace whose pod is app_pod's, pod's keys set."""
-    template = {"spec": app_pod("t", app, **pod)["spec"]}
+    """A Deployment, StatefulSet, Job or CronJob in app's namespace whose pod is app_pod's but for network-hold, pod's keys set."""
+    template = {"spec": app_pod("t", app, **{"initContainers": None, **pod})["spec"]}
     spec = {"schedule": "0 0 * * *", "jobTemplate": {"spec": {"template": template}}} if kind == "CronJob" else {"template": template}
     api = "batch/v1" if kind in ("Job", "CronJob") else "apps/v1"
     return {"apiVersion": api, "kind": kind, "metadata": {"name": name, "namespace": f"app-{app}"}, "spec": spec}
@@ -88,6 +92,7 @@ ENV = {
             ["lan-port https 8443"]),
     "model": (app_doc(APPS, "model", gpu={"memory": "16G"}), ["gpu"]),
     "anycard": (app_doc(APPS, "anycard", gpu={}), ["gpu"]),
+    "hostnet": (app_doc(APPS, "hostnet", risky={"hostNetwork": True}), ["host-network"]),
 }
 
 
@@ -203,6 +208,99 @@ def test_app_pods_run_at_the_hosted_app_class_only(tmp_path: Path) -> None:
         (app_pod("other-class", "web-demo", priorityClassName="high"), FILE_FAILS),
         (app_pod("no-class", "web-demo", priorityClassName=None), FILE_FAILS),
     ])
+
+
+def _reading(secret: str, form: str) -> dict:
+    """The pod keys that read Secret secret in one of the forms a pod can name a Secret."""
+    container = _container()
+    volume = {"secret": {"name": "v", "secret": {"secretName": secret}},
+              "projected": {"name": "v", "projected": {"sources": [{"configMap": {"name": "x"}}, {"secret": {"name": secret}}]}},
+              "csi": {"name": "v", "csi": {"driver": "csi.example", "nodePublishSecretRef": {"name": secret}}}}.get(form)
+    if form == "secretKeyRef":
+        container["env"] = [{"name": "A", "value": "a"}, {"name": "B", "valueFrom": {"secretKeyRef": {"name": secret, "key": "k"}}}]
+    if form == "envFrom":
+        container["envFrom"] = [{"configMapRef": {"name": "x"}}, {"secretRef": {"name": secret}}]
+    return {"containers": [container], **({"volumes": [volume]} if volume else {})}
+
+
+_FORMS = ("secret", "projected", "csi", "secretKeyRef", "envFrom")
+
+
+def test_app_pods_keep_out_of_their_backups(tmp_path: Path) -> None:
+    """An app's pod or workload reads a declared volume's backup credential in any form, or wears the movers' label; or an unrelated restic- Secret is refused."""
+    mover = {"labels": {"app.kubernetes.io/created-by": "volsync"}}
+    run_admission(tmp_path, ENV, "backups", None, [
+        *((app_pod(f"reads-{form.lower()}", "notes", **_reading("restic-data", form)), FILE_FAILS) for form in _FORMS),
+        (_workload("Deployment", "reads-in-template", "notes", **_reading("restic-cache", "envFrom")), FILE_FAILS),
+        (_workload("CronJob", "reads-in-job", "notes", **_reading("restic-data", "secret")), FILE_FAILS),
+        (app_pod("reads-set-claim", "notes", **_reading("restic-data-db-0", "secretKeyRef")), FILE_FAILS),
+        (app_pod("own-restic-named", "notes", **_reading("restic-data-tool", "secretKeyRef")), PASS),
+        (app_pod("reads-another-apps", "web-demo", **_reading("restic-data", "secret")), PASS),
+        *((app_pod(f"own-{form.lower()}", "notes", **_reading("restic-offsite", form)), PASS) for form in _FORMS),
+        ({**app_pod("labelled", "notes"), "metadata": {"name": "labelled", "namespace": "app-notes", **mover}}, FILE_FAILS),
+        ({**(deployment := _workload("Deployment", "labelled-template", "notes")),
+          "spec": {"template": {"metadata": mover, "spec": deployment["spec"]["template"]["spec"]}}}, FILE_FAILS),
+        # A Job's pods are left to their Job, so its template carries the rule.
+        ({**(job := _workload("Job", "labelled-job", "notes")), "spec": {"template": {**job["spec"]["template"], "metadata": mover}}},
+         FILE_FAILS),
+        ({**(cron := _workload("CronJob", "labelled-cronjob", "notes")), "spec": {**cron["spec"], "jobTemplate": {"spec": {"template": {
+            **cron["spec"]["jobTemplate"]["spec"]["template"], "metadata": mover}}}}}, FILE_FAILS),
+    ])
+
+
+def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
+    """A new app pod gets no network-hold, one an app ships stays or another init container goes, a mover, host-network pod or workload gets one; or app-file admits a pod without core's hold, unchanged and first."""
+    hold = network_hold()
+    fake = {**hold, "command": ["true"]}
+    seed = {**_container(), "name": "seed"}
+    plain, shipped = app_pod("plain", "notes", initContainers=None), app_pod("shipped", "notes", initContainers=[seed, fake])
+    host = app_pod("host", "notes", initContainers=None, hostNetwork=True)
+    mover = {**app_pod("mover", "notes", initContainers=None), "metadata": {"name": "mover", "namespace": "app-notes",
+                                                                             "labels": {"app.kubernetes.io/created-by": "volsync"}}}
+    deployment = _workload("Deployment", "web", "notes")
+    held = hosting_mutated([plain, shipped, host, mover, deployment], ("app-network-hold",), ["app-notes"])
+    assert [pod["spec"].get("initContainers") for pod in held] == [[hold], [hold, seed], None, None, None]
+    assert held[4] == deployment
+    assert hold["command"][-1] == "${cluster_dns_ip}" and hold["securityContext"]["runAsNonRoot"] is True
+    # The namespace's quota needs every container's CPU and memory limits, and LimitRanger runs before Kyverno adds the hold.
+    assert {kind: set(values) for kind, values in hold["resources"].items()} == {"limits": {"cpu", "memory"}, "requests": {"cpu", "memory"}}
+    run_admission(tmp_path, ENV, "hold", None, [
+        (app_pod("held", "notes"), PASS),
+        (app_pod("held-with-own", "notes", initContainers=[hold, seed]), PASS),
+        (app_pod("token-mounted", "notes", initContainers=[{**hold, "volumeMounts": [
+            {"name": "kube-api-access-x", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"}]}]), PASS),
+        (app_pod("unheld", "notes", initContainers=None), FILE_FAILS),
+        (app_pod("host-unheld", "hostnet", initContainers=None, hostNetwork=True), PASS),
+        (app_pod("held-second", "notes", initContainers=[seed, hold]), FILE_FAILS),
+        *((app_pod(f"changed-{key}", "notes", initContainers=[{**hold, key: value}]), FILE_FAILS) for key, value in (
+            ("command", ["true"]), ("image", "registry.example/y@sha256:" + "1" * 64), ("args", ["x"]),
+            ("volumeMounts", [{"name": "lib", "mountPath": "/usr/local/lib"}]), ("restartPolicy", "Always"),
+            ("env", [{"name": "LD_PRELOAD", "value": "/x.so"}]), ("envFrom", [{"configMapRef": {"name": "x"}}]))),
+        (deployment, PASS),
+    ])
+
+
+@pytest.mark.parametrize(
+    ("listening", "result"),
+    [
+        pytest.param((53,), (0, ""), id="policies-in"),
+        pytest.param((53, 9153), (1, "network-hold: the pod's network policies did not arrive within 60 s (kube-dns's 9153 still answers)"),
+                     id="policies-late"),
+        pytest.param((), (1, "network-hold: cluster DNS did not answer on 53 within 60 s"), id="dns-down"),
+    ],
+)  # fmt: skip
+def test_network_hold_waits_for_its_policies_and_says_what_failed(listening: tuple[int, ...], result: tuple[int, str]) -> None:
+    """The hold lets a pod start while kube-dns's metrics port still answers, or blames the policies when cluster DNS is down."""
+    script = network_hold()["command"][3].replace("+ 60", "+ 1")
+    servers = {port: socket.create_server(("127.0.0.1", 0)) for port in (53, 9153)}
+    for port, server in servers.items():
+        script = script.replace(f"answers({port})", f"answers({server.getsockname()[1]})")
+        if port not in listening:
+            server.close()
+    run = subprocess.run([sys.executable, "-I", "-c", script, "127.0.0.1"], capture_output=True, text=True, timeout=30, check=False)
+    for server in servers.values():
+        server.close()
+    assert (run.returncode, run.stderr.strip()) == result
 
 
 def _gpu_container(**resources: object) -> dict:

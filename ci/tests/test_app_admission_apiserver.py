@@ -12,7 +12,18 @@ from apiserver import Api as _Api
 from apiserver import eventually, serve, token
 
 from jarvis.apps.app_file import stand_in_crd
-from support import POLICIES, REPO_ROOT, SUFFIX, app_doc, app_job, app_pod, app_route, app_wiring, yaml_docs
+from support import (
+    POLICIES,
+    REPO_ROOT,
+    SUFFIX,
+    app_doc,
+    app_job,
+    app_pod,
+    app_route,
+    app_wiring,
+    hosting_built,
+    yaml_docs,
+)
 
 VOLSYNC = "system:serviceaccount:volsync:volsync"
 SCHEDULER = "system:kube-scheduler"
@@ -132,7 +143,7 @@ def _deployment(app: str, **pod: object) -> dict:
     return {
         "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": f"app-{app}"},
         "spec": {"selector": {"matchLabels": {"app": "web"}},
-                 "template": {"metadata": {"labels": {"app": "web"}}, "spec": app_pod("t", app, **pod)["spec"]}},
+                 "template": {"metadata": {"labels": {"app": "web"}}, "spec": app_pod("t", app, **{"initContainers": None, **pod})["spec"]}},
     }
 
 
@@ -176,7 +187,10 @@ def api():
         # The old per-app bindings, then the policies, app-identity last: once it refuses a namespace, the server holds
         # every one before it. The grants binding names a ConfigMap that does not exist, as one the operator has
         # deleted would not.
-        policies = sorted(yaml_docs(POLICIES / "admission.yaml"), key=lambda doc: doc["metadata"]["name"] == "app-identity")
+        own = {(doc["kind"], doc["metadata"]["name"]) for doc in yaml_docs(POLICIES / "admission.yaml")}
+        built = [doc for doc in hosting_built("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")
+                 if (doc["kind"], doc["metadata"]["name"]) in own or doc["metadata"]["name"] == "app-grant-revoke"]
+        policies = sorted(built, key=lambda doc: doc["metadata"]["name"] == "app-identity")
         for doc in (_old_binding("app-grants", "upgraded", {"name": "app-upgraded-grants", "namespace": "flux-system"}),
                     _old_binding("app-file", "upgraded", {"name": "upgraded", "namespace": "app-upgraded"}), *policies):
             server.create(doc)
@@ -481,6 +495,18 @@ def test_a_revoked_grant_stops_what_runs_on_it_and_keeps_the_data(api: Api) -> N
 
     _grant(api, app, REVOCABLE)
     eventually(lambda: not api.refusal(replacement, as_user=RS_CONTROLLER), "the restored grant to admit the replacement")
+
+
+def test_the_reconciler_writes_only_by_dry_run(api: Api) -> None:
+    """The reconciler's account changes a pod for real, or loses its dry run or its delete."""
+    _running(api, "dry", [], [app_pod("web", "dry")], volumes=[])
+    _wire_revoker(api, "dry")
+    path, probe = "/api/v1/namespaces/app-dry/pods/web", {"metadata": {"annotations": {"hosting.jarvis.io/grant-check": "dry-run"}}}
+    status, answer = api.request("PATCH", path, probe, as_user=REVOKER, content_type="application/merge-patch+json")
+    assert status == 422 and _denied("app-grant-revoke", "app-grant-revoke writes only by dry run; it deletes what a removed grant"
+                                     " no longer admits") in json.loads(answer)["message"], answer
+    assert api.request("PATCH", f"{path}?dryRun=All", probe, as_user=REVOKER, content_type="application/merge-patch+json")[0] == 200
+    assert api.request("DELETE", path, as_user=REVOKER)[0] == 200
 
 
 def test_an_app_cannot_keep_a_grant_by_dropping_its_ask(api: Api) -> None:

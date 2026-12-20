@@ -37,8 +37,8 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 | What | Detail |
 | --- | --- |
 | Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `app`, and `app-gpu` (one claim of `gpu.nvidia.com` with the grant `gpu`, none without); with a `gpu` ask, ResourceClaimTemplate `gpu-<n>g` (`gpu` for any card) |
-| Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder |
-| Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits |
+| Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder, and which only the app's backup movers reach (NetworkPolicy `env-backups`) |
+| Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits; it writes nothing else (ValidatingAdmissionPolicy `app-grant-revoke` refuses all but dry runs) |
 
 ## Expects
 
@@ -59,7 +59,9 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 
 ## Limits
 
-- A new pod can connect anywhere for a fraction of a second, before k3s's network policies reach it.
+- A chart renders as its tenant, so its templates can read a volume's backup credential with Helm's `lookup`; its pods still can't reach the backup server.
+- local-path ignores a claim's size, so an app can fill its node's disk through its own volume.
+- While Kyverno is down, a new pod of an app's Job starts without `network-hold`: admission leaves Job pods to their Job.
 - Traefik reaches an app's pods on any port once it has a web entry.
 - source-controller pulls an app's chart outside the app's egress policy.
 - ServiceLB binds one LoadBalancer per number and protocol: `lan-<port>` waits while an old one holds its number.
