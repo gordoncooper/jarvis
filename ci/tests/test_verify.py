@@ -171,6 +171,9 @@ class Cluster:
     root_holds: dict = field(default_factory=lambda: dict(_CORE))
     # The core source's generation; it has observed generation 1.
     core_generation: int = 1
+    # The ref the root source follows, and the checkout's flux_git_try_ref; the env's flux_git_ref is refs/heads/main.
+    follows: str = "refs/heads/main"
+    try_ref: str | None = None
     secret_rc: int = 0
     node_roles: set[str] = field(default_factory=lambda: {"control_plane", "edge"})
     enablelb: bool = True
@@ -260,7 +263,7 @@ class Cluster:
             return completed(argv, {"items": [{"spec": {"type": "ClusterIP"}}, {"spec": {"type": "LoadBalancer"}, "status": published}]})
         if read in (f"get {flux_state.SOURCES} -A -o json", "get gitrepositories.source.toolkit.fluxcd.io -A -o json"):
             root = _flux("GitRepository", self.flux_ready, artifact={"revision": _ROOT_REVISION, "lastUpdateTime": self.artifact_at})
-            root["spec"] = {"include": [{"repository": {"name": "core"}, "fromPath": "core", "toPath": "core"}]}
+            root["spec"] = {"ref": {"name": self.follows}, "include": [{"repository": {"name": "core"}, "fromPath": "core", "toPath": "core"}]}
             root["status"]["includedArtifacts"] = [self.root_holds]
             core = _flux("GitRepository", True, artifact=_CORE, name="core")
             core["metadata"]["generation"] = self.core_generation
@@ -360,7 +363,8 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
     """jarvis verify (--smoke if smoke) of env-test, its files written as the cluster's fields say."""
     # The kubeconfig a printed next step names is the env's own, under this home.
     monkeypatch.setenv("HOME", "/home/op")
-    env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example")
+    env_dir = write_env_marker(root, marker=cluster.repo_marker, dns_suffix="test.example", flux_git_ref="refs/heads/main",
+                               flux_git_try_ref=cluster.try_ref)
     (env_dir / "ca.crt").write_text("fixture CA\n", encoding="utf-8")
     for name, text in (("switches", cluster.switches), ("apps", cluster.apps)):
         if text is not None:
@@ -483,6 +487,14 @@ _STATES = {
                                     "Ready for an older spec; reconciling; GitRepository flux-system/flux-system: its include core "
                                     "is not current: Ready for an older spec; reconciling; GitRepository flux-system/core: Ready "
                                     "for an older spec; reconciling")),
+    # An env tried on a work branch, run from that branch's checkout, then from main's, Flux not Ready: Flux Ready names it,
+    # and warns while merges to flux_git_ref's branch don't reach the env.
+    "on-a-work-branch": ({"follows": "refs/heads/try", "try_ref": "refs/heads/try"},
+                         _out(flux="WARN Flux Ready: the env follows refs/heads/try, not flux_git_ref refs/heads/main, so merges there,"
+                              " Renovate's included, don't reach it until jarvis up --env env-test from that branch")),
+    "on-a-work-branch-not-ready": ({"follows": "refs/heads/try", "flux_ready": False}, _out(flux="FAIL Flux Ready: Kustomization "
+                                   "flux-system/flux-system: not Ready; GitRepository flux-system/flux-system: not Ready; HelmRelease "
+                                   "flux-system/flux-system: not Ready; the env follows refs/heads/try, not flux_git_ref refs/heads/main")),
     "secret-forbidden": ({"secret_rc": 1}, _out(secret="FAIL backups-restic present: read backups-restic: forbidden")),
     "role-labels": ({"node_roles": {"control_plane"}}, _out(roles="FAIL node roles and enablelb: n1: role labels "
                     "['control_plane'] != node_roles ['control_plane', 'edge']")),

@@ -203,6 +203,11 @@ _CORE_PINNED = """
 # The tag's commit as the render's core holds it: a moved tag reaches the cluster only once a render pins its commit."""
 
 
+def root_ref(cluster_vars: dict[str, Any]) -> str:
+    """The ref the env's root source follows: flux_git_try_ref while it is set, else flux_git_ref."""
+    return str(cluster_vars.get("flux_git_try_ref") or cluster_vars.get("flux_git_ref") or "")
+
+
 def sync(cluster_vars: dict[str, Any], env: str) -> str:
     """flux/sync.yaml: the root and core sources and the root Kustomization, from cluster-vars."""
     root_url = str(cluster_vars.get("flux_git_repo_url") or "")
@@ -210,7 +215,7 @@ def sync(cluster_vars: dict[str, Any], env: str) -> str:
     commit = tag_commit(_paths.core_root(), core_ref)
     return _SYNC.format(
         root_url=root_url,
-        root_ref=cluster_vars.get("flux_git_ref") or "",
+        root_ref=root_ref(cluster_vars),
         core_url=cluster_vars.get("core_git_repo_url") or "",
         core_ref=core_ref,
         core_note=_CORE_PINNED if commit else "",

@@ -6,7 +6,7 @@ For a session that did not build the PR. Read the brief or charter you were give
 2. **Second home.** Does any fact now live in two places, kept equal by a check, a test or a regex?
 3. **Upstream copy.** Does it re-implement or wrap what git or one of the tools under "Upstream first" in coding-agents.md already does, without a reason in the body that holds? Name the code.
 4. **Control.** Does it refuse, or check the user's git state, where "Inform, don't control" in coding-agents.md says to warn and go on? Does it take a choice from the operator that the cluster doesn't need, or rely on how their DNS or network is set up, beyond what the docs say must be true?
-5. **Text tests.** Does a new or changed test check wording, file names, config shape or CI layout instead of behaviour?
+5. **Tests' bar.** Does a new or changed test fall short of [ci/tests/README.md](../ci/tests/README.md)? Name the rule.
 6. **Vacuous tests.** For each new or changed test, undo what it covers: does it still pass? Name the breaks you seeded and what failed. CI has run the whole suite at the head: when it is green there, run the tests the PR touches and your seeded breaks, not the whole suite again.
 7. **Gate moved.** Does it change a required check, the CI job layout, a time limit, a phase gate, or what a check covers?
 8. **Speculative.** Does it build for a consumer, adopter or feature that does not exist yet and isn't planned?
@@ -20,7 +20,7 @@ For a session that did not build the PR. Read the brief or charter you were give
 - **Changes, smallest first:** what must change before you approve, each with file and line and the fix you'd make.
 - **Notes, not send-backs:** your opinions and alternatives ([coding-agents.md](coding-agents.md), Have an opinion). They never hold up an APPROVE.
 
-An ask only about the PR's description, its wording or its numbers goes under Notes, and the PR is approved: it's fixed without a re-check. Anything that changes a file in the repository is a Change.
+An ask only about the PR's description, its wording or its numbers goes under Notes, and the PR is approved: it's fixed without a re-check. In docs, comments and docstrings, an ask about wording, style or polish is a Note; a line that's false, or that would lead a reader or a tool to a wrong result, is a Change. Anything else that changes a file in the repository is a Change.
 
 **A PR with an earlier review:** check that each change it asked for is done, then review only the commits since. A PR whose only commits since an APPROVE are clean **Update branch** merges of `main` (committer GitHub, no conflict resolved) needs no new review.
 

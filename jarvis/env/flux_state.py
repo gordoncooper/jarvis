@@ -121,6 +121,17 @@ def lag(item: dict, sources: dict[tuple[str, str, str], dict] | None = None) -> 
     return _unapplied(item, sources)
 
 
+def following(source: dict | None) -> str:
+    """The ref a GitRepository follows, by its name."""
+    return str(((((source or {}).get("spec") or {}).get("ref")) or {}).get("name") or "")
+
+
+def followed(root: dict | None, flux_git_ref: str) -> str | None:
+    """The ref the env's root source follows, beside flux_git_ref, when it is another (a work branch's); None when it isn't."""
+    ref = following(root)
+    return f"{ref}, not flux_git_ref {flux_git_ref}" if ref and ref != flux_git_ref else None
+
+
 def due(item: dict, sources: dict[tuple[str, str, str], dict]) -> str | None:
     """When the artifact a Kustomization, current but for it, waits on was archived (Flux applies it when asked); else None."""
     if item.get("kind") != "Kustomization" or _behind(item, sources) or not _unapplied(item, sources):
