@@ -36,6 +36,17 @@ Commit on the PR's own branch: `git fetch`, `git switch <branch>`, make the chan
 
 Without the [render App](deploy.md#renovate-and-ci), every core or app PR waits for that render too.
 
+## Try a change before merging
+
+An env follows the branch `flux_git_ref` names. To try changes on the env before they reach that branch, point the env at a work branch:
+
+1. On a new branch, set `flux_git_try_ref: refs/heads/<branch>` in `envs/<env>/values/cluster-vars.yaml`, run `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
+2. Each try is a commit, a push and `jarvis up --env <env>`, which applies the hosts' side, waits for Flux and verifies.
+3. When the tries are done, branch again from the work branch, delete `flux_git_try_ref` there, render, commit, push, and open the one PR from it. Its diff holds the tries alone, and the env keeps them while the PR waits.
+4. Once it's merged, or to drop the tries, switch to `flux_git_ref`'s branch, `git pull` and `jarvis up --env <env>`: the env follows `flux_git_ref` again. Then delete both branches. A deleted branch the env still follows leaves Flux unable to fetch until this step.
+
+Until step 4, `describe` and `verify` name the branch, and merges to `flux_git_ref`'s branch, Renovate's included, don't reach the env. Any `jarvis up` from a checkout without the key is step 4.
+
 ## Nodes
 
 Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis site` prints `REBOOT PENDING on <host>` where a reboot is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do. On a `gpu` node it is the one thing that moves the NVIDIA driver and the kernel, held between runs; `jarvis site` names their updates waiting.
