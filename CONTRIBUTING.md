@@ -12,6 +12,7 @@ Changes come as pull requests against `main`. The repository owner reviews and m
 - Branch from current `main`. One pull request per change; keep unrelated changes apart.
 - Docs move with the code: what a component offers, expects and how its health is checked goes in its `CONTRACT.md`, in the same pull request.
 - Prefer deleting to adding, and use the upstream tool (Flux, kustomize, Helm, Kyverno, Renovate) as it is rather than wrapping it.
+- Each test you add or change meets [ci/tests/README.md](ci/tests/README.md).
 - Core names no deployment: no env name, hostname, LAN address or numeric user ID, and no secret in the clear. Examples use made-up names and documentation ranges.
 - Pin what you add (chart versions, image digests, binary checksums) and let Renovate move it.
 
