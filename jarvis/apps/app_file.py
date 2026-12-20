@@ -96,20 +96,40 @@ def _objects(folder: str, env_values: str, k3s: str | None, network: str, own: s
     path = Path(folder)
     chart = yaml.safe_load((path / APP_FILE).read_text(encoding="utf-8"))["spec"].get("chart")
     if chart:
-        return chart_objects(path.name, chart, json.loads(env_values), k3s, own)
+        return chart_objects(path.name, chart, json.loads(env_values), k3s, own, json.loads(network))
     return _deploy_objects(path / DEPLOY_DIR, path.name, json.loads(network), own)
 
 
+def substituted(values: dict, variables: dict[str, str], *, strict: bool) -> tuple[dict, str | None]:
+    """values through flux envsubst, as Flux substitutes deploy/, with only variables in its environment; strict fails an unset one."""
+    from jarvis.checks.rendered import _tool
+
+    proc = subprocess.run([_tool("flux"), "envsubst", *(["--strict"] if strict else [])], input=yaml.safe_dump(values, sort_keys=False),
+                          capture_output=True, text=True, check=False, env=dict(variables))  # fmt: skip
+    if proc.returncode:
+        return values, proc.stderr.strip() or "flux envsubst failed"
+    return yaml.safe_load(proc.stdout) or {}, None
+
+
 def chart_objects(
-    name: str, chart: dict, env_values: dict | None = None, k3s: str | None = None, release: str | None = None
+    name: str, chart: dict, env_values: dict | None = None, k3s: str | None = None, release: str | None = None,
+    network: dict[str, str] | None = None,
 ) -> tuple[list[dict], str | None]:
-    """The chart's objects as helm-controller installs them for app name (its release named for the app's folder), at the env's k3s release or core's."""
+    """The chart's objects as helm-controller installs them for app name (its release named for the app's folder), its values substituted
+    from network as render does, at the env's k3s release or core's."""
     from jarvis.checks.rendered import helm_template
     from jarvis.env.k3s import core_release
 
-    values = (yaml.safe_dump(chart.get("values") or {}), yaml.safe_dump(env_values or {}))
+    reads = {**(network or {}), "app_host": f"{name}.apps.{FOLDER_ZONE}"}
+    values = []
+    for where, each in (("chart values", chart.get("values") or {}), ("the env's values", env_values or {})):
+        found, error = substituted(each, reads, strict=True)
+        if error:
+            return [], f"{where}: {error}; an app's chart reads only the variables a deploy/ app may, and writes a literal $${{x}}"
+        values.append(yaml.safe_dump(found))
     kube = (k3s or core_release()[0]).split("+")[0]
-    out, error = helm_template(release or name, f"app-{name}", (chart["url"], "--version", chart["version"]), values, kube)
+    pull = (f"{chart['url']}@{chart['digest']}",) if chart.get("digest") else (chart["url"], "--version", chart["version"])
+    out, error = helm_template(release or name, f"app-{name}", pull, tuple(values), kube)
     if error:
         return [], f"helm template failed: {error}"
     return [doc for doc in yaml.safe_load_all(out) if isinstance(doc, dict)], None

@@ -347,7 +347,7 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
     for app, spec in specs.items():
         where = f"{rel}: {app} {data[app]['version']}"
         env_values, grants = data[app].get("values"), _apps.grants_for(data, app)
-        network = {} if spec.get("chart") else _apps.variables(grants, resolver)
+        network = _apps.variables(grants, resolver)
         problems = check_folder(apps_root / app, env_values, release(cluster_vars)[0], network, _apps.folder(data, app))
         errors.extend(f"{where}: {problem}" for problem in problems)
         if problems:

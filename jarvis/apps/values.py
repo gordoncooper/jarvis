@@ -290,8 +290,8 @@ def app_ref(data: dict[str, Any], app: str) -> str:
     return f"refs/tags/{folder(data, app)}/{data[app]['version']}"
 
 
-def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dict[str, str]:
-    """The inline values one app's wiring reads: its name, its grants and where the apps repository holds it."""
+def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any], commit: str = "") -> dict[str, str]:
+    """The inline values one app's wiring reads: its name, its grants and where the apps repository holds it, at commit."""
     grants = grant_data(data, app, "")
     return {
         "app_name": app,
@@ -301,6 +301,7 @@ def substitutes(data: dict[str, Any], app: str, settings: dict[str, Any]) -> dic
         "app_gpu_node": grants["gpu-node"],
         "apps_git_repo_url": str(settings[REPOSITORY]),
         "app_ref": app_ref(data, app),
+        "app_commit": commit,
         "app_folder": folder(data, app),
     }
 
@@ -330,8 +331,13 @@ def app_folder(env: str, app: str) -> str:
     return f"envs/{env}/flux/{APPS_REL}/{app}"
 
 
-def wiring_documents(env: str, data: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
-    """One wiring Kustomization per listed app, in list order."""
+# An app's own sealed Secrets decrypt as the platform account, in its wiring; its tenant's Kustomizations decrypt nothing.
+_DECRYPTION = {"provider": "sops", "secretRef": {"name": "sops-age"}}
+
+
+def wiring_documents(env: str, data: dict[str, Any], settings: dict[str, Any], commits: dict[str, str] | None = None,
+                     sealed: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
+    """One wiring Kustomization per listed app, in list order, each source at its tag's commit, decrypting an app's own sealed files."""
     return [
         {
             "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
@@ -345,14 +351,23 @@ def wiring_documents(env: str, data: dict[str, Any], settings: dict[str, Any]) -
                 "serviceAccountName": "flux-platform",
                 "sourceRef": {"kind": "GitRepository", "name": "flux-system"},
                 "dependsOn": [{"name": "features"}],
+                **({"decryption": _DECRYPTION} if (sealed or {}).get(app) else {}),
                 "postBuild": {
-                    "substitute": substitutes(data, app, settings),
+                    "substitute": substitutes(data, app, settings, (commits or {}).get(app, "")),
                     "substituteFrom": [{"kind": "ConfigMap", "name": "cluster-vars"}],
                 },
             },
         }
         for app in app_names(data)
     ]
+
+
+def sealed_files(env_dir: Path, app: str) -> list[str]:
+    """The app's own sealed Secrets, secrets/app-<name>/*.sops.yaml, but for its backup credential."""
+    from jarvis.apps import backups
+
+    credential = Path(backups.sealed_rel(env_dir.name, f"app-{app}")).name
+    return sorted(path.name for path in (env_dir / "secrets" / f"app-{app}").glob("*.sops.yaml") if path.name != credential)
 
 
 @dataclass(frozen=True)
@@ -563,13 +578,15 @@ def resources_documents(data: dict[str, Any], app: str, spec: dict[str, Any]) ->
 
 
 def app_files(env: str, app: str, deploy: bool, network: list[dict[str, Any]], resources: list[dict[str, Any]],
-              suffix: str = "") -> dict[str, str]:
-    """The app's folder under flux/: a Kustomization of core's template, resources.yaml and, if the env opens anything, network.yaml;
-    for a copy, Flux's nameSuffix on its app file's Kustomization, so its App, named for its folder in its file, is the copy's."""
+              suffix: str = "", sealed: list[str] | None = None) -> dict[str, str]:
+    """The app's folder under flux/: a Kustomization of core's template, resources.yaml, network.yaml if the env opens anything,
+    and the app's own sealed Secrets; for a copy, Flux's nameSuffix on its app file's Kustomization, so its App, named for its
+    folder in its file, is the copy's."""
     folder = app_folder(env, app)
     template = posixpath.relpath(DEPLOY_TEMPLATE if deploy else TEMPLATE, folder)
+    secrets = [posixpath.relpath(f"envs/{env}/secrets/app-{app}/{name}", folder) for name in sealed or []]
     listing: dict[str, Any] = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
-                               "resources": [template, RESOURCES, *([NETWORK] if network else [])]}
+                               "resources": [template, RESOURCES, *([NETWORK] if network else []), *secrets]}
     if suffix:
         listing["patches"] = [{"target": {"group": "kustomize.toolkit.fluxcd.io", "kind": "Kustomization", "name": ".*-file"},
                                "patch": yaml.safe_dump([{"op": "add", "path": "/spec/nameSuffix", "value": suffix}])}]
@@ -595,16 +612,23 @@ def _retry() -> dict[str, Any]:
     return {"disableWait": True, "strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
 
 
-def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None, release_name: str | None = None) -> list[dict[str, Any]]:
-    """An app's chart: its source, values and release (named for its folder, so its objects' names are its file's), kept in flux-system."""
+def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] | None, release_name: str | None = None,
+                    variables: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """An app's chart: its source (at its digest, if the file gives one), values with the app's variables substituted, and release
+    (named for its folder, so its objects' names are its file's), kept in flux-system."""
+    from jarvis.apps.app_file import substituted
+
     name = f"app-{app}"
     meta = {"name": name, "namespace": "flux-system"}
+    ref = {"tag": chart["version"], **({"digest": chart["digest"]} if chart.get("digest") else {})}
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {**meta, "annotations": _KEEP},
-              "spec": {"interval": "30m", "url": chart["url"], "ref": {"tag": chart["version"]},
+              "spec": {"interval": "30m", "url": chart["url"], "ref": ref,
                        "layerSelector": {"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"}}}
+    # A variable the env sets no value for renders null; validate holds each to the app's own (CONTRACT.md).
+    own, env_values = (substituted(each, variables or {}, strict=False)[0] for each in (chart.get("values") or {}, env_values or {}))
     values = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": f"{name}-values", "namespace": "flux-system", "annotations": _VERBATIM,
                                                                     "labels": {"reconcile.fluxcd.io/watch": "Enabled"}},
-              "data": {"values.yaml": yaml.safe_dump(chart.get("values") or {}, sort_keys=False)}}
+              "data": {"values.yaml": yaml.safe_dump(own, sort_keys=False)}}
     release = {
         "apiVersion": "helm.toolkit.fluxcd.io/v2",
         "kind": "HelmRelease",
@@ -649,7 +673,8 @@ def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
         apps_root = checkout.apps_repo_root(env_dir)
         specs = {app: app_spec(apps_root, app) for app in app_names(data)}
         allows = {app: backups.allow(f"app-{app}") for app in app_names(data) if f"app-{app}" in namespaces}
-        files.update(render(env_dir.name, data, resolved, settings, specs, allows, providers(env_dir, data, specs, resolved)))
+        files.update(render(env_dir.name, data, resolved, settings, specs, allows, providers(env_dir, data, specs, resolved),
+                            checkout.pinned_commits(env_dir), {app: sealed_files(env_dir, app) for app in app_names(data)}))
     network = features.service_range(resolved)
     dns = {"cluster_dns_ip": str(network.network_address + CLUSTER_DNS_HOST)} if network else {}
     return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries,
@@ -667,7 +692,7 @@ def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, An
     found: Providers
 
     def objects(app: str) -> list[dict[str, Any]]:
-        values = variables(grants_for(data, app), found) if not specs[app].get("chart") else {}
+        values = variables(grants_for(data, app), found)
         return app_file.objects(checkout.apps_repo_root(env_dir) / app, (data[app] or {}).get("values"), release(cluster_vars)[0], values,
                                 folder(data, app))
 
@@ -676,13 +701,15 @@ def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, An
 
 
 def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], settings: dict[str, Any],
-           specs: dict[str, dict[str, Any]], backups_allows: dict[str, dict[str, Any]], resolver: Providers) -> dict[str, str]:
+           specs: dict[str, dict[str, Any]], backups_allows: dict[str, dict[str, Any]], resolver: Providers,
+           commits: dict[str, str] | None = None, sealed: dict[str, list[str]] | None = None) -> dict[str, str]:
     """The env's files for its apps, by path under flux/: the wiring and each chart's release, and each app's folder."""
     header = _HEADER + "# One trusted wiring per listed app, and each chart's release (core/feature/app-hosting/CONTRACT.md).\n"
     found = {app: spec["chart"] for app, spec in specs.items() if spec.get("chart")}
-    docs = wiring_documents(env, data, settings)
+    docs = wiring_documents(env, data, settings, commits, sealed)
     for app, chart in found.items():
-        docs += chart_documents(app, chart, (data[app] or {}).get("values"), folder(data, app))
+        reads = {**variables(grants_for(data, app), resolver), "app_host": f"{app}.apps.{cluster_vars['dns_suffix']}"}
+        docs += chart_documents(app, chart, (data[app] or {}).get("values"), folder(data, app), reads)
     files = {GENERATED_REL: header + yaml.dump_all(docs, Dumper=_Dumper, sort_keys=False, default_flow_style=False, explicit_start=True)}
     opened, _ = resolve(data, specs, resolver)
     # A provide line's other half lands with the providing app, whose wiring makes its namespace; a feature's
@@ -696,5 +723,5 @@ def render(env: str, data: dict[str, Any], cluster_vars: dict[str, Any], setting
         deploy = not specs[app].get("chart")
         extra = [network_config(app, variables(grants_for(data, app), resolver))] if deploy else []
         files.update(app_files(env, app, deploy, docs_for[app] + extra, resources_documents(data, app, specs[app]),
-                               app.removeprefix(folder(data, app))))
+                               app.removeprefix(folder(data, app)), (sealed or {}).get(app)))
     return files

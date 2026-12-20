@@ -6,6 +6,7 @@ import copy
 import dataclasses
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -355,7 +356,8 @@ def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("entry", ["model", "model-big"])
 def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -> None:
-    """A copy's App keeps its folder's name, more than the App is renamed, a copy reads another folder, or an app gets an empty nameSuffix, which Flux's schema refuses."""
+    """A copy's App keeps its folder's name, more than the App is renamed, a copy reads another folder, a source follows its tag past
+    the commit render read, or an app gets an empty nameSuffix, which Flux's schema refuses."""
     from jarvis.checks import flux_build
     from support import _kustomize_build
 
@@ -365,10 +367,14 @@ def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -
         (tmp_path / "envs" / "env-00" / "flux" / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "envs" / "env-00" / "flux" / rel).write_text(text, encoding="utf-8")
     built = yaml.safe_load_all(_kustomize_build(f"envs/env-00/flux/apps/{entry}", root=tmp_path))
-    wiring = flux_envsubst([doc for doc in built if doc["kind"] in ("GitRepository", "Kustomization") and doc["metadata"]["name"].endswith("-file")],
-                           {**_apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}), "dns_suffix": "x"})
-    source, kustomization = (next(doc for doc in wiring if doc["kind"] == kind) for kind in ("GitRepository", "Kustomization"))
-    assert (source["spec"]["ref"]["name"], source["spec"]["ignore"].split()[-1]) == ("refs/tags/model/v0.1.0", "!/model/app.yaml")
+    wiring = flux_envsubst([doc for doc in built if doc["kind"] in ("GitRepository", "Kustomization")],
+                           {**_apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}, "c0ffee"), "dns_suffix": "x"})
+    pinned = {"name": "refs/tags/model/v0.1.0", "commit": "c0ffee"}
+    assert {doc["metadata"]["name"]: doc["spec"]["ref"] for doc in wiring if doc["kind"] == "GitRepository"} == {
+        f"app-{entry}": pinned, f"app-{entry}-file": pinned}
+    source, kustomization = (next(doc for doc in wiring if doc["kind"] == kind and doc["metadata"]["name"].endswith("-file"))
+                             for kind in ("GitRepository", "Kustomization"))
+    assert source["spec"]["ignore"].split()[-1] == "!/model/app.yaml"
     assert kustomization["spec"].get("nameSuffix", "none") == ("-big" if entry == "model-big" else "none")
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "app.yaml").write_text(yaml.safe_dump(
@@ -385,6 +391,68 @@ def test_a_chart_copys_release_keeps_its_folders_name() -> None:
                          {"wiki-two": {"chart": chart, "volumes": []}}, {}, _resolver())
     release = next(doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL]) if doc["kind"] == "HelmRelease")
     assert (release["metadata"]["name"], release["spec"]["releaseName"], release["spec"]["targetNamespace"]) == ("app-wiki-two", "wiki", "app-wiki-two")
+
+
+def test_render_pins_each_source_to_the_commit_its_tag_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An app's sources follow its tag, or a commit other than the one its tag names when render reads it, so a moved tag reaches the cluster unrendered."""
+    instance = _tree(tmp_path)
+    apps = sample.apps_repo(tmp_path / "apps")
+    git = ["git", "-C", str(apps), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    tagged = subprocess.run([*git, "rev-parse", "hello-web/v0.4.0^{commit}"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "after the tag"], check=True, capture_output=True)
+    monkeypatch.setenv("APPS_REPO", str(apps))
+    env_dir = instance / "envs" / "env-00"
+    path = env_dir / _apps.APPS_VALUES
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    values["apps"]["hello-web-two"] = {**values["apps"]["hello-web"], "app": "hello-web"}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    wirings = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL]) if doc["kind"] == "Kustomization"}
+    assert {name: wirings[f"app-{name}-wiring"]["spec"]["postBuild"]["substitute"]["app_commit"] for name in ("hello-web", "hello-web-two")} == {
+        "hello-web": tagged, "hello-web-two": tagged}
+
+
+_DIGEST = "sha256:" + "a" * 64
+
+
+def test_render_writes_a_charts_digest_its_variables_and_an_apps_own_secrets() -> None:
+    """A chart's source loses its digest, its values keep a variable the app reads, or lose a literal one; or an app's own sealed
+    Secret is applied by no wiring, or by another app's, or decrypted by one with none."""
+    chart = {"url": "oci://example.invalid/web", "version": "1.0.0", "digest": _DIGEST,
+             "values": {"db": "${need_db}", "host": "${app_host}", "literal": "$${HOME}", "unset": "${need_nas:=none}"}}
+    data = {"web": {"version": "v0.1.0", "grants": ["provide db db:sql"], "values": {"env": "${app_host}"}}, "db": {"version": "v0.1.0"}}
+    files = _apps.render("env-00", data, _RANGES, {"repository": "https://example.invalid/apps"}, {"web": {**_WEB, "chart": chart}, "db": _DB},
+                         {}, _resolver(), {"web": "c1", "db": "c2"}, {"web": ["web-keys.sops.yaml"], "db": []})
+    docs = {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL])}
+    assert docs[("OCIRepository", "app-web")]["spec"]["ref"] == {"tag": "1.0.0", "digest": _DIGEST}
+    assert yaml.safe_load(docs[("ConfigMap", "app-web-values")]["data"]["values.yaml"]) == {
+        "db": "db.app-db.svc.cluster.local:5432", "host": "web.apps.lab.example", "literal": "${HOME}", "unset": "none"}
+    assert docs[("HelmRelease", "app-web")]["spec"]["values"] == {"env": "web.apps.lab.example"}
+    assert [(name, docs[("Kustomization", f"app-{name}-wiring")]["spec"].get("decryption")) for name in ("web", "db")] == [
+        ("web", {"provider": "sops", "secretRef": {"name": "sops-age"}}), ("db", None)]
+    listing = yaml.safe_load(files["apps/web/kustomization.yaml"])["resources"]
+    assert listing[-1] == "../../../secrets/app-web/web-keys.sops.yaml"
+    assert not any(item.endswith(".sops.yaml") for item in yaml.safe_load(files["apps/db/kustomization.yaml"])["resources"])
+
+
+def test_an_apps_own_sealed_secrets_are_its_wirings_but_for_its_backup_credential(tmp_path: Path) -> None:
+    """Render lists the app's backup credential in its wiring (backups register it), or leaves its other sealed files out, or reads
+    a copy's from its folder's."""
+    env_dir = _tree(tmp_path) / "envs" / "env-00"
+    (env_dir / "secrets" / "app-notes" / "notes-keys.sops.yaml").write_text("kind: Secret\n", encoding="utf-8")
+    assert (env_dir / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").is_file()
+    # A copy's are under its own name, as its backup credential is.
+    (env_dir / "secrets" / "app-notes-two").mkdir()
+    for name in ("backups-restic-app-notes-two.sops.yaml", "two-keys.sops.yaml"):
+        (env_dir / "secrets" / "app-notes-two" / name).write_text("kind: Secret\n", encoding="utf-8")
+    path = env_dir / _apps.APPS_VALUES
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    values["apps"]["notes-two"] = {**values["apps"]["notes"], "app": "notes"}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    assert {app: [item for item in yaml.safe_load(files[f"apps/{app}/kustomization.yaml"])["resources"] if item.endswith(".sops.yaml")]
+            for app in ("notes", "notes-two")} == {"notes": ["../../../secrets/app-notes/notes-keys.sops.yaml"],
+                                                   "notes-two": ["../../../secrets/app-notes-two/two-keys.sops.yaml"]}
 
 
 _TEMPLATE = {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",

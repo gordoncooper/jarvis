@@ -9,10 +9,12 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  interval: 5m
+  # The tag's commit as render read it: a moved tag reaches the cluster only through a render.
+  interval: 1h
   url: ${apps_git_repo_url}
   ref:
     name: ${app_ref}
+    commit: ${app_commit}
   ignore: |
     /*
     !/${app_folder}/

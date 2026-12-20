@@ -18,7 +18,7 @@ Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at it
 
 ## What admission holds
 
-ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labelled `hosting.jarvis.io/app`; `python -m jarvis.apps.check` runs `app-tenant` and `app-file` offline, after `app-priority` and `app-gpu`, on the app's own objects (no pods).
+ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labelled `hosting.jarvis.io/app`; `python -m jarvis.apps.check` runs `app-tenant` and `app-file` offline, after `app-priority` and `app-gpu`, on the app's own objects (no pods); as the API server does, each policy reports its first refusal of an object.
 
 | Rule | Policy |
 | --- | --- |

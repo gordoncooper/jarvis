@@ -8,10 +8,11 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  interval: 5m
+  interval: 1h
   url: ${apps_git_repo_url}
   ref:
     name: ${app_ref}
+    commit: ${app_commit}
   ignore: |
     /*
     !/${app_folder}/

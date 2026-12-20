@@ -4,7 +4,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 
 ## The app file
 
-`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1alpha1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`. An env may run it as several copies, each `<name>-<suffix>`: Flux's `nameSuffix` gives each copy's App the copy's name.
+`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1alpha1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`.
 
 | Field | Meaning |
 | --- | --- |
@@ -13,12 +13,12 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 | `network.needs[]` | What the app must reach, by names it picks |
 | `network.egress` | `internet`, `lan`; default false |
 | `volumes[]` (required) | Every PVC or claim template: `name`, `backup` |
-| `resources` | `cpu`, `memory`: what the app asks the namespace's cap to be (its summed requests, and its summed limits, a rollout's extra pod and a backup's mover included); default 500m, 512Mi. Above that the env's entry sets the cap |
+| `resources` | `cpu`, `memory`: the namespace's cap the app asks (summed requests, and summed limits, a rollout's extra pod and a backup's mover included); default 500m, 512Mi, and above that the env's entry sets it |
 | `gpu` | One GPU; `memory` (`<n>G`, in 10⁹ bytes) is the least it has, and `{}` takes any. Each container's `nvidia.com/gpu: 1` becomes core's claim |
 | `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
-| `chart` | `url` (`oci://`), `version`, `values`: an upstream chart in place of `deploy/` |
+| `chart` | `url` (`oci://`), `version`, `values`, and an optional `digest` (`sha256:`), which the cluster pulls: an upstream chart in place of `deploy/` |
 
-A `deploy/` app may read only these, with a default (`${name:=value}`) where an env may not set one; a chart reads none.
+A `deploy/` app, and a chart's values and the env's, may read only these, with a default (`${name:=value}`) where an env may not set one; render substitutes a chart's, and a literal `${x}` is written `$${x}`, `$$` as `$$$$`.
 
 | Variable | Value |
 | --- | --- |
@@ -36,10 +36,11 @@ What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS
 
 | What | Detail |
 | --- | --- |
-| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `env-quota`, the entry's `resources` (else the App's), and `app-gpu` (one claim of `gpu.nvidia.com` with the grant `gpu`, none without); with a granted `gpu` ask, ResourceClaimTemplate `env-gpu` at the grant's floor (else the App's), and the grant's node on the namespace |
-| A copy | An entry with `app: <folder>` and the key `<folder>-<suffix>` runs that folder at its tag: its sources, Helm release name and Renovate's dependency are the folder's; everything else is the copy's |
+| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at the commit its tag named when render read it; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `env-quota`, the entry's `resources` (else the App's), and `app-gpu` (one claim of `gpu.nvidia.com` with the grant `gpu`, none without); with a granted `gpu` ask, ResourceClaimTemplate `env-gpu` at the grant's floor (else the App's), and the grant's node on the namespace |
+| A copy | An entry with `app: <folder>` and the key `<folder>-<suffix>` runs that folder at its tag, its App renamed by Flux's `nameSuffix`: its sources, Helm release name and Renovate's dependency are the folder's; everything else is the copy's |
 | Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder, and which only the app's backup movers reach (NetworkPolicy `env-backups`) |
-| Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits; it writes nothing else (ValidatingAdmissionPolicy `app-grant-revoke` refuses all but dry runs) |
+| An app's own Secrets | Each `secrets/app-<name>/*.sops.yaml` but its backup credential, sealed with `jarvis encrypt --folder app-<name>` in namespace `app-<name>`, which its wiring decrypts and applies; its pods name it. After re-sealing one, restart the pods that read it |
+| Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits, and writes nothing else (ValidatingAdmissionPolicy `app-grant-revoke`) |
 
 ## Expects
 
