@@ -28,6 +28,7 @@ from jarvis.env import flux_state
 from jarvis.env.runtime import kubectl_command
 from jarvis.verify import apps as verify_apps
 from jarvis.verify import backups as verify_backups
+from jarvis.verify import gpu as verify_gpu
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
@@ -79,11 +80,17 @@ def _flux(kind: str, ready: bool, *, artifact: dict | None = None, name: str = "
     return {"kind": kind, "metadata": metadata, "spec": spec, "status": status}
 
 
+def _owned(owner: tuple[str, str] | None, controller: bool = True) -> dict:
+    """The ownerReferences of an object owner (kind, name) made, as its controller unless controller says otherwise."""
+    return {"ownerReferences": [{"kind": owner[0], "name": owner[1], "controller": controller}]} if owner else {}
+
+
 def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str | None = None, *, namespace: str = "kyverno",
-         unready: str | None = None, deleted: str | None = None, init: str | None = None, ready: str | None = None) -> dict:
+         unready: str | None = None, deleted: str | None = None, init: str | None = None, ready: str | None = None,
+         name: str = "web", node: str | None = None, owner: tuple[str, str] | None = None, controller: bool = True) -> dict:
     """A pod of one of core's namespaces unless namespace says otherwise; waiting and init: what its container and init container wait on; ready and unready: since when its Ready condition is True or False."""
-    metadata = {"namespace": namespace, "name": "web", **({"creationTimestamp": created} if created else {}),
-                **({"deletionTimestamp": deleted} if deleted else {})}
+    metadata = {"namespace": namespace, "name": name, **({"creationTimestamp": created} if created else {}),
+                **({"deletionTimestamp": deleted} if deleted else {}), **_owned(owner, controller)}
     status: dict = {"phase": phase}
     if since := ready or unready:
         status["conditions"] = [{"type": "Ready", "status": "True" if ready else "False", "lastTransitionTime": since}]
@@ -91,7 +98,12 @@ def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str 
         status["containerStatuses"] = [{"state": {"waiting": {"reason": waiting}}}]
     if init:
         status["initContainerStatuses"] = [{"state": {"waiting": {"reason": init}}}]
-    return {"metadata": metadata, "status": status}
+    return {"metadata": metadata, "spec": {"nodeName": node} if node else {}, "status": status}
+
+
+def _replicaset(name: str, deployment: str | None = None, *, namespace: str = "kyverno") -> dict:
+    """A ReplicaSet, which deployment owns when given."""
+    return {"metadata": {"namespace": namespace, "name": name, **_owned(deployment and ("Deployment", deployment))}}
 
 
 def _workload(kind: str, wanted: int, made: int, refused: str = "", *, namespace: str = "app-shop",
@@ -116,6 +128,7 @@ _WORKLOADS = {
     "svclb-traefik": ("DaemonSet", "kube-system", (1, "", "error: timed out waiting for the condition\n")),
 }
 _TIMED_OUT = "error: timed out waiting for the condition\n"
+_WAITING_RESTIC = 'Waiting for deployment "restic" rollout to finish: 0 of 1 updated replicas are available...\n'
 
 
 def _rollouts(**answers: tuple[int, str, str]) -> dict:
@@ -209,6 +222,7 @@ class Cluster:
     workloads_rc: int = 0
     pods_rc: int = 0
     pods: list[dict] = field(default_factory=list)
+    replicasets: list[dict] = field(default_factory=list)
     pvcs: list[tuple[str, str]] = field(default_factory=lambda: [("app", "data")])
     # The edge nodes' addresses, where ServiceLB publishes Traefik and App DNS.
     edges: list[str] = field(default_factory=lambda: ["192.0.2.10", "192.0.2.11"])
@@ -307,6 +321,8 @@ class Cluster:
             if self.pods_rc:
                 return completed(argv, {"items": []}, returncode=self.pods_rc, stderr="forbidden")
             return completed(argv, {"items": self.pods})
+        if read == "get replicasets -A -o json":
+            return completed(argv, {"items": self.replicasets})
         if read == "get pvc -A -o json":
             items = [{"metadata": {"namespace": ns, "name": name, "annotations": self.claim_annotations},
                       "spec": {"volumeName": f"pv-{name}"}} for ns, name in self.pvcs]  # fmt: skip
@@ -500,10 +516,9 @@ _STATES = {
                                f"{verify_platform.release({})[0]}, the env pins v1.99.1+k3s1: run jarvis up --env env-test")),
     # kubectl rollout status's exit status is the verdict, and its lines say why; a workload outside core's layers is
     # not judged, and every core namespace's is.
-    "core-workload-not-ready": ({"workloads": _rollouts(restic=(1, 'Waiting for deployment "restic" rollout to finish: 0 '
-                                "of 1 updated replicas are available...\n", _TIMED_OUT))}, _out(workloads="FAIL core "
+    "core-workload-not-ready": ({"workloads": _rollouts(restic=(1, _WAITING_RESTIC, _TIMED_OUT))}, _out(workloads="FAIL core "
                                 'workloads available: Deployment platform-backups/restic: Waiting for deployment "restic" '
-                                "rollout to finish: 0 of 1 updated replicas are available...; error: timed out waiting for "
+                                "rollout to finish: 0 of 1 updated replicas are available... error: timed out waiting for "
                                 "the condition")),
     "core-workloads-not-ready-in-two-namespaces": ({"workloads": _rollouts(**{"kyverno-admission-controller": (1, "Waiting "
                                                    'for deployment "kyverno-admission-controller" rollout to finish: 0 of 1 '
@@ -511,14 +526,39 @@ _STATES = {
                                                    "for 1 pods to be ready...\n", _TIMED_OUT))}, _out(workloads="FAIL core "
                                                    "workloads available: Deployment kyverno/kyverno-admission-controller: "
                                                    'Waiting for deployment "kyverno-admission-controller" rollout to finish: '
-                                                   "0 of 1 updated replicas are available...; error: timed out waiting for the "
+                                                   "0 of 1 updated replicas are available... error: timed out waiting for the "
                                                    "condition; StatefulSet platform-backups/cache: Waiting for 1 pods to be "
-                                                   "ready...; error: timed out waiting for the condition")),
+                                                   "ready... error: timed out waiting for the condition")),
     # kubectl refuses a workload that updates OnDelete, on stderr alone.
     "core-workload-on-delete": ({"workloads": _rollouts(cache=(1, "", "error: rollout status is only available for "
                                 "RollingUpdate strategy type\n"))}, _out(workloads="FAIL core workloads available: "
                                 "StatefulSet platform-backups/cache: error: rollout status is only available for "
                                 "RollingUpdate strategy type")),
+    # A core workload's pods are judged with it, not by pod health: its line names where and why each isn't Ready, at
+    # once, as kubectl's verdict comes at once. A Deployment's are those of the ReplicaSets it owns.
+    "core-workload-pods": ({"workloads": {**_rollouts(restic=(1, _WAITING_RESTIC, _TIMED_OUT), cache=(1, "Waiting for 1 pods to "
+                                          "be ready...\n", _TIMED_OUT)), "agent": ("DaemonSet", "kyverno", (1, "Waiting for "
+                                          'daemon set "agent" rollout to finish: 0 of 1 updated pods are available...\n',
+                                          _TIMED_OUT))},
+                            "replicasets": [_replicaset("restic-5d8f", "restic", namespace="platform-backups")],
+                            "pods": [_pod("Pending", "2026-10-31T11:54:59Z", "ImagePullBackOff", namespace="platform-backups",
+                                          name="restic-5d8f-a", node="n2", owner=("ReplicaSet", "restic-5d8f")),
+                                     _pod("Pending", namespace="platform-backups", name="restic-5d8f-b",
+                                          owner=("ReplicaSet", "restic-5d8f")),
+                                     _pod("Running", "2026-10-30T11:00:00Z", ready="2026-10-30T11:01:00Z",
+                                          namespace="platform-backups", name="restic-5d8f-c", node="n1",
+                                          owner=("ReplicaSet", "restic-5d8f")),
+                                     _pod("Running", waiting="CrashLoopBackOff", namespace="platform-backups", name="cache-0",
+                                          node="n1", owner=("StatefulSet", "cache")),
+                                     _pod("Running", unready="2026-10-31T11:54:59Z", name="agent-x", node="n1",
+                                          owner=("DaemonSet", "agent"))]},
+                           _out(workloads="FAIL core workloads available: Deployment platform-backups/restic: Waiting for "
+                                'deployment "restic" rollout to finish: 0 of 1 updated replicas are available... error: timed '
+                                "out waiting for the condition (n2: ImagePullBackOff, unscheduled: Pending); StatefulSet "
+                                "platform-backups/cache: Waiting for 1 pods to be ready... error: timed out waiting for the "
+                                "condition (n1: CrashLoopBackOff); DaemonSet kyverno/agent: Waiting for daemon set \"agent\" "
+                                "rollout to finish: 0 of 1 updated pods are available... error: timed out waiting for the "
+                                "condition (n1: not Ready since 2026-10-31T11:54:59Z)")),
     "core-namespaces-unreadable": ({"namespaces_rc": 1}, _out(workloads="FAIL core workloads available: list core "
                                    "namespaces: forbidden", pods="FAIL pod health: list core namespaces: forbidden",
                                    freshness="FAIL backup freshness: list core namespaces: forbidden")),
@@ -576,7 +616,7 @@ _STATES = {
                                     _pod("Running", unready="2026-10-31T09:00:00Z", deleted="2026-10-31T09:00:00Z")]}, _out()),
     # Anywhere else a pod is its app's own business: the same states warn, and so does a workload whose pods the API
     # server refuses, which leaves no pod to read. A Deployment between two replicas isn't refused.
-    "app-pods": ({"pods": [_pod("Running", waiting="CrashLoopBackOff", namespace="app-shop"),
+    "app-pods": ({"pods": [_pod("Running", waiting="CrashLoopBackOff", namespace="app-shop", owner=("DaemonSet", "web")),
                            _pod("Running", unready="2026-10-31T11:54:59Z", namespace="by-hand")]},
                  _out(pods="WARN pod health: app-shop/web: CrashLoopBackOff; by-hand/web: not Ready since 2026-10-31T11:54:59Z")),
     "app-pods-refused": ({"app_workloads": [_workload("Deployment", 1, 1, 'pods "web-1" is forbidden:\n  exceeded quota: app')]},
@@ -592,6 +632,21 @@ _STATES = {
     "core-and-app-pods": ({"pods": [_pod("Running", waiting="CrashLoopBackOff", namespace="app-shop"),
                                     _pod("Running", waiting="CrashLoopBackOff")]},
                           _out(pods="FAIL pod health: kyverno/web: CrashLoopBackOff")),
+    # Pod health still judges a pod no core workload owns: a bare one, a Job's, one of a ReplicaSet no Deployment owns, one
+    # a workload owns but doesn't control, and a workload's in k3s's and Flux's namespaces, where kubectl rollout status
+    # judges none.
+    "pods-no-core-workload-owns": ({"replicasets": [_replicaset("web-6c4f"), _replicaset("web-6c4f", "web", namespace="app")],
+                                    "pods": [_pod("Running", waiting="CrashLoopBackOff", name="web-6c4f-d",
+                                                  owner=("ReplicaSet", "web-6c4f")),
+                                             _pod("Running", waiting="CrashLoopBackOff", name="sync-1-e", owner=("Job", "sync-1")),
+                                             _pod("Running", waiting="CrashLoopBackOff", namespace="kube-system",
+                                                  name="svclb-traefik-f", owner=("DaemonSet", "svclb-traefik")),
+                                             _pod("Running", waiting="CrashLoopBackOff", name="by-hand"),
+                                             _pod("Running", waiting="CrashLoopBackOff", name="adopted",
+                                                  owner=("DaemonSet", "agent"), controller=False)]},
+                                   _out(pods="FAIL pod health: kube-system/svclb-traefik-f: CrashLoopBackOff; kyverno/adopted: "
+                                        "CrashLoopBackOff; kyverno/by-hand: CrashLoopBackOff; kyverno/sync-1-e: CrashLoopBackOff; "
+                                        "kyverno/web-6c4f-d: CrashLoopBackOff")),
     "no-source": ({"source": False}, _out(freshness="FAIL backup freshness: app/data: no ReplicationSource")),
     # Synced at 12:01 two days ago, due at 12:01 yesterday: stale a day after that, two scheduled starts after the
     # sync, VolSync's own deadline. A minute inside it passes; a minute past fails, naming the latest mover's result and
@@ -1013,3 +1068,53 @@ def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert done.returncode == 0 and done.stdout.startswith("usage: jarvis verify "), done
+
+
+def _gpu_slice(node: str, *devices: tuple[str, str, str], driver: str = "gpu.nvidia.com") -> dict:
+    return {"kind": "ResourceSlice", "spec": {"driver": driver, "nodeName": node, "pool": {"name": node}, "devices": [
+        {"name": name, "attributes": {"type": {"string": kind}, "productName": {"string": product},
+                                      "driverVersion": {"version": "580.196.7"}}, "capacity": {"memory": {"value": "7680Mi"}}}
+        for name, kind, product in devices]}}
+
+
+def _plugin_pod(node: str, ready: str) -> dict:
+    return {"spec": {"nodeName": node}, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
+
+
+_CARD = ("gpu-0", "gpu", "Example GPU 8G")
+_NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due since jarvis up, a kernel core installs no driver"
+           " for, or a module that doesn't match its libraries)")
+
+
+@pytest.mark.parametrize(("roles", "pods", "slices", "said"), [
+    pytest.param({"node1": {"workers"}}, [], [], "no gpu node", id="no-gpu-node"),
+    pytest.param({"node1": {"workers"}, "node2": {"gpu"}, "node3": {"workers", "gpu"}},
+                 [_plugin_pod("node2", "True"), _plugin_pod("node3", "True")],
+                 [_gpu_slice("node2", _CARD), _gpu_slice("node3", _CARD, ("gpu-1", "gpu", "Example GPU 8G"))],
+                 "node2: Example GPU 8G, 7680Mi, driver 580.196.7; node3: Example GPU 8G, 7680Mi, driver 580.196.7;"
+                 " Example GPU 8G, 7680Mi, driver 580.196.7", id="each-card"),
+    # Another driver's slice, and a device of another type, name no GPU.
+    pytest.param({"node2": {"gpu"}}, [_plugin_pod("node2", "False")],
+                 [_gpu_slice("node2", _CARD, driver="other.example.com"), _gpu_slice("node2", ("mig-0", "mig", "Example GPU 8G"))],
+                 CheckError(_NO_GPU.format("node2")), id="no-gpu-published"),
+    pytest.param({"node2": {"gpu"}, "node3": {"gpu"}}, [_plugin_pod("node2", "True"), _plugin_pod("node3", "False")],
+                 [_gpu_slice("node2", _CARD), _gpu_slice("node3", _CARD)],
+                 CheckError("gpu node node3: its DRA plugin's pod isn't Ready"), id="plugin-not-ready"),
+])
+def test_gpus_names_each_card_and_fails_a_gpu_node_that_publishes_none(roles, pods, slices, said) -> None:
+    """GPUs passes a gpu node with no card or no Ready plugin, names a card from another driver or of another type, or reads with no gpu node."""
+    calls = []
+
+    def kubectl(args, input=None):
+        calls.append(list(args))
+        return completed(args, {"items": pods if args[1] == "pods" else slices})
+
+    if isinstance(said, CheckError):
+        with pytest.raises(CheckError) as caught:
+            verify_gpu.check_gpus(kubectl, roles)
+        assert str(caught.value) == str(said)
+    else:
+        assert verify_gpu.check_gpus(kubectl, roles) == said
+    assert calls == ([] if said == "no gpu node" else [
+        ["get", "pods", "-n", "platform-gpu", "-l", "dra-driver-nvidia-gpu-component=kubelet-plugin", "-o", "json"],
+        ["get", "resourceslices.resource.k8s.io", "-o", "json"]])

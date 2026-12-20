@@ -1,7 +1,7 @@
 """What an env is, from its values and its cluster, in Jarvis's terms. It only reads, and judges nothing: verify does.
 
 With no subject it prints the brief. nodes, cluster (core's areas: kube-system, flux-system and each namespace with core's
-layer label) and a listed feature's subject (app hosting's apps) print a table, or one item when it is named. Each fact
+layer label) and a listed feature's subject (app hosting's apps, gpu's gpus) print a table, or one item when it is named. Each fact
 comes from one object or file, in its units. It exits 0 once it has printed, whatever answered: Sources names what didn't.
 """
 
@@ -67,9 +67,10 @@ def _name(obj: dict, qualified: bool = False) -> str:
 
 
 def objects(ctx: Context, kind: str, namespaces: set[str] | None = None) -> list[dict[str, Any]]:
-    """The cluster's objects of kind, in namespaces when given; of Services, only LoadBalancers."""
+    """The cluster's objects of kind, in namespaces when given; of Services, only LoadBalancers; of claims, none VolSync's cache."""
     return [obj for obj in ctx.objects.get(kind, []) if (namespaces is None or _meta(obj).get("namespace") in namespaces)
-            and (kind != "Service" or (obj.get("spec") or {}).get("type") == "LoadBalancer")]
+            and (kind != "Service" or (obj.get("spec") or {}).get("type") == "LoadBalancer")
+            and not any(owner.get("kind") == "ReplicationSource" for owner in _meta(obj).get("ownerReferences") or [])]
 
 
 def line(ctx: Context, obj: dict, *, qualified: bool = False) -> dict[str, Any]:
@@ -221,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis describe", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
-    parser.add_argument("subject", nargs="?", help="nodes, cluster, or a listed feature's (apps); none prints the brief")
+    parser.add_argument("subject", nargs="?", help="nodes, cluster, or a listed feature's (apps, gpus); none prints the brief")
     parser.add_argument("name", nargs="?", help="one of the subject's items, named exactly")
     parser.add_argument("--json", action="store_true", help="the view's model as JSON, whose keys aren't stable yet")
     args = parser.parse_args(argv)

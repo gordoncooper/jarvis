@@ -75,6 +75,11 @@
       "matchDepNames": ["codeberg.org/k8s-gateway/charts/k8s-gateway", "codeberg.org/k8s-gateway/k8s_gateway"]
     },
     {
+      "description": "The gpu feature's chart and its image digest pin (the chart's appVersion) move in one PR.",
+      "groupName": "dra-driver-nvidia-gpu",
+      "matchDepNames": ["registry.k8s.io/dra-driver-nvidia/charts/dra-driver-nvidia-gpu", "registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu"]
+    },
+    {
       "description": "Core's OCI charts are pinned by digest beside their tag (spec.ref.digest), which Flux pulls and jarvis validate renders, so a tag pushed again changes nothing until a PR moves both. VolSync's chart comes from a Helm repository, which has no digest, so it stays pinned by its exact version.",
       "matchManagers": ["flux"],
       "matchDatasources": ["docker"],

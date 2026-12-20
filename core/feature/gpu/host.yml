@@ -1,0 +1,145 @@
+# The gpu feature's host step (CONTRACT.md). /etc/jarvis/holds names what it holds, for jarvis node update.
+- name: NVIDIA's driver on a gpu host
+  vars:
+    gpu_branch: 580-server
+    gpu_on: "{{ 'gpu' in group_names and feature_listed | bool }}"
+    gpu_install: "{{ gpu_on and gpu_kernel.stdout.endswith('-generic') }}"
+    # dpkg-query's line for a package it holds: the branch's driver, its modules' metapackage, the kernel's metapackages;
+    # none named for one driver version or kernel, so apt can still remove an old one.
+    gpu_kept: '^\S+ installed (nvidia-graphics-drivers-{{ gpu_branch }} \S*[^.0-9]|linux-meta \S+|\S+ linux-modules-nvidia-{{ gpu_branch }}-open-generic)$'
+    gpu_dpkg_query: [dpkg-query, -W, "-f=${db:Status-Want} ${db:Status-Status} ${source:Package} ${Package}\n"]
+    gpu_lock: [-o, "DPkg::Lock::Timeout={{ apt_lock_timeout }}"]
+  block:
+    - name: Read the running kernel
+      ansible.builtin.command:
+        argv: [uname, -r]
+      register: gpu_kernel
+      changed_when: false
+      check_mode: false
+      when: gpu_on
+
+    - name: Warn of a kernel the driver isn't installed for
+      ansible.builtin.debug:
+        msg: >-
+          WARN gpu host {{ inventory_hostname }} runs kernel {{ gpu_kernel.stdout }}: core installs NVIDIA's driver only
+          for the -generic flavour. Going on without it.
+      when: gpu_on and not gpu_install
+
+    - name: Read what this step holds
+      ansible.builtin.slurp:
+        src: /etc/jarvis/holds
+      register: gpu_holds
+      failed_when: false
+
+    - name: Read the installed packages
+      ansible.builtin.command:
+        argv: "{{ gpu_dpkg_query }}"
+      register: gpu_packages
+      changed_when: false
+      check_mode: false
+      when: gpu_holds.content is defined
+
+    # What it held and keeps no more: everything once it is off, or the old branch's packages after a new one.
+    - name: Record what it lets go
+      vars:
+        _lines: "{{ gpu_packages.stdout_lines | default([]) }}"
+        _installed: "{{ _lines | select('match', '^\\S+ installed ') | map('split') | map('last') | list }}"
+        _keep: "{{ _lines | select('match', gpu_kept) | map('split') | map('last') | list if gpu_install else [] }}"
+        _kernel: "{{ _lines | select('match', '^\\S+ installed linux-meta ') | map('split') | map('last') | list }}"
+      ansible.builtin.set_fact:
+        gpu_undo: "{{ (gpu_holds.content | default('') | b64decode).split() | intersect(_installed) | difference(_keep) | sort }}"
+        gpu_purge: "{{ (gpu_holds.content | default('') | b64decode).split() | intersect(_installed) | difference(_keep) | difference(_kernel) | sort }}"
+
+    - name: Lift its holds on what it lets go
+      ansible.builtin.command:
+        argv: "{{ ['apt-mark'] + gpu_lock + ['unhold'] + gpu_undo }}"
+      when: gpu_undo | length > 0
+
+    # Check mode skips the unhold above, so the purge may change its holds.
+    - name: Purge the driver it lets go
+      ansible.builtin.apt:
+        name: "{{ gpu_purge }}"
+        state: absent
+        purge: true
+        allow_change_held_packages: true
+        lock_timeout: "{{ apt_lock_timeout }}"
+      when: gpu_purge | length > 0
+
+    - name: Delete its record of holds
+      ansible.builtin.file:
+        path: /etc/jarvis/holds
+        state: absent
+      when: not gpu_install
+
+    - name: Install NVIDIA's driver
+      ansible.builtin.apt:
+        name:
+          - "linux-modules-nvidia-{{ gpu_branch }}-open-generic"
+          - "nvidia-headless-no-dkms-{{ gpu_branch }}-open"
+          - "nvidia-utils-{{ gpu_branch }}"
+        install_recommends: false
+        lock_timeout: "{{ apt_lock_timeout }}"
+      register: gpu_installing
+      when: gpu_install
+
+    - name: Read the packages it keeps
+      ansible.builtin.command:
+        argv: "{{ gpu_dpkg_query }}"
+      register: gpu_packages
+      changed_when: false
+      check_mode: false
+      when: gpu_install
+
+    - name: Record the packages it keeps
+      ansible.builtin.set_fact:
+        gpu_keep: "{{ gpu_packages.stdout_lines | select('match', gpu_kept) | map('split') | map('last') | list }}"
+        gpu_unheld: "{{ gpu_packages.stdout_lines | select('match', gpu_kept) | reject('match', '^hold ') | map('split') | map('last') | list }}"
+      when: gpu_install
+
+    - name: Hold the driver and the kernel's metapackages
+      ansible.builtin.command:
+        argv: "{{ ['apt-mark'] + gpu_lock + ['hold'] + gpu_unheld }}"
+      when: gpu_install and gpu_unheld | length > 0
+
+    - name: Make the folder for its record of holds
+      ansible.builtin.file:
+        path: /etc/jarvis
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: gpu_install
+
+    - name: Record what it holds, for jarvis node update
+      ansible.builtin.copy:
+        dest: /etc/jarvis/holds
+        content: "{{ gpu_keep | join('\n') }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+      when: gpu_install
+
+    # The modules' install marks the reboot (/var/run/reboot-required), which jarvis node update gives.
+    - name: Say the new driver needs a reboot
+      ansible.builtin.debug:
+        msg: >-
+          REBOOT PENDING on {{ inventory_hostname }}: NVIDIA's driver is installed, and loads at the next boot.
+          Run jarvis node update --env {{ jarvis_env }}.
+      when: gpu_installing is changed and not ansible_check_mode
+
+    - name: Read the updates its holds keep back
+      ansible.builtin.command:
+        argv: "{{ ['apt-get', '-s', '--allow-change-held-packages', 'install', '--only-upgrade'] + gpu_keep }}"
+      register: gpu_updates
+      changed_when: false
+      check_mode: false
+      when: gpu_install
+
+    - name: Say what waits for jarvis node update
+      vars:
+        _waiting: "{{ gpu_updates.stdout_lines | select('match', '^Inst ') | map('split') | map(attribute=1) | intersect(gpu_keep) | sort }}"
+      ansible.builtin.debug:
+        msg: >-
+          gpu host {{ inventory_hostname }}: {{ _waiting | length }} held updates wait for jarvis node update:
+          {{ _waiting | join(', ') }}
+      when: gpu_install and _waiting | length > 0
