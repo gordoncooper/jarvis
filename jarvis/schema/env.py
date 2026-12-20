@@ -388,8 +388,9 @@ def _gpu_problems(spec: dict[str, Any], grants: list[str], nodes: dict[str, list
     (floor, node), own = gpu, str((spec["gpu"] or {}).get("memory") or "")
     errors = [f"grants: gpu {floor}: below the app's own floor, {own}; grant gpu {own} or more"] if floor and own and int(floor[:-1]) < int(own[:-1]) else []
     if node and node not in nodes:
-        errors.append(f"grants: gpu {node}: no node {node} in the inventory")
-    return errors, [f"grants: gpu {node}: node {node} has no gpu role, so NVIDIA's driver isn't there"] if node in nodes and "gpu" not in nodes[node] else []
+        errors.append(f"grants: gpu {node}: no node {node} in the inventory; name a host in inventory/hosts.yml")
+    return errors, [f"grants: gpu {node}: node {node} has no gpu role, so NVIDIA's driver isn't there; add gpu to its node_roles"
+                    ] if node in nodes and "gpu" not in nodes[node] else []
 
 
 def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:

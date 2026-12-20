@@ -604,15 +604,16 @@ jobs:
           [[ "$(held gpu-demo-big)" == "${agent1}/gpu-2" ]] || { echo "::error::gpu-demo-big is not on ${agent1}'s 16G card"; exit 1; }
           [[ "$(held gpu-demo-small)" == "${agent0}/gpu-0" ]] || { echo "::error::gpu-demo-small is not on ${agent0}"; exit 1; }
           for copy in gpu-demo-big gpu-demo-small; do
+            node="${agent0}"; [[ "${copy}" == gpu-demo-small ]] || node="${agent1}"
             kubectl -n "app-${copy}" get apps.hosting.jarvis.io "${copy}" >/dev/null || { echo "::error::app-${copy} holds no App ${copy}"; exit 1; }
             kubectl -n "app-${copy}" get resourcequota env-quota >/dev/null
             # Each workload carries core's claim, the dedicated toleration and its node, and asks for no nvidia.com/gpu.
             for deployment in a b; do
-              kubectl -n "app-${copy}" get deployment "${deployment}" -o json | jq -e '.spec.template.spec
+              kubectl -n "app-${copy}" get deployment "${deployment}" -o json | jq -e --arg node "${node}" '.spec.template.spec
                 | .resourceClaims == [{name: "gpu", resourceClaimTemplateName: "gpu"}]
                 and ([.containers[].resources | (.limits // {}), (.requests // {}) | has("nvidia.com/gpu")] | any | not)
                 and ([.containers[].resources.claims] == [[{name: "gpu"}]])
-                and any(.tolerations[]; .key == "node-role.jarvis.io/dedicated") and (.nodeSelector["kubernetes.io/hostname"] | length > 0)' \
+                and any(.tolerations[]; .key == "node-role.jarvis.io/dedicated") and .nodeSelector["kubernetes.io/hostname"] == $node' \
                 >/dev/null || { echo "::error::app-${copy}/${deployment} does not carry core's claim"; exit 1; }
             done
           done
