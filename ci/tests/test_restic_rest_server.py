@@ -116,16 +116,20 @@ case "$3" in cat) [ -e "$2/config" ] || exit 10 ;; init) mkdir -p "$2"; touch "$
 
 
 @pytest.mark.parametrize(
-    ("name", "env", "missing"),
+    ("name", "env", "code", "missing"),
     [
-        pytest.param("restic-check", {}, "no backup credential registered for it. If a retired app or feature left it and its data is"
-                     " not needed, on the backup node: sudo rm -r '/var/lib/jarvis/backup/restic/ns-app-gone/pvc-db'", id="restic-check"),
-        pytest.param("restic-offsite", {"RESTIC_FROM_PASSWORD": "core-local"}, "no backup credential registered for its app",
-                     id="restic-offsite"),
+        pytest.param("restic-check", {}, 1, "FAIL ns-app-gone/pvc-db: no backup credential registered for it. If a retired app or"
+                     " feature left it and its data is not needed, on the backup node: sudo rm -r"
+                     " '/var/lib/jarvis/backup/restic/ns-app-gone/pvc-db'", id="restic-check"),
+        pytest.param("restic-offsite", {"RESTIC_FROM_PASSWORD": "core-local"}, 0,
+                     "SKIP ns-app-gone/pvc-db: no app's backup credential is registered for it", id="restic-offsite"),
     ],
 )  # fmt: skip
-def test_app_repository_opens_only_with_its_own_password(tmp_path: Path, name: str, env: dict[str, str], missing: str) -> None:
-    """An app repository opens with core's password or a core one with an app's, or an app missing its credential fails the others."""
+def test_app_repository_opens_only_with_its_own_password(
+    tmp_path: Path, name: str, env: dict[str, str], code: int, missing: str
+) -> None:
+    """An app repository opens with core's password or a core one with an app's, or one no credential opens (a removed app's)
+    fails the others, or fails the off-host copy every night."""
     key = tmp_path / "credentials" / "app-shop" / "RESTIC_PASSWORD"
     key.parent.mkdir(parents=True)
     key.write_text("throwaway", encoding="utf-8")
@@ -133,8 +137,8 @@ def test_app_repository_opens_only_with_its_own_password(tmp_path: Path, name: s
     target = {"RESTIC_REPOSITORY": f"{tmp_path / 'offsite'}/"} if name == "restic-offsite" else {}
     proc, calls = _run(tmp_path, _container(_cronjob(sample_root(*_APPS_AND_OFFSITE), name)), _FAKE_KEYED, repos,
                        RESTIC_PASSWORD="core", **target, **env)  # fmt: skip
-    assert (proc.returncode, proc.stdout.splitlines()) == (1, [
-        "PASS host-etcd-snapshots", "PASS ns-a/pvc-x", f"FAIL ns-app-gone/pvc-db: {missing}", "PASS ns-app-shop/pvc-db"])
+    assert (proc.returncode, proc.stdout.splitlines()) == (code, [
+        "PASS host-etcd-snapshots", "PASS ns-a/pvc-x", missing, "PASS ns-app-shop/pvc-db"])
     app_calls = [call for call in calls if "ns-app-shop" in call]
     assert app_calls and all(f"--password-file {key}" in call and call.endswith(" core=unset from=unset") for call in app_calls), calls
     assert not any("ns-app-gone" in call for call in calls), calls
@@ -171,37 +175,46 @@ case "$3 $2" in "--no-lock "*/pvc-bad) exit 1 ;; "--no-lock "*) [ -d "$6" ] || e
                  ["PASS host-etcd-snapshots", "PASS ns-a/pvc-x", "FAIL ns-b/pvc-bad: restic exited 1"], id="a-copy-fails"),
     pytest.param(["ns-a/pvc-x"], 0, ["SKIP host-etcd-snapshots: not made yet", "PASS ns-a/pvc-x"],
                  id="before-the-first-etcd-copy"),
+    pytest.param(["host-etcd-snapshots", "ns-platform-drill/pvc-drill"], 0,
+                 ["PASS host-etcd-snapshots", "SKIP ns-platform-drill/pvc-drill: jarvis drill's, which it deletes"], id="during-a-drill"),
 ])  # fmt: skip
 def test_offsite_copy_script_inits_and_copies_every_repository(tmp_path: Path, repos: list[str], code: int, lines: list[str]) -> None:
-    """The off-host copy misses a repository, fails for one not made yet, takes a lock, inits with other chunker parameters, or hides a failed copy."""
+    """The off-host copy misses a repository, fails for one not made yet, copies a drill's that it never prunes, takes a lock,
+    inits with other chunker parameters, or hides a failed copy."""
     offsite, data = tmp_path / "offsite", tmp_path / "data"
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, calls = _run(tmp_path, container, _FAKE_COPY, repos, RESTIC_REPOSITORY=f"{offsite}/")
     assert (proc.returncode, proc.stdout.splitlines()) == (code, lines), proc.stdout
     assert "private-file-name" not in proc.stdout + proc.stderr
     asked = [] if "host-etcd-snapshots" in repos else [f"--repo {offsite}/host-etcd-snapshots cat config"]
-    assert calls == [f"--repo {offsite}/probe cat config", *asked, *(call for repo in repos for call in (
+    copied = [repo for repo in repos if not repo.startswith("ns-platform-drill/")]
+    assert calls == [f"--repo {offsite}/probe cat config", *asked, *(call for repo in copied for call in (
         f"--repo {offsite}/{repo} cat config",
         f"--repo {offsite}/{repo} init --from-repo {data}/{repo} --copy-chunker-params",
         f"--repo {offsite}/{repo} --no-lock copy --from-repo {data}/{repo}"))]  # fmt: skip
 
 
-def test_offsite_copy_fails_for_a_repository_lost_after_its_first_copy(tmp_path: Path) -> None:
-    """The off-host copy skips a local repository that is gone as if nothing had made it yet."""
+@pytest.mark.parametrize(("fake", "code"), [pytest.param(_FAKE_COPY, 10, id="copied-before"),
+                                            pytest.param(_FAKE_COPY.replace("\n", '\ncase "$2 $3" in */host-etcd-snapshots\\ cat) exit 12 ;; esac\n', 1), 12,
+                                                         id="refused")])
+def test_offsite_copy_fails_for_a_repository_lost_after_its_first_copy(tmp_path: Path, fake: str, code: int) -> None:
+    """The off-host copy skips a local repository that is gone as if nothing had made it yet, though the target has it or
+    refuses its password."""
     copied = tmp_path / "offsite" / "host-etcd-snapshots"
     copied.mkdir(parents=True)
-    (copied / "config").touch()
+    (copied / "config").touch() if code == 10 else None
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
-    proc, _ = _run(tmp_path, container, _FAKE_COPY, ["ns-a/pvc-x"], RESTIC_REPOSITORY=f"{tmp_path / 'offsite'}/")
-    assert (proc.returncode, proc.stdout.splitlines()) == (1, ["FAIL host-etcd-snapshots: restic exited 10", "PASS ns-a/pvc-x"])
+    proc, _ = _run(tmp_path, container, fake, ["ns-a/pvc-x"], RESTIC_REPOSITORY=f"{tmp_path / 'offsite'}/")
+    assert (proc.returncode, proc.stdout.splitlines()) == (1, [f"FAIL host-etcd-snapshots: restic exited {code}", "PASS ns-a/pvc-x"])
 
 
 def test_offsite_copy_fails_every_repository_at_once_when_the_target_is_down(tmp_path: Path) -> None:
-    """A target that does not answer the first probe fails each repository, one not made yet included, and nothing more runs."""
+    """A target that does not answer the first probe, or refuses its login, fails each repository, one not made yet included,
+    and nothing more runs."""
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, calls = _run(tmp_path, container, '#!/bin/sh\necho "$*" >> "$LOG"\nexit 1\n', ["ns-a/pvc-x"], RESTIC_REPOSITORY="rest:http://down/")  # fmt: skip
     assert (proc.returncode, proc.stdout.splitlines()) == (1, [
-        "FAIL host-etcd-snapshots: off-host target not reachable (probe exited 1)",
-        "FAIL ns-a/pvc-x: off-host target not reachable (probe exited 1)",
+        "FAIL host-etcd-snapshots: off-host target not reachable or refused the login (probe exited 1)",
+        "FAIL ns-a/pvc-x: off-host target not reachable or refused the login (probe exited 1)",
     ])
     assert calls == ["--repo rest:http://down/probe cat config"]

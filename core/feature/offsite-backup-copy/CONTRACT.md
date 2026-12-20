@@ -6,7 +6,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | What | Detail |
 | --- | --- |
-| CronJob `platform-backups/restic-offsite` | Daily 04:00: `restic copy --no-lock` of every local repository into `<backups-offsite RESTIC_REPOSITORY><path>`, `init --copy-chunker-params` when missing. Skips `host-etcd-snapshots` until the hourly etcd copy has made it. Never forgets or prunes. An `ns-app-*` repository is copied with that app's password on both sides. |
+| CronJob `platform-backups/restic-offsite` | Daily 04:00: `restic copy --no-lock` of every local repository into `<backups-offsite RESTIC_REPOSITORY><path>`, `init --copy-chunker-params` when missing. Skips `host-etcd-snapshots` until the hourly etcd copy has made it, `jarvis drill`'s repository, and an `ns-app-*` one no registered credential opens (a removed app's, which `jarvis app remove` keeps). Never forgets or prunes. An `ns-app-*` repository is copied with that app's password on both sides. |
 
 ## Expects
 
@@ -43,7 +43,7 @@ Needs the age public key only.
 
 3. `jarvis encrypt --env <env> --name backups-offsite <manifest>`, then delete the manifest.
 4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
-5. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository, or a `SKIP` for one not made yet. A target that does not answer fails every repository at once with `off-host target not reachable`.
+5. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository, or a `SKIP` with its reason. A target that does not answer, or refuses the login, fails every repository at once with `off-host target not reachable or refused the login`.
 
 Put the off-host restic password on the offline keep-safe list ([secrets.md](../../../docs/secrets.md#keep-safe-list)).
 

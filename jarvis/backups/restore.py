@@ -1,7 +1,8 @@
 """Restore PVC data with a one-shot VolSync ReplicationDestination.
 
 Pauses that PVC's ReplicationSource first (annotation backup: paused),
-after the workloads that mount it are stopped.
+after the workloads that mount it are stopped. A claim whose volume's
+node is gone is made again first, on --node.
 """
 
 from __future__ import annotations
@@ -51,6 +52,13 @@ HOLD_NAMESPACE = "kube-system"
 HOLD_NAME = "backup-rebuild-hold"
 _DONE_PHASES = {"Succeeded", "Failed"}
 _NODE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
+_HOSTNAME = "kubernetes.io/hostname"
+# Kyverno's label on what a GeneratingPolicy made, naming its trigger: here the claim's uid.
+_TRIGGER_UID = "generate.kyverno.io/trigger-uid"
+# kustomize-controller takes over the fields a kubectl-named manager holds and drops those its claim lacks, which a
+# claim's storageClassName can't lose; a claim made again under this name keeps them.
+FIELD_MANAGER = "jarvis-restore"
+_OLD_VOLUME = re.compile(r"(pv|volume)\.(beta\.)?kubernetes\.io/")
 
 Kubectl = Callable[..., CompletedProcess[str]]
 Mono = Callable[[], float]
@@ -80,6 +88,8 @@ class _Quiesce:
         self.kustomizations: list[tuple[str, str]] = []
         self.paused = False
         self.destination = False
+        # The claim, between its delete and its create.
+        self.claim: dict | None = None
 
 
 def _line(text: str) -> None:
@@ -133,15 +143,13 @@ def normalize_as_of(value: str) -> str:
     return stamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _volsync(item: dict) -> bool:
+    return ((item.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/created-by") == "volsync"
+
+
 def eligible(item: dict) -> bool:
-    meta = item.get("metadata") or {}
-    annotations = meta.get("annotations") or {}
-    labels = meta.get("labels") or {}
-    if annotations.get("backup") == "none":
-        return False
-    if labels.get("app.kubernetes.io/created-by") == "volsync":
-        return False
-    return True
+    annotations = (item.get("metadata") or {}).get("annotations") or {}
+    return annotations.get("backup") != "none" and not _volsync(item)
 
 
 def destination_body(namespace: str, pvc: str, as_of: str, manual: str, placement: dict | None = None) -> dict:
@@ -511,6 +519,10 @@ def _print_left(
     kubeconfig: Path,
 ) -> None:
     command = kubectl_command(kubeconfig)
+    if state.claim is not None:
+        _line(f"cat <<'JARVIS_CLAIM' | {command} create --field-manager={FIELD_MANAGER} -f -")
+        _line(yaml.safe_dump(state.claim, sort_keys=False).rstrip())
+        _line("JARVIS_CLAIM")
     if state.paused:
         _line(f"{command} annotate pvc {pvc} -n {namespace} backup-")
     for name, replicas in state.deployments.items():
@@ -608,6 +620,72 @@ def _check_node(kubectl: Kubectl, node: str) -> None:
         raise Fail(f"node {node}: {reason(proc)}")
 
 
+def _pinned_to(volume: dict) -> list[str]:
+    """The nodes a volume's required affinity names by hostname, as local-path pins each one."""
+    terms = (((volume.get("spec") or {}).get("nodeAffinity") or {}).get("required") or {}).get("nodeSelectorTerms") or []
+    return [value for term in terms for match in term.get("matchExpressions") or []
+            if match.get("key") == _HOSTNAME and match.get("operator") == "In" for value in match.get("values") or []]
+
+
+def stranded(kubectl: Kubectl, claims: list[dict]) -> dict[tuple[str, str], str]:
+    """Each bound claim whose volume is pinned to no node that still exists, with the nodes it names."""
+    bound = [claim for claim in claims if (claim.get("spec") or {}).get("volumeName")]
+    if not bound:
+        return {}
+    nodes = set()
+    for node in _load(kubectl(["get", "nodes", "-o", "json"]), "list nodes").get("items") or []:
+        meta = node.get("metadata") or {}
+        nodes |= {meta.get("name"), (meta.get("labels") or {}).get(_HOSTNAME)}
+    volumes = {(pv.get("metadata") or {}).get("name"): pv
+               for pv in _load(kubectl(["get", "pv", "-o", "json"]), "list pv").get("items") or []}
+    found = {}
+    for claim in bound:
+        pinned = _pinned_to(volumes.get(claim["spec"]["volumeName"]) or {})
+        if pinned and not nodes & set(pinned):
+            found[(claim["metadata"]["namespace"], claim["metadata"]["name"])] = ", ".join(pinned)
+    return found
+
+
+def _claim_again(claim: dict) -> dict:
+    """The claim from its own spec, unbound: no volume, status, finalizers, owners, server fields or old volume's annotations."""
+    meta = claim.get("metadata") or {}
+    kept = {key: meta[key] for key in ("name", "namespace", "labels") if meta.get(key)}
+    annotations = {key: value for key, value in (meta.get("annotations") or {}).items() if not _OLD_VOLUME.match(key)}
+    if annotations:
+        kept["annotations"] = annotations
+    spec = {key: value for key, value in (claim.get("spec") or {}).items() if key != "volumeName"}
+    return {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": kept, "spec": spec}
+
+
+def _remake(
+    kubectl: Kubectl, namespace: str, pvc: str, gone: str, state: _Quiesce, *, monotonic: Mono, sleep: Sleeper, budget_s: float
+) -> str:
+    """Delete a claim whose node is gone and make it again, unbound; its creation time."""
+    old = _pvc_body(kubectl, namespace, pvc)
+    uid = (old.get("metadata") or {}).get("uid")
+    state.claim = _claim_again(old)
+    _line(f"remake {namespace}/{pvc}: node {gone} is gone")
+    _ok(kubectl(["delete", "pvc", pvc, "-n", namespace, "--wait=true"]), f"delete pvc {namespace}/{pvc}")
+    left = [""]
+
+    def cleaned() -> bool:
+        proc = kubectl(["get", "secrets,replicationsources", "-n", namespace, "-l", f"{_TRIGGER_UID}={uid}", "-o", "name"])
+        _ok(proc, f"list what Kyverno made from {namespace}/{pvc}")
+        left[0] = ", ".join(proc.stdout.split())
+        return not left[0]
+
+    # Kyverno makes nothing for a new claim while an object it made from the old one has the same name.
+    if not _wait(cleaned, budget_s=budget_s, monotonic=monotonic, sleep=sleep):
+        raise Fail(f"{namespace}/{pvc}: Kyverno has not deleted what it made from the old claim: {left[0]}")
+    made = _load(
+        kubectl(["create", f"--field-manager={FIELD_MANAGER}", "-o", "json", "-f", "-"],
+                input=yaml.safe_dump(state.claim, sort_keys=False)),
+        f"create pvc {namespace}/{pvc}",
+    )  # fmt: skip
+    state.claim = None
+    return str((made.get("metadata") or {}).get("creationTimestamp"))
+
+
 def _hold_repos(kubectl: Kubectl) -> list[str] | None:
     proc = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
     body = _load_if_present(proc, "read rebuild hold")
@@ -684,6 +762,7 @@ def _restore_one(
     created: str,
     *,
     placement: dict | None,
+    gone: str | None,
     as_of: str | None,
     resume: bool,
     accept_empty: bool,
@@ -695,7 +774,7 @@ def _restore_one(
     restore_budget_s: float,
     held_back: list[tuple[str, str]] | None,
 ) -> None:
-    """Restore one PVC; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
+    """Restore one PVC, made again first when its node is gone; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
     state = _Quiesce()
     try:
         current = _pvc_body(kubectl, namespace, pvc)
@@ -717,6 +796,12 @@ def _restore_one(
 
         if not _wait(paused, budget_s=pause_budget_s, monotonic=monotonic, sleep=sleep):
             raise Fail(f"{namespace}/{pvc}: not ready to restore: {waiting[0]}")
+        if gone is not None:
+            # The old claim was made before every backup, so as-of comes from the new one.
+            created = _remake(kubectl, namespace, pvc, gone, state, monotonic=monotonic, sleep=sleep, budget_s=pause_budget_s)
+            unbound = True
+            if not _wait(paused, budget_s=pause_budget_s, monotonic=monotonic, sleep=sleep):
+                raise Fail(f"{namespace}/{pvc}: not ready to restore: {waiting[0]}")
         chosen_as_of = as_of if as_of is not None else restore_as_of(created)
         manual = f"restore-{int(now())}"
         name = f"restore-{pvc}"
@@ -777,6 +862,34 @@ def _restore_one(
         raise
 
 
+def _remake_only(
+    kubectl: Kubectl,
+    namespace: str,
+    pvc: str,
+    gone: str,
+    *,
+    kubeconfig: Path,
+    monotonic: Mono,
+    sleep: Sleeper,
+    pause_budget_s: float,
+    held_back: list[tuple[str, str]] | None,
+) -> None:
+    """Make again a backup: none claim whose node is gone; it binds where its pod next runs."""
+    state = _Quiesce()
+    try:
+        _quiesce(kubectl, namespace, pvc, _pvc_body(kubectl, namespace, pvc), state, held_back)
+        if not _wait(lambda: not volume_holders(kubectl, namespace, pvc), budget_s=pause_budget_s,
+                     monotonic=monotonic, sleep=sleep):  # fmt: skip
+            raise Fail(f"{namespace}/{pvc}: pods still mounted ({', '.join(volume_holders(kubectl, namespace, pvc))})")
+        _remake(kubectl, namespace, pvc, gone, state, monotonic=monotonic, sleep=sleep, budget_s=pause_budget_s)
+        _hold_back(state, held_back)
+        _unquiesce(kubectl, namespace, state)
+        _line(f"PASS remake {namespace}/{pvc}: backup: none, nothing to restore")
+    except BaseException:
+        _print_left(namespace, pvc, state, kubeconfig=kubeconfig)
+        raise
+
+
 def _hold_back(state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None:
     if held_back is not None:
         held_back.extend(state.kustomizations)
@@ -785,7 +898,8 @@ def _hold_back(state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None
 
 def _select(
     kubectl: Kubectl, in_namespace: str | None
-) -> tuple[list[tuple[str, str, str]], set[tuple[str, str]], set[tuple[str, str]]]:
+) -> tuple[list[tuple[str, str, str]], set[tuple[str, str]], set[tuple[str, str]], list[dict]]:
+    """The enrolled claims in scope, every claim's name, the unbound ones, and every claim that isn't VolSync's."""
     args = ["get", "pvc", "-o", "json"]
     if in_namespace is None:
         args[2:2] = ["-A"]
@@ -795,6 +909,7 @@ def _select(
     chosen: list[tuple[str, str, str]] = []
     present: set[tuple[str, str]] = set()
     unbound: set[tuple[str, str]] = set()
+    claims: list[dict] = []
     for item in body.get("items") or []:
         meta = item.get("metadata") or {}
         namespace = meta.get("namespace")
@@ -802,6 +917,8 @@ def _select(
         if not namespace or not name:
             continue
         present.add((namespace, name))
+        if not _volsync(item):
+            claims.append(item)
         if not eligible(item):
             continue
         created = meta.get("creationTimestamp")
@@ -811,7 +928,7 @@ def _select(
         if not (item.get("spec") or {}).get("volumeName"):
             unbound.add((namespace, name))
     chosen.sort()
-    return chosen, present, unbound
+    return chosen, present, unbound, claims
 
 
 def _names(values: Sequence[str] | None) -> set[str]:
@@ -988,7 +1105,8 @@ def run(
         _validate_environment(kubectl, env)
         if override is not None:
             override = normalize_as_of(override)
-        chosen, present, unbound = _select(kubectl, None if all_pvcs else in_namespace)
+        chosen, present, unbound, claims = _select(kubectl, None if all_pvcs else in_namespace)
+        gone = stranded(kubectl, claims)
         hold = _hold_repos(kubectl)
         retired = _names(retire)
         accepted_names = _names(accept_empty)
@@ -1008,11 +1126,16 @@ def run(
         )
         if invalid_retired:
             raise Fail(f"retired repository is not missing from the hold: {invalid_retired[0]}")
-        if not chosen and all_pvcs and hold is None:
+        if gone and node is None:
+            (namespace, pvc), pinned = sorted(gone.items())[0]
+            raise Fail(f"{namespace}/{pvc}: its volume's node {pinned} is gone; pass --node <node> to make the claim again there")
+        # A backup: none claim whose node is gone has nothing to restore: restore only makes it again.
+        remade = sorted(key for key in gone if key not in {(namespace, pvc) for namespace, pvc, _created in chosen})
+        if not chosen and not remade and all_pvcs and hold is None:
             # A fresh env has no volumes yet; that is a finished restore, not a failure.
             _line("nothing to restore: no rebuild hold and no PVC")
             return 0
-        if not chosen and (hold is None or not all_pvcs):
+        if not chosen and not remade and (hold is None or not all_pvcs):
             raise Fail("no PVC to restore")
         if node is not None:
             _check_node(kubectl, node)
@@ -1020,16 +1143,21 @@ def run(
         placements = {
             (namespace, pvc): mover_placement(kubectl, namespace, pvc, node)
             for namespace, pvc, _created in chosen
-            if (namespace, pvc) in unbound
+            if (namespace, pvc) in unbound or (namespace, pvc) in gone
         }
-        if node is not None and not placements:
+        if node is not None and not placements and not remade:
             _line(f"node {node}: no PVC needed it")
         done: list[tuple[str, str]] = []
         # A resumed Kustomization re-applies its claim, and Kyverno pauses the claim's source while the hold or the
         # claim's pause is there: under a hold this run lifts, each resumes after the lift, or once the run stops short.
         held_back: list[tuple[str, str]] = []
         try:
-            for namespace, pvc, created in chosen:
+            for namespace, pvc, created in sorted([*chosen, *((namespace, pvc, "") for namespace, pvc in remade)]):
+                if (namespace, pvc) in remade:
+                    _remake_only(kubectl, namespace, pvc, gone[(namespace, pvc)], kubeconfig=kubeconfig, monotonic=clock,
+                                 sleep=pause, pause_budget_s=pause_budget_s,
+                                 held_back=held_back if all_pvcs and hold is not None else None)  # fmt: skip
+                    continue
                 try:
                     _restore_one(
                         kubectl,
@@ -1037,6 +1165,7 @@ def run(
                         pvc,
                         created,
                         placement=placements.get((namespace, pvc)),
+                        gone=gone.get((namespace, pvc)),
                         as_of=override,
                         resume=hold is None,
                         accept_empty=f"{namespace}/{pvc}" in accepted_names,
@@ -1110,7 +1239,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--node",
-        help="Node for every unbound PVC this run binds (default: where its workload runs)",
+        help="Node for every unbound PVC this run binds, and every PVC whose node is gone (default: where its workload runs)",
     )
     args = parser.parse_args(argv)
     kubeconfig = kubeconfig_for(args.env)
