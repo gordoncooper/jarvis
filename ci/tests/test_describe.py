@@ -22,7 +22,8 @@ RESOURCES = {"Node": "nodes", "Namespace": "namespaces", "Deployment": "deployme
              "Gateway": "gateways.gateway.networking.k8s.io", "GitRepository": "gitrepositories.source.toolkit.fluxcd.io",
              "FluxReport": "fluxreports.fluxcd.controlplane.io", "ETCDSnapshotFile": "etcdsnapshotfiles.k3s.cattle.io",
              "App": "apps.hosting.jarvis.io", "HTTPRoute": "httproutes.gateway.networking.k8s.io",
-             "Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io"}
+             "Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io", "ResourceSlice": "resourceslices.resource.k8s.io",
+             "ResourceClaim": "resourceclaims.resource.k8s.io"}
 
 
 def _obj(kind: str, name: str, namespace: str | None = None, *, labels: dict | None = None, **body: object) -> dict:
@@ -87,7 +88,9 @@ class Cluster:
             _obj("CronJob", "restic-check", "platform-backups", spec={"schedule": "30 6 * * 3"}, status={}),
             _obj("CronJob", "report", "app-notes", spec={"schedule": "0 * * * *"}, status={}),
             _claim("app-notes", "data"),
-            _claim("app-notes", "volsync-src-data-cache", labels={"app.kubernetes.io/created-by": "volsync"}),
+            # VolSync's cache, which its ReplicationSource owns.
+            _claim("app-notes", "volsync-src-data-cache", labels={"app.kubernetes.io/created-by": "volsync"},
+                   ownerReferences=[{"apiVersion": "volsync.backube/v1alpha1", "kind": "ReplicationSource", "name": "data"}]),
             _claim("platform-backups", "cache", annotations={"backup": "none"}), _claim("platform-backups", "store"),
             # Bound, and with no ReplicationSource: one in an area, one in a namespace an operator made.
             _claim("platform-backups", "scratch"), _claim("platform-mine", "files"),
@@ -205,9 +208,9 @@ Jobs            platform-backups/etcd-snapshots · schedule 15 * * * * · last s
 NODES_TEXT = """\
 env-test · read 2026-12-21T18:41:07Z
 NAME   ROLES                  READY  K3S           CPU     MEMORY
-node1  backup, control_plane  True   v1.37.3+k3s1  11500m  31035400Ki
-node2  edge, workers          True   v1.37.3+k3s1  11500m  31035400Ki
-node3  edge, workers          False  v1.36.5+k3s1  11500m  31035400Ki
+node1  backup, control_plane  True   v1.37.3+k3s1  11500m  29.6 GiB
+node2  edge, workers          True   v1.37.3+k3s1  11500m  29.6 GiB
+node3  edge, workers          False  v1.36.5+k3s1  11500m  29.6 GiB
 """ + SOURCES.format(pad=" " * 2)
 NODE3 = {"roles": ["edge", "workers"], "ready": "False", "since": "2026-12-19T08:02:00Z", "k3s": "v1.36.5+k3s1",
          "system": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-48-generic", "arch": "amd64", "addresses": ["192.0.2.21"],
@@ -223,7 +226,7 @@ Kernel     7.0.0-48-generic
 Arch       amd64
 Addresses  192.0.2.21
 Cpu        11500m
-Memory     31035400Ki
+Memory     29.6 GiB
 Pods       110
 """ + SOURCES.format(pad=" " * 4)
 CLUSTER_TEXT = """\
@@ -310,18 +313,21 @@ def test_values_it_cannot_read_exit_4(tmp_path: Path, capsys, values, said) -> N
     assert capsys.readouterr() == ("", f"jarvis describe: {said}\n")
 
 
+SHA = "194cd1ed2700dfe96a42eed68d25359379e0d18e"
+
+
 def _apps_cluster() -> Cluster:
     """The sample env's cluster: core's objects, and notes' App, routes and app file's Kustomization."""
     cluster = Cluster()
     cluster.env = "env-00"
     cluster.objects += [
-        _obj("App", "notes", "app-notes", spec={"network": {
+        _obj("App", "notes", "app-notes", spec={"gpu": {"memory": "16G"}, "network": {
             "web": [{"service": "notes", "port": 80}], "needs": ["model"],
             "ports": [{"name": "http", "service": "notes", "port": 80, "protocol": "TCP"}]}}),
         _obj("HTTPRoute", "app-web", "app-notes", spec={"hostnames": ["notes.apps.home.lan"]}),
         _obj("HTTPRoute", "files", "app-notes", spec={"hostnames": ["notes-files.apps.home.lan"]}),
         _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
-        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": "refs/tags/notes/v0.4.0@sha1:194cd1e"}),
+        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": f"refs/tags/notes/v0.4.0@sha1:{SHA}"}),
     ]
     return cluster
 
@@ -336,21 +342,41 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
         "env": "env-00", "read_at": "2026-12-21T18:41:07Z", "apps": {app: entry["version"] for app, entry in entries.items()},
         "sources": {"git": "ok", "cluster": "ok", "apps": "ok"}}
     code, model = _describe(root, cluster.kubectl, "apps", capsys=capsys, as_json=True, env="env-00")
-    unread = {"applied": None, "web": [], "ports": [], "needs": [], "workloads": [], "jobs": [], "volumes": [], "load_balancers": []}
+    unread = {"applied": None, "web": [], "ports": [], "needs": [], "gpu": None, "workloads": [], "jobs": [], "volumes": [],
+              "load_balancers": []}
     expected = {app: {"version": entry["version"], "grants": entry.get("grants", []), **unread} for app, entry in entries.items()}
     expected["notes"] |= {
-        "applied": "refs/tags/notes/v0.4.0@sha1:194cd1e", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
-        "ports": ["http notes:80/TCP"], "needs": ["model"],
+        "applied": f"refs/tags/notes/v0.4.0@sha1:{SHA}", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
+        "ports": ["http notes:80/TCP"], "needs": ["model"], "gpu": "16G",
         "workloads": [{"name": "notes", "ready": "0/1"}],
         "jobs": [{"name": "report", "schedule": "0 * * * *", "last_success": None}],
-        "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"},
-                    {"name": "volsync-src-data-cache", "size": "1Gi", "backed_up": False, "last_sync": None}],
+        "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"}],
         "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
     }
     assert code == 0 and isinstance(model, dict) and model["apps"] == expected
-    for args in (("apps",), ("apps", "notes")):
-        code, text = _describe(root, cluster.kubectl, *args, capsys=capsys, env="env-00")
-        assert code == 0 and "notes" in str(text) and "approve" not in str(text)
+    sources = "Sources{pad}git ok\n       {pad}cluster ok\n       {pad}apps ok\n"
+    # The table's applied revision is its version and 12 hex; the named app's, whole. An image's text appears in neither.
+    assert _describe(root, cluster.kubectl, "apps", capsys=capsys, env="env-00") == (0, f"""\
+env-00 · read 2026-12-21T18:41:07Z
+NAME       VERSION  APPLIED              WORKLOADS  WEB                                             LOAD BALANCERS  VOLUMES
+hello-web  v0.4.0   -                    none       none                                            none            none
+notes      v0.4.0   v0.4.0@194cd1ed2700  1          notes.apps.home.lan, notes-files.apps.home.lan  1               1
+lan-demo   v0.3.0   -                    none       none                                            none            none
+{sources.format(pad="  ")}""")
+    assert _describe(root, cluster.kubectl, "apps", "notes", capsys=capsys, env="env-00") == (0, f"""\
+notes · env-00 · read 2026-12-21T18:41:07Z
+Version         v0.4.0
+Grants          none
+Applied         refs/tags/notes/v0.4.0@sha1:{SHA}
+Web             notes.apps.home.lan, notes-files.apps.home.lan
+Ports           http notes:80/TCP
+Needs           model
+Gpu             16G
+Workloads       notes · ready 0/1
+Jobs            report · schedule 0 * * * * · last success -
+Volumes         data · size 1Gi · backed up True · last sync 2026-12-21T01:02:00Z
+Load balancers  lan-http · ports 8080/TCP · addresses none
+{sources.format(pad=" " * 9)}""")
     assert {call[0] for call in cluster.calls} == {"get"}
 
 
@@ -377,3 +403,45 @@ def test_an_unknown_subject_or_name_exits_2_with_the_choices(tmp_path: Path, cap
     assert describe.run(_env(tmp_path), ENV, Cluster().kubectl, *args, now=NOW) == 2
     out, err = capsys.readouterr()
     assert out == "" and err == f"jarvis describe: {said}\n"
+
+
+def _card(name: str, product: str, memory: str) -> dict:
+    return {"name": name, "attributes": {"type": {"string": "gpu"}, "productName": {"string": product},
+                                         "driverVersion": {"version": "580.196.7"}}, "capacity": {"memory": {"value": memory}}}
+
+
+def _allocated(namespace: str, driver: str, device: str) -> dict:
+    return _obj("ResourceClaim", f"{device}-claim", namespace, status={"allocation": {"devices": {"results": [
+        {"request": "gpu", "driver": driver, "pool": "node2", "device": device}]}}})
+
+
+def test_the_gpus_view_lists_each_card_and_the_namespace_holding_it(tmp_path: Path, capsys) -> None:
+    """A card from another driver or of another type is listed, a card's holder is another driver's claim, or its memory prints raw."""
+    cluster, root = Cluster(), _env(tmp_path, "features: [gpu]\n")
+    cluster.objects += [
+        _obj("ResourceSlice", "node2-gpu", spec={"driver": "gpu.nvidia.com", "nodeName": "node2", "pool": {"name": "node2"}, "devices": [
+            _card("gpu-0", "Example GPU 8G", "7680Mi"), _card("gpu-1", "Example GPU 16G", "15360Mi"),
+            {**_card("mig-0", "Example GPU 8G", "3840Mi"), "attributes": {"type": {"string": "mig"}}}]}),
+        # Another node's gpu-1, which no claim holds: devices are named per node.
+        _obj("ResourceSlice", "node3-gpu", spec={"driver": "gpu.nvidia.com", "nodeName": "node3", "pool": {"name": "node3"},
+                                                  "devices": [_card("gpu-1", "Example GPU 8G", "7680Mi")]}),
+        _obj("ResourceSlice", "node2-other", spec={"driver": "other.example.com", "nodeName": "node2", "pool": {"name": "node2"},
+                                                    "devices": [_card("gpu-2", "Another card", "1Gi")]}),
+        _allocated("app-model", "gpu.nvidia.com", "gpu-1"), _allocated("app-other", "other.example.com", "gpu-0"),
+    ]
+    small = {"card": "Example GPU 8G", "memory": "7680Mi", "driver": "580.196.7", "held_by": None}
+    assert _describe(root, cluster.kubectl, "gpus", capsys=capsys, as_json=True)[1]["gpus"] == {
+        "node2/gpu-0": {"node": "node2", **small},
+        "node2/gpu-1": {"node": "node2", **small, "card": "Example GPU 16G", "memory": "15360Mi", "held_by": "app-model"},
+        "node3/gpu-1": {"node": "node3", **small}}
+    assert _describe(root, cluster.kubectl, "gpus", capsys=capsys) == (0, """\
+env-test · read 2026-12-21T18:41:07Z
+NAME         CARD             MEMORY    DRIVER     HELD BY
+node2/gpu-0  Example GPU 8G   7.5 GiB   580.196.7  -
+node2/gpu-1  Example GPU 16G  15.0 GiB  580.196.7  app-model
+node3/gpu-1  Example GPU 8G   7.5 GiB   580.196.7  -
+Sources  git ok
+         cluster ok
+         gpus ok
+""")
+    assert _describe(root, cluster.kubectl, capsys=capsys, as_json=True)[1]["gpus"] == {"total": 3, "held": 1}

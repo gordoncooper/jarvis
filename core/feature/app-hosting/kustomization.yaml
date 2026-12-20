@@ -8,12 +8,13 @@ resources:
   - policies/derive.yaml
   - backups
   - priority.yaml
+  - gpu.yaml
   - grant-revoke.yaml
   - certificate.yaml
   # Core's backups, read here and never applied (platform-backups/): the sources of the copies below.
   - platform-backups
 # pvc-backup-app and the apps rest-server copy what they share from core's pvc-backup and
-# rest-server, so one edit changes both.
+# rest-server, and app-derive app-gpu's template name, so one edit changes both.
 replacements:
   - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.matchConditions.[name=enrolled].expression"},
      targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.matchConditions.[name=enrolled].expression"]}]}
@@ -29,3 +30,5 @@ replacements:
      targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=generated].expression"]}]}
   - {source: {kind: Deployment, name: restic, namespace: platform-backups, fieldPath: "spec.template.spec.containers.[name=rest-server].image"},
      targets: [{select: {kind: Deployment, name: restic-apps}, fieldPaths: ["spec.template.spec.containers.[name=rest-server].image"]}]}
+  - {source: {kind: MutatingPolicy, name: app-gpu, fieldPath: "spec.variables.[name=template].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: app-derive}, fieldPaths: ["spec.variables.[name=template].expression"]}]}

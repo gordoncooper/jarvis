@@ -9,6 +9,7 @@ Core pieces an env runs only once it lists them under `features` in `values/swit
 | `alerts/` | Failed reconciles posted to the env's target: [CONTRACT.md](alerts/CONTRACT.md) |
 | `app-hosting/` | Hosted apps and their backups: [CONTRACT.md](app-hosting/CONTRACT.md) |
 | `app-dns/` | DNS for `<dns_suffix>`: [CONTRACT.md](app-dns/CONTRACT.md) |
+| `gpu/` | NVIDIA's driver on `gpu` hosts, and its cards offered to pods: [CONTRACT.md](gpu/CONTRACT.md) |
 | `offsite-backup-copy/` | Every local repository copied to the env's off-host target: [CONTRACT.md](offsite-backup-copy/CONTRACT.md) |
 
 ## A feature's folder

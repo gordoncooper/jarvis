@@ -514,6 +514,66 @@ jobs:
           done
           echo "${host}:${port} answers at ${address}, lan-demo's Service on 8080" | tee -a "${GITHUB_STEP_SUMMARY}"
 
+      # Three cards no kubelet owns, by a node selector: the scheduler allocates them, and the pods then wait at the kubelet.
+      - name: gpu-demo asks for a GPU by memory, and the env's grant and quota hold it
+        if: matrix.features == 'all' && !matrix.rebuild
+        run: |
+          set -euo pipefail
+          env_dir="envs/${E2E_ENV}"
+          kubectl apply -f - <<EOF
+          apiVersion: resource.k8s.io/v1
+          kind: ResourceSlice
+          metadata: {name: e2e-gpus}
+          spec:
+            driver: gpu.nvidia.com
+            pool: {name: e2e-gpus, generation: 1, resourceSliceCount: 1}
+            nodeSelector:
+              nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [k3d-${E2E_ENV}-agent-1]}]}]
+            devices:
+              - {name: gpu-0, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}}
+              - {name: gpu-1, attributes: {type: {string: gpu}}, capacity: {memory: {value: 7680Mi}}}
+              - {name: gpu-2, attributes: {type: {string: gpu}}, capacity: {memory: {value: 16000Mi}}}
+          EOF
+          apps() {
+            .venv/bin/python -c '
+          import sys, yaml
+          path, entry = sys.argv[1], yaml.safe_load(sys.argv[2])
+          values = yaml.safe_load(open(path))
+          values["apps"] = {name: each for name, each in values["apps"].items() if name != "gpu-demo"} | ({"gpu-demo": entry} if entry else {})
+          open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
+          ' "${env_dir}/values/apps.yaml" "$1"
+            .venv/bin/jarvis --env "${E2E_ENV}" render
+            ci/e2e/env-repo push "e2e: gpu-demo ${2}" >/dev/null
+            kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
+          }
+          apps '{version: v0.1.0, grants: [gpu]}' "granted a GPU"
+          for attempt in $(seq 1 60); do
+            claims="$(kubectl -n app-gpu-demo get resourceclaims -o json 2>/dev/null || echo '{"items": []}')"
+            events="$(kubectl -n app-gpu-demo get events -o json 2>/dev/null || echo '{"items": []}')"
+            refused="$(jq '[.items[] | select((.message // "") | contains("exceeded quota: app-gpu"))] | length' <<<"${events}")"
+            [[ "$(jq '[.items[] | select(.status.allocation)] | length' <<<"${claims}")" == 1 && "${refused}" -gt 0 ]] && break
+            [ "${attempt}" -lt 60 ] || { kubectl -n app-gpu-demo get all,resourceclaims,events || true; exit 1; }
+            sleep 10
+          done
+          # Each workload carries core's claim from gpu-16g and the dedicated toleration, and asks for no nvidia.com/gpu.
+          for deployment in a b; do
+            kubectl -n app-gpu-demo get deployment "${deployment}" -o json | jq -e '.spec.template.spec
+              | .resourceClaims == [{name: "gpu", resourceClaimTemplateName: "gpu-16g"}]
+              and ([.containers[].resources | (.limits // {}), (.requests // {}) | has("nvidia.com/gpu")] | any | not)
+              and ([.containers[].resources.claims] == [[{name: "gpu"}]])
+              and any(.tolerations[]; .key == "node-role.jarvis.io/dedicated")' >/dev/null \
+              || { echo "::error::deployment ${deployment} does not carry core's claim"; exit 1; }
+          done
+          # The one claim made took gpu-2, the 16G card, though two smaller ones were free; the quota refused the other.
+          held="$(jq -r '[.items[].status.allocation.devices.results[]?.device] | join(" ")' <<<"${claims}")"
+          [[ "$(jq '.items | length' <<<"${claims}")" == 1 && "${held}" == gpu-2 ]] \
+            || { echo "::error::gpu-demo holds '${held}' in $(jq '.items | length' <<<"${claims}") claims, not gpu-2 in one"; exit 1; }
+          echo "gpu-demo: one claim, on gpu-2 (16G); the other refused by quota app-gpu" | tee -a "${GITHUB_STEP_SUMMARY}"
+          apps '' "turned off"
+          kubectl -n app-gpu-demo wait --for=delete apps.hosting.jarvis.io/gpu-demo --timeout=10m
+          .venv/bin/jarvis --env "${E2E_ENV}" app remove gpu-demo
+          kubectl delete resourceslice e2e-gpus
+
       - name: A hosted app's volume backs up
         if: matrix.features == 'all'
         run: |

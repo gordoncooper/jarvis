@@ -1,0 +1,10 @@
+# The env's grant gpu, as the claims of NVIDIA's class the namespace may hold: one with it, none without. A claim past it
+# is refused, and its pod waits; DRA doesn't preempt.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: app-gpu
+  namespace: app-${app_name}
+spec:
+  hard:
+    gpu.nvidia.com.deviceclass.resource.k8s.io/devices: ${quote}${app_gpu_devices}${quote}

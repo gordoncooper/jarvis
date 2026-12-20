@@ -1,7 +1,7 @@
 """What an env is, from its values and its cluster, in Jarvis's terms. It only reads, and judges nothing: verify does.
 
 With no subject it prints the brief. nodes, cluster (core's areas: kube-system, flux-system and each namespace with core's
-layer label) and a listed feature's subject (app hosting's apps) print a table, or one item when it is named. Each fact
+layer label) and a listed feature's subject (app hosting's apps, gpu's gpus) print a table, or one item when it is named. Each fact
 comes from one object or file, in its units. It exits 0 once it has printed, whatever answered: Sources names what didn't.
 """
 
@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,6 +56,7 @@ class View:
     columns: tuple[str, ...]
     items: dict[str, dict[str, Any]]
     sources: dict[str, str] = field(default_factory=dict)
+    cells: dict[str, Callable[[Any], Any]] = field(default_factory=dict)  # a column's value as its table shows it
 
 
 def _meta(obj: dict) -> dict:
@@ -67,9 +69,10 @@ def _name(obj: dict, qualified: bool = False) -> str:
 
 
 def objects(ctx: Context, kind: str, namespaces: set[str] | None = None) -> list[dict[str, Any]]:
-    """The cluster's objects of kind, in namespaces when given; of Services, only LoadBalancers."""
+    """The cluster's objects of kind, in namespaces when given; of Services, only LoadBalancers; of claims, none VolSync's cache."""
     return [obj for obj in ctx.objects.get(kind, []) if (namespaces is None or _meta(obj).get("namespace") in namespaces)
-            and (kind != "Service" or (obj.get("spec") or {}).get("type") == "LoadBalancer")]
+            and (kind != "Service" or (obj.get("spec") or {}).get("type") == "LoadBalancer")
+            and not any(owner.get("kind") == "ReplicationSource" for owner in _meta(obj).get("ownerReferences") or [])]
 
 
 def line(ctx: Context, obj: dict, *, qualified: bool = False) -> dict[str, Any]:
@@ -195,6 +198,7 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
         sources |= view.sources
     model: dict[str, Any] = {"env": env, "read_at": f"{(now or datetime.now(UTC)):%Y-%m-%dT%H:%M:%SZ}"}
     columns: tuple[str, ...] = ()
+    cells: dict[str, Callable[[Any], Any]] = {}
     if subject is None:
         core = [obj for obj in found.get("GitRepository", []) if _name(obj, True) == "flux-system/core"]
         model |= {"core": {"pin": pin.removeprefix(TAG_PREFIX),
@@ -211,9 +215,9 @@ def run(repo_root: Path, env: str, kubectl: Kubectl, subject: str | None = None,
             print(f"jarvis describe: no {subject} {name!r}; {subject}: {', '.join(chosen.items) or 'none'}", file=sys.stderr)
             return 2
         model[subject] = chosen.items if name is None else {key: item for key, item in chosen.items.items() if key == name}
-        columns = chosen.columns if name is None else ()
+        columns, cells = (chosen.columns, chosen.cells) if name is None else ((), {})
     model["sources"] = sources
-    print(json.dumps(model, indent=2) if as_json else render.text(model, subject, columns), flush=True)
+    print(json.dumps(model, indent=2) if as_json else render.text(model, subject, columns, cells), flush=True)
     return 0
 
 
@@ -221,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis describe", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
-    parser.add_argument("subject", nargs="?", help="nodes, cluster, or a listed feature's (apps); none prints the brief")
+    parser.add_argument("subject", nargs="?", help="nodes, cluster, or a listed feature's (apps, gpus); none prints the brief")
     parser.add_argument("name", nargs="?", help="one of the subject's items, named exactly")
     parser.add_argument("--json", action="store_true", help="the view's model as JSON, whose keys aren't stable yet")
     args = parser.parse_args(argv)

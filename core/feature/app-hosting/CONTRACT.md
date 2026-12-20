@@ -14,6 +14,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 | `network.egress` | `internet`, `lan`; default false |
 | `volumes[]` (required) | Every PVC or claim template: `name`, `backup` |
 | `resources` | `cpu`, `memory`: the cap on the namespace's summed requests, and on its summed limits, a rollout's extra pod and a backup's mover included; default 500m, 512Mi |
+| `gpu` | One GPU; `memory` (`<n>G`, in 10⁹ bytes) is the least it has, and `{}` takes any. Each container's `nvidia.com/gpu: 1` becomes core's claim |
 | `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
 | `chart` | `url` (`oci://`), `version`, `values`: an upstream chart in place of `deploy/` |
 
@@ -27,41 +28,15 @@ A `deploy/` app may read only these, with a default (`${name:=value}`) where an 
 
 A name's dashes are underscores in its variable.
 
-## Grants
+## Grants and admission
 
-Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at its tag.
-
-| Grant | Asked by | Opens |
-| --- | --- | --- |
-| `internet` | `egress.internet` | NetworkPolicy `env-internet`: any port to public addresses, never RFC 1918, `100.64.0.0/10`, link-local or the env's ranges |
-| `lan-all` | `egress.lan` | `env-lan-all`: the env's `lan_cidrs` |
-| `lan-port <port> <number>` | a named port | LoadBalancer and NetworkPolicy `lan-<port>` at that number on each edge node, named `<app>.apps.<dns_suffix>`; selector and targetPort copied from the port's Service |
-| `provide <need> <app>:<port>` | a need | `env-need-<need>` in the caller and `env-from-<caller>-<need>` in the provider, to that port only |
-| `provide <need> <cidr> <port>/<protocol>` | a need | `env-need-<need>` to that range and port, inside `lan_cidrs` |
-| `privileged`, `root`, `host-network`, `host-path` | its `risky` item | Admission passes it |
-
-## What admission holds
-
-ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labelled `hosting.jarvis.io/app`; `python -m jarvis.apps.check` runs `app-tenant` and `app-file` offline.
-
-| Rule | Policy |
-| --- | --- |
-| Namespace `app-<name>` exactly when labelled `<name>`; an App only in its own namespace | `app-identity` |
-| The tenant writes only in `app-<name>`, and only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes, PodDisruptionBudgets, HorizontalPodAutoscalers and its App | `app-tenant` |
-| Services are ClusterIP (headless included), with no `externalIPs`, hostname annotation (`coredns.io/hostname`, external-dns) or Traefik annotation; no Job owner, and no added finalizer | `app-tenant` |
-| Pod Security `restricted`, and no root, host network, host port or `hostPath`, unless the App asks and the env grants the `risky` item | `app-file`, `app-grants` |
-| Volumes only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi or ephemeral | `app-file` |
-| Each container's memory request equals its limit (or a limit alone) | `app-file` |
-| PriorityClass `hosted-app` only, which MutatingPolicy `app-priority` sets on every workload | `app-file` |
-| Each PVC is a declared volume (a StatefulSet's `<volume>-<set>-<n>`), annotated `backup: none` exactly when declared `backup: false`, with no `volumeName`, `dataSource` or `dataSourceRef` | `app-file` |
-| Each HTTPRoute hostname is a web entry's, and the tenant ships one only for an `ownRoute` entry | `app-file`, `app-grants` |
-| A labelled namespace with no App refuses pods, claims, workloads and routes | `app-file`, `app-grants` |
+What each grant opens, and what admission holds every app to: [GRANTS.md](GRANTS.md).
 
 ## Offers
 
 | What | Detail |
 | --- | --- |
-| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `app` |
+| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at its tag; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `app`, and `app-gpu` (one claim of `gpu.nvidia.com` with the grant `gpu`, none without); with a `gpu` ask, ResourceClaimTemplate `gpu-<n>g` (`gpu` for any card) |
 | Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder |
 | Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits |
 
@@ -71,15 +46,16 @@ ValidatingAdmissionPolicies (`policies/admission.yaml`) on each namespace labell
 | --- | --- |
 | The apps repository at `repository`, https with no credential; each app at tag `<name>/v<x.y.z>` | the env |
 | Its objects meet admission at its tag; a chart's host needs no credential; no Service named `lan-<port>`; no two listed apps make one web name | the app, checked by `jarvis validate` and the app-check Action (`.github/actions/app-check`) |
-| Every risky ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN | the env, checked by `jarvis validate` |
+| Every risky or `gpu` ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN | the env, checked by `jarvis validate` |
+| DeviceClass `gpu.nvidia.com` for a `gpu` ask; without it, the app's pods wait | [gpu](../gpu/CONTRACT.md) |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
 | `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready |
-| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline, risky grants, routes, LAN ports, needs and backups match the env; `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
-| `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so is a tenant's LoadBalancer |
+| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline, risky and `gpu` grants, routes, LAN ports, needs and backups match the env; `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
+| `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so are a pod's `nvidia.com/gpu` and a tenant's LoadBalancer |
 
 ## Limits
 

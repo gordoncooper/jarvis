@@ -11,7 +11,8 @@ from support import completed
 SUFFIX = "env-test.example"
 ENV = {"notes": {"version": "v0.1.0", "grants": ["lan-port http 8443", "internet"]}}
 # The env's grants for notes that admission reads, as its namespace's annotations carry them.
-GRANTS = {"apps-domain": f"apps.{SUFFIX}", "privileged": "false", "root": "false", "host-network": "false", "host-path": "false"}
+GRANTS = {"apps-domain": f"apps.{SUFFIX}", "privileged": "false", "root": "false", "host-network": "false", "host-path": "false",
+          "gpu": "false"}
 COPIED = {"hosting.jarvis.io/copied-from": "app-notes/notes:80/TCP"}
 
 

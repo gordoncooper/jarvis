@@ -14,6 +14,12 @@ KINDS = "apps.hosting.jarvis.io,httproutes.gateway.networking.k8s.io,kustomizati
 COLUMNS = ("version", "applied", "workloads", "web", "load_balancers", "volumes")
 
 
+def _applied(ref: Any) -> Any:
+    """An applied revision in the table: its tag's version and 12 hex of its commit (refs/tags/<app>/v1.2.3@sha1:<hex>)."""
+    version, _, commit = str(ref).rpartition("/")[2].partition("@sha1:")
+    return f"{version}@{commit[:12]}" if ref and commit else ref
+
+
 def _in(found: list[dict[str, Any]], kind: str, namespace: str) -> list[dict[str, Any]]:
     return [obj for obj in found if obj.get("kind") == kind and (obj.get("metadata") or {}).get("namespace") == namespace]
 
@@ -36,13 +42,15 @@ def apps(ctx: Context) -> View:
         lines = area(ctx, namespace)
         # An app is untrusted and an image is close to free text, so its workloads give only their ready counts.
         lines["workloads"] = [{key: value for key, value in each.items() if key != "images"} for each in lines["workloads"]]
-        network = ((next(iter(_in(own, "App", namespace)), {}).get("spec") or {}).get("network")) or {}
+        spec = next(iter(_in(own, "App", namespace)), {}).get("spec") or {}
+        network = spec.get("network") or {}
         applied = [obj for obj in _in(own, "Kustomization", "flux-system") if obj["metadata"].get("name") == f"app-{app}-file"]
         item |= {
             "applied": next(((obj.get("status") or {}).get("lastAppliedRevision") for obj in applied), None),
             "web": [host for route in _in(own, "HTTPRoute", namespace) for host in (route.get("spec") or {}).get("hostnames") or []],
             "ports": [f"{port['name']} {port['service']}:{port['port']}/{port['protocol']}" for port in network.get("ports") or []],
             "needs": network.get("needs") or [],
+            "gpu": None if "gpu" not in spec else (spec["gpu"] or {}).get("memory", "any"),
             **lines,
         }
-    return View("apps", brief, COLUMNS, found, {"apps": "ok"})
+    return View("apps", brief, COLUMNS, found, {"apps": "ok"}, {"applied": _applied})

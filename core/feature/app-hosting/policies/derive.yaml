@@ -1,7 +1,5 @@
-# What core derives from an app's App alone, in its namespace. The default-deny comes from the
-# trusted wiring, so if this policy has not run, the app gets no traffic rather than open traffic.
-# One policy makes every object for an App: an allow the file stops asking for is deleted on the
-# App's next update (synchronize), and so is everything once the App is gone.
+# What core derives from an App alone, in its namespace; with the wiring's default-deny, an app it hasn't run for gets no traffic.
+# One policy makes every object for an App, so synchronize deletes what the file stops asking for, and all of it once the App goes.
 # Prune stays off: deleting a policy deletes every object it generated.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -69,6 +67,23 @@ spec:
           "spec": {"parentRefs": [{"name": "jarvis", "namespace": "platform-gateway", "sectionName": "apps"}],
                    "hostnames": [object.metadata.name + r.suffix + "." + variables.appsDomain],
                    "rules": [{"backendRefs": [{"name": r.service, "port": r.port}]}]}}))
+    # The GPU the App asks for: one claim template of NVIDIA's class, named for its memory floor, since a template can't
+    # change; app-gpu (../gpu.yaml) puts it on the app's pods, and the build copies its name (template) here.
+    - name: app
+      expression: object
+    - name: template
+      expression: app-gpu's
+    - name: gpuMemory
+      expression: string(object.spec.?gpu.?memory.orValue(""))
+    - name: gpu
+      expression: >-
+        !has(object.spec.gpu) ? [] :
+        [dyn({"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate",
+              "metadata": {"name": variables.template, "namespace": variables.ns},
+              "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": variables.gpuMemory == ""
+                ? {"deviceClassName": "gpu.nvidia.com"}
+                : {"deviceClassName": "gpu.nvidia.com", "selectors": [{"cel": {"expression":
+                    "device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('" + variables.gpuMemory + "')) >= 0"}}]}}]}}}})]
   generate:
     - expression: >-
-        generator.apply(variables.ns, variables.quota + variables.web + variables.routes)
+        generator.apply(variables.ns, variables.quota + variables.web + variables.routes + variables.gpu)

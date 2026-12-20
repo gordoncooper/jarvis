@@ -9,7 +9,7 @@ Growth in tests, docs or tooling: one sentence on what a user gets from it. Keep
 
 ## Deleted and set aside
 
-<!-- What this deletes, what else was looked at for deletion, and each option set aside, one line each. -->
+<!-- What this deletes, each removed test from pytest --collect-only -q on main and the head, what else was looked at for deletion, and each option set aside, one line each. -->
 
 ## Checks run
 

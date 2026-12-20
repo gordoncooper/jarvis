@@ -84,13 +84,13 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     ("features", "values", "change", "problem"),
     [
         pytest.param(("app-hosting",), "switches", {"features": ["app-hosting", "observability"]},
-                     "features: unknown name 'observability' (known: alerts, app-dns, app-hosting, offsite-backup-copy)",
+                     "features: unknown name 'observability' (known: alerts, app-dns, app-hosting, gpu, offsite-backup-copy)",
                      id="unknown-feature"),
         pytest.param((), "switches", {"apps": ["notes"]}, "(top level): Additional properties are not allowed ('apps' was unexpected)",
                      id="apps-listed"),
         pytest.param(("app-hosting",), "apps", {"apps": {"hello-web": {"version": "v0.3.0", "grants": ["trust"]}}},
                      "apps.hello-web.grants.0: 'trust' is not one of ['privileged', 'root', 'host-network', 'host-path', 'internet',"
-                     " 'lan-all']", id="unknown-grant"),
+                     " 'lan-all', 'gpu']", id="unknown-grant"),
         pytest.param(("alerts",), "alerts", _MALFORMED, f"invalid YAML: {yaml_error(_MALFORMED)}", id="malformed-settings"),
         pytest.param(("alerts",), "alerts", "provider: discord\n",
                      "(top level): Additional properties are not allowed ('provider' was unexpected)", id="unknown-settings-key"),
@@ -116,6 +116,7 @@ def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: 
         ("alerts", "Alert", "alerts"),
         ("app-dns", "HelmRelease", "k8s-gateway"),
         ("app-hosting", "CustomResourceDefinition", "apps.hosting.jarvis.io"),
+        ("gpu", "HelmRelease", "dra-driver-nvidia-gpu"),
         ("offsite-backup-copy", "CronJob", "restic-offsite"),
     ],
 )
@@ -181,7 +182,7 @@ def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:
     with core_at(core), pytest.raises(ValidationError) as caught:
         validate_one_env(copy.root, copy.name)
     assert caught.value.messages == [
-        "envs/env-00/values/switches.yaml: features: unknown name 'app-dns' (known: alerts, app-hosting, offsite-backup-copy)"]
+        "envs/env-00/values/switches.yaml: features: unknown name 'app-dns' (known: alerts, app-hosting, gpu, offsite-backup-copy)"]
 
 
 def test_an_unlisted_feature_is_not_rendered(tmp_path: Path) -> None:

@@ -7,6 +7,37 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- Feature `gpu`: on each host with the `gpu` role and a `-generic` kernel, `jarvis site` installs NVIDIA's driver from
+  Ubuntu's archive (the prebuilt open modules, branch `580-server`, and `nvidia-smi`; no container toolkit) and holds it
+  with the kernel's metapackages, naming them in `/etc/jarvis/holds`. The first install prints `REBOOT PENDING`, and
+  `site` names the held updates that wait. Until `jarvis node update` gives that reboot, `jarvis up` ends with two FAILs:
+  `GPUs`, and `core workloads available` on the DRA plugin, whose release doesn't wait for it. `jarvis node update` lifts those holds for its upgrade and puts them back,
+  even after a failed one, so the driver and the kernel move only with its reboot; `--check` names what they keep back.
+  Off, or on a host that loses the role, the step lifts its holds and purges the driver. On the cluster, NVIDIA's DRA
+  driver (chart 0.5.1, signature-checked) publishes each card, with its DeviceClass `gpu.nvidia.com`. `jarvis verify`
+  adds `GPUs`, and `jarvis describe gpus` lists each card, its memory, driver and the namespace holding it.
+- A hosted app asks for a GPU in its file, `gpu: {memory: 16G}` (the least the card has, in 10⁹ bytes, as cards are sold;
+  `gpu: {}` takes any), and the env grants it with `gpu`. The app's containers ask for `nvidia.com/gpu: 1`, as GPU charts
+  do, and MutatingPolicy `app-gpu` turns that into a claim from the template app hosting derives (`gpu-16g`), matching only
+  cards that large, and lets the pod onto a node whose only role is `gpu`. Each app namespace gets ResourceQuota `app-gpu`:
+  one claim of NVIDIA's class with the grant, none without. Admission refuses `nvidia.com/gpu` left on a container, any
+  device class's own resource, and a claim without the grant, which `app-grant-revoke` then stops. `validate` fails a
+  `gpu` ask without its grant, and a grant without the ask. `jarvis describe apps` shows each app's GPU ask, and
+  `verify --smoke` proves a pod's `nvidia.com/gpu` is refused.
+
+### Changed
+
+- App hosting's contract moves its grants and admission tables to `core/feature/app-hosting/GRANTS.md`.
+- `jarvis describe apps` shortens the table's applied revision to its version and 12 hex.
+- `jarvis describe` prints memory in GiB (`--json` keeps the object's quantity), and leaves out VolSync's cache claims.
+- `jarvis verify`'s `pod health` leaves the pods of a Deployment, DaemonSet or StatefulSet in a namespace labelled
+  `jarvis.io/layer` to `core workloads available`. Its line for a workload not rolled out joins kubectl's lines with a
+  space and names each of its pods not Ready, with its node and why, at once:
+  `(node1: CrashLoopBackOff, unscheduled: Pending)`. So `jarvis node update` no longer stops when such a pod, not Ready
+  before its first node, passes `pod health`'s five minutes mid-run.
+
 ## v0.10.0
 
 ### Added
