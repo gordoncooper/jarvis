@@ -563,8 +563,10 @@ def test_no_role_core_defines_updates_a_namespace() -> None:
 
     rbac = {"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
     granting = [key for key, role in roles.items() if role.get("aggregationRule") or any(
-        reaches(rule, {""}, {"namespaces"}, {"update", "patch"}) or reaches(rule, {"*"}, {"*"}, {"escalate", "bind", "impersonate"})
-        or reaches(rule, {"rbac.authorization.k8s.io"}, rbac, {"create", "update", "patch"}) for rule in role.get("rules") or [])]
+        reaches(rule, {""}, {"namespaces", "namespaces/status"}, {"update", "patch"})
+        or reaches(rule, {"rbac.authorization.k8s.io"}, rbac, {"create", "update", "patch", "escalate", "bind"})
+        or reaches(rule, {"", "authentication.k8s.io"}, {"users", "groups", "serviceaccounts", "userextras"}, {"impersonate"})
+        for rule in role.get("rules") or [])]
     bound = {(doc["roleRef"]["kind"], doc["roleRef"]["name"], doc["metadata"]["name"])
              for doc in docs if doc["kind"] in ("ClusterRoleBinding", "RoleBinding")}  # fmt: skip
     assert (sorted(roles), granting, {key for key in bound if key[:2] not in roles}) == (

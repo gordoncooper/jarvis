@@ -8,8 +8,7 @@
   register: flux_operator_deploy_lookup
   check_mode: false
 
-# With the controller's pinned Helm, on the kubeconfig the kubeconfig play copied there. The HelmRelease takes the
-# release over, and helm-controller's drift detection the fields the Helm CLI holds (--override-manager=helm).
+# With the controller's pinned Helm, on the kubeconfig the kubeconfig play copied there; Flux takes it over.
 - name: Install the Flux Operator chart once, as the Git HelmRelease has it
   ansible.builtin.command:
     argv:
