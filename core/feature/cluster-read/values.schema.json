@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gordoncooper/jarvis/core/feature/cluster-read/values.schema.json",
+  "title": "values/cluster-read.yaml",
+  "description": "The cluster-read feature's settings, read while switches.yaml lists cluster-read. The file is optional: with none, every key takes its default.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "poll_interval_seconds": {
+      "description": "How often cluster-read refreshes its cached Kubernetes object snapshot, in seconds.",
+      "default": 300,
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3600
+    },
+    "metrics_interval_seconds": {
+      "description": "How often cluster-read polls kubelet /stats/summary across nodes for live telemetry and the 5-minute ring buffer, in seconds.",
+      "default": 15,
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 300
+    },
+    "lab": {
+      "description": "Optional jarvis.lab/1 physical layout (devices and switch cabling) served at GET /lab for visualizers; omit for 404.",
+      "type": "object",
+      "required": ["schema", "devices", "links"],
+      "properties": {
+        "schema": { "const": "jarvis.lab/1" },
+        "name": { "type": "string" },
+        "arrangement": { "const": "shelf-on-edge" },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "model"],
+            "properties": {
+              "key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$" },
+              "model": { "enum": ["minipc-1l", "switch-8x2g5", "switch-8p"] },
+              "name": { "type": "string" },
+              "node": {
+                "type": "object",
+                "properties": {
+                  "ip": { "type": "string", "format": "ipv4" },
+                  "name": { "type": "string" }
+                },
+                "additionalProperties": false
+              },
+              "capacityGbps": { "type": "number", "exclusiveMinimum": 0 },
+              "extras": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name"],
+                  "properties": {
+                    "kind": { "type": "string" },
+                    "via": { "type": "string" },
+                    "name": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "a"],
+            "properties": {
+              "kind": { "enum": ["eth", "uplink", "wan"] },
+              "a": { "$ref": "#/$defs/end" },
+              "b": { "$ref": "#/$defs/end" },
+              "peer": { "type": "string" },
+              "speed": { "enum": ["100m", "1g", "2.5g", "5g", "10g"] }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "end": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "string" },
+        { "type": "string", "pattern": "^(eth0|port_[1-8])$" }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

@@ -63,7 +63,7 @@ def test_render_replaces_flux_whole(tmp_path: Path, monkeypatch) -> None:
     [
         pytest.param("values/switches.yaml", "features: [no-such-feature]\n",
                      "envs/env-00/values/switches.yaml: features: unknown name 'no-such-feature'"
-                     " (known: alerts, app-dns, app-hosting, gpu, offsite-backup-copy)",
+                     " (known: alerts, app-dns, app-hosting, cluster-read, gpu, offsite-backup-copy)",
                      id="switches"),
         pytest.param("values/apps.yaml", "apps: {notes: {version: v0.3.0}}\n",
                      "envs/env-00/values/apps.yaml: apps lists notes, but app-hosting is off; list app-hosting under features in"

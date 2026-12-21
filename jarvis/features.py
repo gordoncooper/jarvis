@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import functools
 import importlib
 import ipaddress
+import json
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -57,6 +59,12 @@ ROWS: dict[str, Row] = {
                        render="jarvis.apps.values:rendered", verify="jarvis.verify.apps:apps_checks",
                        smoke="jarvis.verify.smoke:admission_probes", secrets="jarvis.secrets.mint:app_credentials",
                        namespaces="jarvis.verify.apps:app_namespaces", describe="jarvis.apps.describe:apps"),
+    "cluster-read": Row(
+        settings="cluster-read.yaml",
+        publish=("poll_interval_seconds", "metrics_interval_seconds"),
+        provides={"http": {"service": "cluster-read", "port": 8080, "protocol": "TCP"}},
+        render="jarvis.features:cluster_read_render",
+    ),
     "gpu": Row(verify="jarvis.verify.gpu:gpu_checks", describe="jarvis.describe.gpu:gpus"),
     "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
 }
@@ -152,3 +160,11 @@ def app_dns_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
         f"envs/{env_dir.name}/values/cluster-vars.yaml: service_cidr {network} is smaller than /{_STATIC_BAND_PREFIX}: App DNS"
         f" takes its address {network.network_address + _APP_DNS_HOST}, which must sit in Kubernetes' static ClusterIP band"
     ]
+
+
+def cluster_read_render(env_dir: Path, _cluster_vars: dict[str, Any]) -> Rendered:
+    """Substitute the env name and optional base64-encoded lab layout into cluster-read's ConfigMap."""
+    cfg, _ = settings(env_dir, "cluster-read")
+    lab = cfg.get("lab")
+    lab_b64 = base64.b64encode(json.dumps(lab, separators=(",", ":"), sort_keys=True).encode("utf-8")).decode("ascii") if lab else ""
+    return Rendered(substitute={"cluster_read_env": env_dir.name, "cluster_read_lab_b64": lab_b64})

@@ -30,7 +30,7 @@ Every `jarvis` command on an env runs the core release that env pins, from a cac
 | Layer | Where | On when | Examples |
 | --- | --- | --- | --- |
 | Platform | `core/platform/` | Always | Flux, Traefik, cert-manager and the cluster CA, Kyverno, backups, the `testapp` canary |
-| Feature | `core/feature/` | The env lists it under `features` | Alerts, App DNS, app hosting, GPUs, the off-host backup copy |
+| Feature | `core/feature/` | The env lists it under `features` | Alerts, App DNS, app hosting, cluster-read, GPUs, the off-host backup copy |
 | Hosted app | the apps repository | The env lists it in `values/apps.yaml` | Anything, held by admission |
 
 Dependencies point down only, and Flux applies them in that order: `platform-controllers`, `platform-configs`, `features`, then each app. Turning a feature off removes it from the cluster and leaves everything below it working.
