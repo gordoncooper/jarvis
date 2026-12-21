@@ -160,6 +160,9 @@ jobs:
           [[ "$(kubectl -n platform-cert-manager get deployment cert-manager-cainjector -o jsonpath='{.spec.replicas}')" == 1 ]] \
             || fail "helm-controller left a hand edit to cert-manager-cainjector"
           [[ -n "$(drifted ',involvedObject.name=cert-manager')" ]] || fail "no DriftDetected event for the hand edit"
+          # The correcting reconcile leaves Drifted true and Ready unknown; the next, seconds later, settles both.
+          kubectl -n flux-system wait helmrelease cert-manager --for=condition=Drifted=false --timeout=2m
+          kubectl -n flux-system wait helmrelease cert-manager --for=condition=Ready --timeout=2m
           echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's fields helm-controller's alone; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
