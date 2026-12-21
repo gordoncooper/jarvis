@@ -320,3 +320,28 @@ def test_moving_a_file_out_of_core_counts_as_a_change_to_core(tmp_path) -> None:
     change = select_tests.Change.from_git("main", repo=tmp_path)
     assert change.names == ["core/a.yaml", "docs/a.yaml"]
     assert (select_tests.runs("e2e", change), select_tests.runs("quickstart", change)) == (True, True)
+
+
+def test_a_release_pr_runs_only_e2e_upgrade_when_diff_stays_within_release_files() -> None:
+    """A release/* PR touching only CHANGELOG.md, docs/quickstart.md and .github/workflows/e2e.yml runs only upgrade."""
+    release_diff = _change("CHANGELOG.md", _path("docs quickstart.md"), _path(".github workflows e2e.yml"))
+    assert select_tests.tests("release/v0.12.2", release_diff) == "none"
+    assert select_tests.runs("e2e", release_diff, "release/v0.12.2") is False
+    assert select_tests.runs("quickstart", release_diff, "release/v0.12.2") is False
+    assert select_tests.runs("upgrade", release_diff, "release/v0.12.2") is True
+
+    # Non-release branch touching the exact same files falls back to normal selection (never skipped)
+    assert select_tests.tests("agent/edit", release_diff) == "all"
+    assert select_tests.runs("e2e", release_diff, "agent/edit") is True
+    assert select_tests.runs("quickstart", release_diff, "agent/edit") is True
+    assert select_tests.runs("upgrade", release_diff, "agent/edit") is False
+
+    # Any extra file on a release/* branch falls back to normal selection so code cannot ride along unchecked
+    with_code = _change("CHANGELOG.md", _path("docs quickstart.md"), _path("jarvis cli up.py"))
+    assert select_tests.tests("release/v0.12.2", with_code) == "all"
+    assert select_tests.runs("e2e", with_code, "release/v0.12.2") is True
+    assert select_tests.runs("quickstart", with_code, "release/v0.12.2") is True
+    assert select_tests.runs("upgrade", with_code, "release/v0.12.2") is False
+
+    # Empty diff on a release/* branch does not count as a release PR
+    assert select_tests.runs("upgrade", _change(), "release/v0.12.2") is False

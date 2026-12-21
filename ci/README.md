@@ -16,6 +16,7 @@ A command that reads an app file fetches the env's apps `repository`'s tags (`ja
 
 | A change to | Tests | e2e | quickstart |
 | --- | --- | --- | --- |
+| A `release/*` PR touching only `CHANGELOG.md`, `docs/quickstart.md` and `.github/workflows/e2e.yml` | none (the rule checks run) | `upgrade` only | no |
 | `*.md` and `LICENSE`, `docs/quickstart.md` aside | none (the rule checks run) | no | no |
 | `docs/quickstart.md` | none (the rule checks run) | no | yes |
 | `ci/quickstart/` | all | no | yes |
@@ -38,7 +39,7 @@ A Renovate PR (`renovate/*`) runs only the tests that name its changed files, or
 - **rebuilt from the off-host copy**, on the same nodes and features: once an app's volume is backed up, the etcd copy taken and the off-host copy made, the cluster is rebuilt from that copy, its backup folder lost, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;
 - **core only**, on one node: `jarvis verify --smoke`, `jarvis describe` and `jarvis drill`, then App DNS switched on and off again.
 
-It runs nightly, by hand, on every `v*` tag and on every pull request; one whose change reaches no cluster (above) runs no cluster leg, and `e2e` passes. A leg's wait ends as soon as Flux reports a stalled resource, and prints each not-ready pod's waiting reason and message (`ci/e2e/stalled`). Another job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
+It runs nightly, by hand, on every `v*` tag and on every pull request; one whose change reaches no cluster (above) runs no cluster leg, and `e2e` passes. A leg's wait ends as soon as Flux reports a stalled resource, and prints each not-ready pod's waiting reason and message (`ci/e2e/stalled`). Another job, `upgrade (from the last release)`, runs on `release/*` PRs (whose diff stays within the release files) as well as on tags, nightly and by hand: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke` ([releasing](../docs/releasing.md#cut-a-release)).
 
 ## Quickstart
 
