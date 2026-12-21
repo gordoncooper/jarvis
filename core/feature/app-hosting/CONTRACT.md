@@ -8,7 +8,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 
 | Field | Meaning |
 | --- | --- |
-| `network.web[]` | `service`, `port` (plain HTTP) and an optional `name`: route `app-web[-<name>]` at `<app>[-<name>].apps.<dns_suffix>`, TLS from core. With `ownRoute: true` the app ships it at that entry's host, `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]` |
+| `network.web[]` | `service`, `port` (plain HTTP) and an optional `name`: route `app-web[-<name>]` at `<app>[-<name>].apps.<dns_suffix>`, TLS from core. With `ownRoute: true` the app ships it at that entry's host (`${app_host}` for the unnamed one), `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]` |
 | `network.ports[]` | Named ports: `name`, `service` (with a selector), `port`, `protocol` |
 | `network.needs[]` | What the app must reach, by names it picks |
 | `network.egress` | `internet`, `lan`; default false |

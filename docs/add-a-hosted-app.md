@@ -41,7 +41,7 @@ Without it the cap is what the app's file asks, or 500m CPU and 512Mi. `jarvis v
 
 ## A GPU
 
-The grant `gpu [<n>G] [<node>]` gives the app one card of at least `<n>G` (never below its file's own floor), on node `<node>`, its inventory name, when named: `gpu 16G node1.home.lan`. `jarvis validate` fails a node that isn't in the inventory, and warns of one without the `gpu` role. Hosted apps don't preempt one another for a card, so an app keeps its node's card only where every `gpu` grant names a node; `jarvis verify` warns while another namespace holds it.
+With feature `gpu` on and a [GPU node](nodes.md#a-gpu-node), the grant `gpu [<n>G] [<node>]` gives the app one card of at least `<n>G` (never below its file's own floor), on node `<node>`, its inventory name, when named: `gpu 16G node1.home.lan`. `jarvis validate` fails a node that isn't in the inventory, and warns of one without the `gpu` role. Hosted apps don't preempt one another for a card, so an app keeps its node's card only where every `gpu` grant names a node; `jarvis verify` warns while another namespace holds it.
 
 ## Copies
 
@@ -59,7 +59,7 @@ One Renovate pull request moves every copy of an app. Renaming an entry into a c
 
 ## Chart values
 
-A chart app's entry may set `values`, merged over the app's own; a `deploy/` app takes none. They read the same variables as the app ([the app file](../core/feature/app-hosting/CONTRACT.md#the-app-file)), such as `${need_db}`, which render fills.
+A chart app's entry may set `values`, merged over the app's own; a `deploy/` app takes none. They read the same variables as the app ([the app file](../core/feature/app-hosting/CONTRACT.md#the-app-file)), such as `${need_db}`, which render fills. They sit in Git as plain text, so a password goes in [its credentials](#its-credentials).
 
 ## Its credentials
 
@@ -69,7 +69,7 @@ A password or token its pods read is a Secret the env seals into its namespace. 
 
 A `backup: true` volume is backed up with the app's own credential while its entry's `backups` is on (the default): `jarvis secrets` mints it, sealed under `secrets/app-myapp/`, and `jarvis validate` fails until it is. A release that adds one waits for it ([operations](operations.md#a-renovate-pr-that-stays-red)). A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-myapp <pvc> backup-credential=registered --overwrite`, with the claim's name for `<pvc>`.
 
-A volume lives on the node that made it, so the app stays there. Once that node is gone, [`jarvis restore --node`](backups.md#restore-one-namespace) makes the claim again on another and restores it.
+A volume lives on the node that made it, so the app stays there. Once that node is deleted from the cluster (`kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>`), [`jarvis restore --node`](backups.md#restore-one-namespace) makes the claim again on another and restores it.
 
 ## Turn it off
 

@@ -10,7 +10,7 @@ On the controller, core's own `sops`, `restic` or `kubectl` is `"$(mise -C ~/.ca
 jarvis restore --env <env> --namespace <namespace> [--as-of <RFC3339>] [--node <node>]
 ```
 
-`--node` is where an unbound claim's volume is made, and where one whose node is gone is made again and restored. On failure, restore leaves the writers stopped and prints each undo command.
+`--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored. On failure, restore leaves the writers stopped and prints each undo command.
 
 Done: `PASS restore <namespace>/<pvc> snapshot <id>`, exit 0.
 
