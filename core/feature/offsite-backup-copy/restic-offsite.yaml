@@ -73,7 +73,7 @@ spec:
                   value: /cache
               # Only a verdict per repository is printed: restic's output can name files inside one. cat config's exit
               # 10 is a missing repository, which init makes with the local chunker parameters, so the copy deduplicates.
-              # The 30 s probe makes a target that is down fail every repository at once.
+              # The 30 s probe makes a target that is down, or refuses the login (exit 1 too), fail every repository at once.
               command:
                 - /bin/sh
                 - -c
@@ -87,7 +87,7 @@ spec:
                     # A glob that matched nothing.
                     case "$repo" in *'*'*) continue ;; esac
                     if [ "$probe" -ne 0 ] && [ "$probe" -ne 10 ]; then
-                      echo "FAIL $repo: off-host target not reachable (probe exited $probe)"
+                      echo "FAIL $repo: off-host target not reachable or refused the login (probe exited $probe)"
                       failed=1
                       continue
                     fi
@@ -96,11 +96,16 @@ spec:
                     key=
                     from=
                     case "$repo" in
+                      ns-platform-drill/*)
+                        echo "SKIP $repo: jarvis drill's, which it deletes"
+                        continue
+                        ;;
                       ns-app-*/*)
                         key=/credentials/$(dirname "$repo" | cut -c4-)/RESTIC_PASSWORD
+                        # A removed app's backups stay (jarvis app remove), as do those of an app with backups: false;
+                        # neither has a credential here.
                         if [ ! -f "$key" ]; then
-                          echo "FAIL $repo: no backup credential registered for its app"
-                          failed=1
+                          echo "SKIP $repo: no app's backup credential is registered for it"
                           continue
                         fi
                         run="env -u RESTIC_PASSWORD -u RESTIC_FROM_PASSWORD"
