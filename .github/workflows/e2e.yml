@@ -1264,20 +1264,6 @@ jobs:
       - name: jarvis verify --smoke, after the move
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
 
-      # This release's move: Kyverno deletes the quota app-derive made, which render's env-quota replaces. The next
-      # release's PR takes the step out.
-      - name: Each app's old quota app goes, env-quota in its place
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 30); do
-            left="$(kubectl get resourcequota -A --field-selector metadata.name=app -o name)"
-            [[ -z "${left}" ]] && break
-            [ "${attempt}" -lt 30 ] || { echo "::error::Kyverno left quota app: ${left}"; exit 1; }
-            sleep 10
-          done
-          [[ -n "$(kubectl get resourcequota -A --field-selector metadata.name=env-quota -o name)" ]] || { echo "::error::no env-quota"; exit 1; }
-          echo "each app's old quota app is gone, env-quota in its place" | tee -a "${GITHUB_STEP_SUMMARY}"
-
       - name: Show Flux state
         if: failure()
         run: |

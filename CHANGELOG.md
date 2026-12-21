@@ -7,9 +7,26 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.12.1
+
 ### Added
 
-- Opt-in feature `cluster-read` (`core/feature/cluster-read/`): read-only cached cluster topology (`GET /cluster`) and raw kubelet node/pod stats (`GET /stats`) exposed to hosted apps via `provide <need> cluster-read:http`.
+- **Opt-in `cluster-read` feature (`core/feature/cluster-read/`):** read-only in-cluster HTTP cache serving raw cluster
+  topology (`GET /cluster`, 5-minute poll, never reads Secrets) and raw kubelet `/stats/summary` node/pod counters plus
+  `ResourceSlice` GPU inventory (`GET /stats`, 15-second counter poll) to hosted apps granted
+  `provide <need> cluster-read:http`. Runs pure stdlib Python on core's pinned image under Pod Security `restricted`,
+  with read-only RBAC (no Secrets, no `nodes/proxy`, no exec/logs, no writes) and `/healthz` readiness checking poll
+  freshness ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
+
+### Docs
+
+- Clarified hosted chart-app authoring, onboarding and operations (`docs/write-a-hosted-app.md`,
+  `docs/add-a-hosted-app.md`, `docs/operations.md`).
+
+### Upgrading
+
+No steps beyond the pin and its render: `cluster-read` is opt-in, so an env that doesn't list it under `features`
+renders only the new core pin in `flux/sync.yaml`, and an installed `v0.12.0` CLI needs no reinstall.
 
 ## v0.12.0
 
