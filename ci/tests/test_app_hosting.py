@@ -552,7 +552,8 @@ def test_the_gpu_grant_is_one_claim_in_the_namespaces_quota(grants: list[str], d
 
 def test_no_role_core_defines_updates_a_namespace() -> None:
     """A role from core/flux, core/platform/kyverno or core/feature/app-hosting lets its holder update a Namespace, where an
-    app's grants live, or grant itself more, or a binding names a role core doesn't define but flux-platform's own."""
+    app's grants live (a subresource's update writes its metadata too), mint a service account's token, or grant itself
+    more, or a binding names a role core doesn't define but flux-platform's own."""
     tree = env_tree(sample_root(*sample.ALL_FEATURES), "envs/env-00/flux")
     docs = tree.env_docs + [doc for path in tree.paths for doc in path.docs]
     roles = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs if doc["kind"] in ("ClusterRole", "Role")}
@@ -563,7 +564,8 @@ def test_no_role_core_defines_updates_a_namespace() -> None:
 
     rbac = {"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
     granting = [key for key, role in roles.items() if role.get("aggregationRule") or any(
-        reaches(rule, {""}, {"namespaces", "namespaces/status"}, {"update", "patch"})
+        reaches(rule, {""}, {"namespaces", "namespaces/status", "namespaces/finalize", "*/status", "*/finalize"}, {"update", "patch"})
+        or reaches(rule, {""}, {"serviceaccounts/token"}, {"create"})
         or reaches(rule, {"rbac.authorization.k8s.io"}, rbac, {"create", "update", "patch", "escalate", "bind"})
         or reaches(rule, {"", "authentication.k8s.io"}, {"users", "groups", "serviceaccounts", "userextras"}, {"impersonate"})
         for rule in role.get("rules") or [])]

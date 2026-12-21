@@ -15,7 +15,7 @@ age = "1.4.0"
 kubectl = "1.37.4"
 flux2 = "2.10.2"
 kustomize = "5.8.3"
-# Renders each HelmRelease's chart for the env checks (jarvis validate), and a new cluster's Flux Operator (jarvis site).
+# Renders each HelmRelease's chart for jarvis validate, and installs a new cluster's Flux Operator for jarvis site.
 helm = "4.3.3"
 kubeconform = "0.8.0"
 kyverno = "1.20.0"

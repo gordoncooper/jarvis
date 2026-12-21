@@ -623,6 +623,15 @@ def test_every_core_helmrelease_puts_back_a_hand_edit() -> None:
     assert releases == dict.fromkeys(names, {"mode": "enabled"})
 
 
+def test_the_operators_release_retries_a_failed_takeover() -> None:
+    """The role's Helm install leaves a release, so helm-controller's first action on the operator is an upgrade with
+    nothing to roll back to: a failed one rolls back and stalls (MissingRollbackTarget), or a failed install uninstalls
+    the operator (the contract's Bootstrap row)."""
+    spec = _release()["HelmRelease"]
+    retry = {"strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
+    assert (spec["install"], spec["upgrade"]) == (retry, retry)
+
+
 def _chart(image: str = "operator", **annotations: str) -> dict[str, dict]:
     """Some of the operator chart's objects, by API path, one of them cluster-wide, each with annotations."""
     labels = {"app.kubernetes.io/name": "flux-operator", "app.kubernetes.io/instance": "flux-operator"}

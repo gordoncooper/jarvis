@@ -150,10 +150,11 @@ jobs:
           }
           # shellcheck disable=SC2086
           reconcile ${releases}
-          [[ -z "$(drifted '')" ]] || fail "a core chart drifted on a new cluster: $(drifted '')"
+          drift="$(drifted '')"
+          [[ -z "${drift}" ]] || fail "a core chart drifted on a new cluster: ${drift}"
           # The role installed the operator with the Helm CLI; drift detection takes the CLI's fields (--override-manager=helm).
-          held="$(kubectl get deployment,service,serviceaccount,clusterrole,clusterrolebinding -A -l app.kubernetes.io/instance=flux-operator \
-            -o json --show-managed-fields | jq -r '[.items[] | select([.metadata.managedFields[].manager] | index("helm")) | .metadata.name] | join(" ")')"
+          objects="$(helm get manifest flux-operator -n flux-system | kubectl -n flux-system get -f - -o json --show-managed-fields)"
+          held="$(jq -r '[(.items // [.])[] | select([(.metadata.managedFields // [])[].manager] | index("helm")) | "\(.kind)/\(.metadata.name)"] | join(" ")' <<< "${objects}")"
           [[ -z "${held}" ]] || fail "the Helm CLI still holds fields of the operator's ${held}"
           kubectl -n platform-cert-manager scale deployment cert-manager-cainjector --replicas=2
           reconcile cert-manager
@@ -163,7 +164,7 @@ jobs:
           # The correcting reconcile leaves Drifted true and Ready unknown; the next, seconds later, settles both.
           kubectl -n flux-system wait helmrelease cert-manager --for=condition=Drifted=false --timeout=2m
           kubectl -n flux-system wait helmrelease cert-manager --for=condition=Ready --timeout=2m
-          echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's fields helm-controller's alone; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
+          echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's $(jq '.items | length' <<< "${objects}") objects helm-controller's alone; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
       # At the address the env sealed (ci/tests/sample.py, OFFSITE_TARGET), with no login.
