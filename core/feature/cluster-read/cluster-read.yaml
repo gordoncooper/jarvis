@@ -107,17 +107,6 @@ subjects:
     name: cluster-read
     namespace: platform-cluster-read
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: cluster-read-config
-  namespace: platform-cluster-read
-data:
-  cluster_name: "${cluster_read_env:=cluster}"
-  poll_interval_seconds: "${poll_interval_seconds:=300}s"
-  metrics_interval_seconds: "${metrics_interval_seconds:=15}s"
-  lab_b64: "${cluster_read_lab_b64:=}"
----
 # Deny all ingress by default; app-hosting's provide grant opens each caller's namespace.
 # Allow egress only to DNS, kube-apiserver (443/6443) and node kubelets (10250).
 apiVersion: networking.k8s.io/v1
@@ -179,28 +168,6 @@ spec:
           image: python:3.15.2-alpine3.23@sha256:32f06114a111c2467804d06194c5584f16804a78cfaf427fb1fcbb0b3391d0f1
           imagePullPolicy: IfNotPresent
           command: [python3, -u, /code/server.py]
-          env:
-            - name: CLUSTER_NAME
-              valueFrom:
-                configMapKeyRef:
-                  name: cluster-read-config
-                  key: cluster_name
-            - name: POLL_INTERVAL_SECONDS
-              valueFrom:
-                configMapKeyRef:
-                  name: cluster-read-config
-                  key: poll_interval_seconds
-            - name: METRICS_INTERVAL_SECONDS
-              valueFrom:
-                configMapKeyRef:
-                  name: cluster-read-config
-                  key: metrics_interval_seconds
-            - name: LAB_B64
-              valueFrom:
-                configMapKeyRef:
-                  name: cluster-read-config
-                  key: lab_b64
-                  optional: true
           ports:
             - name: http
               containerPort: 8080

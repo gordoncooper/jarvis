@@ -7,7 +7,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
-- Opt-in feature `cluster-read` (`core/feature/cluster-read/`): read-only cached cluster topology (`GET /cluster`, optional `GET /lab`) and live kubelet node/pod telemetry (`GET /metrics` SSE) exposed to hosted apps via `provide <need> cluster-read:http`.
+- Opt-in feature `cluster-read` (`core/feature/cluster-read/`): read-only cached cluster topology (`GET /cluster`) and raw kubelet node/pod stats (`GET /stats`) exposed to hosted apps via `provide <need> cluster-read:http`.
 
 ## v0.12.0
 

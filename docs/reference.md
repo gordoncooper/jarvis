@@ -86,13 +86,3 @@ App hosting's settings and the hosted apps an env runs, read while switches.yaml
 | `resources` | no | object |  | The cap on the app's namespace: its summed CPU and memory requests, and its summed limits, a rollout's extra pod and a backup's mover included. Default: the app file's resources, or 500m CPU and 512Mi; an app whose file asks for more needs this line. |
 | `values` | no | object |  | Values for the app's chart, laid over the app file's own; only for an app whose file names a chart. They read the app's variables, which render fills, and jarvis validate renders the chart with them against core's app rules. |
 | `version` | yes | string |  | The app's release: v&lt;x.y.z&gt;, the apps repository's tag &lt;app&gt;/v&lt;x.y.z&gt;. The env runs the commit that tag named when jarvis render read it, until this moves. |
-
-## `values/cluster-read.yaml`
-
-The cluster-read feature's settings, read while switches.yaml lists cluster-read. The file is optional: with none, every key takes its default.
-
-| Key | Required | Type | Default | Meaning |
-| --- | --- | --- | --- | --- |
-| `lab` | no | object |  | Optional jarvis.lab/1 physical layout (devices and switch cabling) served at GET /lab for visualizers; omit for 404. |
-| `metrics_interval_seconds` | no | integer | `15` | How often cluster-read polls kubelet /stats/summary across nodes for live telemetry and the 5-minute ring buffer, in seconds. |
-| `poll_interval_seconds` | no | integer | `300` | How often cluster-read refreshes its cached Kubernetes object snapshot, in seconds. |

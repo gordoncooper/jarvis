@@ -1,8 +1,7 @@
-"""Tests for core/feature/cluster-read: RBAC safety, server endpoints, telemetry math, and env render/provide."""
+"""Tests for core/feature/cluster-read: RBAC safety, raw /cluster and /stats endpoints, and feature provide wiring."""
 
 from __future__ import annotations
 
-import base64
 import gzip
 import importlib.util
 import json
@@ -36,11 +35,10 @@ def _load_server_module() -> Any:
 class _FakeClient:
     """In-memory stand-in for KubeClient returning canned cluster objects and kubelet stats."""
 
-    def __init__(self, items: list[dict[str, Any]], stats_seq: list[dict[str, dict[str, Any]]]) -> None:
+    def __init__(self, items: list[dict[str, Any]], stats: dict[str, dict[str, Any]]) -> None:
         self.items = items
-        self.stats_seq = stats_seq
+        self.stats = stats
         self.cluster_calls = 0
-        self.metrics_calls = 0
 
     def fetch_cluster_items(self) -> list[dict[str, Any]]:
         self.cluster_calls += 1
@@ -48,8 +46,7 @@ class _FakeClient:
 
     def fetch_node_stats(self, ip: str, timeout: float = 5.0) -> dict[str, Any] | None:
         del timeout
-        idx = min(self.metrics_calls, len(self.stats_seq) - 1)
-        return self.stats_seq[idx].get(ip)
+        return self.stats.get(ip)
 
 
 def test_rbac_is_strictly_read_only_and_never_reads_secrets() -> None:
@@ -91,21 +88,8 @@ def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
     assert clean["metadata"]["annotations"] == {"keep": "yes"}
 
 
-def test_telemetry_rates_gpus_pods_and_unmanaged_switch_derivation() -> None:
+def test_raw_stats_includes_kubelet_counters_pods_and_gpu_inventory() -> None:
     srv = _load_server_module()
-    lab = {
-        "schema": "jarvis.lab/1",
-        "name": "home",
-        "arrangement": "shelf-on-edge",
-        "devices": [
-            {"key": "node1", "model": "minipc-1l", "node": {"ip": "192.0.2.11"}},
-            {"key": "sw1", "model": "switch-8x2g5", "capacityGbps": 20},
-        ],
-        "links": [
-            {"kind": "eth", "a": ["node1", "eth0"], "b": ["sw1", "port_1"], "speed": "2.5g"},
-            {"kind": "wan", "a": ["sw1", "port_8"], "peer": "Router / LAN", "speed": "1g"},
-        ],
-    }
     items = [
         {
             "apiVersion": "v1",
@@ -137,91 +121,55 @@ def test_telemetry_rates_gpus_pods_and_unmanaged_switch_derivation() -> None:
             },
         },
     ]
-    stats_t1 = {
+    stats = {
         "192.0.2.11": {
             "node": {
-                "cpu": {"time": "2026-01-01T00:00:00Z", "usageCoreNanoSeconds": 10_000_000_000},
+                "cpu": {"time": "2026-01-01T00:00:00Z", "usageCoreNanoSeconds": 10_000_000_000, "usageNanoCores": 500_000_000},
                 "memory": {"workingSetBytes": 8 * 1024**3},
                 "fs": {"usedBytes": 20 * 1024**3, "capacityBytes": 100 * 1024**3},
-                "network": {
-                    "interfaces": [
-                        {"name": "eno1", "rxBytes": 1_000_000, "txBytes": 500_000},
-                        {"name": "flannel.1", "rxBytes": 100_000, "txBytes": 100_000},
-                        {"name": "cni0", "rxBytes": 9_000_000, "txBytes": 9_000_000},
-                    ]
-                },
+                "network": {"interfaces": [{"name": "eno1", "rxBytes": 1_000_000, "txBytes": 500_000}]},
             },
             "pods": [
                 {
                     "podRef": {"namespace": "app-myapp", "name": "myapp-0"},
-                    "cpu": {"time": "2026-01-01T00:00:00Z", "usageCoreNanoSeconds": 1_000_000_000},
+                    "cpu": {"time": "2026-01-01T00:00:00Z", "usageCoreNanoSeconds": 1_000_000_000, "usageNanoCores": 50_000_000},
                     "memory": {"workingSetBytes": 256 * 1024**2},
                     "network": {"rxBytes": 100_000, "txBytes": 50_000},
                 }
             ],
         }
     }
-    stats_t2 = {
-        "192.0.2.11": {
-            "node": {
-                "cpu": {"time": "2026-01-01T00:00:10Z", "usageCoreNanoSeconds": 30_000_000_000},
-                "memory": {"workingSetBytes": 8 * 1024**3},
-                "fs": {"usedBytes": 20 * 1024**3, "capacityBytes": 100 * 1024**3},
-                "network": {
-                    "interfaces": [
-                        {"name": "eno1", "rxBytes": 126_000_000, "txBytes": 125_500_000},
-                        {"name": "flannel.1", "rxBytes": 12_600_000, "txBytes": 12_600_000},
-                        {"name": "cni0", "rxBytes": 99_000_000, "txBytes": 99_000_000},
-                    ]
-                },
-            },
-            "pods": [
-                {
-                    "podRef": {"namespace": "app-myapp", "name": "myapp-0"},
-                    "cpu": {"time": "2026-01-01T00:00:10Z", "usageCoreNanoSeconds": 3_000_000_000},
-                    "memory": {"workingSetBytes": 256 * 1024**2},
-                    "network": {"rxBytes": 225_000, "txBytes": 175_000},
-                }
-            ],
-        }
-    }
 
-    client = _FakeClient(items, [stats_t1, stats_t2])
-    state = srv.ClusterState(client, cluster_name="home", poll_interval=300, metrics_interval=10, lab=lab)
+    state = srv.ClusterState(_FakeClient(items, stats))
     state.poll_cluster()
-    state.poll_metrics()
-    client.metrics_calls = 1
-    sample = state.poll_metrics()
+    sample = state.poll_stats()
 
-    node = sample["dev"]["node1"]
-    assert node["cpu"] == 50.0  # 20 core-s / (10s * 4 cores)
-    assert node["mem"] == 50.0
-    assert node["disk"] == 20.0
-    assert node["rx"] == 0.1  # 125MB * 8 / 10s = 0.1 Gb/s
-    assert node["tx"] == 0.1
-    assert node["temp"] is None
-    assert node["w"] is None
-    assert node["gpu"] is True
-    assert node["gpus"][0]["product"] == "Test GPU 16GB"
-    assert sample["totals"]["ew"] == 0.02  # 25MB flannel * 8 / 10s
-    assert sample["pods"]["app-myapp/myapp-0"] == {"cpu_m": 200.0, "mem_mi": 256.0, "rx_kbps": 100.0, "tx_kbps": 100.0}
+    node = sample["nodes"]["node1"]
+    assert node["ip"] == "192.0.2.11"
+    assert node["ready"] is True
+    assert node["cores"] == 4.0
+    assert node["memBytes"] == 16 * 1024**3
+    assert node["cpuNanoSeconds"] == 10_000_000_000
+    assert node["memWorkingSetBytes"] == 8 * 1024**3
+    assert node["interfaces"] == [{"name": "eno1", "rxBytes": 1_000_000, "txBytes": 500_000}]
+    assert node["gpus"] == [{"product": "Test GPU 16GB", "memory": "16384Mi", "driver": "580.1.0"}]
 
-    sw = sample["dev"]["sw1"]
-    assert sw["ports"]["1"] == {"link": "2.5g", "util": 0.08, "peer": "node1"}
-    assert sw["tput"] == 1.0  # 0.2 Gb/s / 20 Gbps
+    pod = sample["pods"]["app-myapp/myapp-0"]
+    assert pod["node"] == "node1"
+    assert pod["memWorkingSetBytes"] == 256 * 1024**2
+    assert pod["rxBytes"] == 100_000
 
 
-def test_http_endpoints_etag_gzip_lab_and_refresh_cooldown() -> None:
+def test_http_endpoints_etag_gzip_and_refresh_cooldown() -> None:
     srv = _load_server_module()
-    client = _FakeClient([{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default"}}], [{}])
-    state = srv.ClusterState(client, cluster_name="home", poll_interval=300, metrics_interval=15, lab=None)
+    client = _FakeClient([{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default"}}], {})
+    state = srv.ClusterState(client)
     state.poll_cluster()
-    state.poll_metrics()
+    state.poll_stats()
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), srv.make_handler(state))
     port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/healthz") as resp:
@@ -230,57 +178,30 @@ def test_http_endpoints_etag_gzip_lab_and_refresh_cooldown() -> None:
             assert health["ready"] is True
             assert health["items"] == 1
 
-        req = urllib.request.Request(f"{base}/cluster", headers={"Accept-Encoding": "gzip"})
-        with urllib.request.urlopen(req) as resp:
-            assert resp.headers.get("Content-Encoding") == "gzip"
-            etag = resp.headers.get("ETag")
-            assert etag
-            body = json.loads(gzip.decompress(resp.read()))
-            assert body["name"] == "home"
-            assert body["ttlSeconds"] == 300
-            assert len(body["items"]) == 1
+        for endpoint in ("/cluster", "/stats"):
+            req = urllib.request.Request(f"{base}{endpoint}", headers={"Accept-Encoding": "gzip"})
+            with urllib.request.urlopen(req) as resp:
+                assert resp.headers.get("Content-Encoding") == "gzip"
+                etag = resp.headers.get("ETag")
+                assert etag
+                body = json.loads(gzip.decompress(resp.read()))
+                assert isinstance(body, dict)
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(urllib.request.Request(f"{base}{endpoint}", headers={"If-None-Match": etag}))
+            assert exc.value.code == 304
 
-        req_304 = urllib.request.Request(f"{base}/cluster", headers={"If-None-Match": etag})
-        with pytest.raises(urllib.error.HTTPError) as exc:
-            urllib.request.urlopen(req_304)
-        assert exc.value.code == 304
-
-        # Rate-limited refresh within cooldown does not trigger a second poll.
         with urllib.request.urlopen(f"{base}/cluster?refresh=1"):
             pass
         assert client.cluster_calls == 1
-
-        # No lab layout -> 404.
-        with pytest.raises(urllib.error.HTTPError) as exc:
-            urllib.request.urlopen(f"{base}/lab")
-        assert exc.value.code == 404
     finally:
         server.shutdown()
         server.server_close()
 
 
-def test_feature_provides_port_and_renders_lab_substitute(tmp_path: Path) -> None:
-    assert "cluster-read" in _features.known()
-    env_dir = tmp_path / "home"
-    (env_dir / "values").mkdir(parents=True)
-    lab = {
-        "schema": "jarvis.lab/1",
-        "name": "home",
-        "arrangement": "shelf-on-edge",
-        "devices": [{"key": "node1", "model": "minipc-1l", "node": {"ip": "192.0.2.11"}}],
-        "links": [],
-    }
-    (env_dir / "values" / "cluster-read.yaml").write_text(
-        yaml.safe_dump({"poll_interval_seconds": 120, "metrics_interval_seconds": 10, "lab": lab}),
-        encoding="utf-8",
-    )
-    rendered = _features.rendered(env_dir, ["cluster-read"], {})
-    assert rendered.substitute["poll_interval_seconds"] == "120"
-    assert rendered.substitute["metrics_interval_seconds"] == "10"
-    assert rendered.substitute["cluster_read_env"] == "home"
-    assert json.loads(base64.b64decode(rendered.substitute["cluster_read_lab_b64"])) == lab
+def test_feature_provides_port_and_sample_validates(tmp_path: Path) -> None:
+    from ci.tests import sample
 
-    # Verify app-hosting's Providers resolves cluster-read:http from the feature's kustomize build.
+    assert "cluster-read" in _features.known()
     resolver = _apps.Providers({}, lambda _: [], {"cluster-read": _features.ROWS["cluster-read"].provides}, _features.objects)
     port = resolver.port("cluster-read", "http")
     assert isinstance(port, _apps.Port)
@@ -289,10 +210,6 @@ def test_feature_provides_port_and_renders_lab_substitute(tmp_path: Path) -> Non
     assert port.port == 8080
     assert port.target == 8080
     assert resolver.address("cluster-read", "http") == "cluster-read.platform-cluster-read.svc.cluster.local:8080"
-
-
-def test_sample_instance_validates_with_cluster_read_enabled(tmp_path: Path) -> None:
-    from ci.tests import sample
 
     repo = tmp_path / "instance"
     sample.build(repo, features=("cluster-read",))
