@@ -614,6 +614,15 @@ def _release() -> dict[str, dict]:
     return {doc["kind"]: doc["spec"] for name in ("oci-repository.yaml", "helmrelease.yaml") for doc in yaml_docs(folder / name)}
 
 
+def test_every_core_helmrelease_puts_back_a_hand_edit() -> None:
+    """A field a core chart sets, edited by hand, stays edited, since its HelmRelease doesn't correct drift (the
+    contract's Drift correction row)."""
+    releases = {doc["metadata"]["name"]: doc["spec"].get("driftDetection") for path in sorted((REPO_ROOT / "core").rglob("*.yaml"))
+                for doc in yaml_docs(path) if doc.get("kind") == "HelmRelease"}  # fmt: skip
+    names = ("cert-manager", "dra-driver-nvidia-gpu", "flux-operator", "k8s-gateway", "kyverno", "volsync")
+    assert releases == dict.fromkeys(names, {"mode": "enabled"})
+
+
 def _chart(image: str = "operator", **annotations: str) -> dict[str, dict]:
     """Some of the operator chart's objects, by API path, one of them cluster-wide, each with annotations."""
     labels = {"app.kubernetes.io/name": "flux-operator", "app.kubernetes.io/instance": "flux-operator"}

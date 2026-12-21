@@ -47,6 +47,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
+- Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
+  field its chart sets, changed by hand.
 - `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
   as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
   movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
@@ -63,6 +65,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Upgrading
 
+- A field a core chart sets, changed by hand, is put back at its HelmRelease's next reconcile.
 - `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
   the move starts with `network-hold`, whose image each node pulls once.
 - An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.

@@ -125,6 +125,43 @@ jobs:
       - name: Wait for every Kustomization and HelmRelease
         run: ci/e2e/cluster wait
 
+      # Drift correction would fight a controller that changes its own chart's objects: none may report drift here.
+      - name: Core's charts report no drift, and a hand edit to one is put back
+        if: ${{ !matrix.rebuild }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          releases="$(kubectl -n flux-system get helmreleases -o json | jq -r '.items[] | select(.spec.driftDetection.mode == "enabled") | .metadata.name')"
+          [[ "${releases}" == *cert-manager* ]] || fail "cert-manager's HelmRelease corrects no drift"
+          reconcile() {
+            local asked name
+            asked="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+            for name in "$@"; do kubectl -n flux-system annotate helmrelease "${name}" --overwrite "reconcile.fluxcd.io/requestedAt=${asked}" >/dev/null; done
+            for name in "$@"; do kubectl -n flux-system wait helmrelease "${name}" --timeout=5m --for=jsonpath='{.status.lastHandledReconcileAt}'="${asked}" >/dev/null; done
+          }
+          drifted() {
+            kubectl -n flux-system get events --field-selector "involvedObject.kind=HelmRelease,reason=DriftDetected$1" \
+              -o jsonpath='{range .items[*]}{.involvedObject.name}: {.message}{"\n"}{end}'
+          }
+          # shellcheck disable=SC2086
+          reconcile ${releases}
+          drift="$(drifted '')"
+          [[ -z "${drift}" ]] || fail "a core chart drifted on a new cluster: ${drift}"
+          # The role applies the operator's chart as helm-controller, which then installs it: the Helm CLI holds none of its fields.
+          objects="$(helm get manifest flux-operator -n flux-system | kubectl -n flux-system get -f - -o json --show-managed-fields)"
+          held="$(jq -r '[(.items // [.])[] | select([(.metadata.managedFields // [])[].manager] | index("helm")) | "\(.kind)/\(.metadata.name)"] | join(" ")' <<< "${objects}")"
+          [[ -z "${held}" ]] || fail "the Helm CLI still holds fields of the operator's ${held}"
+          kubectl -n platform-cert-manager scale deployment cert-manager-cainjector --replicas=2
+          reconcile cert-manager
+          [[ "$(kubectl -n platform-cert-manager get deployment cert-manager-cainjector -o jsonpath='{.spec.replicas}')" == 1 ]] \
+            || fail "helm-controller left a hand edit to cert-manager-cainjector"
+          [[ -n "$(drifted ',involvedObject.name=cert-manager')" ]] || fail "no DriftDetected event for the hand edit"
+          # The correcting reconcile leaves Drifted true and Ready unknown; the next, seconds later, settles both.
+          kubectl -n flux-system wait helmrelease cert-manager --for=condition=Drifted=false --timeout=2m
+          kubectl -n flux-system wait helmrelease cert-manager --for=condition=Ready --timeout=2m
+          echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's $(jq '.items | length' <<< "${objects}") objects helm-controller's alone; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+
       # At the address the env sealed (ci/tests/sample.py, OFFSITE_TARGET), with no login.
       - name: The off-host copy's target runs in the cluster
         if: matrix.features == 'all'
