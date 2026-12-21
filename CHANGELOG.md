@@ -38,9 +38,17 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   `app-<name>` by its wiring, which decrypts only for an app that has one. `jarvis encrypt` marks each Secret it seals
   `kustomize.toolkit.fluxcd.io/substitute: disabled`, and `validate` fails an app's file in another namespace. After
   re-sealing one, restart the pods that read it.
+- `jarvis restore --node <node>` makes again a claim whose volume's node is gone, and restores into it there: once its
+  writers stop, it deletes the claim, waits for Kyverno to delete what it made from it, makes it again from its own spec
+  (under field manager `jarvis-restore`) and restores from the latest backup. Without `--node` it stops first, naming the
+  old node. `--namespace` takes only the claims whose node is gone, the unbound ones, and those a stopped run made again
+  (annotation `restore.jarvis.io/remade`, removed once restored), so the same command finishes a stopped run; it leaves
+  the namespace's other claims as they are. A `backup: none` claim is only made again, and binds where its pod next runs.
 
 ### Changed
 
+- Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
+  field its chart sets, changed by hand.
 - `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
   as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
   movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
@@ -51,9 +59,13 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   come from render.
 - A run of the apps checkout no longer leaves its pinned view in the temporary folder.
 - The app check's failure ends saying each policy reports its first refusal per object.
+- The off-host copy skips, with a `SKIP` line, an app repository whose app has no registered credential (a removed
+  app's), where it failed every night, and `jarvis drill`'s repository. Its probe's failure says a refused login reads the same as an
+  unreachable target.
 
 ### Upgrading
 
+- A field a core chart sets, changed by hand, is put back at its HelmRelease's next reconcile.
 - `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
   the move starts with `network-hold`, whose image each node pulls once.
 - An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.
