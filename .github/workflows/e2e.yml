@@ -702,18 +702,18 @@ jobs:
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
           [[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
           back "deleted"
-          # Its node gone: a volume made as local-path makes one, pinned to node e2e-gone, which never existed, and the
-          # claim bound to it. restore refuses until --node names where to make the claim again, then restores into it.
+          # Its node gone: a volume made as local-path makes one, pinned to node e2e-gone, which never existed, reserved
+          # for the claim, which binds to it. restore refuses until --node names where to make the claim again there.
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":true}}'
           kubectl -n app-notes scale deployment notes --replicas=0
           kubectl -n app-notes get pvc data -o json | jq '{apiVersion, kind,
             metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: (.metadata.labels // {}),
               annotations: ((.metadata.annotations // {}) | with_entries(select(.key | test("^(pv|volume)\\.(beta\\.)?kubernetes\\.io/") | not)))},
-            spec: (.spec | .volumeName = "e2e-gone-data")}' > "${RUNNER_TEMP}/claim.json"
+            spec: (.spec | del(.volumeName))}' > "${RUNNER_TEMP}/claim.json"
           kubectl -n app-notes delete pvc data --wait --timeout=5m
           # Kyverno makes a claim's Secret and source only once those it made from the claim before are gone.
           kubectl -n app-notes wait --for=delete secret/restic-data replicationsource/data --timeout=2m
-          jq '{apiVersion: "v1", kind: "PersistentVolume", metadata: {name: .spec.volumeName,
+          jq '{apiVersion: "v1", kind: "PersistentVolume", metadata: {name: "e2e-gone-data",
               annotations: {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path", "local.path.provisioner/selected-node": "e2e-gone"}},
             spec: {capacity: .spec.resources.requests, accessModes: .spec.accessModes, storageClassName: .spec.storageClassName,
               persistentVolumeReclaimPolicy: "Delete", volumeMode: "Filesystem", local: {path: "/var/lib/rancher/k3s/storage/e2e-gone-data"},
