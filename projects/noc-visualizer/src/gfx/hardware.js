@@ -30,7 +30,7 @@ export async function createHardware(parent, store, { layout: L, scale, at }) {
   const group = new THREE.Group(); parent.add(group);
   const models = [...new Set(L.devices.map((d) => d.model))];
   const bases = Object.fromEntries(await Promise.all(models.map(async (m) => [m, await dropIn(m)])));
-  const nodes = L.devices.filter((d) => isNodeModel(d.model)), sws = L.devices.filter((d) => isSwitchModel(d.model));
+  const nodes = L.devices.filter((d) => isNodeModel(d.model)), sws = L.devices.filter((d) => isSwitchModel(d.model)), N = nodes.length;
   const DEV = L.devices.map((d) => {
     const kind = isNodeModel(d.model) ? 'node' : 'switch';
     const dv = { key: d.key, model: d.model, layout: d, d: bases[d.model].clone(), kind };
