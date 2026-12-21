@@ -8,9 +8,9 @@ A read-only in-cluster HTTP service that caches raw cluster topology and kubelet
 | --- | --- |
 | Namespace `platform-cluster-read` | Layer `feature`, Pod Security `restricted`, default-deny ingress `NetworkPolicy` |
 | Deployment and Service `cluster-read` | ClusterIP on port `8080`, exposed as named port `http` (`provide <need> cluster-read:http`) |
-| `GET /cluster` | Cached, gzipped `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`) and rate-limited `?refresh=1`; refreshed every 5 minutes; never reads Secrets |
-| `GET /stats` | Cached, gzipped raw kubelet `/stats/summary` counters per node and pod plus `ResourceSlice` GPU inventory, with `ETag` (`304`); refreshed every 15 seconds |
-| `GET /healthz` | Readiness and liveness probe endpoint (`200 {"ok": true, ...}`) |
+| `GET /cluster` | Cached, gzipped `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`, `Cache-Control: no-cache`) and rate-limited `?refresh=1`; refreshed every 5 minutes; never reads Secrets |
+| `GET /stats` | Cached, gzipped raw kubelet `/stats/summary` counters per node and pod (refreshed every 15 seconds), combined with the node list (`ip`, `ready`, `cores`, `memBytes`) and `ResourceSlice` GPU inventory from the 5-minute `/cluster` snapshot; `ETag` (`304`, `Cache-Control: no-cache`) |
+| `GET /healthz` | Readiness endpoint: `200` while `/cluster` polls are succeeding and fresh, `503` before the first poll or when stale |
 
 ## Expects
 
@@ -24,7 +24,7 @@ A read-only in-cluster HTTP service that caches raw cluster topology and kubelet
 | Check | Pass |
 | --- | --- |
 | Kustomization `features` | Ready (`jarvis verify`'s `Flux Ready`) |
-| Deployment `platform-cluster-read/cluster-read` | Ready (`/healthz` on `8080`, checked by `jarvis verify`'s `core workloads available`) |
+| Deployment `platform-cluster-read/cluster-read` | Ready (`/healthz` `200` on `8080`, checked by `jarvis verify`'s `core workloads available`) |
 
 ## Turn it on
 
@@ -39,4 +39,5 @@ Remove any `provide ... cluster-read:http` grant from `values/apps.yaml`, take `
 ## Limits
 
 - Read-only RBAC grants `get`/`list` on cluster topology kinds, `get` on `nodes/stats`, and `get` on `kube-system` ConfigMaps `coredns` and `coredns-custom`; `secrets`, `nodes/proxy`, `pods/exec`, `pods/log` and write verbs are never granted.
-- `/stats` reports only what Kubernetes and kubelet expose (CPU, memory, filesystem, network interface byte counters, and DRA GPU inventory), not host hardware sensors or switch state.
+- `/cluster` returns every listed kind across all namespaces (including pod environment values, `HelmRelease` values, events, and webhook configs; only Secrets are excluded). Grant `cluster-read:http` only to apps trusted with that cluster-wide view.
+- `/stats` reports only what Kubernetes and kubelet expose (CPU, memory, filesystem, network interface byte counters, and DRA GPU inventory), not host hardware sensors or switch state. When a node's kubelet does not answer a poll, its counter fields are omitted rather than zeroed.

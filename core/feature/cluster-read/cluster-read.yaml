@@ -12,7 +12,6 @@ metadata:
   name: cluster-read
   namespace: platform-cluster-read
 ---
-# Strictly read-only: no Secrets, no nodes/proxy, no pods/exec or pods/log, no write verbs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -81,7 +80,6 @@ subjects:
     name: cluster-read
     namespace: platform-cluster-read
 ---
-# CoreDNS ConfigMaps only, scoped to kube-system (never cluster-wide ConfigMaps).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -108,7 +106,8 @@ subjects:
     namespace: platform-cluster-read
 ---
 # Deny all ingress by default; app-hosting's provide grant opens each caller's namespace.
-# Allow egress only to DNS, kube-apiserver (443/6443) and node kubelets (10250).
+# Allow egress to any address on 443, 6443 and 10250 because the API server and node kubelet
+# addresses differ per env (the server dials IPs directly and needs no DNS egress).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -121,18 +120,6 @@ spec:
     - Egress
   ingress: []
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - port: 53
-          protocol: UDP
-        - port: 53
-          protocol: TCP
     - ports:
         - port: 443
           protocol: TCP
@@ -179,8 +166,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
-            httpGet:
-              path: /healthz
+            tcpSocket:
               port: http
             periodSeconds: 30
             timeoutSeconds: 5
@@ -190,7 +176,7 @@ spec:
               cpu: 25m
               memory: 64Mi
             limits:
-              memory: 128Mi
+              memory: 256Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
