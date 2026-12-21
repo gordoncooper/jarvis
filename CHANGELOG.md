@@ -43,8 +43,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   (under field manager `jarvis-restore`) and restores from the latest backup. Without `--node` it stops first, naming the
   old node. `--namespace` takes only the claims whose node is gone, the unbound ones, and those a stopped run made again
   (annotation `restore.jarvis.io/remade`, removed once restored), so the same command, after the lines a stopped run
-  prints, finishes it; it leaves
-  the namespace's other claims as they are. A `backup: none` claim is only made again, and binds where its pod next runs.
+  prints, finishes it; it leaves the namespace's other claims as they are. A `backup: none` claim is only made again,
+  and binds where its pod next runs.
 
 ### Changed
 
