@@ -41,6 +41,10 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
+- Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
+  field of its chart's objects changed by hand. helm-controller runs with `--override-manager=helm`, which takes the
+  fields the Helm CLI holds into its own, so the flux-operator role installs a new cluster's Flux Operator with the Helm
+  CLI again.
 - `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
   as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
   movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
@@ -51,10 +55,6 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   come from render.
 - A run of the apps checkout no longer leaves its pinned view in the temporary folder.
 - The app check's failure ends saying each policy reports its first refusal per object.
-- Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
-  field of its chart's objects changed by hand. helm-controller runs with `--override-manager=helm`, which takes the
-  fields the Helm CLI holds into its own, so the flux-operator role installs a new cluster's Flux Operator with the Helm
-  CLI again.
 
 ### Upgrading
 
