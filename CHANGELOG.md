@@ -7,79 +7,64 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.12.0
+
 ### Added
 
-- Each new hosted-app pod starts in core's init container `network-hold`, which waits until its NetworkPolicies are in
-  place: until kube-dns answers on 53 and not on 9153, its metrics port, which no grant opens; it fails after 60 s. Until
-  now a new pod could connect anywhere in its first fraction of a second, since k3s keeps kube-router's
-  `--netpol-default-deny` off. MutatingPolicy `app-network-hold` puts it first (not in backup movers or host-network
-  pods), and `app-file` refuses a new app pod without it, unchanged. It runs `app-grant-revoke`'s Python image at 32Mi.
-- `verify --smoke` tries kube-dns's metrics port from a new pod under default-deny in `platform-smoke`: it fails if the
-  pod still connects after 5 s, and notes a first try that got through (the network plugin's gap).
-- Copies of a hosted app: an entry in `values/apps.yaml` may name its app's folder with `app:`, and is then named
-  `<app>-<suffix>`. Each copy has its own namespace, tenant, web names, backups and `app remove`; it reads its folder at
-  its own `version`, and Flux's `nameSuffix` gives its App the copy's name. Renovate's dependency is the folder, so one PR
-  moves every copy.
-- An entry's `resources` (`cpu`, `memory`) sets its namespace's cap; render writes it as ResourceQuota `env-quota`. An app
-  whose file asks above 500m CPU or 512Mi needs the line, and an entry below the app's ask warns. `verify` fails a listed
-  app with no quota.
-- The `gpu` grant takes a floor and a node: `gpu [<n>G] [<node>]`. Render writes ResourceClaimTemplate `env-gpu` at that floor
-  (never below the app's own), `app-gpu` puts a named node's `kubernetes.io/hostname` on the app's GPU workloads, and
-  `app-grants` refuses a claimed pod elsewhere. `validate` checks the node is in the inventory, warning without the `gpu`
-  role; `verify` fails a claim on another node, and warns of a copy's claim waiting while another namespace holds a card
-  on its node.
-- An app's sources are pinned to the commit its tag names when render reads it: a moved tag reaches the cluster only
-  through a render, which `render --check` shows on the next instance PR. A chart may give a `digest` (`sha256:`), which
-  the cluster pulls in place of the version's tag.
-- A chart's values, and the env's, read the variables a `deploy/` app may (`${app_host}`, `${need_<need>}`,
-  `${lan_port_<port>}`): render substitutes them, and `validate` and the app check hold each to that set. A literal
-  `${x}` is written `$${x}`, and `$$` as `$$$$`.
-- An app's own sealed Secrets: each `secrets/app-<name>/*.sops.yaml` but its backup credential is applied in
-  `app-<name>` by its wiring, which decrypts only for an app that has one. `jarvis encrypt` marks each Secret it seals
-  `kustomize.toolkit.fluxcd.io/substitute: disabled`, and `validate` fails an app's file in another namespace. After
-  re-sealing one, restart the pods that read it.
-- `jarvis restore --node <node>` makes again a claim whose volume's node is gone, and restores into it there: once its
-  writers stop, it deletes the claim, waits for Kyverno to delete what it made from it, makes it again from its own spec
-  (under field manager `jarvis-restore`) and restores from the latest backup. Without `--node` it stops first, naming the
-  old node. `--namespace` takes only the claims whose node is gone, the unbound ones, and those a stopped run made again
-  (annotation `restore.jarvis.io/remade`, removed once restored), so the same command, after the lines a stopped run
-  prints, finishes it; it leaves the namespace's other claims as they are. A `backup: none` claim is only made again,
-  and binds where its pod next runs.
+- **App-pod network hold:** MutatingPolicy `app-network-hold` puts core's init container `network-hold` (32Mi) first on
+  every new hosted-app pod (not backup movers or host-network pods), waiting up to 60 s until its NetworkPolicies take
+  effect (kube-dns answers on 53 and refuses metrics port 9153); `app-file` refuses new app pods without it, and
+  `verify --smoke` checks default-deny on 9153.
+- **Hosted-app copies, sizing and GPU placement:** an entry in `values/apps.yaml` may name its app's folder with `app:`
+  (entry key `<app>-<suffix>`) to run an independent copy with its own namespace, web names and backups. An entry's
+  `resources` (`cpu`, `memory`) writes ResourceQuota `env-quota` (required when an app asks above 500m CPU or 512Mi
+  memory). A `gpu` grant now accepts an optional memory floor and node (`gpu [<n>G] [<node>]`), writing
+  ResourceClaimTemplate `env-gpu` and pinning GPU workloads to that node.
+- **Pinned app commits, chart digests, chart variables and app-owned sealed Secrets:** `jarvis render` pins each app's
+  sources to its tag's commit; `spec.chart.digest` (`sha256:`) pins a chart by OCI digest; chart `values` (in `app.yaml`
+  and `values/apps.yaml`) now substitute `${app_host}`, `${need_<need>}` and `${lan_port_<port>}` (escape literal `${x}`
+  as `$${x}` and `$$` as `$$$$`); and `secrets/app-<name>/*.sops.yaml` (apart from its backup credential) is decrypted
+  and applied into `app-<name>` by its wiring.
+- **Restore onto another node:** `jarvis restore --node <node>` remakes a PVC whose volume's node is gone (or unbound /
+  previously remade) on `<node>` and restores from the latest backup (`backup: none` claims are only remade).
 
 ### Changed
 
-- Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
-  field its chart sets, changed by hand.
-- `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
-  as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
-  movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
-  the apps rest-server.
-- The grant reconciler's account writes only by dry run (ValidatingAdmissionPolicy `app-grant-revoke`); it still
-  deletes.
-- `app-derive` no longer makes the quota `app` or the claim templates `gpu` and `gpu-<n>g`: `env-quota` and `env-gpu`
-  come from render.
-- A run of the apps checkout no longer leaves its pinned view in the temporary folder.
-- The app check's failure ends saying each policy reports its first refusal per object.
-- The off-host copy skips, with a `SKIP` line, an app repository whose app has no registered credential (a removed
-  app's), where it failed every night, and `jarvis drill`'s repository. Its probe's failure says a refused login reads the same as an
-  unreachable target.
+- Core's HelmReleases enable drift correction (`driftDetection: enabled`), reverting hand-edited chart fields on their
+  30-minute reconcile.
+- `app-file` refuses app pods or workloads that read a declared volume's `restic-<claim>` Secret or carry
+  `app.kubernetes.io/created-by: volsync`; NetworkPolicy `env-backups` limits rest-server access to movers, and
+  `app-grant-revoke`'s account writes only by dry run.
+- `env-quota` and `env-gpu` come from `jarvis render` instead of `app-derive`.
+- Off-host backup copies skip removed apps' repositories and `jarvis drill`'s repository with a `SKIP` line; `cert-manager`
+  moves to `v1.22.0`; app-check notes that each policy reports its first refusal per object.
 
 ### Upgrading
 
-- A field a core chart sets, changed by hand, is put back at its HelmRelease's next reconcile.
-- `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
-  the move starts with `network-hold`, whose image each node pulls once.
-- An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.
-- An entry with one copy changes nothing but its quota's and claim template's names. An app whose file asks above 500m
-  CPU or 512Mi fails `validate` until its entry sets `resources`, the line the failure names. A `gpu` grant may now add a
-  floor and a node. Renaming an entry into a copy is a new app: its volumes start empty.
-- On the move, Kyverno deletes each app's old quota `app` and template `gpu` or `gpu-<n>g`. If Kyverno restarts in the
-  same minutes, one can stay: `kubectl get resourcequota -A --field-selector metadata.name=app` then lists it, and
-  deleting it is safe. A chart app with a `gpu` ask names the old template until helm-controller next upgrades it:
-  `flux reconcile helmrelease -n flux-system app-<name> --force` does that now.
-- `jarvis render` pins each app's sources to its tag's commit, so an env's first render on this release changes every
-  app's wiring. A chart's values, and an env's `values` for a chart app, holding a literal `${…}` or `$$` now write it
-  `$${…}` or `$$$$`.
+Before `jarvis render` and `jarvis validate`:
+
+- **App `resources` and `gpu` grants (`values/apps.yaml`):** any listed app whose `app.yaml` asks above `500m` CPU or
+  `512Mi` memory (such as a model server) fails `jarvis validate` until its entry sets `resources: {cpu: ..., memory: ...}`
+  (the failure prints the exact line). A `gpu` grant keeps working as `gpu` or may now add a floor and/or node:
+  `gpu [<n>G] [<node>]` (floor at or above the app's ask). Renaming an entry into a copy (`<app>-<suffix>` with `app:`)
+  creates a new namespace with empty volumes.
+- **Literal `${…}` / `$$` in chart values:** escape any literal `${…}` as `$${…}` and `$$` as `$$$$` in chart `values`
+  (`app.yaml` and `values/apps.yaml`).
+- **First render:** `jarvis render` adds `cluster_dns_ip` to `features` and pins each listed app's sources to its tag's
+  commit, updating every app's wiring.
+
+On the cluster during and after `jarvis up`:
+
+- **Chart apps with a `gpu` ask:** Kyverno removes each app's old `app` ResourceQuota and `gpu` / `gpu-<n>g`
+  ResourceClaimTemplate (replaced by `env-quota` and `env-gpu`). A chart app with a `gpu` ask still names the old
+  template until `helm-controller` next upgrades it; force that reconcile right after `jarvis up` with
+  `flux reconcile helmrelease -n flux-system app-<name> --force`. If Kyverno restarts during the move and leaves an old
+  quota behind, `kubectl get resourcequota -A --field-selector metadata.name=app` lists it and deleting it is safe.
+- **Pods and drift correction:** running app pods keep running; new app pods start with `network-hold` (each node pulls
+  its image once) and are refused if they read `restic-<claim>` or carry `app.kubernetes.io/created-by: volsync`. Any
+  hand-edited field on a core HelmRelease is put back at its next reconcile.
+- **CLI:** an installed `v0.10.0` or newer CLI hands every command (including `jarvis restore --node`) to `v0.12.0` with
+  no reinstall needed.
 
 ## v0.11.1
 
