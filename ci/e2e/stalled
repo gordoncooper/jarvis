@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Exit 1, and say why, when Flux reports a stalled resource: ci/e2e/cluster's wait runs it beside kubectl wait."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+FLUX = (
+    "kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io,"
+    "ocirepositories.source.toolkit.fluxcd.io,helmrepositories.source.toolkit.fluxcd.io"
+)
+
+
+def _conditions(item: dict) -> dict[str, dict]:
+    return {condition["type"]: condition for condition in item.get("status", {}).get("conditions", [])}
+
+
+def _line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def stalled(items: list[dict]) -> list[str]:
+    """Each stalled Flux object, as kind/namespace/name: Flux's message."""
+    # Flux stalls an object by a Stalled condition, or by failing its health check early on a resource that cannot recover
+    # (a Deployment past its progress deadline).
+    found = []
+    for item in items:
+        conditions = _conditions(item)
+        ready, stall = conditions.get("Ready", {}), conditions.get("Stalled", {})
+        if stall.get("status") == "True" or "stalled resources" in ready.get("message", ""):
+            meta = item["metadata"]
+            found.append(f"{item['kind']}/{meta['namespace']}/{meta['name']}: {_line(ready.get('message') or stall.get('message', ''))}")
+    return found
+
+
+def why(pods: list[dict]) -> list[str]:
+    """Each not-ready pod's waiting reason and message, container by container; a pod that waits on nothing gives its first false condition."""
+    found = []
+    for pod in pods:
+        status = pod.get("status", {})
+        conditions = status.get("conditions", [])
+        if status.get("phase") == "Succeeded" or any(c["type"] == "Ready" and c["status"] == "True" for c in conditions):
+            continue
+        name = f"{pod['metadata']['namespace']}/{pod['metadata']['name']}"
+        waiting = [
+            f"{name}: {c['name']} waiting {w['reason']}" + (f": {_line(w['message'])}" if w.get("message") else "")
+            for c in status.get("initContainerStatuses", []) + status.get("containerStatuses", [])
+            if (w := c.get("state", {}).get("waiting"))
+        ]
+        if not waiting:
+            false = next((c for c in conditions if c["status"] == "False"), {"type": "Ready"})
+            waiting = [f"{name}: not {false['type']}" + (f", {false['reason']}" if false.get("reason") else "") + (f": {_line(false['message'])}" if false.get("message") else "")]
+        found += waiting
+    return found
+
+
+def _items(kind: str) -> list[dict]:
+    """The objects of kind in every namespace; none when kubectl answers nothing, which kubectl wait reports."""
+    done = subprocess.run(["kubectl", "get", kind, "-A", "-o", "json", "--request-timeout=30s"], capture_output=True, text=True)
+    try:
+        return json.loads(done.stdout)["items"]
+    except (ValueError, KeyError):
+        return []
+
+
+def main() -> int:
+    objects = stalled(_items(FLUX))
+    if not objects:
+        return 0
+    print("Flux reports a stalled resource:")
+    print("".join(f"  {line}\n" for line in objects), end="")
+    pods = why(_items("pods"))
+    if pods:
+        print("Pods not ready:")
+        print("".join(f"  {line}\n" for line in pods), end="")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""Which pytest files a pull request needs, from the files it changes.
+"""What a pull request runs, from the files it changes and what moved in them.
 
-  ci/select-tests --branch <head branch> <changed file>...
+  ci/select-tests suite|e2e|quickstart --event <event> --base <base ref> [--branch <head branch>]
 
-Prints one line: "none", "all", or the test files to run, space-separated.
+suite prints "none", "all", or the pytest files to run; e2e and quickstart print "true" or "false". Only a pull request
+is narrowed: nightly, a tag, main and a dispatch run everything. The table is in ci/README.md.
 
-- Only docs changed (*.md, LICENSE): none. The rule checks still run.
-- A Renovate branch (renovate/*): the tests tied to each changed file. A file this cannot
-  place runs everything.
-- Any other branch: all. Its own tests are what the change has to pass.
+- suite: docs only (*.md, LICENSE) runs no tests. A Renovate branch (renovate/*) runs the tests tied to each changed
+  file, and a file this cannot place runs everything. Any other branch runs everything.
+- e2e and quickstart: a change to the workflow's own paths runs it, and so does a move in a lock or pin it runs.
+  Markdown starts neither, except the Quickstart's doc.
+- A lock or pin is judged by what moved, not by the file. The CLI's own set runs both: [project]'s dependencies, the
+  ops group and what they pull in (uv.lock), every tool in mise.toml, and the Python version. The rest of the dev set
+  (mise.dev.toml, the dev group) is the unit suite's, but for what DEV says a workflow runs.
 """
 
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
+import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,12 +29,53 @@ TESTS = ROOT / "ci" / "tests"
 DOC_SUFFIXES = (".md",)
 DOC_FILES = {"LICENSE"}
 
+# What each workflow runs: a folder ends in "/", anything else is one file. Markdown in a folder starts nothing.
+PATHS = {
+    "e2e": (
+        "core/", "infra/ansible/group_vars/", "infra/ansible/ansible.cfg", "infra/ansible/roles/flux-operator/",
+        "infra/ansible/roles/backups/", "infra/ansible/roles/k3s/", "infra/inventory/", "jarvis/", "schema/", "ci/e2e/",
+        "ci/tests/sample.py", ".github/workflows/e2e.yml", "ci/select-tests",
+    ),
+    "quickstart": (
+        "core/", "infra/", "jarvis/", "schema/", "docs/quickstart.md", "ci/quickstart/",
+        ".github/workflows/quickstart.yml", "ci/select-tests",
+    ),
+}
+# The lock and pin files. A change to one starts a workflow only when something it runs moved.
+PINS = ("mise.toml", "mise.lock", "mise.dev.toml", "mise.dev.lock", "pyproject.toml", "uv.lock", ".python-version")
+# What a workflow runs from the dev set, besides the CLI's own (every tool in mise.toml, [project]'s dependencies and
+# the ops group): its tools and its Python packages. quickstart installs no dev set. The rest is the tests' alone:
+# the tests' API server and etcd, rest-server, and the test and lint packages.
+DEV = {"e2e": ({"k3d"}, {"kubernetes"})}
+
 # A change here can reach any test.
-# The tool and Python pins (mise.toml, mise.dev.toml, their locks, pyproject.toml, uv.lock) reach every test that runs a CLI or imports a package.
-_EVERYTHING = (
-    "mise.toml", "mise.lock", "mise.dev.toml", "mise.dev.lock", "pyproject.toml", "uv.lock", ".python-version",
-    "pytest.ini", "ci/tests/support.py", "ci/tests/conftest.py",
-)
+_EVERYTHING = (*PINS, "pytest.ini", "ci/tests/support.py", "ci/tests/conftest.py")
+
+
+class _Tree:
+    """The files of a git revision, read when asked for."""
+
+    def __init__(self, repo: Path, rev: str) -> None:
+        self.repo, self.rev = repo, rev
+
+    def get(self, path: str) -> str | None:
+        done = subprocess.run(["git", "-C", str(self.repo), "show", f"{self.rev}:{path}"], capture_output=True, text=True)
+        return done.stdout if done.returncode == 0 else None
+
+
+class Change:
+    """The files a pull request changes, and each one's text before and after."""
+
+    def __init__(self, names: list[str], before: Mapping[str, str] | _Tree, after: Mapping[str, str] | _Tree) -> None:
+        self.names, self.before, self.after = names, before, after
+
+    @classmethod
+    def from_git(cls, base: str, head: str = "HEAD", repo: Path = ROOT) -> Change:
+        """What `head` changes since it left `base`, as the pull request's diff shows."""
+        git = lambda *args: subprocess.run(["git", "-C", str(repo), *args], stdout=subprocess.PIPE, text=True, check=True).stdout  # noqa: E731
+        fork = git("merge-base", base, head).strip()
+        names = git("diff", "--no-renames", "--name-only", "-z", fork, head).split("\0")
+        return cls([name for name in names if name], _Tree(repo, fork), _Tree(repo, head))
 
 
 def _is_doc(path: str) -> bool:
@@ -46,8 +94,8 @@ def _naming_tests(path: str) -> set[str]:
     }
 
 
-def select(branch: str, changed: list[str]) -> str:
-    changed = [path for path in changed if path]
+def tests(branch: str, change: Change) -> str:
+    changed = [path for path in change.names if path]
     if not changed:
         return "all"
     code = [path for path in changed if not _is_doc(path)]
@@ -73,12 +121,108 @@ def select(branch: str, changed: list[str]) -> str:
     return " ".join(f"ci/tests/{name}" for name in sorted(chosen & present)) or "all"
 
 
+def _toml(change: Change, path: str) -> tuple[dict, dict]:
+    return tomllib.loads(change.before.get(path) or ""), tomllib.loads(change.after.get(path) or "")
+
+
+def _mise_moves(change: Change, toml: str, lock: str) -> tuple[set[str], bool]:
+    """The tools whose pin or lock entry moved in a mise file and its lock, and whether anything else did."""
+    (old, new), (old_lock, new_lock) = _toml(change, toml), _toml(change, lock)
+    pairs = [(file.pop("tools", {}), other.pop("tools", {})) for file, other in ((old, new), (old_lock, new_lock))]
+    moved = {name for a, b in pairs for name in a.keys() | b.keys() if a.get(name) != b.get(name)}
+    return moved, (old, old_lock) != (new, new_lock)
+
+
+def _mise_moved(workflow: str, change: Change) -> bool:
+    tools, other = _mise_moves(change, "mise.toml", "mise.lock")
+    if tools or other:
+        return True
+    if workflow not in DEV:
+        return False
+    tools, other = _mise_moves(change, "mise.dev.toml", "mise.dev.lock")
+    return bool(tools & DEV[workflow][0]) or other
+
+
+def _pyproject_moved(change: Change) -> bool:
+    """The project, its build, the ops group and uv's settings; the dev group and the lint settings are the tests'."""
+    old, new = _toml(change, "pyproject.toml")
+    runs = lambda doc: (doc.get("project"), doc.get("build-system"), doc.get("dependency-groups", {}).get("ops"), doc.get("tool", {}).get("uv"))  # noqa: E731
+    return runs(old) != runs(new)
+
+
+def _running(packages: dict[str, dict], also: set[str]) -> set[str]:
+    """The packages the CLI runs, with what they pull in: the root's dependencies, the ops group and `also`."""
+    root = next((pkg for pkg in packages.values() if pkg.get("source") == {"editable": "."}), None)
+    if root is None:
+        return set(packages)
+    todo = [(dep["name"], tuple(dep.get("extra", ()))) for dep in root.get("dependencies", []) + root.get("dev-dependencies", {}).get("ops", [])]
+    todo += [(name, ()) for name in also]
+    seen: set[tuple[str, tuple[str, ...]]] = set()
+    while todo:
+        key = todo.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        name, extras = key
+        pkg = packages.get(name, {})
+        needs = pkg.get("dependencies", []) + [dep for extra in extras for dep in pkg.get("optional-dependencies", {}).get(extra, [])]
+        todo += [(dep["name"], tuple(dep.get("extra", ()))) for dep in needs]
+    return {name for name, _ in seen}
+
+
+def _lock_moved(workflow: str, change: Change) -> bool:
+    old, new = _toml(change, "uv.lock")
+    if old == new:
+        return False
+    # The Python version, the resolution markers, uv's format and options.
+    if {key: value for key, value in old.items() if key != "package"} != {key: value for key, value in new.items() if key != "package"}:
+        return True
+    before, after = ({pkg["name"]: pkg for pkg in doc.get("package", [])} for doc in (old, new))
+    also = DEV.get(workflow, (set(), set()))[1]
+    ran_before, ran_after = _running(before, also), _running(after, also)
+    moved = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    return bool(ran_before ^ ran_after or moved & (ran_before | ran_after))
+
+
+def _moved(workflow: str, change: Change) -> bool:
+    """Whether what moved in the lock and pin files is something the workflow runs; one this cannot read runs it."""
+    try:
+        return (
+            change.before.get(".python-version") != change.after.get(".python-version")
+            or _pyproject_moved(change)
+            or _lock_moved(workflow, change)
+            or _mise_moved(workflow, change)
+        )
+    except tomllib.TOMLDecodeError:
+        return True
+
+
+def _starts(workflow: str, path: str) -> bool:
+    if path in PATHS[workflow]:
+        return True
+    return not path.endswith(DOC_SUFFIXES) and any(entry.endswith("/") and path.startswith(entry) for entry in PATHS[workflow])
+
+
+def runs(workflow: str, change: Change) -> bool:
+    if any(_starts(workflow, path) for path in change.names):
+        return True
+    return any(path in PINS for path in change.names) and _moved(workflow, change)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--branch", required=True)
-    parser.add_argument("changed", nargs="*")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("what", choices=("suite", "e2e", "quickstart"))
+    parser.add_argument("--event", required=True, help="GitHub's event name: only pull_request is narrowed")
+    parser.add_argument("--base", help="The pull request's base, such as origin/main")
+    parser.add_argument("--branch", default="", help="The pull request's head branch")
     args = parser.parse_args(argv)
-    print(select(args.branch, args.changed))
+    if args.event != "pull_request":
+        print("all" if args.what == "suite" else "true")
+        return 0
+    if not args.base:
+        parser.error("a pull request needs --base")
+    change = Change.from_git(args.base)
+    print(tests(args.branch, change) if args.what == "suite" else str(runs(args.what, change)).lower())
     return 0
 
 
