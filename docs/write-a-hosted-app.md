@@ -18,7 +18,7 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
 | The internet, or the whole LAN | `egress`, and the env's `internet` or `lan-all` grant |
 | Root, privileged mode, the host's network or a host path | Its `risky` item, and the env's grant of the same name |
-| A GPU | `gpu: {memory: 16G}` (a floor in G, as cards are sold, so `16G` and not `16Gi`; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate`. It sets `resources` too: the default cap refuses a pod that large at run time, which the check can't see |
+| A GPU | `gpu: {memory: 16G}` (a floor in G, as cards are sold, so `16G` and not `16Gi`; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate`. It sets `resources` too: the default cap refuses a pod that large at run time, which the check can't see, as does a container's CPU request above 100m with no limit of its own |
 
 Not as an app: cluster-wide objects or API rights (CRDs, operators, webhooks, DaemonSets), its own Ingress, LoadBalancer or NodePort, or a name outside `apps.<dns suffix>`.
 
@@ -51,7 +51,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
          backup: true
    ```
 
-   An app never names another app, a LAN address or a LAN port number. Its `deploy/` objects and a chart's values read where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default; a literal `${x}` is written `$${x}`. Optional: `risky`, and `resources`, what all its pods need together; above 500m CPU or 512Mi, the env's entry must set its cap.
+   An app never names another app, a LAN address or a LAN port number. Its `deploy/` objects and a chart's values read where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default. Optional: `risky`, and `resources`, what all its pods need together; above 500m CPU or 512Mi, the env's entry must set its cap.
 2. Put its objects in `myapp/deploy/`, plain manifests or a kustomization, with no `metadata.namespace`. Or ship no `deploy/` and name an upstream chart, which core installs as it is:
 
    ```yaml
@@ -72,5 +72,4 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
 - Web names answer on the LAN only, and web entries are plain HTTP to the app.
 - Pods don't get the env's CA: reach another app through a need, not its web name.
 - No NAS share as a volume: reach a NAS's API as a LAN device.
-- Its pods can't read a volume's backup credential (Secret `restic-<claim>`) or carry the backup movers' label, and each new pod waits up to 60 s in core's init container `network-hold` until its network policies apply.
 - What the network policies can't hold: [app hosting's limits](../core/feature/app-hosting/GRANTS.md#limits).

@@ -14,7 +14,7 @@ Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at it
 | `provide <need> <app>:<port>` | a need | `env-need-<need>` in the caller and `env-from-<caller>-<need>` in the provider, to that port only |
 | `provide <need> <cidr> <port>/<protocol>` | a need | `env-need-<need>` to that range and port, inside `lan_cidrs` |
 | `privileged`, `root`, `host-network`, `host-path` | its `risky` item | Admission passes it |
-| `gpu [<n>G] [<node>]` | `gpu` | One GPU of at least `<n>G` (the App's floor if none, never below it), on that inventory node if named: ResourceQuota `app-gpu` allows one `gpu.nvidia.com` device, claimed from template `env-gpu`; MutatingPolicy `app-gpu` sets the node, from annotation `hosting.jarvis.io/gpu-node`; admission passes a pod with core's claim |
+| `gpu [<n>G] [<node>]` | `gpu` | One GPU of at least `<n>G` (the App's floor if none, never below it), on that inventory node if named: ResourceQuota `app-gpu` allows one `gpu.nvidia.com` device, claimed from template `env-gpu`; MutatingPolicy `app-gpu` sets the node, from the namespace's annotation `hosting.jarvis.io/gpu-node`; admission passes a pod with core's claim |
 
 ## What admission holds
 

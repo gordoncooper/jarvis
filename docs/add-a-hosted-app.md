@@ -41,7 +41,7 @@ Without it the cap is what the app's file asks, or 500m CPU and 512Mi. `jarvis v
 
 ## A GPU
 
-The grant `gpu [<n>G] [<node>]` gives the app one card of at least `<n>G` (never below its file's own floor), on node `<node>` when named: `gpu 16G node1`. `jarvis validate` fails a node that isn't in the inventory, and warns of one without the `gpu` role. Hosted apps don't preempt one another for a card, so an app keeps its node's card only where every `gpu` grant names a node; `jarvis verify` warns while another namespace holds it.
+The grant `gpu [<n>G] [<node>]` gives the app one card of at least `<n>G` (never below its file's own floor), on node `<node>`, its inventory name, when named: `gpu 16G node1.home.lan`. `jarvis validate` fails a node that isn't in the inventory, and warns of one without the `gpu` role. Hosted apps don't preempt one another for a card, so an app keeps its node's card only where every `gpu` grant names a node; `jarvis verify` warns while another namespace holds it.
 
 ## Copies
 
@@ -52,14 +52,14 @@ An entry named `myapp-<suffix>` with `app: myapp` runs another copy of the app, 
       app: myapp
       version: v0.1.0
       resources: {cpu: "6", memory: 12Gi}
-      grants: [gpu 16G node3]
+      grants: [gpu 16G node3.home.lan]
 ```
 
 One Renovate pull request moves every copy of an app. Renaming an entry into a copy makes a new app, whose volumes start empty.
 
 ## Chart values
 
-A chart app's entry may set `values`, merged over the app's own; a `deploy/` app takes none. They read the same variables as the app ([the app file](../core/feature/app-hosting/CONTRACT.md#the-app-file)), such as `${need_db}`, which render fills; a literal `${x}` is written `$${x}`.
+A chart app's entry may set `values`, merged over the app's own; a `deploy/` app takes none. They read the same variables as the app ([the app file](../core/feature/app-hosting/CONTRACT.md#the-app-file)), such as `${need_db}`, which render fills.
 
 ## Its credentials
 
