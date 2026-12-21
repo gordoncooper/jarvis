@@ -85,7 +85,7 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     ("features", "values", "change", "problem"),
     [
         pytest.param(("app-hosting",), "switches", {"features": ["app-hosting", "observability"]},
-                     "features: unknown name 'observability' (known: alerts, app-dns, app-hosting, gpu, offsite-backup-copy)",
+                     "features: unknown name 'observability' (known: alerts, app-dns, app-hosting, cluster-read, gpu, offsite-backup-copy)",
                      id="unknown-feature"),
         pytest.param((), "switches", {"apps": ["notes"]}, "(top level): Additional properties are not allowed ('apps' was unexpected)",
                      id="apps-listed"),
@@ -171,7 +171,7 @@ def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> 
 def test_every_feature_hook_resolves() -> None:
     """Every hook a feature's row names resolves to a function, so a renamed one fails here, not in an env."""
     hooks = [(name, field.name) for name, row in _features.ROWS.items() for field in dataclasses.fields(row)
-             if field.name not in ("sealed", "settings", "publish", "holds") and getattr(row, field.name)]  # fmt: skip
+             if field.name not in ("sealed", "settings", "publish", "holds", "provides") and getattr(row, field.name)]  # fmt: skip
     assert hooks and all(callable(_features.hook(name, field)) for name, field in hooks)
 
 
@@ -183,7 +183,7 @@ def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:
     with core_at(core), pytest.raises(ValidationError) as caught:
         validate_one_env(copy.root, copy.name)
     assert caught.value.messages == [
-        "envs/env-00/values/switches.yaml: features: unknown name 'app-dns' (known: alerts, app-hosting, gpu, offsite-backup-copy)"]
+        "envs/env-00/values/switches.yaml: features: unknown name 'app-dns' (known: alerts, app-hosting, cluster-read, gpu, offsite-backup-copy)"]
 
 
 def test_an_unlisted_feature_is_not_rendered(tmp_path: Path) -> None:

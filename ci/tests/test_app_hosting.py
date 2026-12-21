@@ -572,8 +572,9 @@ def test_no_role_core_defines_updates_a_namespace() -> None:
     bound = {(doc["roleRef"]["kind"], doc["roleRef"]["name"], doc["metadata"]["name"])
              for doc in docs if doc["kind"] in ("ClusterRoleBinding", "RoleBinding")}  # fmt: skip
     assert (sorted(roles), granting, {key for key in bound if key[:2] not in roles}) == (
-        [("ClusterRole", "app-grant-revoke"), ("ClusterRole", "app-grant-revoke-namespaces"), ("ClusterRole", "kyverno:app-derive"),
-         ("ClusterRole", "kyverno:backup-generate"), ("Role", "app")], [], {("ClusterRole", "cluster-admin", "flux-platform")})
+        [("ClusterRole", "app-grant-revoke"), ("ClusterRole", "app-grant-revoke-namespaces"), ("ClusterRole", "jarvis-cluster-read"),
+         ("ClusterRole", "kyverno:app-derive"), ("ClusterRole", "kyverno:backup-generate"), ("Role", "app"),
+         ("Role", "jarvis-cluster-read-coredns")], [], {("ClusterRole", "cluster-admin", "flux-platform")})
 
 
 def _schema_errors(instance: Path) -> list[str]:
