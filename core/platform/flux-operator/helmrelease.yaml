@@ -9,6 +9,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
   interval: 30m
+  driftDetection:
+    mode: warn
   releaseName: flux-operator
   serviceAccountName: flux-platform
   chartRef:

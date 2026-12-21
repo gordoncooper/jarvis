@@ -10,6 +10,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 30m
+  driftDetection:
+    mode: warn
   releaseName: kyverno
   serviceAccountName: flux-platform
   targetNamespace: kyverno

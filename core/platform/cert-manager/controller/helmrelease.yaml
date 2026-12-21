@@ -13,6 +13,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 30m
+  driftDetection:
+    mode: warn
   releaseName: cert-manager
   serviceAccountName: flux-platform
   targetNamespace: platform-cert-manager

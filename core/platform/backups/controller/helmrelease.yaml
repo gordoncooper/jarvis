@@ -11,6 +11,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 30m
+  driftDetection:
+    mode: warn
   releaseName: volsync
   serviceAccountName: flux-platform
   targetNamespace: volsync

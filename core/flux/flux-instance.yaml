@@ -33,3 +33,11 @@ spec:
         target:
           kind: Deployment
           name: kustomize-controller
+      # Drift detection takes the fields the Helm CLI holds (a first install's) into helm-controller's own.
+      - patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --override-manager=helm
+        target:
+          kind: Deployment
+          name: helm-controller
