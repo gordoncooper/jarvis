@@ -62,12 +62,3 @@ def test_narrow_tag_lists_only_its_own_tasks(tmp_path: Path, tag: str, own: list
     assert added == own and purpose in added, run.stdout
     assert all(any(words in name for name in K3S_INSTALL) for words in NEVER), K3S_INSTALL
     assert not [words for words in NEVER if words in run.stdout], run.stdout
-
-
-def test_a_flux_operator_run_writes_the_kubeconfig_its_chart_install_reads(tmp_path: Path) -> None:
-    """jarvis site --tags flux-operator, docs/backups.md's repair of the operator, runs the Helm CLI on no fresh kubeconfig."""
-    vars_file = site_vars_file(tmp_path / "vars.json")
-    run = playbook("site.yml", "-i", LIST_TASKS_INVENTORY, "-e", f"@{vars_file}", "--list-tasks", "--tags", "flux-operator")
-    listed = re.findall(r"^ {6}(.+)\tTAGS: ", run.stdout, re.M)
-    install = "flux-operator : Install the Flux Operator chart once, as the Git HelmRelease has it"
-    assert run.returncode == 0 and listed.index("kubeconfig : Write the per-env kubeconfig") < listed.index(install), run.output

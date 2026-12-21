@@ -65,8 +65,7 @@ bootstrap() {
     -e jarvis_env_dir="${ROOT}/${env_dir}" \
     -e flux_instance_file="${ROOT}/core/flux/flux-instance.yaml" \
     -e flux_sync_file="${ROOT}/${env_dir}/flux/sync.yaml" \
-    -e k3s_kubeconfig_path="${KUBECONFIG:?}" \
-    -e controller_kubeconfig_path="${KUBECONFIG:?}"
+    -e k3s_kubeconfig_path="${KUBECONFIG:?}"
 }
 
 wait_ready() {

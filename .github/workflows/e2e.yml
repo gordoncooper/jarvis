@@ -152,7 +152,7 @@ jobs:
           reconcile ${releases}
           drift="$(drifted '')"
           [[ -z "${drift}" ]] || fail "a core chart drifted on a new cluster: ${drift}"
-          # The role installed the operator with the Helm CLI; drift detection takes the CLI's fields (--override-manager=helm).
+          # The role applies the operator's chart as helm-controller, which then installs it: the Helm CLI holds none of its fields.
           objects="$(helm get manifest flux-operator -n flux-system | kubectl -n flux-system get -f - -o json --show-managed-fields)"
           held="$(jq -r '[(.items // [.])[] | select([(.metadata.managedFields // [])[].manager] | index("helm")) | "\(.kind)/\(.metadata.name)"] | join(" ")' <<< "${objects}")"
           [[ -z "${held}" ]] || fail "the Helm CLI still holds fields of the operator's ${held}"

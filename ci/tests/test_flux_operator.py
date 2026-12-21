@@ -242,7 +242,7 @@ def _flux_operator_extra(kubeconfig: Path) -> list[str]:
     """What jarvis site passes the role from the sample env's cluster-vars; a wait that cannot pass fails in seconds."""
     cluster = load_cluster_vars()
     return ["-e", json.dumps({
-        "k3s_kubeconfig_path": str(kubeconfig), "controller_kubeconfig_path": str(kubeconfig),
+        "k3s_kubeconfig_path": str(kubeconfig),
         **{key: cluster[key] for key in ("jarvis_env", "flux_git_repo_url", "flux_git_ref")},
         "flux_operator_crd_wait_timeout": 20, "flux_operator_rollout_wait_timeout": 20, "flux_crd_wait_timeout": 20,
     })]
@@ -615,21 +615,12 @@ def _release() -> dict[str, dict]:
 
 
 def test_every_core_helmrelease_puts_back_a_hand_edit() -> None:
-    """A core chart's object edited by hand stays edited, since its HelmRelease doesn't correct drift (the contract's
-    helm-controller row)."""
+    """A field a core chart sets, edited by hand, stays edited, since its HelmRelease doesn't correct drift (the
+    contract's Drift correction row)."""
     releases = {doc["metadata"]["name"]: doc["spec"].get("driftDetection") for path in sorted((REPO_ROOT / "core").rglob("*.yaml"))
                 for doc in yaml_docs(path) if doc.get("kind") == "HelmRelease"}  # fmt: skip
     names = ("cert-manager", "dra-driver-nvidia-gpu", "flux-operator", "k8s-gateway", "kyverno", "volsync")
     assert releases == dict.fromkeys(names, {"mode": "enabled"})
-
-
-def test_the_operators_release_retries_a_failed_takeover() -> None:
-    """The role's Helm install leaves a release, so helm-controller's first action on the operator is an upgrade with
-    nothing to roll back to: a failed one rolls back and stalls (MissingRollbackTarget), or a failed install uninstalls
-    the operator (the contract's Bootstrap row)."""
-    spec = _release()["HelmRelease"]
-    retry = {"strategy": {"name": "RetryOnFailure", "retryInterval": "1m"}}
-    assert (spec["install"], spec["upgrade"]) == (retry, retry)
 
 
 def _chart(image: str = "operator", **annotations: str) -> dict[str, dict]:
@@ -647,18 +638,10 @@ def _chart(image: str = "operator", **annotations: str) -> dict[str, dict]:
 
 
 def _helm(tmp_path: Path, chart: dict[str, dict]) -> tuple[dict[str, str], Path]:
-    """(an environment whose helm applies chart server-side as the Helm CLI does, forcing only when asked; the file it
-    keeps its arguments and stdin in)."""
-    namespace = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "flux-system"}}
-    (tmp_path / "chart.yaml").write_text(yaml.safe_dump_all([namespace, *chart.values()]), encoding="utf-8")
+    """(an environment whose helm renders chart, the file it keeps its arguments and stdin in)."""
+    (tmp_path / "chart.yaml").write_text(yaml.safe_dump_all(chart.values()), encoding="utf-8")
     log = tmp_path / "helm.log"
-    fake_tool(tmp_path / "bin", "helm", f'''#!/bin/sh
-echo "$*" >> {log}
-cat >> {log}
-case " $* " in *" --force-conflicts "*) force=--force-conflicts ;; esac
-config=$(echo "$*" | sed -n 's/.*--kubeconfig \\([^ ]*\\).*/\\1/p')
-exec {require_cli("kubectl")} --kubeconfig "$config" apply --server-side --field-manager=helm $force -f {tmp_path / "chart.yaml"} >/dev/null
-''')
+    fake_tool(tmp_path / "bin", "helm", f'#!/bin/sh\necho "$*" >> {log}\ncat >> {log}\ncat {tmp_path / "chart.yaml"}\n')
     return {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}, log
 
 
@@ -684,16 +667,11 @@ def _kubelet(api: apiserver.Api) -> Iterator[None]:
 
 @pytest.mark.parametrize(("reachable", "lookup"), [pytest.param(True, "ok", id="absent"), pytest.param(False, "failed", id="unreachable")])
 def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path: Path, reachable: bool, lookup: str) -> None:
-    """An absent operator isn't installed by the Helm CLI from core's chart pin by digest with its HelmRelease's values, on
-    the controller's kubeconfig, or an API that does not answer installs it (fix d191dcd)."""
+    """An absent operator isn't installed from core's chart pin by digest with its HelmRelease's values, or an API that does not answer installs it (fix d191dcd)."""
     env, log = _helm(tmp_path, _chart())
     config = api.config if reachable else _unreachable(tmp_path)
-    # The controller's own copy, which the Helm CLI reads there, where the node's path doesn't exist.
-    controller = tmp_path / "controller.yaml"
-    controller.write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
     with _kubelet(api):
-        run = _role(tmp_path, config, *_flux_operator_extra(config), "-e", f"controller_kubeconfig_path={controller}",
-                    tasks_from=("chart_pin.yml", "operator.yml"), env=env)
+        run = _role(tmp_path, config, *_flux_operator_extra(config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
     if not reachable:
@@ -701,10 +679,25 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
         return
     called, values = log.read_text(encoding="utf-8").splitlines()
     chart = _release()["OCIRepository"]
-    assert called == (f"upgrade --install flux-operator {chart['url']}@{chart['ref']['digest']} --kubeconfig {controller}"
-                      " --namespace flux-system --create-namespace --server-side=true --force-conflicts --values -")
+    assert called == f"template flux-operator {chart['url']}@{chart['ref']['digest']} --namespace flux-system --values -"
     assert json.loads(values) == _release()["HelmRelease"]["values"]
     assert [path for path in _chart() if _get(api, path) is None] == []
+
+
+def test_a_field_the_operators_chart_drops_leaves_the_cluster(api: apiserver.Api, tmp_path: Path) -> None:
+    """A field a later chart drops stays on a new cluster, since another manager owns it beside helm-controller."""
+    older, chart = _chart(dropped="yes"), _chart()
+
+    def holding() -> list[str]:
+        return [path for path in chart if "dropped" in (_get(api, path)["metadata"].get("annotations") or {})]
+
+    env, _log = _helm(tmp_path, older)
+    with _kubelet(api):
+        run = _role(tmp_path, api.config, *_flux_operator_extra(api.config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
+    assert run.returncode == 0 and holding() == list(chart), run.output
+    for path, doc in chart.items():
+        _applied(api, path, doc, "helm-controller")
+    assert holding() == []
 
 
 def test_a_deleted_operator_comes_back_over_a_hand_edit(api: apiserver.Api, tmp_path: Path) -> None:

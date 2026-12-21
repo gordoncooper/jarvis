@@ -16,16 +16,15 @@ spec:
   chartRef:
     kind: OCIRepository
     name: flux-operator
-  # The role installs the chart first, so this takes the release over with an upgrade that has nothing to roll back to,
-  # and install remediation would uninstall the operator: each retries a failure every minute instead.
+  # The operator runs before this installs (the role applies its chart), and install remediation would uninstall it.
+  # This retries a failed install as an upgrade instead.
   install:
     strategy:
       name: RetryOnFailure
       retryInterval: 1m
   upgrade:
-    strategy:
-      name: RetryOnFailure
-      retryInterval: 1m
+    remediation:
+      retries: 3
   # The chart default sets a CPU limit. null drops that key.
   # Requests and the memory limit are the chart's.
   values:

@@ -42,10 +42,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 ### Changed
 
 - Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
-  field its chart sets, changed by hand. helm-controller runs with `--override-manager=helm`, which takes the fields the
-  Helm CLI holds into its own, so the flux-operator role installs a new cluster's Flux Operator with the Helm CLI again.
-  The operator's HelmRelease retries a failed upgrade every minute, as it does a failed install, and no longer rolls
-  one back.
+  field its chart sets, changed by hand.
 - `app-file` refuses an app's pod or workload that reads a declared volume's backup credential (Secret `restic-<claim>`,
   as a volume, a projected source, `secretKeyRef`, `envFrom` or a CSI `nodePublishSecretRef`) or carries the backup
   movers' label `app.kubernetes.io/created-by: volsync`, and NetworkPolicy `env-backups` lets only those movers reach
