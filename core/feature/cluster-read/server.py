@@ -225,6 +225,7 @@ class ClusterState:
         self._cluster_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._stats_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._fetched_at = ""
+        self._last_attempt_mono: float | None = None
         self._last_success_mono: float | None = None
 
     def _index_nodes(self, items: list[dict[str, Any]]) -> None:
@@ -275,10 +276,11 @@ class ClusterState:
             now_mono = self._clock()
             if (
                 force
-                and self._last_success_mono is not None
-                and (now_mono - self._last_success_mono) < self.refresh_cooldown
+                and self._last_attempt_mono is not None
+                and (now_mono - self._last_attempt_mono) < self.refresh_cooldown
             ):
                 return False
+            self._last_attempt_mono = now_mono
             items = self.client.fetch_cluster_items()
             fetched_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             packed = _pack({"fetchedAt": fetched_at, "ttlSeconds": self.poll_interval, "items": items})

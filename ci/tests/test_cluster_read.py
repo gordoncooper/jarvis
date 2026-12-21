@@ -249,12 +249,18 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
         assert len(refreshed["items"]) == 2
         assert refreshed["fetchedAt"]
 
-        # Failed poll preserves the last good snapshot and its fetchedAt
+        # Failed poll preserves the last good snapshot and starts the refresh cooldown
+        now[0] += 35.0
         client.fail_cluster = RuntimeError("apiserver 500")
         with pytest.raises(RuntimeError):
             state.poll_cluster()
-        with urllib.request.urlopen(f"{base}/cluster") as resp:
+        assert client.cluster_calls == 3
+
+        # Inside cooldown after a failed poll: ?refresh=1 must NOT poll again
+        now[0] += 5.0
+        with urllib.request.urlopen(f"{base}/cluster?refresh=1") as resp:
             preserved = json.loads(resp.read())
+        assert client.cluster_calls == 3
         assert preserved == refreshed
 
         # Once stale past stale_after without a successful poll, /healthz fails readiness (503)
@@ -269,9 +275,13 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
         server.server_close()
 
 
-def test_kube_client_ignores_only_404_and_raises_on_403_and_500() -> None:
+def test_kube_client_ignores_only_404_and_failed_list_keeps_snapshot() -> None:
     srv = _load_server_module()
     tokens_seen: list[str] = []
+    fail_pods = [False]
+    node_list = json.dumps(
+        {"apiVersion": "v1", "kind": "NodeList", "items": [{"metadata": {"name": "node1"}}]}
+    ).encode("utf-8")
 
     class FakeAPI(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -279,9 +289,17 @@ def test_kube_client_ignores_only_404_and_raises_on_403_and_500() -> None:
 
         def do_GET(self) -> None:  # noqa: N802
             tokens_seen.append(self.headers.get("Authorization") or "")
-            code = {"/404": 404, "/403": 403, "/500": 500}.get(self.path, 200)
+            if self.path == "/api/v1/nodes":
+                code, body = 200, node_list
+            elif self.path == "/api/v1/pods" and fail_pods[0]:
+                code, body = 500, b"{}"
+            elif self.path in ("/403", "/500"):
+                code, body = int(self.path[1:]), b"{}"
+            elif self.path == "/ok":
+                code, body = 200, b'{"ok":true}'
+            else:
+                code, body = 404, b"{}"
             self.send_response(code)
-            body = b'{"ok":true}' if code == 200 else b"{}"
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -299,6 +317,19 @@ def test_kube_client_ignores_only_404_and_raises_on_403_and_500() -> None:
         for bad in ("/403", "/500"):
             with pytest.raises(urllib.error.HTTPError):
                 client.get_json(f"{client.api_base}{bad}")
+
+        # Drive ClusterState through real KubeClient: one list returning 500 must fail the poll
+        # and leave the previous snapshot intact (catches per-list except swallowing errors).
+        state = srv.ClusterState(client)
+        assert state.poll_cluster() is True
+        raw_before = state.cluster_pack()[0]
+        assert json.loads(raw_before)["items"] == [{"apiVersion": "v1", "kind": "Node", "metadata": {"name": "node1"}}]
+
+        fail_pods[0] = True
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            state.poll_cluster()
+        assert exc.value.code == 500
+        assert state.cluster_pack()[0] == raw_before
     finally:
         api.shutdown()
         api.server_close()
