@@ -28,7 +28,7 @@ A PR waits for you when its release needs a decision CI can't make. The failing 
 | The PR brings | What makes it green |
 | --- | --- |
 | A core release that changes a value your env sets | The changes its **Upgrading** lists for the env's files |
-| An app release that asks for something risky, reads a need or a LAN port with no default (the check names its variable, `need_<need>` or `lan_port_<port>`), or drops what a grant names | That grant, added to or taken out of `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
+| An app release that asks for something risky or a GPU, reads a need or a LAN port with no default (the check names its variable, `need_<need>` or `lan_port_<port>`), or drops what a grant names | That grant, added to or dropped from `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
 | An app release asking above 500m CPU or 512Mi, or a GPU floor above its grant's | The `resources` line the check names ([Size it](add-a-hosted-app.md#size-it)), or the grant's floor raised |
 | An app release with a new `backup: true` volume | The credential `jarvis secrets --env <env>` seals ([Its backups](add-a-hosted-app.md#its-backups)) |
 | An app release whose file holds a field your core doesn't know | Nothing on this PR: merge the env's core PR first, then tick this one's rebase box |
