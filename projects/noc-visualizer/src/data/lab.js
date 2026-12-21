@@ -6,13 +6,50 @@
 // The full description is in docs/DATA.md; schema/jarvis.lab.v1.schema.json is the same contract as JSON Schema.
 
 export const LAB_SCHEMA = 'jarvis.lab/1';
+export const DEFAULT_NODE_MODEL = 'minipc-1';
 
-/** The models Atlas can draw (its drop-in objects), and the ports a cable can plug into on each. */
+/**
+ * Known drop-in models and the ports a cable can plug into on each.
+ * Shipped defaults are registered here; contributors and adopters can add more models
+ * (e.g. minipc-2, switch-16p) by dropping a model folder into drop-ins/ (auto-loaded from
+ * drop-ins/catalog.json) or calling registerModel().
+ */
 export const LAB_MODELS = {
-  'minipc-1l': { kind: 'node', ports: ['eth0'] },
-  'switch-8x2g5': { kind: 'switch', ports: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `port_${i}`) },
-  'switch-8p': { kind: 'switch', ports: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `port_${i}`) },
+  'minipc-1': { kind: 'node', label: 'Mini PC 1', ports: ['eth0'] },
+  'switch-8x2g5': { kind: 'switch', label: '8-port 2.5G switch', ports: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `port_${i}`), maxPortSpeed: '2.5g' },
+  'switch-8p': { kind: 'switch', label: '8-port gigabit switch', ports: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `port_${i}`), maxPortSpeed: '1g' },
 };
+
+const MODEL_ID = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+
+/** Register an additional hardware drop-in model so layouts and the 3D renderer recognize it. */
+export function registerModel(id, spec) {
+  if (typeof id !== 'string' || !MODEL_ID.test(id)) throw new Error(`Invalid model id ${JSON.stringify(id)}`);
+  if (!spec || (spec.kind !== 'node' && spec.kind !== 'switch')) throw new Error(`Model "${id}": kind must be "node" or "switch"`);
+  if (!Array.isArray(spec.ports) || !spec.ports.length) throw new Error(`Model "${id}": ports must be a non-empty array`);
+  LAB_MODELS[id] = {
+    kind: spec.kind,
+    label: spec.label || spec.name || id,
+    ports: [...spec.ports],
+    ...(spec.maxPortSpeed ? { maxPortSpeed: spec.maxPortSpeed } : {}),
+  };
+  return LAB_MODELS[id];
+}
+
+/** Register every model listed in a drop-ins/catalog.json payload. */
+export function registerCatalog(catalog) {
+  const list = Array.isArray(catalog?.models) ? catalog.models : Array.isArray(catalog) ? catalog : [];
+  for (const m of list) {
+    if (m?.id && (m.kind === 'node' || m.kind === 'switch') && Array.isArray(m.ports) && m.ports.length) {
+      registerModel(m.id, m);
+    }
+  }
+}
+
+export const modelSpec = (id) => LAB_MODELS[id] || null;
+export const isNodeModel = (id) => (LAB_MODELS[id] ? LAB_MODELS[id].kind === 'node' : !/^switch/.test(id || ''));
+export const isSwitchModel = (id) => (LAB_MODELS[id] ? LAB_MODELS[id].kind === 'switch' : /^switch/.test(id || ''));
+
 export const LINK_KINDS = ['eth', 'uplink', 'wan'];
 export const LINK_SPEEDS = ['100m', '1g', '2.5g', '5g', '10g'];
 const KEY = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
@@ -65,32 +102,45 @@ export function validateLab(lab) {
     const m = LAB_MODELS[d.model];
     if (m && !m.ports.includes(port)) return err(`${path}[1]`, `${d.model} has no port "${port}"; ports: ${m.ports.join(', ')}`), null;
     const u = `${key}/${port}`;
-    if (used.has(u)) err(`${path}`, `${u} is already cabled (${used.get(u)})`); else used.set(u, path);
-    return d;
+    if (used.has(u)) err(path, `${u} is already cabled (in ${used.get(u)})`);
+    else used.set(u, path);
+    return { d, m, port };
   };
+
+  let wans = 0;
   links.forEach((l, i) => {
     const p = `links[${i}]`;
     if (!l || typeof l !== 'object') return err(p, 'expected an object');
     if (!LINK_KINDS.includes(l.kind)) err(`${p}.kind`, `expected one of ${LINK_KINDS.join(', ')}`);
     if (l.speed != null && !LINK_SPEEDS.includes(l.speed)) err(`${p}.speed`, `expected one of ${LINK_SPEEDS.join(', ')}`);
-    const A = end(`${p}.a`, l.a);
+    const a = end(`${p}.a`, l.a);
     if (l.kind === 'wan') {
-      if (l.b != null) err(`${p}.b`, 'a wan link has no far device: name it with peer');
-      if (l.peer != null && typeof l.peer !== 'string') err(`${p}.peer`, 'expected a string');
+      wans++;
+      if (l.b != null) err(`${p}.b`, 'a wan link has no b end (use peer for what is at the far end)');
+      if (a?.m && a.m.kind !== 'switch') err(`${p}.a`, 'a wan link starts on a switch port');
       return;
     }
-    const B = end(`${p}.b`, l.b);
-    const kindOf = (d) => LAB_MODELS[d?.model]?.kind;
-    if (l.kind === 'eth' && A && B && !(kindOf(A) === 'node' && kindOf(B) === 'switch')) err(p, 'an eth link runs from a node (a) to a switch port (b)');
-    if (l.kind === 'uplink' && A && B && !(kindOf(A) === 'switch' && kindOf(B) === 'switch')) err(p, 'an uplink runs between two switches');
+    const b = end(`${p}.b`, l.b);
+    if (a && b && a.d.key === b.d.key) err(p, `links "${a.d.key}" to itself`);
+    if (l.kind === 'eth' && a?.m && b?.m && !(a.m.kind === 'node' && b.m.kind === 'switch')) {
+      err(p, 'an eth link runs from a node (a) to a switch port (b)');
+    }
+    if (l.kind === 'uplink' && a?.m && b?.m && !(a.m.kind === 'switch' && b.m.kind === 'switch')) {
+      err(p, 'an uplink runs between two switches');
+    }
   });
-  if (links.filter((l) => l?.kind === 'wan').length > 1) err('links', 'at most one wan link (the router)');
+  if (wans > 1) err('links', `at most one wan link is supported (found ${wans})`);
+
   return { ok: errors.length === 0, errors };
 }
 
-/** validateLab, throwing one Error that lists every problem. */
+/** Validate a layout or throw one Error listing every problem. */
 export function assertLab(lab) {
   const r = validateLab(lab);
-  if (!r.ok) throw Object.assign(new Error('Invalid lab layout:\n  ' + r.errors.join('\n  ')), { errors: r.errors });
+  if (!r.ok) {
+    const e = new Error(`Invalid lab layout (${r.errors.length} problem${r.errors.length === 1 ? '' : 's'}):\n  ` + r.errors.join('\n  '));
+    e.errors = r.errors;
+    throw e;
+  }
   return lab;
 }

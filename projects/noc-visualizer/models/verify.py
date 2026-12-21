@@ -20,7 +20,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 SHIPPED = HERE.parent / 'src' / 'drop-ins'
-BUILT = {'minipc-1l': HERE / 'minipc', 'switch-8p': HERE / 'switch', 'switch-8x2g5': HERE / 'switch25'}
+BUILT = {'minipc-1': HERE / 'minipc', 'switch-8p': HERE / 'switch', 'switch-8x2g5': HERE / 'switch25'}
 
 
 def glb(path):

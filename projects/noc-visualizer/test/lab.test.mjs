@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { validateLab, assertLab, LAB_MODELS, LAB_SCHEMA } from '../src/data/lab.js';
+import { validateLab, assertLab, LAB_MODELS, LAB_SCHEMA, registerModel } from '../src/data/lab.js';
 import { SAMPLE_LAB } from '../src/data/sample-lab.js';
 
 const copy = () => structuredClone(SAMPLE_LAB);
@@ -51,7 +51,21 @@ test('assertLab throws one error listing every problem', () => {
 test('the JSON Schema describes the same models and ports', () => {
   const s = JSON.parse(fs.readFileSync(new URL('../schema/jarvis.lab.v1.schema.json', import.meta.url)));
   assert.equal(s.$id, LAB_SCHEMA);
-  assert.deepEqual(s.properties.devices.items.properties.model.enum.sort(), Object.keys(LAB_MODELS).sort());
+  const modelRe = new RegExp(s.properties.devices.items.properties.model.pattern);
+  for (const id of Object.keys(LAB_MODELS)) assert.match(id, modelRe);
+  assert.deepEqual(s.properties.devices.items.properties.model.examples.sort(), Object.keys(LAB_MODELS).sort());
   const port = new RegExp(s.$defs.end.prefixItems[1].pattern);
   for (const m of Object.values(LAB_MODELS)) for (const p of m.ports) assert.match(p, port);
+});
+
+test('contributors can register additional hardware models such as minipc-2', () => {
+  registerModel('minipc-2', { kind: 'node', label: 'Mini PC 2', ports: ['eth0', 'eth1'] });
+  try {
+    const custom = copy();
+    custom.devices[0].model = 'minipc-2';
+    custom.links[0].a = [custom.devices[0].key, 'eth1'];
+    assert.deepEqual(validateLab(custom), { ok: true, errors: [] });
+  } finally {
+    delete LAB_MODELS['minipc-2'];
+  }
 });

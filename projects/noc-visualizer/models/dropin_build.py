@@ -1,4 +1,4 @@
-"""Shared helpers for building dropin/1 models (same look as minipc-1l).
+"""Shared helpers for building dropin/1 models (same look as minipc-1).
 
 Needs: trimesh, shapely, mapbox-earcut, manifold3d, pillow, pygltflib
 """
@@ -50,7 +50,7 @@ def mat(name, color, metal=0.0, rough=0.6, emissive=None, alpha=1.0, normal=None
 
 
 def family_materials():
-    """The shared material set of the family (identical values to minipc-1l v1.5)."""
+    """The shared material set of the family (identical values to minipc-1 v1.5)."""
     return {
         "chassis": mat("chassis_graphite", (0.045, 0.047, 0.052), 0.32, 0.5),
         "panel": mat("panel_painted_grip", (0.018, 0.018, 0.02), 0.35, 0.58, normal=GRIP),
@@ -216,7 +216,7 @@ def post_process(path, panel_mesh="body_panel", void_material="port_void"):
 LED_LAYERS = lambda p: {f"{p}_die": {"intensity": 1.0, "glow": 1.0},
                         f"{p}_lens": {"intensity": 0.35, "glow": 0.12}}
 
-# the family's light-bar ramp (same as minipc-1l cpu_load)
+# the family's light-bar ramp (same as minipc-1 cpu_load)
 BAR_RAMP = {
     "note": "t = (value - min) / (max - min). Color: piecewise-linear between stops. "
             "intensity = lerp(intensity[0], intensity[1], t). "

@@ -1,6 +1,6 @@
 // core/assets.js: drop-in models, loaded once and shared by every Atlas on the page.
 //
-//   const base = await dropIn('minipc-1l');   // cached; the base is never added to a scene
+//   const base = await dropIn('minipc-1');    // cached; the base is never added to a scene
 //   const node = base.clone();                // independent LEDs/health, shared geometry
 //
 // Where the server serves model.glb it is loaded directly; where it can't (claude.ai artifacts
@@ -9,6 +9,7 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { loadDropIn, loadDropInFromBuffer } from '../drop-ins/dropin.js';
+import { registerCatalog } from '../data/lab.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -48,7 +49,19 @@ async function load(id) {
   }
 }
 
-/** The shared base instance of a drop-in model ('minipc-1l', 'switch-8x2g5', 'switch-8p'). Clone it. */
+let catalogPromise = null;
+/** Load optional drop-ins/catalog.json so custom drop-in models auto-register before layout validation. */
+export function loadCatalog() {
+  if (!catalogPromise) {
+    catalogPromise = fetch(new URL('catalog.json', root))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => { if (c) registerCatalog(c); return c; })
+      .catch(() => null);
+  }
+  return catalogPromise;
+}
+
+/** The shared base instance of any drop-in model (e.g. 'minipc-1', 'switch-8x2g5', 'switch-8p'). Clone it. */
 export function dropIn(id) {
   if (!cache.has(id)) cache.set(id, load(id).catch((e) => { cache.delete(id); throw e; }));
   return cache.get(id);

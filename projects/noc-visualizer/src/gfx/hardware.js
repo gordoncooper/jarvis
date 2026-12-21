@@ -7,6 +7,7 @@
 // Built in meters at identity (the drop-in cable kit works in world space), then scaled to world units.
 import * as THREE from 'three';
 import { dropIn } from '../core/assets.js';
+import { isNodeModel, isSwitchModel, modelSpec } from '../data/lab.js';
 import { createCableKit } from '../drop-ins/dropin-cables.js';
 import { findDropIn, GLOW_LAYER } from '../drop-ins/dropin.js';
 import { rampRGB, clamp } from '../core/util.js';
@@ -29,9 +30,10 @@ export async function createHardware(parent, store, { layout: L, scale, at }) {
   const group = new THREE.Group(); parent.add(group);
   const models = [...new Set(L.devices.map((d) => d.model))];
   const bases = Object.fromEntries(await Promise.all(models.map(async (m) => [m, await dropIn(m)])));
-  const nodes = L.devices.filter((d) => d.model === 'minipc-1l'), sws = L.devices.filter((d) => /^switch/.test(d.model)), N = nodes.length;
+  const nodes = L.devices.filter((d) => isNodeModel(d.model)), sws = L.devices.filter((d) => isSwitchModel(d.model));
   const DEV = L.devices.map((d) => {
-    const dv = { key: d.key, model: d.model, layout: d, d: bases[d.model].clone(), kind: d.model === 'minipc-1l' ? 'node' : 'switch' };
+    const kind = isNodeModel(d.model) ? 'node' : 'switch';
+    const dv = { key: d.key, model: d.model, layout: d, d: bases[d.model].clone(), kind };
     dv.d.ref = dv; group.add(dv.d.object);
     const o = dv.d.object;
     // the model's own box, unrotated: for the flat pose and the top anchor
@@ -39,14 +41,29 @@ export async function createHardware(parent, store, { layout: L, scale, at }) {
     const bb0 = new THREE.Box3().setFromObject(o, true);
     dv.c0 = bb0.getCenter(V(0, 0, 0)); dv.min0 = bb0.min.clone(); dv.max0 = bb0.max.clone();
     dv.topLocal = V(dv.c0.x, dv.max0.y, dv.c0.z);
-    // shelf pose: standing on edge, as in the lab
+    // shelf pose: standing on edge; width measured dynamically so any model size packs without overlap
     o.rotation.set(0, 0, -Math.PI / 2); o.updateMatrixWorld(true);
-    const bb = new THREE.Box3().setFromObject(o, true);
-    const minX = dv.kind === 'node' ? -(N - 1 - nodes.indexOf(d)) * 0.047 : 0.064 + sws.indexOf(d) * 0.0315;
-    o.position.set(minX - bb.min.x, -bb.min.y, FRONT_Z - bb.max.z); o.updateMatrixWorld(true);
-    dv.i = dv.kind === 'node' ? nodes.indexOf(d) : sws.indexOf(d);
+    dv._bbRot = new THREE.Box3().setFromObject(o, true);
+    dv.i = kind === 'node' ? nodes.indexOf(d) : sws.indexOf(d);
     return dv;
   });
+  const NODE_GAP = 0.008, GROUP_GAP = 0.025, SW_GAP = 0.006;
+  let cursorX = 0;
+  const nodeDevs = DEV.filter((dv) => dv.kind === 'node').sort((a, b) => a.i - b.i);
+  const swDevs = DEV.filter((dv) => dv.kind === 'switch').sort((a, b) => a.i - b.i);
+  for (const dv of nodeDevs) {
+    const bb = dv._bbRot, w = bb.max.x - bb.min.x;
+    dv.d.object.position.set(cursorX - bb.min.x, -bb.min.y, FRONT_Z - bb.max.z);
+    dv.d.object.updateMatrixWorld(true);
+    cursorX += w + NODE_GAP;
+  }
+  if (nodeDevs.length && swDevs.length) cursorX += GROUP_GAP - NODE_GAP;
+  for (const dv of swDevs) {
+    const bb = dv._bbRot, w = bb.max.x - bb.min.x;
+    dv.d.object.position.set(cursorX - bb.min.x, -bb.min.y, FRONT_Z - bb.max.z);
+    dv.d.object.updateMatrixWorld(true);
+    cursorX += w + SW_GAP;
+  }
   const byKey = Object.fromEntries(DEV.map((d) => [d.key, d]));
   // center the shelf on x = 0
   const all = new THREE.Box3(); DEV.forEach((d) => all.expandByObject(d.d.object));
@@ -74,7 +91,7 @@ export async function createHardware(parent, store, { layout: L, scale, at }) {
       cables.push(Object.assign(c, { kind: 'wan', devs: [A] }));
     }
   }
-  DEV.forEach((dv, i) => { const c = kit.stub(dv.d, 'power_in', { flow: 'train', back: 0.1 + (i % 3) * 0.012, spread: 0.004 * (i - 4) }); cables.push(Object.assign(c, { kind: 'power', dev: dv, devs: [dv] })); });
+  DEV.forEach((dv, i) => { if (!dv.d.anchorNames.includes('power_in')) return; const c = kit.stub(dv.d, 'power_in', { flow: 'train', back: 0.1 + (i % 3) * 0.012, spread: 0.004 * (i - 4) }); cables.push(Object.assign(c, { kind: 'power', dev: dv, devs: [dv] })); });
   const cableObjs = []; cables.forEach((c) => cableObjs.push(c.mesh, ...c._plugs));
   // Cables and plugs fade rather than pop. Made see-through-capable once, now, so fading never recompiles a shader.
   cableObjs.forEach((o) => { o.material.transparent = true; o.material.userData.op0 = o.material.opacity; });
@@ -169,7 +186,8 @@ export async function createHardware(parent, store, { layout: L, scale, at }) {
         if (!dv.ledInit) { dv.d.applyPreset('off'); dv.d.setState('power_led', 'on'); dv.ledInit = 1; }
         if (x) {
           dv.d.setLevel('throughput', x.tput);
-          for (const [p, v] of Object.entries(x.ports || {})) { const st = v.link === 'off' ? 'off' : v.link === '2.5g' && dv.model === 'switch-8x2g5' ? '2.5g' : '1g'; dv.d.setState(`port_${p}_link`, st); dv.d.setState(`port_${p}_act`, st === 'off' ? 'off' : 'traffic'); }
+          const fast = ['2.5g', '5g', '10g'].includes(modelSpec(dv.model)?.maxPortSpeed);
+          for (const [p, v] of Object.entries(x.ports || {})) { const st = v.link === 'off' ? 'off' : v.link === '2.5g' && fast ? '2.5g' : '1g'; dv.d.setState(`port_${p}_link`, st); dv.d.setState(`port_${p}_act`, st === 'off' ? 'off' : 'traffic'); }
         }
       }
     }

@@ -9,6 +9,7 @@ import { createStore } from '../core/store.js';
 import { esc, rampCSS, rampGradient, clamp, STATUS_TEXT } from '../core/util.js';
 import { row as rowHTML, cardHTML, tilesHTML, drawSparks, copyText } from './widgets.js';
 import { sampleSource, itemsOf, DUMP_COMMAND } from '../data/source.js';
+import { LAB_MODELS, modelSpec } from '../data/lab.js';
 import { createStage } from '../gfx/stage.js';
 import { createAtlas, ALTS, METRICS, NET_LENSES } from '../world/atlas.js';
 import { EK } from '../world/net.js';
@@ -211,10 +212,10 @@ function renderAlti() {
 $('#alti').addEventListener('click', (e) => { const b = e.target.closest('[data-alt]'); if (b && !b.disabled) W.setAlt(+b.dataset.alt); });
 
 /* ---------------- left panel: what this altitude is about, and its controls ---------------- */
-const MODEL = { 'minipc-1l': 'Mini PC (1 liter)', 'switch-8x2g5': '8-port 2.5G switch', 'switch-8p': '8-port gigabit switch' };
+const modelLabel = (dv) => modelSpec(dv.model)?.label || dv.d?.manifest?.name || dv.model;
 const STX = { ok: 'OK', warn: 'WARN', bad: 'CRITICAL', down: 'DOWN', locate: 'LOCATING' };
 function devRows(list) {
-  return `<div class="devlist">${list.map((dv) => `<button type="button" class="dev" data-go="${esc(dv.id)}" aria-current="${store.sel === dv.id}"><span class="dot"></span><b>${esc(dv.nodeRec?.short || dv.name)}<small>${esc(dv.kind === 'node' ? dv.ip : MODEL[dv.model] || '')}</small></b><em class="num"></em><span class="mb"><i></i></span></button>`).join('')}</div>`;
+  return `<div class="devlist">${list.map((dv) => `<button type="button" class="dev" data-go="${esc(dv.id)}" aria-current="${store.sel === dv.id}"><span class="dot"></span><b>${esc(dv.nodeRec?.short || dv.name)}<small>${esc(dv.kind === 'node' ? dv.ip : modelLabel(dv))}</small></b><em class="num"></em><span class="mb"><i></i></span></button>`).join('')}</div>`;
 }
 function metricSeg() {
   const m = METRICS.find((x) => x.id === W.st.mode);
@@ -319,7 +320,7 @@ function card(id) {
   } else if (A.st[id]) c.status = { s: A.st[id], t: STATUS_TEXT[A.st[id]] };
   const a = W.st.alt;
   if (dv) {
-    c.rows.unshift(['Hardware', (MODEL[dv.model] || dv.model) + ' · ' + dv.key + (dv.layout.extras ? ', ' + dv.layout.extras.map((e) => e.name).join(', ') : '') + (W.lab.synthetic ? ' (generic: no lab layout)' : '')]);
+    c.rows.unshift(['Hardware', modelLabel(dv) + ' · ' + dv.key + (dv.layout.extras ? ', ' + dv.layout.extras.map((e) => e.name).join(', ') : '') + (W.lab.synthetic ? ' (generic: no lab layout)' : '')]);
     c.tiles = tiles(dv);
     if (dv.kind === 'node' && r) {
       const pods = r.pods.filter((p) => !p.svclb), lb = r.pods.length - pods.length;
@@ -751,7 +752,7 @@ on(window, 'keydown', (e) => {
 
 /* ---------------- boot, and the pieces the API is made of ---------------- */
 // Start fetching and decoding the models now, in parallel with the data.
-import('../core/assets.js').then((a) => ['minipc-1l', 'switch-8x2g5', 'switch-8p'].forEach((m) => a.dropIn(m).catch(() => {})));
+import('../core/assets.js').then((a) => a.loadCatalog().finally(() => Object.keys(LAB_MODELS).forEach((m) => a.dropIn(m).catch(() => {}))));
 if (opts.hash && readHash()) applyHash(readHash(), true);
 else if (opts.view) applyHash(viewOf(opts.view), true);
 /** { altitude: 'hardware'|'floor'|'network'|0|1|2, lens, mode } → the hash's shape. */

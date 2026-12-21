@@ -155,9 +155,9 @@ check what a schema cannot (ports exist on the model, a port is cabled once, lin
   "name": "home-ai-lab",
   "arrangement": "shelf-on-edge",
   "devices": [
-    { "key": "node-1", "model": "minipc-1l", "node": { "ip": "192.168.50.21" },
+    { "key": "node-1", "model": "minipc-1", "node": { "ip": "192.168.50.21" },
       "extras": [{ "kind": "egpu", "via": "usb_c", "name": "eGPU (USB4)" }] },
-    { "key": "node-2", "model": "minipc-1l", "node": { "ip": "192.168.50.22" } },
+    { "key": "node-2", "model": "minipc-1", "node": { "ip": "192.168.50.22" } },
     { "key": "sw25", "model": "switch-8x2g5", "name": "2.5G switch", "capacityGbps": 20 },
     { "key": "sw1g", "model": "switch-8p", "name": "Gigabit switch", "capacityGbps": 8 }
   ],
@@ -176,7 +176,7 @@ check what a schema cannot (ports exist on the model, a port is cabled once, lin
 | `name` | optional string |
 | `arrangement` | optional; only `"shelf-on-edge"` (nodes on edge in a row, switches stacked at the right) |
 | `devices[].key` | unique; letters, digits, `-`, `_`; 1–63 characters. Telemetry is keyed by it |
-| `devices[].model` | one of the drop-in models: `minipc-1l` (port `eth0`), `switch-8x2g5`, `switch-8p` (ports `port_1` … `port_8`) |
+| `devices[].model` | one of the drop-in models: `minipc-1` (port `eth0`), `switch-8x2g5`, `switch-8p` (ports `port_1` … `port_8`) |
 | `devices[].node` | mini PCs only: `{ ip }` (the node's InternalIP, unique) and/or `{ name }`. Matching is by IP, then by name; with no `node`, the key is tried as the node name |
 | `devices[].name`, `capacityGbps`, `extras[]` | optional label, switch capacity (for throughput %), attached extras (`{ kind, via, name }`) |
 | `links[].kind` | `eth`: node `eth0` → switch port. `uplink`: switch ↔ switch. `wan`: a switch port to the router (at most one; no `b`, name the far end with `peer`) |

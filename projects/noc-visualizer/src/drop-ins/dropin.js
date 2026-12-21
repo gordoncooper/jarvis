@@ -1,7 +1,7 @@
 // dropin.js: loader and runtime for "dropin/1" model bundles.
 // Requires three.js r160+ as an ES module (import map: "three" and "three/addons/").
 //
-//   const pc = await loadDropIn('./drop-ins/minipc-1l/manifest.json');
+//   const pc = await loadDropIn('./drop-ins/minipc-1/manifest.json');
 //   scene.add(pc.object);
 //   pc.applyPreset('on');            // every LED defaults to off
 //   pc.setLevel('cpu_load', 72);

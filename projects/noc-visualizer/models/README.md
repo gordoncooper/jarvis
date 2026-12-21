@@ -1,6 +1,6 @@
 # The 3D models: source and rebuild
 
-Atlas draws three original 3D models: the mini PC (`minipc-1l`), the 2.5G switch (`switch-8x2g5`) and the
+Atlas draws three original 3D models: the mini PC (`minipc-1`), the 2.5G switch (`switch-8x2g5`) and the
 gigabit switch (`switch-8p`). Their built files live in `src/drop-ins/<model>/` (`model.glb` + `manifest.json`).
 This folder is their source: the Python scripts that generate both files for each model.
 
@@ -14,7 +14,7 @@ They are original designs. Do not add brand names or logos, and do not model a b
 |---|---|
 | `dropin_build.py` | shared helpers: materials, LEDs, the Ethernet jack, the normal map, glTF post-processing |
 | `switch_common.py` | the base both switches share: size, jack positions, power LED, DC input, feet, keyholes, light bar |
-| `build_minipc.py` | `minipc-1l` → `minipc/` |
+| `build_minipc.py` | `minipc-1` → `minipc/` |
 | `switch/build_switch.py` | `switch-8p` → `switch/` |
 | `switch25/build_switch25.py` | `switch-8x2g5` → `switch25/` |
 | `verify.py` | compares what you built with what Atlas ships, and installs it |
@@ -63,3 +63,9 @@ Keep the two switches aligned: same size, port positions, light bar and shared a
 These scripts came from the Home AI Lab drop-in kit 1.0.0 (a claude.ai artifact owned by the project's
 owner). The only change here is American spelling in the text they write, which is why the manifests in
 `src/drop-ins/` read "color" and "center".
+
+## Adding a new model (e.g. `minipc-2`)
+
+1. Create a folder `src/drop-ins/<model-id>/` containing `model.glb` and `manifest.json` (`schema: "dropin/1"`).
+2. Include an `atlas` block in `manifest.json`: `{"kind": "node" | "switch", "ports": ["eth0"], "maxPortSpeed": "2.5g"}` (omit `maxPortSpeed` on nodes).
+3. Run `npm run build` (or `node tools/build.mjs --jarvis-app`). The build compresses the model, emits `drop-ins/catalog.json`, and Atlas automatically validates, spaces, and labels the new model with no code changes.

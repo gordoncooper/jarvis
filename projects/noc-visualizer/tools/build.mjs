@@ -23,12 +23,22 @@ const report = [];
 /** The drop-in models: manifest + compressed model (and its base64 copy, for hosts that serve no .glb). */
 function models(to, { glb = true, b64 = true, raw = false } = {}) {
   const gltfpack = path.join(mods, '.bin', 'gltfpack');
-  for (const id of fs.readdirSync(path.join(src, 'drop-ins'))) {
+  const catalog = [];
+  for (const id of fs.readdirSync(path.join(src, 'drop-ins')).sort()) {
     const from = path.join(src, 'drop-ins', id);
     if (!fs.statSync(from).isDirectory()) continue;
     const dir = path.join(to, 'drop-ins', id), packed = path.join(dir, 'model.glb');
     fs.mkdirSync(dir, { recursive: true });
+    const manifest = JSON.parse(fs.readFileSync(path.join(from, 'manifest.json'), 'utf8'));
     fs.copyFileSync(path.join(from, 'manifest.json'), path.join(dir, 'manifest.json'));
+    const ports = manifest.atlas?.ports || Object.keys(manifest.anchors || {}).filter((k) => /^(eth\d+|sfp\d+|port_\d+)$/.test(k));
+    catalog.push({
+      id: manifest.id || id,
+      name: manifest.name || id,
+      kind: manifest.atlas?.kind || (/^switch/.test(id) ? 'switch' : 'node'),
+      ports,
+      ...(manifest.atlas?.maxPortSpeed ? { maxPortSpeed: manifest.atlas.maxPortSpeed } : {}),
+    });
     execFileSync(gltfpack, ['-i', path.join(from, 'model.glb'), '-o', packed, '-cc', '-kn', '-km', '-ke', '-noq'], { stdio: 'pipe' });
     if (b64) {
       const toB64 = (b) => JSON.stringify({ format: 'glb', encoding: 'base64', bytes: b.length, data: b.toString('base64') });
@@ -38,6 +48,7 @@ function models(to, { glb = true, b64 = true, raw = false } = {}) {
     }
     if (!glb) fs.rmSync(packed);
   }
+  fs.writeFileSync(path.join(to, 'drop-ins', 'catalog.json'), JSON.stringify({ schema: 'dropin-catalog/1', models: catalog }, null, 2) + '\n');
 }
 
 /** The standalone page: index.html with the import map swapped for module preloads. */

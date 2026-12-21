@@ -108,6 +108,6 @@ Sizes, gzipped: Atlas 96 KB, three.js 188 KB, CSS 6 KB. Each model is about 220 
 - The Floor row wraps every eight nodes and every node clones the mini-PC model. Past roughly 30 nodes it
   should switch to a simpler instanced box.
 - Labels hide when they would overlap; zoom in or select something to see its label.
-- The lab layout supports the three drop-in models (`minipc-1l`, `switch-8x2g5`, `switch-8p`) and the
+- The lab layout supports the three drop-in models (`minipc-1`, `switch-8x2g5`, `switch-8p`) and the
   `shelf-on-edge` arrangement. Other hardware needs a new drop-in model first.
 - `httpSource` reads the cluster once per start; there is no watch yet (DATA.md §4).

@@ -31,7 +31,8 @@ export interface LabLayout {
 }
 export interface LabDevice {
   key: string;
-  model: 'minipc-1l' | 'switch-8x2g5' | 'switch-8p';
+  /** Drop-in model id (built-in: 'minipc-1', 'switch-8x2g5', 'switch-8p'; custom models may also be registered). */
+  model: string;
   name?: string;
   /** Matches the device to a cluster node: by InternalIP, else by name (default: the key). */
   node?: { ip?: string; name?: string };

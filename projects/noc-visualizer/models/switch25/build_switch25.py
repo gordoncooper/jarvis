@@ -1,6 +1,6 @@
 """Builds the switch-8x2g5 drop-in: model.glb + manifest.json (its version is in the manifest below)
 
-An original 8-port 2.5G desktop switch in the minipc-1l family style. Shares its base with switch-8p
+An original 8-port 2.5G desktop switch in the minipc-1 family style. Shares its base with switch-8p
 (switch_common.py): identical size, front jack positions, power indicator position, DC input, feet, keyholes
 and the top throughput bar, so both switches line up exactly.
 What is different here: ribbed lid, horizontal light-pipe power indicator, speed + activity jack LEDs
@@ -73,7 +73,7 @@ for i in range(1, 9):
 ports = lambda l, a: {**{f"port_{i}_link": l for i in range(1, 9)}, **{f"port_{i}_act": a for i in range(1, 9)}}
 manifest = {
     "schema": "dropin/1", "id": "switch-8x2g5", "name": "8-port 2.5G Switch", "version": "1.2.0",
-    "description": "Original 8-port 2.5G desktop switch in the minipc-1l family style. Eight front RJ45 jacks with a "
+    "description": "Original 8-port 2.5G desktop switch in the minipc-1 family style. Eight front RJ45 jacks with a "
                    "speed LED and an activity LED in each, a light-pipe power indicator, a ribbed lid with a throughput "
                    "light bar, and a rear exhaust grille. Same base as switch-8p, so every matching feature lines up.",
     "model": "model.glb", "units": "m", "up": "+Y", "front": "+Z", "origin": "bottom-center",

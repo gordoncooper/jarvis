@@ -36,10 +36,10 @@ test('the store joins lab devices to cluster nodes by InternalIP', () => {
   const store = createStore();
   store.setCluster(sampleCluster().items, { kind: 'sample', name: 'test' });
   store.setLab(SAMPLE_LAB);
-  const nodes = store.lab.devices.filter((d) => d.model === 'minipc-1l');
+  const nodes = store.lab.devices.filter((d) => d.model === 'minipc-1');
   assert.equal(nodes.length, 7);
   for (const d of nodes) { assert.match(d.id, /^node:/); assert.ok(d.nodeRec); }
-  for (const d of store.lab.devices.filter((x) => x.model !== 'minipc-1l')) assert.equal(d.id, 'dev:' + d.key);
+  for (const d of store.lab.devices.filter((x) => x.model !== 'minipc-1')) assert.equal(d.id, 'dev:' + d.key);
   assert.throws(() => store.setLab({ ...SAMPLE_LAB, schema: 'nope' }), /Invalid lab layout/);
   assert.throws(() => store.setCluster([]), /No Nodes or Pods/);
 });
@@ -84,7 +84,7 @@ test('createStatsAdapter converts raw /stats counters into Atlas telemetry, pod 
   const adapter = createStatsAdapter();
   const lab = {
     devices: [
-      { key: 'n1', model: 'minipc-1l', name: 'Node 1' },
+      { key: 'n1', model: 'minipc-1', name: 'Node 1' },
       { key: 'sw1', model: 'switch-8x2g5', name: 'Switch', capacityGbps: 8 },
     ],
     links: [{ a: ['n1', 'eth0'], b: ['sw1', '1'], speed: '2.5GbE' }],

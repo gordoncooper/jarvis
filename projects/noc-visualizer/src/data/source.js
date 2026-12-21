@@ -11,6 +11,7 @@
 import { sampleCluster } from './sample-cluster.js';
 import { SAMPLE_LAB } from './sample-lab.js';
 import { createSim, HISTORY } from './sim.js';
+import { isSwitchModel, registerCatalog } from './lab.js';
 
 const VIRTUAL_IFACE_RE = /^(lo|flannel|cni|veth|docker|tailscale|kube-ipvs|cilium|wg|virbr|br-|cali)/;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -192,7 +193,7 @@ export function createStatsAdapter() {
       // Optional unmanaged-switch port utilization derived from connected nodes
       if (lab?.devices && lab?.links) {
         for (const d of lab.devices) {
-          if (!/^switch/.test(d.model || '')) continue;
+          if (!isSwitchModel(d.model)) continue;
           const cap = Number(d.capacityGbps || 8);
           const ports = {};
           let swSum = 0;
@@ -275,7 +276,7 @@ export function sampleSource({ tickMs = 1000 } = {}) {
  *   GET <base>/stats     → raw kubelet node/pod counters + DRA GPU inventory (polled every ~15s)
  *   GET ./lab.json       → optional jarvis.lab/1 served by Atlas itself (404 when unconfigured)
  */
-export function httpSource(base, { labUrl = './lab.json' } = {}) {
+export function httpSource(base, { labUrl = './lab.json', catalogUrl = './drop-ins/catalog.json' } = {}) {
   const root = base.replace(/\/+$/, '');
   let clusterEtag = null, statsEtag = null, clusterTimer = null, statsTimer = null, stopped = false;
   let adapter = createStatsAdapter();
@@ -317,6 +318,10 @@ export function httpSource(base, { labUrl = './lab.json' } = {}) {
       statsEtag = null;
       adapter = createStatsAdapter();
       await loadCluster(store, { preserve: false });
+      try {
+        const cat = await fetch(catalogUrl);
+        if (cat.ok && (cat.headers.get('Content-Type') || '').includes('json')) registerCatalog(await cat.json());
+      } catch { /* catalog is optional */ }
       try {
         const l = await fetch(labUrl);
         const ct = l.headers.get('Content-Type') || '';

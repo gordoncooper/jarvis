@@ -1,7 +1,7 @@
 {
   "schema": "dropin/1",
-  "id": "minipc-1l",
-  "name": "Mini PC 1L",
+  "id": "minipc-1",
+  "name": "Mini PC 1",
   "description": "Original 1-liter small-form-factor PC. Charcoal painted-metal panels with a stipple finish and recessed vent slots, black-chrome port rims, blue USB 3 tongues, a power button with a frosted ring and a red center LED, an amber status LED, a CPU-load light bar, and rear RJ45 link and activity LEDs.",
   "version": "1.7.0",
   "model": "model.glb",
@@ -681,5 +681,11 @@
       "allOff": true,
       "dim": 0.45
     }
+  },
+  "atlas": {
+    "kind": "node",
+    "ports": [
+      "eth0"
+    ]
   }
 }

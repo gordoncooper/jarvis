@@ -3,7 +3,7 @@
   "id": "switch-8x2g5",
   "name": "8-port 2.5G Switch",
   "version": "1.2.0",
-  "description": "Original 8-port 2.5G desktop switch in the minipc-1l family style. Eight front RJ45 jacks with a speed LED and an activity LED in each, a light-pipe power indicator, a ribbed lid with a throughput light bar, and a rear exhaust grille. Same base as switch-8p, so every matching feature lines up.",
+  "description": "Original 8-port 2.5G desktop switch in the minipc-1 family style. Eight front RJ45 jacks with a speed LED and an activity LED in each, a light-pipe power indicator, a ribbed lid with a throughput light bar, and a rear exhaust grille. Same base as switch-8p, so every matching feature lines up.",
   "model": "model.glb",
   "units": "m",
   "up": "+Y",
@@ -1463,5 +1463,19 @@
       "port_7_act": "traffic",
       "port_8_act": "off"
     }
+  },
+  "atlas": {
+    "kind": "switch",
+    "ports": [
+      "port_1",
+      "port_2",
+      "port_3",
+      "port_4",
+      "port_5",
+      "port_6",
+      "port_7",
+      "port_8"
+    ],
+    "maxPortSpeed": "2.5g"
   }
 }

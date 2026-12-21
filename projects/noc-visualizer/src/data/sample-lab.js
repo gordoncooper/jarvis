@@ -11,7 +11,7 @@ export const SAMPLE_LAB = {
   arrangement: 'shelf-on-edge',     // nodes stand on edge in a row, switches stacked at the right
   devices: [
     ...[1, 2, 3, 4, 5, 6, 7].map((i) => ({
-      key: `node-${i}`, model: 'minipc-1l', node: { ip: `192.168.50.2${i}` },
+      key: `node-${i}`, model: 'minipc-1', node: { ip: `192.168.50.2${i}` },
       extras: i === 1 ? [{ kind: 'egpu', via: 'usb_c', name: 'eGPU (USB4)' }] : undefined,
     })),
     { key: 'sw25', model: 'switch-8x2g5', name: '2.5G switch', capacityGbps: 20 },

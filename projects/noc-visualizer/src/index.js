@@ -11,12 +11,12 @@
 //   atlas.destroy();
 import { createShell, NO_SOURCE } from './shell/shell.js';
 import { sampleSource, httpSource, itemsOf, DUMP_COMMAND } from './data/source.js';
-import { validateLab, assertLab, LAB_SCHEMA, LAB_MODELS } from './data/lab.js';
+import { validateLab, assertLab, LAB_SCHEMA, LAB_MODELS, DEFAULT_NODE_MODEL, registerModel, registerCatalog, modelSpec } from './data/lab.js';
 import { setDropInRoot } from './core/assets.js';
 import { ALTS, METRICS, NET_LENSES } from './world/atlas.js';
 
 export const VERSION = '0.1.0';
-export { sampleSource, httpSource, itemsOf, DUMP_COMMAND, validateLab, assertLab, LAB_SCHEMA, LAB_MODELS };
+export { sampleSource, httpSource, itemsOf, DUMP_COMMAND, validateLab, assertLab, LAB_SCHEMA, LAB_MODELS, DEFAULT_NODE_MODEL, registerModel, registerCatalog, modelSpec };
 
 /** The three altitudes, lowest first. */
 export const ALTITUDES = ALTS.map((a) => a.id);

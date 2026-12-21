@@ -18,6 +18,7 @@ import { layout as lay, NZ, S as SCALE, NODE_TOP } from './layout.js';
 import { createNet, LENS, EK, MAKER, BAD, START_LAYERS } from './net.js';
 import { createThings } from '../gfx/things.js';
 import { createArcs } from '../gfx/arcs.js';
+import { DEFAULT_NODE_MODEL, isNodeModel } from '../data/lab.js';
 import { createHardware } from '../gfx/hardware.js';
 import { createScenery, createBeacon } from '../gfx/scenery.js';
 import { createLabels } from '../gfx/labels.js';
@@ -46,7 +47,7 @@ const TOP = { pod: 0.35, svch: 0.1, gw: 0.62, rt: 0.12, svclb: 0.1, app: 0.45, c
 
 /** A layout for a cluster that has none: every node a generic machine, nothing cabled. */
 const synthLab = (A) => ({ schema: 'jarvis.lab/1', name: 'cluster', synthetic: true, links: [],
-  devices: A.nodes.map((n) => ({ key: n.name, model: 'minipc-1l', name: n.name, node: { name: n.name, ip: n.ip } })) });
+  devices: A.nodes.map((n) => ({ key: n.name, model: DEFAULT_NODE_MODEL, name: n.name, node: { name: n.name, ip: n.ip } })) });
 
 export function createAtlas({ stage, store, labelsEl, blockers = () => [], prefs = null }) {
   const { scene, camera, orbit } = stage;
@@ -344,7 +345,7 @@ export function createAtlas({ stage, store, labelsEl, blockers = () => [], prefs
     Object.assign(arcFade, { k: 1, out: false, alt: st.alt });
   }
   function physSpeed(l) {
-    const node = lab.devices.find((d) => d.key === l.a[0] && d.model === 'minipc-1l'), x = node && store.at(node.key);
+    const node = lab.devices.find((d) => d.key === l.a[0] && isNodeModel(d.model)), x = node && store.at(node.key);
     if (x) return 0.25 + Math.min(1, (x.rx + x.tx) / 5) * 2.2;
     return 0.25 + (store.metrics?.uplink.util ?? 0.1) * 2;
   }

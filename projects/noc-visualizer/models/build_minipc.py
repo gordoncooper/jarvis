@@ -1,4 +1,4 @@
-"""Builds the minipc-1l drop-in: model.glb + manifest.json (its version is in the manifest below)
+"""Builds the minipc-1 drop-in: model.glb + manifest.json (its version is in the manifest below)
 
 Conventions (drop-in contract v1): meters, +Y up, front faces +Z,
 origin at the bottom-center of the footprint.
@@ -426,7 +426,7 @@ LED_LAYERS = lambda p: {f"{p}_die": {"intensity": 1.0, "glow": 1.0},
 
 manifest = {
     "schema": "dropin/1",
-    "id": "minipc-1l",
+    "id": "minipc-1",
     "name": "Mini PC 1L",
     "description": "Original 1-liter small-form-factor PC. Charcoal painted-metal panels with a stipple finish and recessed vent slots, black-chrome port rims, blue USB 3 tongues, "
                    "a power button with a frosted ring and a red center LED, an amber status LED, a CPU-load light bar, "
