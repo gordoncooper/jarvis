@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Exit 1, and say why, when Flux reports a stalled resource: ci/e2e/cluster's wait runs it beside kubectl wait.
-
-Flux stalls a resource by a Stalled condition, or by failing a health check early on a resource that cannot recover
-(a Deployment past its progress deadline). The cause is in the pods, so each not-ready pod's waiting reason and message
-follow. Standard library only.
-"""
+"""Exit 1, and say why, when Flux reports a stalled resource: ci/e2e/cluster's wait runs it beside kubectl wait."""
 
 from __future__ import annotations
 
@@ -28,6 +23,8 @@ def _line(text: str) -> str:
 
 def stalled(items: list[dict]) -> list[str]:
     """Each stalled Flux object, as kind/namespace/name: Flux's message."""
+    # Flux stalls an object by a Stalled condition, or by failing its health check early on a resource that cannot recover
+    # (a Deployment past its progress deadline).
     found = []
     for item in items:
         conditions = _conditions(item)
@@ -74,8 +71,10 @@ def main() -> int:
         return 0
     print("Flux reports a stalled resource:")
     print("".join(f"  {line}\n" for line in objects), end="")
-    print("Pods not ready:")
-    print("".join(f"  {line}\n" for line in why(_items("pods"))), end="")
+    pods = why(_items("pods"))
+    if pods:
+        print("Pods not ready:")
+        print("".join(f"  {line}\n" for line in pods), end="")
     return 1
 
 

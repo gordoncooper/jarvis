@@ -67,6 +67,8 @@ def test_a_renovate_change_it_cannot_place_runs_everything() -> None:
         pytest.param(_path("infra ansible group_vars all.yml"), True, True, id="group-vars"),
         pytest.param(_path("infra ansible ansible.cfg"), True, True, id="ansible-cfg"),
         pytest.param(_path("infra ansible roles k3s tasks main.yml"), True, True, id="a-role-e2e-runs"),
+        pytest.param(_path("infra ansible roles flux-operator tasks main.yml"), True, True, id="the-role-e2e-bootstraps-flux-with"),
+        pytest.param(_path("infra ansible roles backups tasks main.yml"), True, True, id="a-role-the-old-rule-started-e2e-for"),
         pytest.param(_path("infra ansible roles base-os tasks main.yml"), False, True, id="a-role-only-quickstart-runs"),
         pytest.param(_path("infra ansible site.yml"), False, True, id="a-play-only-quickstart-runs"),
         pytest.param(_path("ci e2e cluster"), True, False, id="e2e-scripts"),
@@ -99,25 +101,26 @@ def test_a_pull_request_that_changes_nothing_starts_neither_workflow() -> None:
     "event",
     [pytest.param("schedule", id="nightly"), pytest.param("push", id="a-tag-or-main"), pytest.param("workflow_dispatch", id="by-hand")],
 )
-def test_everything_but_a_pull_request_runs_everything(event: str, capsys) -> None:
+@pytest.mark.parametrize(("what", "everything"), [pytest.param("suite", "all", id="suite"), pytest.param("e2e", "true", id="e2e"), pytest.param("quickstart", "true", id="quickstart")])
+def test_everything_but_a_pull_request_runs_everything(event: str, what: str, everything: str, capsys) -> None:
     """Nightly, a tag, main and a dispatch run each workflow and the whole suite, whatever changed."""
-    for what, everything in (("suite", "all"), ("e2e", "true"), ("quickstart", "true")):
-        assert select_tests.main([what, "--event", event]) == 0
-        assert capsys.readouterr().out == f"{everything}\n"
+    assert select_tests.main([what, "--event", event]) == 0
+    assert capsys.readouterr().out == f"{everything}\n"
 
 
 # A uv.lock's packages and what each pulls in: the root runs pyyaml and jsonschema (which pulls attrs); the ops group,
 # ansible (jinja2, which pulls markupsafe, and packaging); the dev group adds the test and lint packages (pytest
-# pulls iniconfig and packaging, too) and kubernetes.
+# pulls iniconfig and packaging, too) and kubernetes. fqdn is nobody's dependency, unless the project asks for jsonschema's
+# `format` extra.
 _GRAPH = {
     "pyyaml": [], "jsonschema": ["attrs"], "attrs": [], "ansible": ["jinja2", "packaging"], "jinja2": ["markupsafe"],
     "markupsafe": [], "packaging": [], "kubernetes": [], "pytest": ["iniconfig", "packaging"], "iniconfig": [],
-    "pytest-xdist": ["pytest", "execnet"], "execnet": [], "ruff": [],
+    "pytest-xdist": ["pytest", "execnet"], "execnet": [], "ruff": [], "fqdn": [],
 }
 
 
-def _lock(moved: str | None = None, *, python: str = ">=3.13") -> str:
-    """A uv.lock; `moved` has another version."""
+def _lock(moved: str | None = None, *, python: str = ">=3.13", extra: bool = False) -> str:
+    """A uv.lock; `moved` has another version, and `extra` has the project ask for jsonschema's `format`."""
     names = lambda items: "[" + ", ".join(f"{{ name = {json.dumps(name)} }}" for name in items) + "]"  # noqa: E731
     root = (
         f'[[package]]\nname = "jarvis"\nversion = "0"\nsource = {{ editable = "." }}\ndependencies = {names(["pyyaml", "jsonschema"])}\n\n'
@@ -126,9 +129,13 @@ def _lock(moved: str | None = None, *, python: str = ">=3.13") -> str:
     )
     packages = "".join(
         f'[[package]]\nname = "{name}"\nversion = "{"2.0" if name == moved else "1.0"}"\n'
-        f'source = {{ registry = "https://pypi.org/simple" }}\ndependencies = {names(deps)}\n\n'
+        f'source = {{ registry = "https://pypi.org/simple" }}\ndependencies = {names(deps)}\n'
+        + ('[package.optional-dependencies]\nformat = [{ name = "fqdn" }]\n' if name == "jsonschema" else "")
+        + "\n"
         for name, deps in _GRAPH.items()
     )
+    if extra:
+        root = root.replace('{ name = "jsonschema" }', '{ name = "jsonschema", extra = ["format"] }', 1)
     return f'version = 1\nrequires-python = "{python}"\n\n{root}{packages}'
 
 
@@ -151,6 +158,16 @@ def test_a_lock_starts_the_workflows_that_run_the_package_that_moved(moved: str,
     """A package the CLI runs, or what it pulls in, starts e2e and quickstart; one only the tests or lint run starts neither."""
     before, after = {"uv.lock": _lock()}, {"uv.lock": _lock(moved)}
     assert (_runs("e2e", before, after), _runs("quickstart", before, after)) == (e2e, quickstart)
+
+
+@pytest.mark.parametrize(
+    ("extra", "runs"),
+    [pytest.param(True, True, id="the-project-asks-for-the-extra"), pytest.param(False, False, id="nobody-asks-for-it")],
+)
+def test_what_an_extra_of_a_project_dependency_pulls_in_starts_both_workflows(extra: bool, runs: bool) -> None:
+    """A package that only an extra of the project's own dependency needs runs with the CLI when the project asks for the extra."""
+    before, after = {"uv.lock": _lock(extra=extra)}, {"uv.lock": _lock("fqdn", extra=extra)}
+    assert (_runs("e2e", before, after), _runs("quickstart", before, after)) == (runs, runs)
 
 
 def test_a_package_the_cli_starts_to_run_starts_both_workflows() -> None:
@@ -201,15 +218,14 @@ def test_pyproject_starts_the_workflows_only_for_what_the_cli_runs(old: str, new
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "name"),
+    ("before", "after"),
     [
-        pytest.param({".python-version": "3.13\n"}, {".python-version": "3.14\n"}, ".python-version", id="the-pin"),
-        pytest.param({"uv.lock": _lock()}, {"uv.lock": _lock(python=">=3.14")}, "uv.lock", id="the-lock's-requirement"),
+        pytest.param({".python-version": "3.13\n"}, {".python-version": "3.14\n"}, id="the-pin"),
+        pytest.param({"uv.lock": _lock()}, {"uv.lock": _lock(python=">=3.14")}, id="the-lock's-requirement"),
     ],
 )
-def test_a_new_python_version_starts_both_workflows(before: dict[str, str], after: dict[str, str], name: str) -> None:
+def test_a_new_python_version_starts_both_workflows(before: dict[str, str], after: dict[str, str]) -> None:
     """The Python version is what every package and the CLI run on."""
-    assert name in before
     assert (_runs("e2e", before, after), _runs("quickstart", before, after)) == (True, True)
 
 

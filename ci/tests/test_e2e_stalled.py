@@ -106,12 +106,28 @@ def test_a_stalled_resource_fails_the_wait_and_prints_why(tmp_path, monkeypatch,
     )
 
 
-def test_nothing_stalled_is_silent_and_passes(tmp_path, monkeypatch, capsys) -> None:
-    """A cluster still coming up, or kubectl with no answer, is for kubectl wait to judge."""
+def test_a_cluster_still_coming_up_is_silent_and_passes(tmp_path, monkeypatch, capsys) -> None:
+    """Progress is for kubectl wait to judge: nothing is printed and the wait goes on."""
     _kubectl(tmp_path, monkeypatch, [_flux("Kustomization", "features", Ready=("False", "Progressing", "in progress"))], [_pod("web-1", containers=[_waiting("web", "ContainerCreating")])])
     assert stalled.main() == 0
     assert capsys.readouterr().out == ""
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+
+
+def test_kubectl_with_no_answer_is_silent_and_passes(tmp_path, monkeypatch, capsys) -> None:
+    """An API server that does not answer is for kubectl wait to report: nothing is printed and the wait goes on."""
     (tmp_path / "kubectl").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     (tmp_path / "kubectl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     assert stalled.main() == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_stall_with_every_pod_ready_prints_only_the_resource(tmp_path, monkeypatch, capsys) -> None:
+    """A stalled resource that no pod explains (a chart that failed to install) gives no empty pod list."""
+    _kubectl(
+        tmp_path, monkeypatch,
+        [_flux("HelmRelease", "app", Ready=("False", "InstallFailed", "install retries exhausted"), Stalled=("True", "RetriesExceeded", "stalled"))],
+        [_pod("ok", phase="Running", ready=True)],
+    )
+    assert stalled.main() == 1
+    assert capsys.readouterr().out == "Flux reports a stalled resource:\n  HelmRelease/flux-system/app: install retries exhausted\n"

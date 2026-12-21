@@ -17,14 +17,16 @@ A command that reads an app file fetches the env's apps `repository`'s tags (`ja
 | A change to | Tests | e2e | quickstart |
 | --- | --- | --- | --- |
 | `*.md` and `LICENSE`, `docs/quickstart.md` aside | none (the rule checks run) | no | no |
-| `docs/quickstart.md`, `ci/quickstart/` | all | no | yes |
+| `docs/quickstart.md` | none (the rule checks run) | no | yes |
+| `ci/quickstart/` | all | no | yes |
 | `ci/e2e/`, `ci/tests/sample.py` | all | yes | no |
-| `core/`, `jarvis/`, `schema/`, `infra/inventory/`, Ansible's `group_vars/` and its `flux-operator`, `backups` and `k3s` roles | all | yes | yes |
+| `core/`, `jarvis/`, `schema/`, `infra/inventory/`, Ansible's `ansible.cfg`, `group_vars/` and its `flux-operator`, `backups` and `k3s` roles | all | yes | yes |
 | Any other `infra/` file | all | no | yes |
 | A package the CLI runs (`[project]`'s dependencies, Ansible, what they pull in), a tool in `mise.toml`, the Python version | all | yes | yes |
 | `k3d`, the `kubernetes` package | all | yes | no |
 | Any other package or tool (pytest, ruff, etcd), or a setting of pytest or ruff | all | no | no |
-| Nightly, a tag, `main`, by hand | all | yes | yes |
+| A push to `main` | all | not run | not run |
+| Nightly, a `v*` tag, by hand | not run | yes | yes |
 
 A Renovate PR (`renovate/*`) runs only the tests that name its changed files, or every test when it can't place one. A workflow's own file starts it, and `ci/select-tests` starts both.
 
