@@ -1,68 +1,6 @@
-# Add a hosted app
+# Add a hosted app to an env
 
-A hosted app is one folder at the root of your apps repository, released by tag. The cluster reads that repository over `https` with no credential, so on GitHub it is public. The app is untrusted: the env grants what it may reach, and admission holds it there. This guide packages a made-up `myapp`; the full rules are [app hosting's contract](../core/feature/app-hosting/CONTRACT.md).
-
-## What fits
-
-| If your app needs | Here's how |
-| --- | --- |
-| Its own manifests | `deploy/`: Deployments, StatefulSets, Jobs, CronJobs, ClusterIP Services, ConfigMaps, Secrets (as public as the repository), PVCs, PodDisruptionBudgets, HorizontalPodAutoscalers |
-| An upstream Helm chart at an `oci://` address | `chart` in `app.yaml`, with the chart's ServiceAccount, Ingress, route and CRDs off |
-| Only an image | A generic chart, such as [bjw-s app-template](https://bjw-s-labs.github.io/helm-charts/docs/app-template/) |
-| Web pages over HTTPS | A web entry: `https://myapp.apps.<dns suffix>`, under the env's DNS suffix, or `myapp-<entry>.apps.<dns suffix>` for one named `<entry>` |
-| Routing one Service and port can't express | `ownRoute: true` on the entry, and the app's own HTTPRoute |
-| Data that's kept | A volume, backed up or declared `backup: false` |
-| A TCP or UDP port on the LAN | A named port, and the env's `lan-port` grant |
-| Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
-| The internet, or the whole LAN | `egress`, and the env's `internet` or `lan-all` grant |
-| Root, privileged mode, the host's network or a host path | Its `risky` item, and the env's grant of the same name |
-| A GPU | `gpu: {memory: 16G}` (a floor in G, as cards are sold, so `16G` and not `16Gi`; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate` |
-
-Not as an app: cluster-wide objects or API rights (CRDs, operators, webhooks, DaemonSets), its own Ingress, LoadBalancer or NodePort, or a name outside `apps.<dns suffix>`.
-
-## Write myapp
-
-In your apps repository, the folder `myapp/` names the app: a lowercase DNS label of at most 59 characters. It runs in namespace `app-myapp`.
-
-1. Write `myapp/app.yaml`. Only `volumes` is required (`[]` for none); each field is in the CRD, `core/feature/app-hosting/crd/app-crd.yaml`.
-
-   ```yaml
-   apiVersion: hosting.jarvis.io/v1alpha1
-   kind: App
-   metadata:
-     name: myapp
-   spec:
-     network:
-       web:                  # https://myapp.apps.<dns suffix>, to Service web, port 8080
-         - service: web
-           port: 8080
-       ports:                # what it serves, under names it picks; opens nothing alone
-         - name: mqtt
-           service: broker
-           port: 1883
-           protocol: TCP
-       needs: [db]           # what it must reach; the env says from where
-       egress:
-         internet: true      # asks for the internet; the env decides
-     volumes:
-       - name: data          # a PVC named data
-         backup: true
-   ```
-
-   An app never names another app, a LAN address or a LAN port number. A `deploy/` app reads where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default; a chart app gets them from the env's `values`. Optional: `risky`, and `resources`, which caps all its pods together.
-2. Put its objects in `myapp/deploy/`, plain manifests or a kustomization, with no `metadata.namespace`. Or ship no `deploy/` and name an upstream chart, which core installs as it is:
-
-   ```yaml
-   spec:
-     chart:
-       url: oci://registry.example/charts/myapp
-       version: 1.2.3
-       values: {}        # the chart's values, set so its output meets admission
-   ```
-
-   Either way, the objects meet admission: [its table](../core/feature/app-hosting/GRANTS.md#what-admission-holds).
-3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder under `~/.cache/jarvis/core/` named after the env's core tag. CI runs it with no env: `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; an object's misspelt field, or a web entry with no such Service, shows only in the cluster.
-4. Release it as the tag an env runs, `myapp/v0.1.0`.
+An env runs a hosted app from an apps repository at a tag, and grants what the app's file asks for. Writing the app: [Write a hosted app](write-a-hosted-app.md). The full rules: [app hosting's contract](../core/feature/app-hosting/CONTRACT.md).
 
 ## Turn it on in an env
 
@@ -85,28 +23,59 @@ In the instance repository (`<env>` is the env's name):
    ```
 
    Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky or GPU ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
-3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` then waits for the app and checks it.
+3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one that isn't Ready.
 
-A new release is a new tag, live when the entry's `version` moves.
+A new release is a new tag, live when the entry's `version` moves. Render pins the commit the tag names, so a tag moved later shows up as a `jarvis render --check` diff.
+
+## Size it
+
+An entry's `resources` caps the app's namespace, as ResourceQuota `env-quota`: its pods' summed requests, and their summed limits, a rollout's extra pod and a backup's mover included.
+
+```yaml
+    myapp:
+      version: v0.1.0
+      resources: {cpu: "2", memory: 8Gi}
+```
+
+Without it the cap is what the app's file asks, or 500m CPU and 512Mi. `jarvis validate` fails an app whose file asks for more with no `resources` in its entry, naming the line to add, and warns of an entry below the app's ask.
+
+## A GPU
+
+The grant `gpu [<n>G] [<node>]` gives the app one card of at least `<n>G` (never below its file's own floor), on node `<node>` when named: `gpu 16G node1`. `jarvis validate` fails a node that isn't in the inventory, and warns of one without the `gpu` role. Hosted apps don't preempt one another for a card, so an app keeps its node's card only where every `gpu` grant names a node; `jarvis verify` warns while another namespace holds it.
+
+## Copies
+
+An entry named `myapp-<suffix>` with `app: myapp` runs another copy of the app, at its own `version`, with its own namespace, web names, grants, size, backups and `app remove`:
+
+```yaml
+    myapp-big:
+      app: myapp
+      version: v0.1.0
+      resources: {cpu: "6", memory: 12Gi}
+      grants: [gpu 16G node3]
+```
+
+One Renovate pull request moves every copy of an app. Renaming an entry into a copy makes a new app, whose volumes start empty.
+
+## Chart values
+
+A chart app's entry may set `values`, merged over the app's own; a `deploy/` app takes none. They read the same variables as the app ([the app file](../core/feature/app-hosting/CONTRACT.md#the-app-file)), such as `${need_db}`, which render fills; a literal `${x}` is written `$${x}`.
+
+## Its credentials
+
+A password or token its pods read is a Secret the env seals into its namespace. Write a mode `0600` manifest outside the repo with `metadata.namespace: app-myapp`, then `jarvis encrypt --env <env> --folder app-myapp --name <name> <manifest>`, delete the manifest, render, commit and push; `jarvis validate` fails one sealed for another namespace. To rotate it, seal it again with `--force`, push, and restart the pods that read it.
 
 ## Its backups
 
 A `backup: true` volume is backed up with the app's own credential while its entry's `backups` is on (the default): `jarvis secrets` mints it, sealed under `secrets/app-myapp/`, and `jarvis validate` fails until it is. A release that adds one waits for it ([operations](operations.md#a-renovate-pr-that-stays-red)). A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-myapp <pvc> backup-credential=registered --overwrite`, with the claim's name for `<pvc>`.
 
+A volume lives on the node that made it, so the app stays there. Once that node is gone, [`jarvis restore --node`](backups.md#restore-one-namespace) makes the claim again on another and restores it.
+
 ## Turn it off
 
-1. Take its entry out of `values/apps.yaml`, render, commit and push. Flux stops the app and keeps its namespace and volumes.
-2. Once Flux has pruned its App, `jarvis app remove myapp --env <env>` deletes what Flux kept, volumes included, never its backups. It refuses without a fresh backup of each backed-up volume, unless `--force`, so run it soon: about two backup intervals after the app goes, its last backup counts as stale.
+1. Take its entry out of `values/apps.yaml`, and its folder `secrets/app-myapp/` with it, then render, commit and push. Flux stops the app and keeps its namespace and volumes.
+2. Once Flux has pruned its App, `jarvis app remove myapp --env <env>` (a copy by its own name) deletes what Flux kept, volumes included, never its backups. It refuses without a fresh backup of each backed-up volume, unless `--force`, so run it soon: about two backup intervals after the app goes, its last backup counts as stale.
 
 ### Retire an app
 
-To keep its data, back up each volume first ([Back up a volume now](backups.md#back-up-a-volume-now)), then turn it off as above, deleting `secrets/app-myapp/` with its entry. Git history keeps the credential, which reopens its backups if it returns. Once the data isn't needed, remove `<backup_path>/restic/ns-app-myapp` (the env's `backup_path`) as root on the backup node; until then `restic-check` fails it.
-
-## Limits
-
-- A volume lives on the node that made it, so the app stays there.
-- Web names answer on the LAN only, and web entries are plain HTTP to the app.
-- Pods don't get the env's CA: reach another app through a need, not its web name.
-- No NAS share as a volume (reach a NAS's API as a LAN device), and no sealed secrets of the app's own (chart `values` are plaintext), so apps trust the path a `provide` opens, not a password.
-- An app runs once per env.
-- What the network policies can't hold: [the contract's Limits](../core/feature/app-hosting/CONTRACT.md#limits).
+To keep its data, back up each volume first ([Back up a volume now](backups.md#back-up-a-volume-now)), then turn it off as above. Git history keeps the credential, which reopens its backups if it returns. Once the data isn't needed, remove `<backup_path>/restic/ns-app-myapp` (the env's `backup_path`) as root on the backup node; until then `restic-check` fails it, and the off-host copy skips it.

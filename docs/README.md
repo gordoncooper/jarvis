@@ -16,7 +16,8 @@
 
 | Doc | For |
 | --- | --- |
-| [add-a-hosted-app.md](add-a-hosted-app.md) | Package an app, and turn it on in an env |
+| [write-a-hosted-app.md](write-a-hosted-app.md) | Package an app: its file, its objects, the check and the release |
+| [add-a-hosted-app.md](add-a-hosted-app.md) | Turn an app on in an env: grants, size, a GPU, copies, credentials, backups, turning it off |
 | [App hosting's contract](../core/feature/app-hosting/CONTRACT.md) | The app file, and [its grants and admission](../core/feature/app-hosting/GRANTS.md) |
 
 ## Change core

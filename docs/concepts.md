@@ -16,9 +16,9 @@ An env is decisions only: `values/` holds what the owner decides (the DNS suffix
 
 ## How a change reaches the cluster
 
-Each env pins one core release, and each app one release of its own. A change starts in the instance repository: you edit an env's values, `jarvis render` writes its `flux/`, and `jarvis validate` checks the result, on commit through the hook `jarvis init` installs, and again in CI. Once it's merged, two paths apply it:
+Each env pins one core release, and each app one release of its own, at the commit its tag named when `jarvis render` read it. A change starts in the instance repository: you edit an env's values, `jarvis render` writes its `flux/`, and `jarvis validate` checks the result, on commit through the hook `jarvis init` installs, and again in CI. Once it's merged, two paths apply it:
 
-- **Flux applies the cluster.** It follows the instance repository's branch that `flux_git_ref` names, or a work branch while you [try a change](operations.md#try-a-change-before-merging), and applies each new commit within minutes. A bad commit fails Flux's build, and Flux keeps the last good state applied.
+- **Flux applies the cluster.** It follows the instance repository's branch that `flux_git_ref` names, or a work branch while you [try a change](operations.md#try-a-change-before-merging), and applies each new commit within minutes, putting back a hand edit to what it applied, core's charts included. A bad commit fails Flux's build, and Flux keeps the last good state applied.
 - **`jarvis up` applies the hosts.** It runs `jarvis site`, which sets up each node with Ansible (k3s and its settings, a GPU node's driver), then waits for Flux and ends with `jarvis verify`. A host setting reaches the nodes only through `jarvis site`. `jarvis up` refuses an env that fails validation, and `jarvis site` one that fails the env schema, whatever CI said.
 
 Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with that release's own tools, so CI, the cluster and the operator run the same core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
@@ -37,7 +37,7 @@ Dependencies point down only, and Flux applies them in that order: `platform-con
 
 ## Hosted apps
 
-An app's own file says what it serves (web entries and named ports) and what it needs: another app's service, the internet, the LAN, a GPU, and anything beyond Pod Security's restricted level. The env grants each of these in `values/apps.yaml`. An ask with no grant opens nothing, so a new app release opens nothing the env hasn't granted, except its own web names. Admission holds each app to its file, its grants and its quota, and an app gets no Kubernetes rights of its own. Inside that box the app is its operator's: core limits its own settings only where they would reach core or another app. See [add-a-hosted-app.md](add-a-hosted-app.md).
+An app's own file says what it serves (web entries and named ports) and what it needs: another app's service, the internet, the LAN, a GPU, and anything beyond Pod Security's restricted level. The env grants each of these in `values/apps.yaml`, where its entry also sizes its namespace, fills a chart app's values and can run copies of it; its own Secrets the env seals. An ask with no grant opens nothing, so a new app release opens nothing the env hasn't granted, except its own web names. Admission holds each app to its file, its grants and its quota, and an app gets no Kubernetes rights of its own. Inside that box the app is its operator's: core limits its own settings only where they would reach core or another app. See [write-a-hosted-app.md](write-a-hosted-app.md) and [add-a-hosted-app.md](add-a-hosted-app.md).
 
 ## Nodes and roles
 
@@ -59,8 +59,8 @@ Each env has its own DNS suffix (`dns_suffix`, such as `home.lan`). Core's web n
 
 ## Secrets
 
-Secrets are sealed in git with SOPS and age, each to two keys: a **working key** on the controller, and a **recovery key** kept offline. Either opens every secret of its env, and no other env's. The cluster gets the working key once, as `flux-system/sops-age`, and decrypts at apply time. See [secrets.md](secrets.md).
+Secrets are sealed in git with SOPS and age, each to two keys: a **working key** on the controller, and a **recovery key** kept offline. Either opens every secret of its env, and no other env's. The cluster gets the working key once, as `flux-system/sops-age`, and decrypts at apply time; a hosted app's own, sealed under `secrets/app-<name>/`, only its wiring applies, in its namespace. See [secrets.md](secrets.md).
 
 ## Backups
 
-Every volume in core's namespaces is backed up unless marked `backup: none`, and a hosted app's as its app file says; `jarvis verify` warns about one in any other namespace that isn't so marked. VolSync copies each one with restic to the `backup` node, and an off-host copy can follow. `jarvis drill` restores a scratch volume to prove the chain, and `jarvis restore` puts real volumes back. See [backups.md](backups.md).
+Every volume in core's namespaces is backed up unless marked `backup: none`, and a hosted app's as its app file and its entry say; `jarvis verify` warns about one in any other namespace that isn't so marked. VolSync copies each one with restic to the `backup` node, and an off-host copy can follow. `jarvis drill` restores a scratch volume to prove the chain, and `jarvis restore` puts real volumes back, on another node with `--node` once theirs is gone. See [backups.md](backups.md).

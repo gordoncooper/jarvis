@@ -61,7 +61,7 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$"
           },
           "version": {
-            "description": "The app's release: v<x.y.z>, the apps repository's tag <app>/v<x.y.z>. The env runs that tag until this moves.",
+            "description": "The app's release: v<x.y.z>, the apps repository's tag <app>/v<x.y.z>. The env runs the commit that tag named when jarvis render read it, until this moves.",
             "type": "string",
             "pattern": "^v\\d+\\.\\d+\\.\\d+$"
           },
@@ -152,7 +152,7 @@
             "default": true
           },
           "values": {
-            "description": "Values for the app's chart, laid over the app file's own; only for an app whose file names a chart. jarvis validate renders the chart with them against core's app rules.",
+            "description": "Values for the app's chart, laid over the app file's own; only for an app whose file names a chart. They read the app's variables, which render fills, and jarvis validate renders the chart with them against core's app rules.",
             "type": [
               "object",
               "null"
