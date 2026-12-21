@@ -185,11 +185,14 @@ class _Cluster:
         if argv[:2] == ["patch", "kustomization"]:
             self.suspended = self.suspended | {argv[2]} if json.loads(argv[-1])["spec"]["suspend"] else self.suspended - {argv[2]}
         if argv[:2] == ["annotate", "pvc"]:
-            for pvc in self.items:
-                annotations = pvc["metadata"].get("annotations") or {}
-                if pvc["metadata"]["name"] == argv[2] and annotations.get("backup") != "none":
-                    pvc["metadata"]["annotations"] = {**annotations, "backup": "paused"} if "backup=paused" in argv else {
-                        key: value for key, value in annotations.items() if key != "backup"}  # fmt: skip
+            for pvc in (pvc for pvc in self.items if pvc["metadata"]["name"] == argv[2]):
+                annotations = dict(pvc["metadata"].get("annotations") or {})
+                for arg in argv[5:]:
+                    if arg.endswith("-"):
+                        annotations.pop(arg[:-1], None)
+                    elif "=" in arg:
+                        annotations |= dict([arg.split("=", 1)])
+                pvc["metadata"]["annotations"] = annotations
         if argv[:2] == ["annotate", "pvc"] and "backup=paused" in argv:
             self.paused.add(argv[2])
         elif argv[:2] == ["annotate", "pvc"] and "backup-" in argv:
@@ -213,11 +216,12 @@ class _Cluster:
         elif argv[0] == "create":
             if self.interrupt_create:
                 raise KeyboardInterrupt
-            claim = yaml.safe_load(input or "")
+            # JSON as kubectl reads it as written, where YAML can read a value such as 1234e56 as a number.
+            claim = json.loads(input or "")
             self.made.append(claim)
             self.items.append({**claim, "metadata": {**claim["metadata"], "uid": "new-uid", "creationTimestamp": _MADE}})
             return completed(argv, self.items[-1])
-        elif argv[:2] not in (["delete", "replicationdestination"], ["scale", "deployment"],
+        elif argv[:2] not in (["annotate", "pvc"], ["delete", "replicationdestination"], ["scale", "deployment"],
                               ["scale", "statefulset"], ["patch", "cronjob"], ["patch", "kustomization"]):
             return completed(argv, returncode=1, stderr=f"unexpected kubectl: {argv}")
         return completed(argv, "done\n")
@@ -359,8 +363,12 @@ _HOLD = {"hold": ["ns-demo/pvc-drill"]}
                      'node node-z: Error from server (NotFound): nodes "node-z" not found', id="unknown-node"),
         pytest.param(_UNBOUND, {"node": "Node_A"}, "invalid node name: Node_A", id="invalid-node-name"),
         pytest.param({"items": [_pvc("demo", "drill", volume="pv-old")], "pvs": [_ON_GONE_NODE]}, {},
-                     "demo/drill: its volume's node node-gone is gone; pass --node <node> to make the claim again there",
-                     id="node-gone-without-node"),
+                     "demo/drill: its volume's node node-gone is gone; pass --node <node> to make the claim again"
+                     " and restore it there", id="node-gone-without-node"),
+        pytest.param({"items": [_pvc("demo", "drill", volume="pv-old", annotations={"backup": "none"})],
+                      "pvs": [_ON_GONE_NODE]}, {},
+                     "demo/drill: its volume's node node-gone is gone; pass --node <node> to make the claim again"
+                     " (backup: none, so it binds where its pod next runs)", id="backup-none-node-gone-without-node"),
     ],
 )
 def test_refuses_before_any_change(knobs: dict, flags: dict, message: str, capsys) -> None:
@@ -634,9 +642,12 @@ def test_pvc_unbound_after_selection_fails_unplaced(capsys) -> None:
     ]
 
 
-def _stranded(**annotations: str) -> dict:
-    """Claim demo/drill bound to pv-old, as the API server keeps it, with the old volume's annotations."""
-    claim = _pvc("demo", "drill", volume="pv-old", uid="old-uid", resourceVersion="7", labels=_FLUX,
+_LABELS = {**_FLUX, "commit": "1234e56"}  # a value YAML leaves unquoted, and kubectl reads as a number
+
+
+def _stranded(name: str = "drill", **annotations: str) -> dict:
+    """Claim demo/<name> bound to pv-old, as the API server keeps it, with the old volume's annotations."""
+    claim = _pvc("demo", name, volume="pv-old", uid="old-uid", resourceVersion="7", labels=_LABELS,
                  finalizers=["kubernetes.io/pvc-protection"], ownerReferences=[{"kind": "App", "name": "demo"}],
                  annotations={"pv.kubernetes.io/bind-completed": "yes", "volume.kubernetes.io/selected-node": "node-gone",
                               "volume.beta.kubernetes.io/storage-provisioner": "rancher.io/local-path", "note": "kept", **annotations})
@@ -647,11 +658,15 @@ def _stranded(**annotations: str) -> dict:
 def _made(**annotations: str) -> dict:
     """The claim restore makes again from _stranded: its own spec, unbound, under its own name."""
     return {"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-            "metadata": {"name": "drill", "namespace": "demo", "labels": _FLUX, "annotations": {"note": "kept", **annotations}},
+            "metadata": {"name": "drill", "namespace": "demo", "labels": _LABELS, "annotations": {"note": "kept", **annotations}},
             "spec": {"storageClassName": "local-path", "volumeMode": "Filesystem", "accessModes": ["ReadWriteOnce"]}}  # fmt: skip
 
 
 _CREATE = ["create", "--field-manager=jarvis-restore", "-o", "json", "-f", "-"]
+_REMADE = {restore_tool.REMADE: "node-gone"}
+_UNMARK_DRILL = ["annotate", "pvc", "drill", "-n", "demo", f"{restore_tool.REMADE}-"]
+_RESUME_DEMO_LINE = f"{_KUBECTL} {' '.join(_RESUME_DEMO[:-1])} '{{\"spec\":{{\"suspend\":false}}}}'"
+_RERUN_DRILL = "demo/drill is not restored yet: run the lines above, then this restore again"
 _KYVERNO_MADE = ["get", "secrets,replicationsources", "-n", "demo", "-l", "generate.kyverno.io/trigger-uid=old-uid", "-o", "name"]
 
 
@@ -680,12 +695,12 @@ def test_restore_makes_again_a_claim_whose_node_is_gone(capsys) -> None:
     assert _run(cluster, node="node-a", monotonic=lambda: clock[0], sleep=lambda seconds: clock.append(clock.pop() + seconds)) == 0
     assert _changes(cluster) == [
         _SUSPEND_DEMO, ["scale", "deployment", "writer", "-n", "demo", "--replicas=0"], _PAUSE_DRILL,
-        ["delete", "pvc", "drill", "-n", "demo", "--wait=true"], _CREATE, *_RESTORE_DRILL[1:], _RESUME_DRILL,
+        ["delete", "pvc", "drill", "-n", "demo", "--wait=true"], _CREATE, *_RESTORE_DRILL[1:], _UNMARK_DRILL, _RESUME_DRILL,
         ["scale", "deployment", "writer", "-n", "demo", "--replicas=2"], _RESUME_DEMO,
     ]  # fmt: skip
     reads = [call for call in cluster.calls if call == _KYVERNO_MADE]
     assert len(reads) == 3 and cluster.calls.index(_CREATE) > len(cluster.calls) - 1 - cluster.calls[::-1].index(_KYVERNO_MADE)
-    assert cluster.made == [_made(backup="paused")]
+    assert cluster.made == [_made(backup="paused", **_REMADE)]
     assert [(_placement(doc), doc["spec"]["restic"]["restoreAsOf"]) for doc in cluster.applied] == [
         (_as_mover(_pinned("node-a")), "2026-10-29T06:00:09Z")]
     assert capsys.readouterr().out.splitlines() == [
@@ -694,15 +709,20 @@ def test_restore_makes_again_a_claim_whose_node_is_gone(capsys) -> None:
     ]  # fmt: skip
 
 
+# VolSync's cache claim, on the gone node too: it goes with the source Kyverno deletes.
+_CACHE = _pvc("demo", "volsync-src-drill-cache", volume="pv-old", labels={"app.kubernetes.io/created-by": "volsync"})
+
+
 @pytest.mark.parametrize(("scope", "restored", "left"), [
-    pytest.param({}, ["drill"], ["left as they are, on a node still there: demo/kept"], id="namespace"),
-    pytest.param(_ALL, ["drill", "kept"], [], id="all"),
+    pytest.param({}, ["drill", "new"], ["left as they are, on a node still there: demo/kept"], id="namespace"),
+    pytest.param(_ALL, ["drill", "kept", "new"], [], id="all"),
 ])  # fmt: skip
 def test_a_claim_whose_node_is_gone_is_restored_alone_in_its_namespace(scope: dict, restored: list[str], left: list[str],
                                                                        capsys) -> None:
     """restore --namespace --node restores the namespace's claim on a node still there, from before it was made, beside
-    the one whose node is gone, or restore --all (a rebuild) leaves one out."""
-    cluster = _Cluster([_stranded(), _pvc("demo", "kept")], pvs=[_ON_GONE_NODE])
+    the one whose node is gone, leaves out an unbound one, or makes VolSync's own claim again; or restore --all (a
+    rebuild) leaves one out."""
+    cluster = _Cluster([_stranded(), _pvc("demo", "kept"), _pvc("demo", "new", volume=""), _CACHE], pvs=[_ON_GONE_NODE])
     assert _run(cluster, node="node-a", **scope) == 0
     assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored
     assert capsys.readouterr().out.splitlines() == [
@@ -749,9 +769,63 @@ def test_a_claim_deleted_and_not_made_again_is_printed_to_create(knobs: dict, fa
     end = rest.index("JARVIS_CLAIM")
     assert head == ["pause demo/drill", "remake demo/drill: node node-gone is gone",
                     f"cat <<'JARVIS_CLAIM' | {_KUBECTL} create --field-manager=jarvis-restore -f -"]
-    assert yaml.safe_load("\n".join(rest[:end])) == _made(backup="paused")
-    assert rest[end + 1 :] == [f"{_KUBECTL} annotate pvc drill -n demo backup-", f"{_KUBECTL} {' '.join(_RESUME_DEMO[:-1])} '{{\"spec\":{{\"suspend\":false}}}}'",
+    assert json.loads("\n".join(rest[:end])) == _made(backup="paused", **_REMADE)
+    assert rest[end + 1 :] == [f"{_KUBECTL} annotate pvc drill -n demo backup-", _RESUME_DEMO_LINE, _RERUN_DRILL,
                                *(["SUMMARY restored=0 accepted=0 retired=0", failure] if failure else [])]  # fmt: skip
+
+
+@pytest.mark.parametrize(("annotations", "lines"), [
+    pytest.param({}, ["pause demo/drill", f"{_KUBECTL} annotate pvc drill -n demo backup-", "SUMMARY restored=0 accepted=0 retired=0",
+                      "FAIL demo/drill: not ready to restore: pods still mounted (app, starting, stopping, old-mover)"], id="backed-up"),
+    pytest.param({"backup": "none"}, ["SUMMARY restored=0 accepted=0 retired=0",
+                                      "FAIL demo/drill: pods still mounted (app, starting, stopping, old-mover)"], id="backup-none"),
+])  # fmt: skip
+def test_a_claim_whose_node_is_gone_stays_while_a_pod_mounts_it(annotations: dict, lines: list[str], capsys) -> None:
+    """restore deletes a claim whose node is gone while a pod still mounts it, or before its source has paused."""
+    cluster = _Cluster([_pvc("demo", "drill", volume="pv-old", annotations=annotations)], pvs=[_ON_GONE_NODE], pods=_HOLDERS)
+    assert _run(cluster, node="node-a", pause_budget_s=0) == 1
+    assert _changes(cluster) == ([] if annotations else [_PAUSE_DRILL])
+    assert capsys.readouterr().out.splitlines() == lines
+
+
+@pytest.mark.parametrize(("items", "left", "restored"), [
+    pytest.param([_pvc("demo", "a-kept"), _stranded()], ["left as they are, on a node still there: demo/a-kept"],
+                 ["drill"], id="a-healthy-claim-stays"),
+    pytest.param([_stranded(), _stranded("extra")], [], ["drill", "extra"], id="the-claim-made-again-goes-too"),
+])  # fmt: skip
+def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], left: list[str], restored: list[str],
+                                                          capsys) -> None:
+    """After a restore --namespace --node that stopped once it made a claim again, the same command rolls back the
+    namespace's healthy claim, or leaves out the one made again; or that claim keeps restore's mark."""
+    cluster = _Cluster(items, pvs=[_ON_GONE_NODE], destination_done=False)
+    assert _run(cluster, node="node-a", restore_budget_s=0) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[:-1] == [
+        *left, "pause demo/drill", "remake demo/drill: node node-gone is gone", "restore demo/drill as-of 2026-10-29T06:00:09Z",
+        f"{_KUBECTL} annotate pvc drill -n demo backup-", _RESUME_DEMO_LINE,
+        f"{_KUBECTL} delete replicationdestination restore-drill -n demo --wait=true", _RERUN_DRILL,
+        "SUMMARY restored=0 accepted=0 retired=0",
+    ]  # fmt: skip
+    cluster.destination_done, cluster.applied = True, []
+    assert _run(cluster, node="node-a") == 0
+    assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored
+    assert [pvc["metadata"]["name"] for pvc in cluster.items if restore_tool.REMADE in pvc["metadata"].get("annotations", {})] == []
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        *left, *(["node node-a: no PVC needed it"] if restored == ["drill"] else []),
+        "pause demo/drill", "restore demo/drill as-of 2026-10-29T06:00:09Z", "PASS restore demo/drill snapshot unknown",
+        *(["pause demo/extra", "remake demo/extra: node node-gone is gone", "restore demo/extra as-of 2026-10-29T06:00:09Z",
+           "PASS restore demo/extra snapshot unknown"] if "extra" in restored else []),
+        f"SUMMARY restored={len(restored)} accepted=0 retired=0",
+    ]  # fmt: skip
+
+
+def test_a_claim_made_again_and_accepted_empty_loses_the_mark(capsys) -> None:
+    """restore --all --accept-empty leaves its mark on a claim it made again, for a later restore to take for unfinished."""
+    cluster = _Cluster([_stranded()], pvs=[_ON_GONE_NODE], logs=_NO_SNAPSHOT_LOG)
+    assert _run(cluster, node="node-a", accept_empty=["demo/drill"], **_ALL) == 0
+    assert (cluster.made[0]["metadata"]["annotations"][restore_tool.REMADE], _UNMARK_DRILL in cluster.calls) == ("node-gone", True)
+    assert "ACCEPT empty demo/drill" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize(

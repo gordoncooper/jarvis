@@ -2,7 +2,7 @@
 
 Pauses that PVC's ReplicationSource first (annotation backup: paused),
 after the workloads that mount it are stopped. A claim whose volume's
-node is gone is made again first, on --node.
+node is gone is made again first, then restored on --node.
 """
 
 from __future__ import annotations
@@ -59,6 +59,8 @@ _TRIGGER_UID = "generate.kyverno.io/trigger-uid"
 # claim's storageClassName can't lose; a claim made again under this name keeps them.
 FIELD_MANAGER = "jarvis-restore"
 _OLD_VOLUME = re.compile(r"(pv|volume)\.(beta\.)?kubernetes\.io/")
+# On a claim made again and not yet restored, naming the node that was gone: a stopped run's same command finishes it.
+REMADE = "restore.jarvis.io/remade"
 
 Kubectl = Callable[..., CompletedProcess[str]]
 Mono = Callable[[], float]
@@ -90,6 +92,8 @@ class _Quiesce:
         self.destination = False
         # The claim, between its delete and its create.
         self.claim: dict | None = None
+        # The claim carries REMADE, or will once the printed claim is made.
+        self.remade = False
 
 
 def _line(text: str) -> None:
@@ -521,7 +525,8 @@ def _print_left(
     command = kubectl_command(kubeconfig)
     if state.claim is not None:
         _line(f"cat <<'JARVIS_CLAIM' | {command} create --field-manager={FIELD_MANAGER} -f -")
-        _line(yaml.safe_dump(state.claim, sort_keys=False).rstrip())
+        # JSON, since YAML leaves a value such as 1234e56 unquoted and kubectl reads it as a number.
+        _line(json.dumps(state.claim, indent=2))
         _line("JARVIS_CLAIM")
     if state.paused:
         _line(f"{command} annotate pvc {pvc} -n {namespace} backup-")
@@ -541,6 +546,8 @@ def _print_left(
             f"{command} delete replicationdestination restore-{pvc}"
             f" -n {namespace} --wait=true"
         )
+    if state.remade:
+        _line(f"{namespace}/{pvc} is not restored yet: run the lines above, then this restore again")
 
 
 def _pod_template(obj: dict, kind: str) -> dict:
@@ -658,12 +665,16 @@ def _claim_again(claim: dict) -> dict:
 
 
 def _remake(
-    kubectl: Kubectl, namespace: str, pvc: str, gone: str, state: _Quiesce, *, monotonic: Mono, sleep: Sleeper, budget_s: float
+    kubectl: Kubectl, namespace: str, pvc: str, gone: str, state: _Quiesce, *, mark: bool, monotonic: Mono, sleep: Sleeper,
+    budget_s: float,
 ) -> str:
-    """Delete a claim whose node is gone and make it again, unbound; its creation time."""
+    """Delete a claim whose node is gone and make it again, unbound, marked REMADE while a restore follows; its creation time."""
     old = _pvc_body(kubectl, namespace, pvc)
     uid = (old.get("metadata") or {}).get("uid")
     state.claim = _claim_again(old)
+    if mark:
+        state.claim["metadata"].setdefault("annotations", {})[REMADE] = gone
+        state.remade = True
     _line(f"remake {namespace}/{pvc}: node {gone} is gone")
     _ok(kubectl(["delete", "pvc", pvc, "-n", namespace, "--wait=true"]), f"delete pvc {namespace}/{pvc}")
     left = [""]
@@ -678,10 +689,9 @@ def _remake(
     if not _wait(cleaned, budget_s=budget_s, monotonic=monotonic, sleep=sleep):
         raise Fail(f"{namespace}/{pvc}: Kyverno has not deleted what it made from the old claim: {left[0]}")
     made = _load(
-        kubectl(["create", f"--field-manager={FIELD_MANAGER}", "-o", "json", "-f", "-"],
-                input=yaml.safe_dump(state.claim, sort_keys=False)),
+        kubectl(["create", f"--field-manager={FIELD_MANAGER}", "-o", "json", "-f", "-"], input=json.dumps(state.claim)),
         f"create pvc {namespace}/{pvc}",
-    )  # fmt: skip
+    )
     state.claim = None
     return str((made.get("metadata") or {}).get("creationTimestamp"))
 
@@ -763,6 +773,7 @@ def _restore_one(
     *,
     placement: dict | None,
     gone: str | None,
+    marked: bool,
     as_of: str | None,
     resume: bool,
     accept_empty: bool,
@@ -776,6 +787,7 @@ def _restore_one(
 ) -> None:
     """Restore one PVC, made again first when its node is gone; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
     state = _Quiesce()
+    state.remade = marked
     try:
         current = _pvc_body(kubectl, namespace, pvc)
         _quiesce(kubectl, namespace, pvc, current, state, held_back)
@@ -798,7 +810,8 @@ def _restore_one(
             raise Fail(f"{namespace}/{pvc}: not ready to restore: {waiting[0]}")
         if gone is not None:
             # The old claim was made before every backup, so as-of comes from the new one.
-            created = _remake(kubectl, namespace, pvc, gone, state, monotonic=monotonic, sleep=sleep, budget_s=pause_budget_s)
+            created = _remake(kubectl, namespace, pvc, gone, state, mark=True, monotonic=monotonic, sleep=sleep,
+                              budget_s=pause_budget_s)  # fmt: skip
             unbound = True
             if not _wait(paused, budget_s=pause_budget_s, monotonic=monotonic, sleep=sleep):
                 raise Fail(f"{namespace}/{pvc}: not ready to restore: {waiting[0]}")
@@ -834,6 +847,7 @@ def _restore_one(
                 raise Fail(f"{namespace}/{pvc}: no eligible snapshots")
             _delete_destination(kubectl, namespace, pvc)
             state.destination = False
+            _unmark(kubectl, namespace, pvc, state)
             if resume:
                 _resume(kubectl, namespace, pvc)
                 state.paused = False
@@ -849,6 +863,7 @@ def _restore_one(
             sleep=sleep,
         ):
             raise Fail(f"{namespace}/{pvc}: mover pod still terminating")
+        _unmark(kubectl, namespace, pvc, state)
         if resume:
             _resume(kubectl, namespace, pvc)
             state.paused = False
@@ -881,13 +896,19 @@ def _remake_only(
         if not _wait(lambda: not volume_holders(kubectl, namespace, pvc), budget_s=pause_budget_s,
                      monotonic=monotonic, sleep=sleep):  # fmt: skip
             raise Fail(f"{namespace}/{pvc}: pods still mounted ({', '.join(volume_holders(kubectl, namespace, pvc))})")
-        _remake(kubectl, namespace, pvc, gone, state, monotonic=monotonic, sleep=sleep, budget_s=pause_budget_s)
+        _remake(kubectl, namespace, pvc, gone, state, mark=False, monotonic=monotonic, sleep=sleep, budget_s=pause_budget_s)
         _hold_back(state, held_back)
         _unquiesce(kubectl, namespace, state)
         _line(f"PASS remake {namespace}/{pvc}: backup: none, nothing to restore")
     except BaseException:
         _print_left(namespace, pvc, state, kubeconfig=kubeconfig)
         raise
+
+
+def _unmark(kubectl: Kubectl, namespace: str, pvc: str, state: _Quiesce) -> None:
+    if state.remade:
+        _ok(kubectl(["annotate", "pvc", pvc, "-n", namespace, f"{REMADE}-"]), f"annotate {namespace}/{pvc}")
+        state.remade = False
 
 
 def _hold_back(state: _Quiesce, held_back: list[tuple[str, str]] | None) -> None:
@@ -1126,13 +1147,19 @@ def run(
         )
         if invalid_retired:
             raise Fail(f"retired repository is not missing from the hold: {invalid_retired[0]}")
+        enrolled = {(namespace, pvc) for namespace, pvc, _created in chosen}
         if gone and node is None:
             (namespace, pvc), pinned = sorted(gone.items())[0]
-            raise Fail(f"{namespace}/{pvc}: its volume's node {pinned} is gone; pass --node <node> to make the claim again there")
+            then = "and restore it there" if (namespace, pvc) in enrolled else "(backup: none, so it binds where its pod next runs)"
+            raise Fail(f"{namespace}/{pvc}: its volume's node {pinned} is gone; pass --node <node> to make the claim again {then}")
         # A backup: none claim whose node is gone has nothing to restore: restore only makes it again.
-        remade = sorted(key for key in gone if key not in {(namespace, pvc) for namespace, pvc, _created in chosen})
-        # A namespace's other claims hold their data on a node still there, and would restore from before they were made.
-        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if gone and not all_pvcs and (namespace, pvc) not in gone]
+        remade = sorted(key for key in gone if key not in enrolled)
+        marked = {(claim["metadata"]["namespace"], claim["metadata"]["name"]) for claim in claims
+                  if REMADE in (claim["metadata"].get("annotations") or {})} & enrolled  # fmt: skip
+        # Under --namespace, a claim whose node is gone or that a stopped run made again goes with the unbound ones; the
+        # others hold their data on a node still there, and would restore from before they were made.
+        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if (gone or marked) and not all_pvcs
+                and (namespace, pvc) not in gone.keys() | marked | unbound]  # fmt: skip
         if kept:
             chosen = [item for item in chosen if f"{item[0]}/{item[1]}" not in kept]
             _line(f"left as they are, on a node still there: {', '.join(kept)}")
@@ -1171,6 +1198,7 @@ def run(
                         created,
                         placement=placements.get((namespace, pvc)),
                         gone=gone.get((namespace, pvc)),
+                        marked=(namespace, pvc) in marked,
                         as_of=override,
                         resume=hold is None,
                         accept_empty=f"{namespace}/{pvc}" in accepted_names,
@@ -1244,7 +1272,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--node",
-        help="Node for every unbound PVC this run binds, and every PVC whose node is gone (default: where its workload runs)",
+        help="Node for each unbound PVC this run restores (default: where its workload runs); required when a PVC's node"
+        " is gone, as restore makes that PVC again, unbound",
     )
     args = parser.parse_args(argv)
     kubeconfig = kubeconfig_for(args.env)

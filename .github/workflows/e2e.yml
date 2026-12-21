@@ -734,6 +734,7 @@ jobs:
           [[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
           back "node gone"
+          [[ -z "$(kubectl -n app-notes get pvc data -o jsonpath='{.metadata.annotations.restore\.jarvis\.io/remade}')" ]]
           # Flux applies its own claim over the one made again, which keeps the class Flux's lacks.
           asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           kubectl -n flux-system annotate kustomization app-notes --overwrite "reconcile.fluxcd.io/requestedAt=${asked}"

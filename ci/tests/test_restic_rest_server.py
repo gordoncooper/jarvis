@@ -175,8 +175,9 @@ case "$3 $2" in "--no-lock "*/pvc-bad) exit 1 ;; "--no-lock "*) [ -d "$6" ] || e
                  ["PASS host-etcd-snapshots", "PASS ns-a/pvc-x", "FAIL ns-b/pvc-bad: restic exited 1"], id="a-copy-fails"),
     pytest.param(["ns-a/pvc-x"], 0, ["SKIP host-etcd-snapshots: not made yet", "PASS ns-a/pvc-x"],
                  id="before-the-first-etcd-copy"),
-    pytest.param(["host-etcd-snapshots", "ns-platform-drill/pvc-drill"], 0,
-                 ["PASS host-etcd-snapshots", "SKIP ns-platform-drill/pvc-drill: jarvis drill's, which it deletes"], id="during-a-drill"),
+    pytest.param(["host-etcd-snapshots", "ns-platform-backups/pvc-x", "ns-platform-drill/pvc-drill"], 0,
+                 ["PASS host-etcd-snapshots", "PASS ns-platform-backups/pvc-x",
+                  "SKIP ns-platform-drill/pvc-drill: jarvis drill's, which it deletes"], id="during-a-drill"),
 ])  # fmt: skip
 def test_offsite_copy_script_inits_and_copies_every_repository(tmp_path: Path, repos: list[str], code: int, lines: list[str]) -> None:
     """The off-host copy misses a repository, fails for one not made yet, copies a drill's that it never prunes, takes a lock,

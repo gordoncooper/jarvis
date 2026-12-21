@@ -102,7 +102,8 @@ spec:
                         ;;
                       ns-app-*/*)
                         key=/credentials/$(dirname "$repo" | cut -c4-)/RESTIC_PASSWORD
-                        # A removed app's backups stay (jarvis app remove), and its credential goes.
+                        # A removed app's backups stay (jarvis app remove), as do those of an app with backups: false;
+                        # neither has a credential here.
                         if [ ! -f "$key" ]; then
                           echo "SKIP $repo: no app's backup credential is registered for it"
                           continue
