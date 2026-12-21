@@ -697,26 +697,49 @@ jobs:
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
           [[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
           back "deleted"
-          # The claim made again, unbound: the API server defaults it as before, so Flux still owns it,
-          # and restore's mover, its first consumer, binds it where the mover runs.
+          # Its node gone: the claim bound to a volume shaped as local-path makes one, pinned to node e2e-gone, which never
+          # existed. restore refuses until --node names where to make the claim again, then stops notes and restores.
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":true}}'
           kubectl -n app-notes scale deployment notes --replicas=0
-          kubectl -n app-notes get pvc data -o json | jq '{apiVersion, kind,
+          kubectl -n app-notes get pvc data -o json > "${RUNNER_TEMP}/bound.json"
+          # The API server defaults the class and mode again, so Flux takes over none of the claim's fields.
+          jq '{apiVersion, kind,
             metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: (.metadata.labels // {}),
               annotations: ((.metadata.annotations // {}) | with_entries(select(.key | test("^(pv|volume)\\.(beta\\.)?kubernetes\\.io/") | not)))},
-            spec: (.spec | del(.volumeName, .storageClassName, .volumeMode))}' > "${RUNNER_TEMP}/claim.json"
+            spec: (.spec | del(.volumeName, .storageClassName, .volumeMode))}' "${RUNNER_TEMP}/bound.json" > "${RUNNER_TEMP}/claim.json"
           kubectl -n app-notes delete pvc data --wait --timeout=5m
+          # Kyverno makes a claim's Secret and source only once those it made from the claim before are gone.
+          kubectl -n app-notes wait --for=delete secret/restic-data replicationsource/data --timeout=2m
+          jq '{apiVersion: "v1", kind: "PersistentVolume", metadata: {name: "e2e-gone-data",
+              annotations: {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path", "local.path.provisioner/selected-node": "e2e-gone"}},
+            spec: {capacity: .spec.resources.requests, accessModes: .spec.accessModes, storageClassName: .spec.storageClassName,
+              persistentVolumeReclaimPolicy: "Delete", volumeMode: "Filesystem", local: {path: "/var/lib/rancher/k3s/storage/e2e-gone-data"},
+              claimRef: {namespace: "app-notes", name: "data"},
+              nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: "kubernetes.io/hostname", operator: "In", values: ["e2e-gone"]}]}]}}}}' \
+            "${RUNNER_TEMP}/bound.json" | kubectl create -f -
           kubectl create -f "${RUNNER_TEMP}/claim.json"
-          .venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes
-          kubectl -n app-notes scale deployment notes --replicas=1
+          kubectl -n app-notes wait --for=jsonpath='{.status.phase}'=Bound pvc/data --timeout=2m
           kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":false}}'
+          kubectl -n app-notes scale deployment notes --replicas=1
+          out="$(.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes 2>&1)" && { echo "::error::restore went on without --node"; exit 1; }
+          [[ "${out}" == *"app-notes/data: its volume's node e2e-gone is gone; pass --node <node>"* ]] || { echo "::error::${out}"; exit 1; }
+          node="${WORKERS##* }"
+          .venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes --node "${node}"
+          kubectl wait --for=delete pv/e2e-gone-data --timeout=2m
+          [[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
           kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
-          back "volume lost"
+          back "node gone"
+          [[ -z "$(kubectl -n app-notes get pvc data -o jsonpath='{.metadata.annotations.restore\.jarvis\.io/remade}')" ]]
+          # Flux applies its own claim over the one made again, which keeps the class Flux's lacks.
+          asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          kubectl -n flux-system annotate kustomization app-notes --overwrite "reconcile.fluxcd.io/requestedAt=${asked}"
+          kubectl -n flux-system wait kustomization/app-notes --timeout=5m \
+            --for=jsonpath='{.status.lastHandledReconcileAt}'="${asked}"
+          kubectl -n flux-system wait kustomization/app-notes --for=condition=Ready --timeout=1m
           volume="$(kubectl get pv "$(kubectl -n app-notes get pvc data -o jsonpath='{.spec.volumeName}')" -o json \
             | jq -r '[.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]? | select(.key == "kubernetes.io/hostname") | .values[]] | first // "unplaced"')"
-          server="$(kubectl -n platform-backups get pods -l app.kubernetes.io/name=restic-apps -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)"
-          [[ " ${WORKERS} " == *" ${volume} "* ]] || { echo "::error::notes' restored volume is on ${volume}, not a workers host (${WORKERS})"; exit 1; }
-          echo "notes: ${url} backed up, then restored deleted and with its volume lost; its volume on ${volume}, the apps rest-server on ${server:-?}" \
+          [[ "${volume}" == "${node}" ]] || { echo "::error::notes' volume was made again on ${volume}, not on --node ${node}"; exit 1; }
+          echo "notes: ${url} backed up, then restored deleted, and with its node gone onto ${node}" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: A new app pod that connects out at once waits in network-hold, and is refused
