@@ -10,7 +10,7 @@ metadata:
 spec:
   interval: 30m
   driftDetection:
-    mode: warn
+    mode: enabled
   releaseName: flux-operator
   serviceAccountName: flux-platform
   chartRef:

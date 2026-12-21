@@ -14,7 +14,7 @@ metadata:
 spec:
   interval: 30m
   driftDetection:
-    mode: warn
+    mode: enabled
   releaseName: cert-manager
   serviceAccountName: flux-platform
   targetNamespace: platform-cert-manager

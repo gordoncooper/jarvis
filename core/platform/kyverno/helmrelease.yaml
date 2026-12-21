@@ -11,7 +11,7 @@ metadata:
 spec:
   interval: 30m
   driftDetection:
-    mode: warn
+    mode: enabled
   releaseName: kyverno
   serviceAccountName: flux-platform
   targetNamespace: kyverno

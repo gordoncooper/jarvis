@@ -550,6 +550,28 @@ def test_the_gpu_grant_is_one_claim_in_the_namespaces_quota(grants: list[str], d
         {"name": "app-gpu", "namespace": "app-model"}, {"hard": {"gpu.nvidia.com.deviceclass.resource.k8s.io/devices": devices}})
 
 
+def test_no_role_core_defines_updates_a_namespace() -> None:
+    """A role from core/flux, core/platform/kyverno or core/feature/app-hosting lets its holder update a Namespace, where an
+    app's grants live, or grant itself more, or a binding names a role core doesn't define but flux-platform's own."""
+    tree = env_tree(sample_root(*sample.ALL_FEATURES), "envs/env-00/flux")
+    docs = tree.env_docs + [doc for path in tree.paths for doc in path.docs]
+    roles = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs if doc["kind"] in ("ClusterRole", "Role")}
+
+    def reaches(rule: dict, groups: set[str], kinds: set[str], verbs: set[str]) -> bool:
+        return bool({"*", *groups} & set(rule.get("apiGroups") or []) and {"*", *kinds} & set(rule.get("resources") or [])
+                    and {"*", *verbs} & set(rule.get("verbs") or []))
+
+    rbac = {"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
+    granting = [key for key, role in roles.items() if role.get("aggregationRule") or any(
+        reaches(rule, {""}, {"namespaces"}, {"update", "patch"}) or reaches(rule, {"*"}, {"*"}, {"escalate", "bind", "impersonate"})
+        or reaches(rule, {"rbac.authorization.k8s.io"}, rbac, {"create", "update", "patch"}) for rule in role.get("rules") or [])]
+    bound = {(doc["roleRef"]["kind"], doc["roleRef"]["name"], doc["metadata"]["name"])
+             for doc in docs if doc["kind"] in ("ClusterRoleBinding", "RoleBinding")}  # fmt: skip
+    assert (sorted(roles), granting, {key for key in bound if key[:2] not in roles}) == (
+        [("ClusterRole", "app-grant-revoke"), ("ClusterRole", "app-grant-revoke-namespaces"), ("ClusterRole", "kyverno:app-derive"),
+         ("ClusterRole", "kyverno:backup-generate"), ("Role", "app")], [], {("ClusterRole", "cluster-admin", "flux-platform")})
+
+
 def _schema_errors(instance: Path) -> list[str]:
     try:
         env_schema.validate_one_env(instance, "env-00")
