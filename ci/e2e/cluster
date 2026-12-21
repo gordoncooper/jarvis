@@ -68,11 +68,23 @@ bootstrap() {
     -e k3s_kubeconfig_path="${KUBECONFIG:?}"
 }
 
+# kubectl wait for Ready, ended at once when Flux reports a stalled resource: ci/e2e/stalled prints which and why.
+wait_for() {
+  local waiting tick=0
+  kubectl wait --for=condition=Ready "$@" &
+  waiting=$!
+  while kill -0 "${waiting}" 2>/dev/null; do
+    sleep 1
+    (( ++tick % 10 )) || ci/e2e/stalled || { kill "${waiting}"; return 1; }
+  done
+  wait "${waiting}"
+}
+
 wait_ready() {
   local layers name
   # The root source first: a source that cannot build its artifact fails here in minutes.
-  kubectl -n flux-system wait --for=condition=Ready gitrepository/core gitrepository/flux-system --timeout=5m
-  kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=10m
+  wait_for -n flux-system gitrepository/core gitrepository/flux-system --timeout=5m
+  wait_for -n flux-system kustomization/flux-system --timeout=10m
   # The root applies the layers: wait for each to exist first.
   layers="flux-system platform-controllers platform-configs features"
   for name in ${layers}; do
@@ -82,10 +94,10 @@ wait_ready() {
     done
   done
   for name in ${layers}; do
-    kubectl -n flux-system wait --for=condition=Ready "kustomization/${name}" --timeout=20m
+    wait_for -n flux-system "kustomization/${name}" --timeout=20m
   done
-  kubectl wait --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io --all -A --timeout=10m
-  kubectl wait --for=condition=Ready helmreleases.helm.toolkit.fluxcd.io --all -A --timeout=10m
+  wait_for kustomizations.kustomize.toolkit.fluxcd.io --all -A --timeout=10m
+  wait_for helmreleases.helm.toolkit.fluxcd.io --all -A --timeout=10m
 }
 
 case "${1:-}" in

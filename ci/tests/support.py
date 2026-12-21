@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import copy
 import functools
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shlex
@@ -319,6 +321,15 @@ def yaml_docs(source: Path | str) -> list[dict]:
     assert not (isinstance(source, str) and os.path.isfile(source)), f"yaml_docs({source!r}): a file's path as text; pass a Path"
     text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
     return [doc for doc in yaml.safe_load_all(text) if isinstance(doc, dict)]
+
+
+def load_script(*parts: str):
+    """A script of the repository with no .py suffix (ci/select-tests, say), as a module."""
+    path = REPO_ROOT.joinpath(*parts)
+    loader = importlib.machinery.SourceFileLoader(path.name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
 
 
 def git(repo: Path, *args: str) -> str:
