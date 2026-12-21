@@ -7,12 +7,12 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | If your app needs | Here's how |
 | --- | --- |
 | Its own manifests | `deploy/`: Deployments, StatefulSets, Jobs, CronJobs, ClusterIP Services, ConfigMaps, Secrets (as public as the repository), PVCs, PodDisruptionBudgets, HorizontalPodAutoscalers |
-| An upstream Helm chart at an `oci://` address | `chart` in `app.yaml`, with the chart's ServiceAccount, Ingress, route and CRDs off |
+| An upstream Helm chart at an `oci://` address | `chart` in `app.yaml`, with the chart's ServiceAccount, Ingress, route and CRDs off (its tests never run) |
 | Only an image | A generic chart, such as [bjw-s app-template](https://bjw-s-labs.github.io/helm-charts/docs/app-template/) |
 | Settings the env passes in | A chart app: the env's entry sets its `values` |
 | Web pages over HTTPS | A web entry: `https://myapp.apps.<dns suffix>`, under the env's DNS suffix, or `myapp-<entry>.apps.<dns suffix>` for one named `<entry>` |
 | Routing one Service and port can't express | `ownRoute: true` on the entry, and the app's own HTTPRoute |
-| Data that's kept | A volume, backed up or declared `backup: false`: a PVC named exactly as declared (a chart's `fullnameOverride`, app-template's `forceRename`), annotated `backup: none` when it isn't backed up |
+| Data that's kept | A volume, backed up or declared `backup: false`: a PVC named exactly as declared (a chart's `fullnameOverride`, app-template's `forceRename`), annotated `backup: none` when it isn't backed up. k3s's local-path makes its root mode `0777` and ignores `fsGroup`, so a private home goes in a subdirectory (`subPath`) |
 | A password or token | A Secret the env seals for it ([its credentials](add-a-hosted-app.md#its-credentials)), named in its pods with `optional:` as they need |
 | A TCP or UDP port on the LAN | A named port, and the env's `lan-port` grant |
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
@@ -51,7 +51,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
          backup: true
    ```
 
-   An app never names another app, a LAN address or a LAN port number. Its `deploy/` objects and a chart's values read where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default. Optional: `risky`, and `resources`, what all its pods need together; above 500m CPU or 512Mi, the env's entry must set its cap.
+   An app never names another app, a LAN address or a LAN port number. Its `deploy/` objects and a chart's values read where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default. Render fills them in, so a changed grant reaches the objects, but an app that copies its config into its volume on first start keeps the first value: pass such a value through a container env var its config reads. Optional: `risky`, and `resources`, what all its pods need together; above 500m CPU or 512Mi, the env's entry must set its cap.
 2. Put its objects in `myapp/deploy/`, plain manifests or a kustomization, with no `metadata.namespace`. Or ship no `deploy/` and name an upstream chart, which core installs as it is:
 
    ```yaml
@@ -69,7 +69,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
 
 ## Limits
 
-- Web names answer on the LAN only, and web entries are plain HTTP to the app.
+- Web names answer on the LAN only. Traefik reaches the app over plain HTTP, passing WebSockets and `X-Forwarded-Proto: https`, from a pod address that changes; only the app's namespace, Traefik and callers the env grants reach it, so an app may trust the env's `pod_cidr` for forwarded headers.
 - Pods don't get the env's CA: reach another app through a need, not its web name.
 - No NAS share as a volume: reach a NAS's API as a LAN device.
 - What the network policies can't hold: [app hosting's limits](../core/feature/app-hosting/GRANTS.md#limits).
