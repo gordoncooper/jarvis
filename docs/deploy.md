@@ -41,7 +41,7 @@ Core pins the k3s release every env runs, unless an env sets both `k3s_version` 
 
 ## Renovate and CI
 
-`renovate.json` extends core's instance preset: one PR per pin and env (the core release, k3s, each app's `version`), and one for the instance workflow and the preset together; none merges on its own. Renovate runs only where its GitHub App is installed.
+`renovate.json` extends core's instance preset: one PR per pin and env (the core release, k3s, each app's `version`, moving every copy of it), and one for the instance workflow and the preset together; none merges on its own. Renovate runs only where its GitHub App is installed.
 
 `.github/workflows/ci.yml` calls core's instance workflow, which validates each env with its pinned core and, on a Renovate PR, renders and pushes the result. For that push, create a GitHub App once: no webhook, Contents read and write, installed on the instance repository only. Set repository variable `RENDER_CLIENT_ID` to its client ID and secret `RENDER_PRIVATE_KEY` to a private key it generates. Without it, the check names the stale files and the render command.
 

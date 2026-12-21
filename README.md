@@ -2,7 +2,7 @@
 
 A cluster foundation you run on day 1. Each cluster lives in a git repository you own and pins one core release; it moves when you merge the pull request that bumps the pin.
 
-- **The platform:** k3s on Ubuntu Server nodes, with Flux applying everything from your repository; a Gateway API front door with certificates from the cluster's own CA; admission policies; sealed secrets (SOPS and age); and backups of every volume, with restore and a drill that proves it.
+- **The platform:** k3s on Ubuntu Server nodes, with Flux applying everything from your repository; a Gateway API front door with certificates from the cluster's own CA; admission policies; sealed secrets (SOPS and age); and backups of each volume not opted out, with restore and a drill that proves it.
 - **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, GPUs, and an off-host copy of the backups.
 - **Hosted apps:** anyone's software, each in its own namespace, held there by admission and opened only where your cluster grants it.
 
@@ -18,7 +18,7 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 ## Start
 
 - **Run a cluster:** the [Quickstart](docs/quickstart.md), one node to a verified cluster.
-- **Write an app:** [Add a hosted app](docs/add-a-hosted-app.md).
+- **Write an app:** [Write a hosted app](docs/write-a-hosted-app.md).
 - **Change core:** [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Every doc, by reader: [docs/README.md](docs/README.md).

@@ -150,7 +150,8 @@ spec:
                         type: boolean
                 resources:
                   description: >-
-                    The cap on the namespace's summed requests, and on its summed limits. Default 500m CPU and 512Mi memory.
+                    What the app's pods need together, in summed requests and in summed limits: the namespace's cap unless the
+                    env's entry sets one, which it must above the default, 500m CPU and 512Mi memory.
                   type: object
                   properties:
                     cpu:

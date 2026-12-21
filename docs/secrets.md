@@ -13,8 +13,9 @@ How an env's secrets are made, kept, rotated and recovered. Commands run from th
 | `backups-restic` | Core's restic password and rest-server login | Refused once git records it; `--new-restic-password` mints one that opens no existing repository |
 | `flux-deploy-key` | The read-only deploy key of an `ssh://` repository | `jarvis secrets --rotate deploy-key`, also when its printed half is lost |
 | A feature's own | What its contract's Expects names, sealed with `jarvis encrypt` or minted (an app's backup credential, under `app-<name>/`) | Its contract; an app's credential: [replace it](backups.md#replace-an-apps-backup-credential) |
+| An app's own | A Secret its pods read, sealed under `app-<name>/` for namespace `app-<name>` ([its credentials](add-a-hosted-app.md#its-credentials)); its wiring applies it | Its pods start as they choose (`optional:`); [rotate it](add-a-hosted-app.md#its-credentials) |
 
-`jarvis validate` fails a sealed file nothing reads; a feature's own counts as read, listed or not.
+`jarvis validate` fails a sealed file nothing reads; a feature's own counts as read, listed or not, and an app's while the rendered `flux/` lists it.
 
 ## Age-key custody
 

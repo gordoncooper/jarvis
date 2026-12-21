@@ -10,7 +10,7 @@ On the controller, core's own `sops`, `restic` or `kubectl` is `"$(mise -C ~/.ca
 jarvis restore --env <env> --namespace <namespace> [--as-of <RFC3339>] [--node <node>]
 ```
 
-`--node` is where an unbound claim's volume is made. On failure, restore leaves the writers stopped and prints each undo command.
+`--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored. On failure, restore leaves the writers stopped and prints each undo command.
 
 Done: `PASS restore <namespace>/<pvc> snapshot <id>`, exit 0.
 
@@ -30,7 +30,7 @@ Done: `HOLD lifted` (when there was one), exit 0.
 jarvis drill --env <env>
 ```
 
-It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. On a new cluster, and after a k3s move, the etcd check fails until that copy is made; its line has the command for one now. Done: `PASS drill cleanup complete`; a failure names its next step.
+It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. On a new cluster, and after a k3s move, the etcd check fails until that copy is made, naming the command for one. Done: `PASS drill cleanup complete`; a failure names its next step.
 
 ## Back up a volume now
 
@@ -42,7 +42,7 @@ kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> delete replication
 kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get replicationsource <pvc> -o jsonpath='{.status.lastSyncTime}'
 ```
 
-Repeat the last until it prints a time: at first the new source isn't there, or hasn't synced.
+Repeat the last until it prints a time.
 
 ## etcd cluster reset
 

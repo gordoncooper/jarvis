@@ -95,5 +95,5 @@ jarvis verify --smoke
 
 - **Day 2:** install Renovate's GitHub App on the repository and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)), then keep the cluster current as [operations.md](operations.md) says.
 - **More nodes or clusters:** [nodes.md](nodes.md), [deploy.md](deploy.md).
-- **A hosted app:** [add-a-hosted-app.md](add-a-hosted-app.md).
+- **A hosted app:** [write-a-hosted-app.md](write-a-hosted-app.md), [add-a-hosted-app.md](add-a-hosted-app.md).
 - **When something breaks:** [backups.md](backups.md), [secrets.md](secrets.md).
