@@ -107,7 +107,8 @@ class _Cluster:
     interrupt_destination: bool = False
     interrupt_resume: bool = False
     jobs: list[dict] = field(default_factory=lambda: [_mover("drill", 0)])
-    # The PVs, nodes node-a and node-b, the claims made again, and how many reads still find what Kyverno made from a deleted one.
+    # The PVs, nodes node-a and node-b (hostname host-b), the claims made again, and how many reads still find what Kyverno
+    # made from a deleted one.
     pvs: list[dict] = field(default_factory=list)
     made: list[dict] = field(default_factory=list)
     generated: int = 0
@@ -140,8 +141,8 @@ class _Cluster:
         if argv[0] == "get" and argv[1] in listed:
             return completed(argv, {"items": listed[argv[1]]})
         if argv[:2] == ["get", "nodes"]:
-            return completed(argv, {"items": [{"metadata": {"name": node, "labels": {"kubernetes.io/hostname": node}}}
-                                              for node in ("node-a", "node-b")]})  # fmt: skip
+            return completed(argv, {"items": [{"metadata": {"name": node, "labels": {"kubernetes.io/hostname": host}}}
+                                              for node, host in (("node-a", "node-a"), ("node-b", "host-b"))]})  # fmt: skip
         if argv[:2] == ["get", "pv"]:
             return completed(argv, {"items": self.pvs})
         if argv[:2] == ["get", "secrets,replicationsources"]:
@@ -633,8 +634,6 @@ def test_pvc_unbound_after_selection_fails_unplaced(capsys) -> None:
     ]
 
 
-
-
 def _stranded(**annotations: str) -> dict:
     """Claim demo/drill bound to pv-old, as the API server keeps it, with the old volume's annotations."""
     claim = _pvc("demo", "drill", volume="pv-old", uid="old-uid", resourceVersion="7", labels=_FLUX,
@@ -652,7 +651,7 @@ def _made(**annotations: str) -> dict:
             "spec": {"storageClassName": "local-path", "volumeMode": "Filesystem", "accessModes": ["ReadWriteOnce"]}}  # fmt: skip
 
 
-_CREATE = ["create", f"--field-manager={restore_tool.FIELD_MANAGER}", "-o", "json", "-f", "-"]
+_CREATE = ["create", "--field-manager=jarvis-restore", "-o", "json", "-f", "-"]
 _KYVERNO_MADE = ["get", "secrets,replicationsources", "-n", "demo", "-l", "generate.kyverno.io/trigger-uid=old-uid", "-o", "name"]
 
 
@@ -662,6 +661,8 @@ _KYVERNO_MADE = ["get", "secrets,replicationsources", "-n", "demo", "-l", "gener
         pytest.param(("node-gone",), {("demo", "drill"): "node-gone"}, id="its-node-is-gone"),
         pytest.param(("node-gone", "node-b"), {}, id="one-of-its-nodes-is-left"),
         pytest.param(("node-a",), {}, id="its-node-is-there"),
+        pytest.param(("host-b",), {}, id="its-node-is-there-by-hostname"),
+        pytest.param(("node-b",), {}, id="its-node-is-there-by-name"),
         pytest.param((), {}, id="not-pinned"),
     ],
 )
@@ -728,7 +729,8 @@ def test_a_claim_deleted_and_not_made_again_is_printed_to_create(knobs: dict, fa
     out = capsys.readouterr().out.splitlines()
     head, rest = out[:3], out[3:]
     end = rest.index("JARVIS_CLAIM")
-    assert head[2] == f"cat <<'JARVIS_CLAIM' | {_KUBECTL} create --field-manager={restore_tool.FIELD_MANAGER} -f -"
+    assert head == ["pause demo/drill", "remake demo/drill: node node-gone is gone",
+                    f"cat <<'JARVIS_CLAIM' | {_KUBECTL} create --field-manager=jarvis-restore -f -"]
     assert yaml.safe_load("\n".join(rest[:end])) == _made(backup="paused")
     assert rest[end + 1 :] == [f"{_KUBECTL} annotate pvc drill -n demo backup-", f"{_KUBECTL} {' '.join(_RESUME_DEMO[:-1])} '{{\"spec\":{{\"suspend\":false}}}}'",
                                *(["SUMMARY restored=0 accepted=0 retired=0", failure] if failure else [])]  # fmt: skip
@@ -759,8 +761,6 @@ def test_hold_stays_until_restore_all_restores_or_retires_every_repo(
     assert _run(cluster, **flags) == rc
     assert capsys.readouterr().out.splitlines() == [*_restored("demo/drill"), *lines]
     assert _changes(cluster) == changes
-
-
 
 
 _RESTORE_DATA = [["annotate", "pvc", "data", "-n", "demo", "backup=paused", "--overwrite"], _APPLY,

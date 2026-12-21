@@ -6,7 +6,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | What | Detail |
 | --- | --- |
-| CronJob `platform-backups/restic-offsite` | Daily 04:00: `restic copy --no-lock` of every local repository into `<backups-offsite RESTIC_REPOSITORY><path>`, `init --copy-chunker-params` when missing. Skips `host-etcd-snapshots` until the hourly etcd copy has made it, `jarvis drill`'s repository, and an `ns-app-*` one no registered credential opens (a removed app's, which `jarvis app remove` keeps). Never forgets or prunes. An `ns-app-*` repository is copied with that app's password on both sides. |
+| CronJob `platform-backups/restic-offsite` | Daily 04:00: `restic copy --no-lock` of every local repository into `<backups-offsite RESTIC_REPOSITORY><path>`, `init --copy-chunker-params` when missing. Skips `host-etcd-snapshots` until the hourly etcd copy has made it, `jarvis drill`'s repository, and an `ns-app-*` one whose app has no registered credential (a removed app's, which `jarvis app remove` keeps). Never forgets or prunes. An `ns-app-*` repository is copied with that app's password on both sides. |
 
 ## Expects
 

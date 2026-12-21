@@ -202,7 +202,8 @@ def test_offsite_copy_fails_for_a_repository_lost_after_its_first_copy(tmp_path:
     refuses its password."""
     copied = tmp_path / "offsite" / "host-etcd-snapshots"
     copied.mkdir(parents=True)
-    (copied / "config").touch() if code == 10 else None
+    if code == 10:
+        (copied / "config").touch()
     container = _container(yaml_docs(ROOT / "core/feature/offsite-backup-copy/restic-offsite.yaml")[0])
     proc, _ = _run(tmp_path, container, fake, ["ns-a/pvc-x"], RESTIC_REPOSITORY=f"{tmp_path / 'offsite'}/")
     assert (proc.returncode, proc.stdout.splitlines()) == (1, [f"FAIL host-etcd-snapshots: restic exited {code}", "PASS ns-a/pvc-x"])

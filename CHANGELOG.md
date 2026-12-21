@@ -55,8 +55,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   come from render.
 - A run of the apps checkout no longer leaves its pinned view in the temporary folder.
 - The app check's failure ends saying each policy reports its first refusal per object.
-- The off-host copy skips, with a `SKIP` line, an app repository no registered credential opens (a removed app's), where
-  it failed every night, and `jarvis drill`'s repository. Its probe's failure says a refused login reads the same as an
+- The off-host copy skips, with a `SKIP` line, an app repository whose app has no registered credential (a removed
+  app's), where it failed every night, and `jarvis drill`'s repository. Its probe's failure says a refused login reads the same as an
   unreachable target.
 
 ### Upgrading
