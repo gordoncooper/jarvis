@@ -130,6 +130,29 @@ jobs:
       - name: Wait for every Kustomization and HelmRelease
         run: ci/e2e/cluster wait
 
+      # Drift correction would fight a controller that changes its own chart's objects: none may report drift here.
+      - name: Core's charts report no drift, and a hand edit to one is put back
+        run: |
+          set -euo pipefail
+          releases="$(kubectl -n flux-system get helmreleases -o json | jq -r '.items[] | select(.spec.driftDetection.mode == "enabled") | .metadata.name')"
+          [[ "${releases}" == *cert-manager* ]] || { echo "::error::cert-manager's HelmRelease corrects no drift"; exit 1; }
+          reconcile() {
+            local asked name
+            asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            for name in "$@"; do kubectl -n flux-system annotate helmrelease "${name}" --overwrite "reconcile.fluxcd.io/requestedAt=${asked}" >/dev/null; done
+            for name in "$@"; do kubectl -n flux-system wait helmrelease "${name}" --timeout=5m --for=jsonpath='{.status.lastHandledReconcileAt}'="${asked}" >/dev/null; done
+          }
+          # shellcheck disable=SC2086
+          reconcile ${releases}
+          drifted="$(kubectl -n flux-system get events --field-selector involvedObject.kind=HelmRelease,reason=DriftDetected -o jsonpath='{range .items[*]}{.involvedObject.name}: {.message}{"\n"}{end}')"
+          [[ -z "${drifted}" ]] || { echo "::error::a core chart drifted on a new cluster: ${drifted}"; exit 1; }
+          kubectl -n platform-cert-manager scale deployment cert-manager-cainjector --replicas=2
+          reconcile cert-manager
+          [[ "$(kubectl -n platform-cert-manager get deployment cert-manager-cainjector -o jsonpath='{.spec.replicas}')" == 1 ]] \
+            || { echo "::error::helm-controller left a hand edit to cert-manager-cainjector"; exit 1; }
+          echo "$(wc -w <<< "${releases}") core charts with no drift; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+
       # At the address the env sealed (ci/tests/sample.py, OFFSITE_TARGET), with no login.
       - name: The off-host copy's target runs in the cluster
         if: matrix.features == 'all'

@@ -51,9 +51,14 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   come from render.
 - A run of the apps checkout no longer leaves its pinned view in the temporary folder.
 - The app check's failure ends saying each policy reports its first refusal per object.
+- Each of core's HelmReleases corrects drift (`driftDetection: enabled`): its reconcile, every 30 minutes, puts back a
+  field of its chart's objects edited by hand. helm-controller runs with `--override-manager=helm`, which takes the
+  fields the Helm CLI holds into its own, so the flux-operator role installs a new cluster's Flux Operator with the Helm
+  CLI again.
 
 ### Upgrading
 
+- A hand edit to an object of a core chart is put back at its HelmRelease's next reconcile.
 - `jarvis render` adds `cluster_dns_ip` to the `features` stage. Running pods keep running; each app pod created after
   the move starts with `network-hold`, whose image each node pulls once.
 - An app whose pods read their own `restic-<claim>` Secret, or carry the movers' label, has its next pod refused.

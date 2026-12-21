@@ -679,8 +679,12 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
     the controller's kubeconfig, or an API that does not answer installs it (fix d191dcd)."""
     env, log = _helm(tmp_path, _chart())
     config = api.config if reachable else _unreachable(tmp_path)
+    # The controller's own copy, which the Helm CLI reads there, where the node's path doesn't exist.
+    controller = tmp_path / "controller.yaml"
+    controller.write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
     with _kubelet(api):
-        run = _role(tmp_path, config, *_flux_operator_extra(config), tasks_from=("chart_pin.yml", "operator.yml"), env=env)
+        run = _role(tmp_path, config, *_flux_operator_extra(config), "-e", f"controller_kubeconfig_path={controller}",
+                    tasks_from=("chart_pin.yml", "operator.yml"), env=env)
     assert (run.returncode == 0) is reachable and ran(run, "Check whether Flux Operator deployment exists") == {
         "localhost": lookup}, run.output
     if not reachable:
@@ -688,7 +692,7 @@ def test_operator_lookup_installs_only_when_absent(api: apiserver.Api, tmp_path:
         return
     called, values = log.read_text(encoding="utf-8").splitlines()
     chart = _release()["OCIRepository"]
-    assert called == (f"upgrade --install flux-operator {chart['url']}@{chart['ref']['digest']} --kubeconfig {config}"
+    assert called == (f"upgrade --install flux-operator {chart['url']}@{chart['ref']['digest']} --kubeconfig {controller}"
                       " --namespace flux-system --create-namespace --server-side=true --force-conflicts --values -")
     assert json.loads(values) == _release()["HelmRelease"]["values"]
     assert [path for path in _chart() if _get(api, path) is None] == []
