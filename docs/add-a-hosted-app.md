@@ -29,7 +29,7 @@ A new release is a new tag, live when the entry's `version` moves. Render pins t
 
 ## Size it
 
-An entry's `resources` caps the app's namespace, as ResourceQuota `env-quota`: its pods' summed requests, and their summed limits, a rollout's extra pod and a backup's mover included.
+An entry's `resources` caps the app's namespace, as ResourceQuota `env-quota`: its pods' summed requests, and their summed limits, a rollout's extra pod and a backup's mover (100m CPU, 128Mi) included.
 
 ```yaml
     myapp:
