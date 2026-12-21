@@ -46,7 +46,7 @@ export function analyze(items){
   ip:(ad.find(x=>x.type==='InternalIP')||{}).address||'',ext:(ad.find(x=>x.type==='ExternalIP')||{}).address||'',podCIDR:(o.spec||{}).podCIDR||'',labels:l,ann:a,taints:(o.spec||{}).taints||[],
   ready:cnd(st.conditions,'Ready')==='True',netUn:cnd(st.conditions,'NetworkUnavailable')==='True',kubelet:((st.daemonEndpoints||{}).kubeletEndpoint||{}).Port,ver:(st.nodeInfo||{}).kubeletVersion||'',
   cp:l['node-role.kubernetes.io/control-plane']==='true'||l['node-role.kubernetes.io/master']==='true',etcd:l['node-role.kubernetes.io/etcd']==='true',lbLabel:l['svccontroller.k3s.cattle.io/enablelb'],
-  flannel:a['flannel.alpha.coreos.com/backend-type'],maker:maker(o),jroles:Object.keys(l).filter(k=>k.startsWith('node-role.jarvis.io/')&&l[k]==='true').map(k=>k.split('/')[1]).filter(r=>r!=='dedicated'),pods:[],pins:[]}))});
+  flannel:a['flannel.alpha.coreos.com/backend-type'],maker:maker(o),jroles:Object.keys(l).filter(k=>k.startsWith('node-role.jarvis.io/')&&l[k]==='true').map(k=>k.split('/')[1]).filter(r=>r!=='dedicated'),pods:[],pins:[],gpus:[]}))});
  const shorts={};nodes.forEach(n=>shorts[n.short]=(shorts[n.short]||0)+1);nodes.forEach(n=>{if(shorts[n.short]>1)n.short=n.name});
  const nodeByName={},nodeByIp={};nodes.forEach(n=>{nodeByName[n.name]=n;if(n.ip)nodeByIp[n.ip]=n;if(n.ext)nodeByIp[n.ext]=n});
  const nsOf=name=>nsMap[name]||(nsMap[name]=put({id:'ns:'+name,kind:'Namespace',name,labels:{'kubernetes.io/metadata.name':name},pods:[],svcs:[],pols:[],routes:[],gws:[],ings:[],svclb:0,ann:{},certs:[],apps:[],layer:'',fluxN:0,maker:{who:'Other',how:'no Namespace object read'}}));
@@ -111,6 +111,20 @@ export function analyze(items){
  const issuers=items.filter(o=>has(o,/cert-manager\.io/)&&/^(Cluster)?Issuer$/.test(o.kind)).map(o=>{const sp=o.spec||{};return{kind:o.kind,name:o.metadata.name,ns:o.metadata.namespace||'',type:sp.acme?'ACME':sp.ca?'CA':sp.selfSigned?'self-signed':sp.vault?'Vault':'other'}});
  gws.forEach(g=>g.listeners.forEach(l=>l.certObjs=l.certs.map(x=>certs.find(c=>c.ns===g.ns&&c.secret===x)).filter(Boolean)));
  const appObjs=items.filter(o=>has(o,/^hosting\.jarvis\.io\//)&&o.kind==='App');
+ /* DRA GPUs (ResourceSlice + ResourceClaim), ValidatingAdmissionPolicies, and VolSync backups (all optional) */
+ const gpuSlices=items.filter(o=>has(o,/^resource\.k8s\.io\//)&&o.kind==='ResourceSlice');
+ const gpuClaims=items.filter(o=>has(o,/^resource\.k8s\.io\//)&&o.kind==='ResourceClaim');
+ const admitPolicies=items.filter(o=>has(o,/^admissionregistration\.k8s\.io\//)&&o.kind==='ValidatingAdmissionPolicy').map(o=>({id:'vap:'+o.metadata.name,kind:'ValidatingAdmissionPolicy',name:o.metadata.name,maker:maker(o)}));
+ const backups=items.filter(o=>has(o,/^volsync\.backube\//)&&o.kind==='ReplicationSource').map(o=>{const sp=o.spec||{},st=o.status||{},ns=nsOf(o.metadata.namespace||'default');const b={id:'bak:'+ns.name+'/'+o.metadata.name,kind:'ReplicationSource',ns:ns.name,name:o.metadata.name,pvc:sp.sourcePVC||'',lastSync:st.lastSyncTime||'',maker:maker(o)};(ns.backups=ns.backups||[]).push(b);return b});
+ gpuSlices.forEach(o=>{const sp=o.spec||{},n=nodeByName[sp.nodeName];if(!n)return;
+  (sp.devices||[]).forEach(d=>{const at=d.attributes||{},cp=d.capacity||{};
+   if((at.type&&at.type.string==='gpu')||at.productName){
+    n.gpus.push({pool:sp.pool&&sp.pool.name||sp.nodeName,device:d.name||'',product:(at.productName&&at.productName.string)||'GPU',memory:(cp.memory&&cp.memory.value)||'',driver:(at.driverVersion&&at.driverVersion.version)||'',claimedBy:null})}})});
+ gpuClaims.forEach(o=>{const m=o.metadata||{},st=o.status||{},res=st.reservedFor||[],alloc=((st.allocation||{}).devices||{}).results||[];
+  const podRef=res.find(r=>r.resource==='pods');const pod=podRef?R['pod:'+(m.namespace||'default')+'/'+podRef.name]:null;
+  alloc.forEach(al=>{const n=nodes.find(x=>x.gpus.some(g=>g.pool===al.pool&&(!al.device||g.device===al.device)))||(pod&&pod.node);
+   const g=n&&n.gpus.find(x=>(!al.device||x.device===al.device)&&(!x.claimedBy||x.claimedBy===pod));
+   if(g&&pod){g.claimedBy=pod;pod.gpuClaim={claim:m.name,node:n.name,product:g.product,memory:g.memory,driver:g.driver}}})});
  /* published ports */
  const pub=[],pubKey={};
  const addPin=(n,port,proto,via,what,whatId)=>{if(!n||!port)return;const k=n.id+'|'+port+'|'+proto;if(pubKey[k])return;pubKey[k]=1;const p={node:n,port,proto,via,what,whatId};pub.push(p);n.pins.push(p)};
@@ -227,5 +241,5 @@ export function analyze(items){
  const fluxSrc=idOf('source-controller',/source-controller/),fluxNotif=idOf('notification-controller',/notification-controller/),cmp=pick(/cert-manager-controller|^cert-manager-[a-z0-9]+-[a-z0-9]+$/),cmPod=cmp?cmp.id:null;
  const traefikSvc=svcs.find(s=>s.type==='LoadBalancer'&&s.backs.some(p=>p.images.some(i=>/traefik/.test(i))))||svcs.find(s=>s.type==='LoadBalancer'&&s.name==='traefik')||null;
  return{R,nodes,nsList,nsMap,pods,svcs,pols,gws,routes,ings,hooks,apis,zones,events,pub,sys,reach,openPairs,egress,outIn,cidrs,ext,issues:iss,st,apiSvc,svcBy,nodeByIp,
-  det,detect,fx,certs,issuers,kgSvc,kgNames,kgZones,japps,fluxSrc,fluxNotif,cmPod,traefikSvc}}
+  det,detect,fx,certs,issuers,kgSvc,kgNames,kgZones,japps,admitPolicies,backups,fluxSrc,fluxNotif,cmPod,traefikSvc}}
 

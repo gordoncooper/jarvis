@@ -6,9 +6,9 @@
 //   #floor-cpu      the altitude and its mode or lens (kept in step as you move)
 import { mountAtlas } from './index.js';
 
-const q = new URLSearchParams(location.search);
-mountAtlas(document.getElementById('atlas'), {
-  source: q.get('source') || 'sample',
+const q = new URLSearchParams(location.search), el = document.getElementById('atlas');
+mountAtlas(el, {
+  source: q.get('source') || el.dataset.defaultSource || 'sample',
   keys: 'global',
   hash: true,
   pixelRatio: +(q.get('pr') || 0),

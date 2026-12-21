@@ -332,7 +332,30 @@ function card(id) {
     if (a !== 1) c.actions.push({ act: 'alt1', t: 'On the Floor' });
     if (a !== 2 && dv.kind === 'node') c.actions.push({ act: 'alt2', t: 'Up to Network' });
   }
+  if (r?.kind === 'Node' && r.gpus?.length) {
+    c.sections.push({
+      h: `GPUs (${r.gpus.length})`,
+      html: r.gpus.map((g) => {
+        const sub = [g.memory, g.driver ? `driver ${g.driver}` : ''].filter(Boolean).join(' · ');
+        return g.claimedBy
+          ? rowHTML(g.claimedBy.id, g.product, sub + ` · claimed by ${g.claimedBy.ns}/${g.claimedBy.name}`, 'IN USE', 'ok')
+          : `<div class="li">${esc(g.product)}${sub ? ` <small>${esc(sub)}</small>` : ''} · <em>Free</em></div>`;
+      }).join(''),
+    });
+  }
   if (r?.kind === 'Pod') {
+    const pm = store.metrics?.pods?.[`${r.ns}/${r.name}`];
+    if (pm) {
+      const kbps = (pm.rx_kbps || 0) + (pm.tx_kbps || 0);
+      c.tiles = [
+        { k: 'CPU', v: pm.cpu_m >= 1000 ? (pm.cpu_m / 1000).toFixed(2) : Math.round(pm.cpu_m), u: pm.cpu_m >= 1000 ? 'cores' : 'm' },
+        { k: 'Memory', v: pm.mem_mi >= 1024 ? (pm.mem_mi / 1024).toFixed(2) : Math.round(pm.mem_mi), u: pm.mem_mi >= 1024 ? 'GiB' : 'MiB' },
+        { k: 'Net RX', v: pm.rx_kbps >= 1000 ? (pm.rx_kbps / 1000).toFixed(2) : Math.round(pm.rx_kbps), u: pm.rx_kbps >= 1000 ? 'Mb/s' : 'kb/s' },
+        { k: 'Net TX', v: pm.tx_kbps >= 1000 ? (pm.tx_kbps / 1000).toFixed(2) : Math.round(pm.tx_kbps), u: pm.tx_kbps >= 1000 ? 'Mb/s' : 'kb/s' },
+      ];
+      if (kbps < 0) c.tiles = null;
+    }
+    if (r.gpuClaim) c.rows.unshift(['GPU', `${r.gpuClaim.product}${r.gpuClaim.memory ? ' (' + r.gpuClaim.memory + ')' : ''}`]);
     if (r.node) c.rows.unshift(['Runs on', r.node.name + ' · ' + r.node.ip]);
     if (r.node) c.actions.push({ act: 'node', t: 'Its node' });
     c.actions.push(a === 2 ? { act: 'alt1', t: 'Down to its node' } : { act: 'alt2', t: 'Up to its namespace' });
@@ -345,9 +368,24 @@ function card(id) {
 const fmtAgo = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 function tiles(dv) {
   const m = store.metrics?.dev[dv.key], x = store.at(dv.key); if (!m || !x) return null;
-  if (dv.kind === 'node') return [{ k: 'CPU', v: Math.round(x.cpu), u: '%', spark: m.h.cpu, max: 100, color: '#3ddc84' }, { k: 'Temp', v: x.temp.toFixed(0), u: '°C', spark: m.h.temp, max: 100, color: '#ff8a1f' },
-    { k: 'Network', v: (x.rx + x.tx).toFixed(2), u: 'Gb/s', spark: m.h.net, max: 5, color: '#4fd8ff' }, { k: 'Power', v: x.w.toFixed(1), u: 'W', spark: m.h.w, color: '#ff9f43' }];
-  return [{ k: 'Throughput', v: Math.round(x.tput), u: '%', spark: m.h.tput, max: 100, color: '#4fd8ff' }, { k: 'Power', v: x.w.toFixed(1), u: 'W', spark: m.h.w, color: '#ff9f43' }];
+  if (dv.kind === 'node') {
+    const t2 = x.temp != null
+      ? { k: 'Temp', v: x.temp.toFixed(0), u: '°C', spark: m.h.temp, max: 100, color: '#ff8a1f' }
+      : { k: 'Memory', v: x.mem != null ? Math.round(x.mem) : '–', u: x.mem != null ? '%' : '', spark: m.h.mem, max: 100, color: '#7a8bff' };
+    const t4 = x.w != null
+      ? { k: 'Power', v: x.w.toFixed(1), u: 'W', spark: m.h.w, color: '#ff9f43' }
+      : { k: 'Disk', v: x.disk != null ? Math.round(x.disk) : '–', u: x.disk != null ? '%' : '', color: '#ff9f43' };
+    return [
+      { k: 'CPU', v: Math.round(x.cpu || 0), u: '%', spark: m.h.cpu, max: 100, color: '#3ddc84' },
+      t2,
+      { k: 'Network', v: ((x.rx || 0) + (x.tx || 0)).toFixed(2), u: 'Gb/s', spark: m.h.net, max: 5, color: '#4fd8ff' },
+      t4,
+    ];
+  }
+  return [
+    { k: 'Throughput', v: Math.round(x.tput || 0), u: '%', spark: m.h.tput, max: 100, color: '#4fd8ff' },
+    ...(x.w != null ? [{ k: 'Power', v: x.w.toFixed(1), u: 'W', spark: m.h.w, color: '#ff9f43' }] : []),
+  ];
 }
 let shown = undefined, shownSig = '';
 function renderRight(soft) {
@@ -399,13 +437,13 @@ rightBody.addEventListener('click', (e) => {
 function tlValue(d, i, md, text) {
   const H = d.h, f = (v, s, k) => (text ? s : v / k);
   if (d.kind === 'node') {
-    if (md === 'temp') { const v = H.temp[i]; return text ? Math.round(v) + ' °C' : (v - 30) / 60; }
-    if (md === 'net') { const v = H.net[i]; return f(v, v.toFixed(2) + ' Gb/s', 5); }
-    if (md === 'power') { const v = H.w[i]; return f(v, v.toFixed(1) + ' W', 60); }
-    const v = H.cpu[i]; return f(v, Math.round(v) + '%', 100);
+    if (md === 'temp') { const v = H.temp?.[i]; return v == null ? null : text ? Math.round(v) + ' °C' : (v - 30) / 60; }
+    if (md === 'net') { const v = H.net?.[i]; return v == null ? null : f(v, v.toFixed(2) + ' Gb/s', 5); }
+    if (md === 'power') { const v = H.w?.[i]; return v == null ? null : f(v, v.toFixed(1) + ' W', 60); }
+    const v = H.cpu?.[i]; return v == null ? null : f(v, Math.round(v) + '%', 100);
   }
-  if (md === 'power') { const v = H.w[i]; return f(v, v.toFixed(1) + ' W', 60); }
-  const v = H.tput[i]; return f(v, Math.round(v) + '% throughput', 100);
+  if (md === 'power') { const v = H.w?.[i]; return v == null ? null : f(v, v.toFixed(1) + ' W', 60); }
+  const v = H.tput?.[i]; return v == null ? null : f(v, Math.round(v) + '% throughput', 100);
 }
 const tl = createTimeline($('#tl'), store, {
   rows: () => (W.built ? W.hw.devices.filter((d) => store.metrics?.dev[d.key]).map((d) => ({ id: d.id, key: d.key, name: d.nodeRec?.short || d.name })) : []),
@@ -419,6 +457,15 @@ function updateTop() {
   $('#srcName').textContent = own ? store.source.name.toUpperCase() : 'SAMPLE DATA';
   $('#srcBtn').classList.toggle('own', own);
   $('#ctxName').textContent = 'k3s · ' + (store.lab?.name || (own ? 'your cluster' : 'cluster'));
+  const rBtn = $('#refreshBtn');
+  if (rBtn) {
+    const liveSrc = store.source.kind === 'live' && typeof source.refresh === 'function';
+    rBtn.hidden = !liveSrc;
+    if (liveSrc) {
+      const s = store.source.fetchedAt ? Math.max(0, Math.round((Date.now() - Date.parse(store.source.fetchedAt)) / 1000)) : 0;
+      $('#refreshAge').textContent = s < 45 ? 'just now' : `${Math.floor(s / 60)}m ago`;
+    }
+  }
   const live = $('#live'); live.hidden = !m;
   live.classList.toggle('replay', store.playT != null);
   live.querySelector('span').textContent = store.playT != null ? 'REPLAY −' + fmtAgo(m.t - store.playT) : store.paused ? 'PAUSED' : 'LIVE';
@@ -433,8 +480,21 @@ function updateTop() {
     ['Nodes', `${ready}<em>/${A.nodes.length} ready</em>`, ready < A.nodes.length ? 'bad' : '', 'floor', 'The machines on the Floor'],
     ['Pods', `${pr}<em>/${pods.length} ready</em>`, pr < pods.length ? 'warn' : '', 'floor', 'Where the pods run, on the Floor'],
     ['Findings', `${A.issues.length}<em>${bad ? ' · ' + bad + ' broken' : ''}</em>`, bad ? 'bad' : A.issues.length ? 'warn' : '', 'health', 'The Health lens'],
-    ...(m ? [['CPU', `${Math.round(m.totals.cpu)}<em>%</em>`, '', 'cpu', 'Color the machines by CPU'], ['Power', `${m.totals.watts.toFixed(0)}<em>W</em>`, '', 'power', 'Color the machines by power'],
-      ['Alerts', `${alerts.length}`, alerts.some((a) => a.sev === 'bad') ? 'bad' : alerts.length ? 'warn' : '', 'alerts', 'What is worth a look']] : []),
+    ...(m ? [
+      ['CPU', `${Math.round(m.totals.cpu || 0)}<em>%</em>`, '', 'cpu', 'Color the machines by CPU'],
+      m.totals.watts != null
+        ? ['Power', `${m.totals.watts.toFixed(0)}<em>W</em>`, '', 'power', 'Color the machines by power']
+        : (() => {
+            const gpus = A.nodes.flatMap((n) => n.gpus || []);
+            if (gpus.length) {
+              const used = gpus.filter((g) => g.claimedBy).length;
+              return ['GPUs', `${used}<em>/${gpus.length} used</em>`, '', 'floor', 'GPU nodes on the Floor'];
+            }
+            const ew = m.totals.ew || 0;
+            return ['E-W', ew >= 1 ? `${ew.toFixed(2)}<em>Gb/s</em>` : `${Math.round(ew * 1000)}<em>Mb/s</em>`, '', 'net', 'East-west cluster traffic'];
+          })(),
+      ['Alerts', `${alerts.length}`, alerts.some((a) => a.sev === 'bad') ? 'bad' : alerts.length ? 'warn' : '', 'alerts', 'What is worth a look'],
+    ] : []),
   ];
   // built once, then updated in place, so a click is never lost to a rebuild under the pointer
   const box = $('#kpis'), sig = k.map((x) => x[0]).join();
@@ -460,13 +520,22 @@ $('.health').addEventListener('click', () => { if (W.built) { W.setLens('health'
 function togglePause() { store.paused = !store.paused; $('#live').setAttribute('aria-pressed', String(!store.paused)); updateTop(); }
 
 /* ---------------- store and world events ---------------- */
-store.on('data', async () => {
-  if (!store.cluster) return;
-  stageEl.dataset.loading = 'loading';
-  try { await W.build(); } finally { stageEl.dataset.loading = ''; }
+$('#refreshBtn')?.addEventListener('click', async () => {
+  const b = $('#refreshBtn');
+  if (!b || b.disabled || typeof source.refresh !== 'function') return;
+  b.disabled = true; b.classList.add('busy');
+  try { await source.refresh(store); updateTop(); } catch (e) { opts.onError?.(e); }
+  finally { b.disabled = false; b.classList.remove('busy'); }
 });
-store.on('world', ({ what }) => {
-  if (what === 'built') { renderAlti(); renderLeft(); renderRight(); tl.draw(); updateTop(); layoutInsets(); setHash(); resetHistory(); }
+const ageTimer = window.setInterval(() => { if (!dead && store.source.kind === 'live') updateTop(); }, 15000);
+timers.add(ageTimer);
+store.on('data', async (d = {}) => {
+  if (!store.cluster) return;
+  if (!d.preserve) stageEl.dataset.loading = 'loading';
+  try { await W.build({ preserve: !!d.preserve }); } finally { stageEl.dataset.loading = ''; }
+});
+store.on('world', ({ what, preserve }) => {
+  if (what === 'built') { renderAlti(); renderLeft(); renderRight(); tl.draw(); updateTop(); layoutInsets(); setHash(); if (!preserve) resetHistory(); }
   if (what === 'alt') { renderAlti(); renderLeft(); renderRight(); setHash(); navUI(); commit(); }
   if (what === 'lens') { if (W.st.alt === 2) renderLeft(); renderRight(); setHash(); navUI(); commit(); }
 });
@@ -727,7 +796,7 @@ function destroy() {
   if (dead) return;
   dead = true;
   ac.abort(); ro.disconnect();
-  timers.forEach((id) => window.clearTimeout(id)); timers.clear();
+  timers.forEach((id) => { window.clearTimeout(id); window.clearInterval(id); }); timers.clear();
   try { source.stop(); } catch { /* already stopped */ }
   stage.dispose();
   if (opts.debug && window.__atlas?.store === store) delete window.__atlas;

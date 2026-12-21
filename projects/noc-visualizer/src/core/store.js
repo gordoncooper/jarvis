@@ -29,14 +29,17 @@ export function createStore() {
     emit(ev, d) { fns[ev]?.forEach((fn) => { try { fn(d); } catch (e) { (globalThis.reportError || console.error)(e); } }); },
 
     /** Load cluster objects (a kubectl List's items). Throws if they hold no nodes or pods. */
-    setCluster(items, source) {
+    setCluster(items, source, { preserve = false } = {}) {
       const A = analyze(items);
       if (!A.nodes.length && !A.pods.length) throw new Error('No Nodes or Pods in what was loaded');
+      const prevSel = preserve ? S.sel : null;
       S.items = items; S.cluster = A;
       if (source) S.source = source;
       S.join();
-      S.emit('data', { what: 'cluster' });
-      S.select(null);
+      if (prevSel && (A.R[prevSel] || S.lab?.byId?.[prevSel])) S.sel = prevSel;
+      else S.sel = null;
+      S.emit('data', { what: 'cluster', preserve });
+      if (!preserve) S.select(null);
     },
     /** Load the lab layout (jarvis.lab/1), or null for none. Throws, listing every problem, if it is not valid. */
     setLab(layout) { if (layout) assertLab(layout); S.lab = layout ? { ...layout, devices: layout.devices.map((d) => ({ ...d })) } : null; S.join(); S.emit('data', { what: 'lab' }); },
@@ -69,8 +72,19 @@ export function createStore() {
       const m = S.metrics?.dev[key];
       if (!m || S.playT == null) return m ?? null;
       const H = m.h, n = (H.cpu || H.tput).length, i = Math.max(0, Math.min(n - 1, n - 1 - (S.metrics.t - S.playT)));
-      if (m.kind === 'node') { const net = H.net[i]; return { ...m, cpu: H.cpu[i], temp: H.temp[i], rx: net * 0.62, tx: net * 0.38, w: H.w[i] }; }
-      return { ...m, tput: H.tput[i], w: H.w[i] };
+      if (m.kind === 'node') {
+        const net = H.net ? H.net[i] : 0;
+        return {
+          ...m,
+          cpu: H.cpu ? H.cpu[i] : m.cpu,
+          mem: H.mem ? H.mem[i] : m.mem,
+          temp: H.temp ? H.temp[i] : (m.temp ?? null),
+          rx: net * 0.62,
+          tx: net * 0.38,
+          w: H.w ? H.w[i] : (m.w ?? null),
+        };
+      }
+      return { ...m, tput: H.tput ? H.tput[i] : m.tput, w: H.w ? H.w[i] : (m.w ?? null) };
     },
 
     /**

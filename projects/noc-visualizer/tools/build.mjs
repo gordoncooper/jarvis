@@ -16,12 +16,12 @@ import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const src = path.join(root, 'src'), mods = path.join(root, 'node_modules');
-const artifact = process.argv.includes('--artifact');
+const artifact = process.argv.includes('--artifact'), jarvisApp = process.argv.includes('--jarvis-app');
 const common = { bundle: true, splitting: true, format: 'esm', target: 'es2022', minify: true, legalComments: 'none', metafile: true, nodePaths: [mods], logLevel: 'warning', chunkNames: 'chunks/[name]-[hash]' };
 const report = [];
 
 /** The drop-in models: manifest + compressed model (and its base64 copy, for hosts that serve no .glb). */
-function models(to, { glb = true, raw = false } = {}) {
+function models(to, { glb = true, b64 = true, raw = false } = {}) {
   const gltfpack = path.join(mods, '.bin', 'gltfpack');
   for (const id of fs.readdirSync(path.join(src, 'drop-ins'))) {
     const from = path.join(src, 'drop-ins', id);
@@ -30,10 +30,12 @@ function models(to, { glb = true, raw = false } = {}) {
     fs.mkdirSync(dir, { recursive: true });
     fs.copyFileSync(path.join(from, 'manifest.json'), path.join(dir, 'manifest.json'));
     execFileSync(gltfpack, ['-i', path.join(from, 'model.glb'), '-o', packed, '-cc', '-kn', '-km', '-ke', '-noq'], { stdio: 'pipe' });
-    const b64 = (b) => JSON.stringify({ format: 'glb', encoding: 'base64', bytes: b.length, data: b.toString('base64') });
-    fs.writeFileSync(path.join(dir, 'model.glb.b64.json'), b64(fs.readFileSync(packed)));
-    // where the WebAssembly decoder is blocked, assets.js falls back to the uncompressed model
-    if (raw) fs.writeFileSync(path.join(dir, 'model.raw.glb.b64.json'), b64(fs.readFileSync(path.join(from, 'model.glb'))));
+    if (b64) {
+      const toB64 = (b) => JSON.stringify({ format: 'glb', encoding: 'base64', bytes: b.length, data: b.toString('base64') });
+      fs.writeFileSync(path.join(dir, 'model.glb.b64.json'), toB64(fs.readFileSync(packed)));
+      // where the WebAssembly decoder is blocked, assets.js falls back to the uncompressed model
+      if (raw) fs.writeFileSync(path.join(dir, 'model.raw.glb.b64.json'), toB64(fs.readFileSync(path.join(from, 'model.glb'))));
+    }
     if (!glb) fs.rmSync(packed);
   }
 }
@@ -41,7 +43,7 @@ function models(to, { glb = true, raw = false } = {}) {
 /** The standalone page: index.html with the import map swapped for module preloads. */
 async function app(out) {
   const r = await build({ ...common, entryPoints: [path.join(src, 'standalone.js')], outdir: out });
-  await build({ entryPoints: [path.join(src, 'shell', 'atlas.css')], outfile: path.join(out, 'atlas.css'), minify: true, logLevel: 'warning' });
+  await build({ entryPoints: [path.join(src, 'shell', 'atlas.css')], outfile: path.join(out, 'atlas.css'), bundle: true, loader: { '.woff2': 'file' }, assetNames: 'fonts/[name]', minify: true, logLevel: 'warning' });
   const boot = Object.entries(r.metafile.outputs).find(([f]) => f.endsWith('/standalone.js'))[1];
   const pre = boot.imports.filter((i) => i.kind === 'import-statement').map((i) => `<link rel="modulepreload" href="${path.relative(out, path.join(root, i.path))}">`).join('\n');
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')
@@ -51,7 +53,21 @@ async function app(out) {
   return r;
 }
 
-if (artifact) {
+if (jarvisApp) {
+  const out = path.join(root, 'dist', 'jarvis-app'), web = path.join(out, 'web'), mod = path.join(out, 'mod');
+  fs.rmSync(out, { recursive: true, force: true });
+  report.push(await app(web));
+  // Hosted jarvis-apps/atlas defaults to live /api (while ?source=sample remains available)
+  const idx = path.join(web, 'index.html');
+  fs.writeFileSync(idx, fs.readFileSync(idx, 'utf8').replace('<div id="atlas"></div>', '<div id="atlas" data-default-source="/api"></div>'));
+  models(mod, { glb: true, b64: false, raw: false });
+  execFileSync('tar', ['-czf', path.join(out, 'app.tar.gz'), '-C', web, '.']);
+  execFileSync('tar', ['-czf', path.join(out, 'models.tar.gz'), '-C', path.join(mod, 'drop-ins'), '.']);
+  for (const name of ['app.tar.gz', 'models.tar.gz']) {
+    const b = fs.statSync(path.join(out, name)).size;
+    console.log(`dist/jarvis-app/${name}`.padEnd(48), (b / 1024).toFixed(1) + ' KB');
+  }
+} else if (artifact) {
   const out = path.join(root, 'pub');
   fs.rmSync(out, { recursive: true, force: true });
   report.push(await app(out));
@@ -61,7 +77,7 @@ if (artifact) {
   fs.rmSync(dist, { recursive: true, force: true });
   // the library
   report.push(await build({ ...common, entryPoints: { atlas: path.join(src, 'index.js') }, outdir: lib, sourcemap: true }));
-  await build({ entryPoints: [path.join(src, 'shell', 'atlas.css')], outfile: path.join(lib, 'atlas.css'), minify: true, logLevel: 'warning' });
+  await build({ entryPoints: [path.join(src, 'shell', 'atlas.css')], outfile: path.join(lib, 'atlas.css'), bundle: true, loader: { '.woff2': 'file' }, assetNames: 'fonts/[name]', minify: true, logLevel: 'warning' });
   fs.copyFileSync(path.join(src, 'atlas.d.ts'), path.join(lib, 'atlas.d.ts'));
   fs.cpSync(path.join(root, 'schema'), path.join(lib, 'schema'), { recursive: true });
   models(lib, { raw: true });

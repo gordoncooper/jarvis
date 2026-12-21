@@ -66,8 +66,10 @@ export function createAtlas({ stage, store, labelsEl, blockers = () => [], prefs
   const emit = (what) => store.emit('world', { what });
 
   /* ---------------- building ---------------- */
-  async function build() {
+  async function build({ preserve = false } = {}) {
     const my = ++buildN;
+    const prevCam = preserve && built ? { p: orbit.pos.clone(), t: orbit.tgt.clone() } : null;
+    const prevSel = preserve && built ? sel : null;
     built = false;
     A = store.cluster; hasLab = !!store.lab; lab = store.lab || synthLab(A);
     st.physCount = hasLab ? lab.links.filter((l) => l.b).length : 0;
@@ -86,14 +88,17 @@ export function createAtlas({ stage, store, labelsEl, blockers = () => [], prefs
     if (!NET_LENSES.some((l) => l.id === st.lens) || !net.lensesNow().some((l) => l.id === st.lens)) st.lens = 'combined';
     makeLabels();
     st.alt = hasLab ? st.want : Math.max(1, st.want);
-    sel = null; arcs.set([]);
+    sel = (prevSel && (A.R[prevSel] || hw.byId(prevSel))) ? prevSel : null;
+    arcs.set([]);
     built = true;
     pose(st.alt, st.alt, true);
     hw.setAlt(st.alt === 0 ? 0 : 1, { instant: true });
-    camTo(st.alt, true);
+    if (prevCam) orbit.set(prevCam.p, prevCam.t);
+    else camTo(st.alt, true);
     applyLens();
+    if (sel) { selLabelFor(sel); isolate(); }
     tick();
-    emit('built');
+    store.emit('world', { what: 'built', preserve });
   }
 
   function makeItems() {
@@ -387,7 +392,8 @@ export function createAtlas({ stage, store, labelsEl, blockers = () => [], prefs
     labels.clear(); selLabel = null;
     for (const dv of hw.devices) {
       const node = dv.kind === 'node';
-      const l = labels.add(dv.id, `<b>${esc(short(dv))}</b><span class="v"></span>`, { cls: 'machine ' + dv.kind, prio: 1, ay: '-50%',
+      const gpuTag = dv.nodeRec?.gpus?.length ? `<span class="gpu-tag" title="${esc(dv.nodeRec.gpus.map((g) => g.product).join(', '))}">GPU</span>` : '';
+      const l = labels.add(dv.id, `<b>${esc(short(dv))}</b>${gpuTag}<span class="v"></span>`, { cls: 'machine ' + dv.kind, prio: 1, ay: '-50%',
         at: () => {
           if (hw.busy) return null;
           if (hw.alt === 0) { const b = hw.worldBox(dv); return V((b.min.x + b.max.x) / 2, b.max.y + 0.55, (b.min.z + b.max.z) / 2); }

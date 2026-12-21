@@ -177,11 +177,11 @@ export async function createHardware(parent, store, { layout: L, scale, at }) {
   const metric = (dv, mode) => {
     const x = store.at(dv.key);
     if (!x) return { x: 0, txt: '–' };
-    if (dv.kind === 'switch') return mode === 'power' ? { x: x.w / 60, txt: `${x.w.toFixed(1)} W` } : { x: x.tput / 100, txt: `${Math.round(x.tput)}% tput` };
-    if (mode === 'temp') return { x: (x.temp - 30) / 60, txt: `${Math.round(x.temp)} °C` };
-    if (mode === 'net') { const g = x.rx + x.tx; return { x: g / 5, txt: g >= 1 ? `${g.toFixed(2)} Gb/s` : `${Math.round(g * 1000)} Mb/s` }; }
-    if (mode === 'power') return { x: x.w / 60, txt: `${x.w.toFixed(1)} W` };
-    return { x: x.cpu / 100, txt: `${Math.round(x.cpu)}%` };
+    if (dv.kind === 'switch') return mode === 'power' ? (x.w != null ? { x: x.w / 60, txt: `${x.w.toFixed(1)} W` } : { x: 0, txt: '–' }) : { x: x.tput / 100, txt: `${Math.round(x.tput)}% tput` };
+    if (mode === 'temp') return x.temp != null ? { x: (x.temp - 30) / 60, txt: `${Math.round(x.temp)} °C` } : { x: 0, txt: '–' };
+    if (mode === 'net') { const g = (x.rx || 0) + (x.tx || 0); return { x: g / 5, txt: g >= 1 ? `${g.toFixed(2)} Gb/s` : `${Math.round(g * 1000)} Mb/s` }; }
+    if (mode === 'power') return x.w != null ? { x: x.w / 60, txt: `${x.w.toFixed(1)} W` } : { x: 0, txt: '–' };
+    return { x: (x.cpu || 0) / 100, txt: `${Math.round(x.cpu || 0)}%` };
   };
     return {
     group, devices: DEV, metric, leds, relink, setRow, shelfBox, hangY,

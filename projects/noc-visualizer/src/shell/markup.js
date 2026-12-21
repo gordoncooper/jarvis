@@ -13,6 +13,7 @@ export const MARKUP = `
   <div class="health" title="Health: 100 minus open findings and alerts, weighted by severity"><canvas id="hRing" width="60" height="60"></canvas><div><b id="hScore" class="num">–</b><small>health</small></div></div>
   <div class="kpis" id="kpis"></div>
   <div class="tools">
+    <button type="button" class="cmdbtn refresh" id="refreshBtn" hidden title="Refresh cluster topology snapshot"><span class="spin" aria-hidden="true">↻</span><span id="refreshAge"></span></button>
     <button type="button" class="live" id="live" aria-pressed="true" title="Pause or resume live data (Space)"><i></i><span>LIVE</span></button>
     <button type="button" class="cmdbtn" id="cmdOpen" title="Search and commands"><span>Search</span><span class="kbd">⌘K</span></button>
     <button type="button" class="cmdbtn" id="helpOpen" title="Shortcuts and key (?)"><span class="kbd">?</span></button>

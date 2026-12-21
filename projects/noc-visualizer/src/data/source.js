@@ -33,19 +33,47 @@ export function sampleSource({ tickMs = 1000 } = {}) {
  *   GET  <base>/metrics   → text/event-stream of telemetry samples, one JSON per event
  */
 export function httpSource(base) {
-  let es = null;
+  const root = base.replace(/\/+$/, '');
+  let es = null, etag = null, timer = null, stopped = false;
+  async function loadCluster(store, { force = false, preserve = false } = {}) {
+    const headers = (!force && etag) ? { 'If-None-Match': etag } : {};
+    const url = root + '/cluster' + (force ? '?refresh=1' : '');
+    const res = await fetch(url, { headers });
+    if (res.status === 304) return false;
+    if (!res.ok) throw new Error(`cluster fetch failed (HTTP ${res.status})`);
+    etag = res.headers.get('ETag') || etag;
+    const c = await res.json();
+    store.setCluster(
+      c.items,
+      { kind: 'live', name: c.name || 'This cluster', fetchedAt: c.fetchedAt || new Date().toISOString(), ttlSeconds: c.ttlSeconds || 300 },
+      { preserve },
+    );
+    return true;
+  }
   return {
     kind: 'live',
     async start(store) {
-      const c = await (await fetch(base + '/cluster')).json();
-      store.setCluster(c.items, { kind: 'live', name: c.name || 'This cluster' });
-      const l = await fetch(base + '/lab');
+      stopped = false; etag = null;
+      await loadCluster(store, { preserve: false });
+      const l = await fetch(root + '/lab');
       // a layout that does not validate is reported, and the cluster shows without the Hardware altitude
       try { store.setLab(l.ok ? await l.json() : null); } catch (e) { store.setLab(null); store.emit('error', e); }
-      es = new EventSource(base + '/metrics');
-      es.onmessage = (e) => store.setMetrics(JSON.parse(e.data));
+      if (stopped) return;
+      es = new EventSource(root + '/metrics');
+      es.onmessage = (e) => { if (!store.paused) store.setMetrics(JSON.parse(e.data)); };
+      es.addEventListener('cluster', () => {
+        if (!stopped && !store.paused) loadCluster(store, { preserve: true }).catch((err) => store.emit('error', err));
+      });
+      // Safety-net periodic ETag check in case SSE reconnects across a snapshot rotation
+      const pollMs = Math.max(30000, ((store.source?.ttlSeconds || 300) * 1000) / 2);
+      timer = setInterval(() => {
+        if (!stopped && !store.paused) loadCluster(store, { preserve: true }).catch(() => {});
+      }, pollMs);
     },
-    stop() { es?.close(); },
+    async refresh(store) {
+      return loadCluster(store, { force: true, preserve: true });
+    },
+    stop() { stopped = true; es?.close(); es = null; clearInterval(timer); timer = null; },
   };
 }
 
