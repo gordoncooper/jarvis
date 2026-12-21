@@ -1131,6 +1131,11 @@ def run(
             raise Fail(f"{namespace}/{pvc}: its volume's node {pinned} is gone; pass --node <node> to make the claim again there")
         # A backup: none claim whose node is gone has nothing to restore: restore only makes it again.
         remade = sorted(key for key in gone if key not in {(namespace, pvc) for namespace, pvc, _created in chosen})
+        # A namespace's other claims hold their data on a node still there, and would restore from before they were made.
+        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if gone and not all_pvcs and (namespace, pvc) not in gone]
+        if kept:
+            chosen = [item for item in chosen if f"{item[0]}/{item[1]}" not in kept]
+            _line(f"left as they are, on a node still there: {', '.join(kept)}")
         if not chosen and not remade and all_pvcs and hold is None:
             # A fresh env has no volumes yet; that is a finished restore, not a failure.
             _line("nothing to restore: no rebuild hold and no PVC")

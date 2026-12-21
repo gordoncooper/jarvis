@@ -694,6 +694,24 @@ def test_restore_makes_again_a_claim_whose_node_is_gone(capsys) -> None:
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(("scope", "restored", "left"), [
+    pytest.param({}, ["drill"], ["left as they are, on a node still there: demo/kept"], id="namespace"),
+    pytest.param(_ALL, ["drill", "kept"], [], id="all"),
+])  # fmt: skip
+def test_a_claim_whose_node_is_gone_is_restored_alone_in_its_namespace(scope: dict, restored: list[str], left: list[str],
+                                                                       capsys) -> None:
+    """restore --namespace --node restores the namespace's claim on a node still there, from before it was made, beside
+    the one whose node is gone, or restore --all (a rebuild) leaves one out."""
+    cluster = _Cluster([_stranded(), _pvc("demo", "kept")], pvs=[_ON_GONE_NODE])
+    assert _run(cluster, node="node-a", **scope) == 0
+    assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored
+    assert capsys.readouterr().out.splitlines() == [
+        *left, "pause demo/drill", "remake demo/drill: node node-gone is gone", "restore demo/drill as-of 2026-10-29T06:00:09Z",
+        "PASS restore demo/drill snapshot unknown", *_restored(*(f"demo/{pvc}" for pvc in restored[1:])),
+        f"SUMMARY restored={len(restored)} accepted=0 retired=0",
+    ]  # fmt: skip
+
+
 def test_a_backup_none_claim_whose_node_is_gone_is_only_made_again(capsys) -> None:
     """A backup: none claim whose node is gone is restored, loses its annotation, or stays on the old volume."""
     cluster = _Cluster([_stranded(backup="none")], pvs=[_ON_GONE_NODE], deployments=[_WRITER])

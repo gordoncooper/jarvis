@@ -41,7 +41,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - `jarvis restore --node <node>` makes again a claim whose volume's node is gone, and restores into it there: once its
   writers stop, it deletes the claim, waits for Kyverno to delete what it made from it, makes it again from its own spec
   (under field manager `jarvis-restore`) and restores from the latest backup. Without `--node` it stops first, naming the
-  old node. A `backup: none` claim is only made again, and binds where its pod next runs.
+  old node, and `--namespace` leaves the namespace's other claims as they are. A `backup: none` claim is only made again,
+  and binds where its pod next runs.
 
 ### Changed
 
