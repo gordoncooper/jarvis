@@ -5,7 +5,7 @@ Core ships as tags, `v<major>.<minor>.<patch>`. An env runs exactly one: `core_g
 ## Cut a release
 
 1. On `main`, open a release PR from a `release/*` branch (for example `release/<tag>`): rename `## Unreleased` in `CHANGELOG.md` to `## <tag>`, open a new empty `## Unreleased` above it, and set `JARVIS_VERSION` in [quickstart.md](quickstart.md)'s choices to `<tag>`. The section runs about 250 words, what an operator or an env sees, and lists every step an env needs beyond the pin and a render under **Upgrading**.
-2. A `release/*` PR whose diff stays within `CHANGELOG.md`, `docs/quickstart.md` and `.github/workflows/e2e.yml` runs `e2e`'s `upgrade` job ([End to end](../ci/README.md#end-to-end)) on its pull request run and skips the cluster legs, `quickstart` and pytest (any other file in the diff falls back to the normal selection). Its `upgrade` job must be green before the tag. A step **Upgrading** adds beyond the pin and a render goes into that job's move in the same PR, and comes out in the next release's, since the job always moves from the release before.
+2. Every `release/*` PR runs `e2e`'s `upgrade` job ([End to end](../ci/README.md#end-to-end)); a pure one touching only the release files ([What a change runs](../ci/README.md#what-a-change-runs)) skips the cluster legs, `quickstart` and pytest. Its `upgrade` job must be green before the tag. A step **Upgrading** adds beyond the pin and a render goes into that job's move in the same PR, and comes out in the next release's, since the job always moves from the release before.
 3. Merge it, then tag the merge commit and push the tag:
 
    ```bash

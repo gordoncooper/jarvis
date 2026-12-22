@@ -6,9 +6,9 @@
 suite prints "none", "all", or the pytest files to run; e2e, upgrade and quickstart print "true" or "false". Only a
 pull request is narrowed: nightly, a tag, main and a dispatch run everything. The table is in ci/README.md.
 
-- release/* pull request touching only CHANGELOG.md, docs/quickstart.md and .github/workflows/e2e.yml: runs only
-  e2e's upgrade job (suite "none", e2e "false", quickstart "false", upgrade "true"). Any other file in the diff falls
-  back to the normal selection below.
+- release/* pull request: every one with a diff runs e2e's upgrade job (upgrade "true"). A pure one touching only the
+  release files (CHANGELOG.md, docs/quickstart.md, .github/workflows/e2e.yml) skips the rest (suite "none", e2e
+  "false", quickstart "false"); any other file in the diff runs the normal selection below alongside upgrade.
 - suite: docs only (*.md, LICENSE) runs no tests. A Renovate branch (renovate/*) runs the tests tied to each changed
   file, and a file this cannot place runs everything. Any other branch runs everything.
 - e2e and quickstart: a change to the workflow's own paths runs it, and so does a move in a lock or pin it runs.
@@ -217,7 +217,7 @@ def _starts(workflow: str, path: str) -> bool:
 
 def runs(workflow: str, change: Change, branch: str = "") -> bool:
     if workflow == "upgrade":
-        return is_release(branch, change)
+        return branch.startswith("release/") and any(change.names)
     if is_release(branch, change):
         return False
     if any(_starts(workflow, path) for path in change.names):
