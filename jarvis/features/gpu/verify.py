@@ -1,8 +1,9 @@
-"""The gpu feature's standing check (its row in jarvis/features.py; core/feature/gpu/CONTRACT.md, Health). Read-only."""
+"""The gpu feature's standing check (its row in jarvis/features/__init__.py; core/feature/gpu/CONTRACT.md, Health). Read-only."""
 
 from __future__ import annotations
 
-from jarvis.verify.common import Check, CheckError, Context, Kubectl, items
+from jarvis.env.runtime import Kubectl
+from jarvis.verify.common import Check, CheckError, Context, items
 
 NAMESPACE = "platform-gpu"
 DRIVER = "gpu.nvidia.com"

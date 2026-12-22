@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 from jarvis import features as _features
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import values as _apps
 from jarvis.paths import cache_dir, git_env
 
 _APPS_REPO_ENV = "APPS_REPO"

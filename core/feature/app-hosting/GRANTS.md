@@ -18,7 +18,7 @@ Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at it
 
 ## What admission holds
 
-ValidatingAdmissionPolicies in `policies/admission.yaml`; `python -m jarvis.apps.check` runs `app-tenant` and `app-file` offline, after `app-priority` and `app-gpu`, on the app's own objects (no pods).
+ValidatingAdmissionPolicies in `policies/admission.yaml`; `python -m jarvis.features.app_hosting.check` runs `app-tenant` and `app-file` offline, after `app-priority` and `app-gpu`, on the app's own objects (no pods).
 
 | Rule | Policy |
 | --- | --- |

@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from jarvis import paths as _paths
+from jarvis.env.runtime import tool
 from jarvis.schema import values as _values
 
 FOLDER = "core/feature"
@@ -44,22 +45,22 @@ class Row:
 class Rendered:
     files: dict[str, str] = field(default_factory=dict)  # under flux/, by path
     root: tuple[str, ...] = ()  # of those, what the root Kustomization lists
-    platform: tuple[str, ...] = ()  # Components on platform-configs, from its folder
-    features: tuple[str, ...] = ()  # Components on the features stage, from its folder
+    platform: tuple[str, ...] = ()  # Components on platform-configs, by path under flux/platform-configs/
+    features: tuple[str, ...] = ()  # Components on the features stage, by path under flux/features/
     substitute: dict[str, str] = field(default_factory=dict)  # values the features stage substitutes
 
 
 ROWS: dict[str, Row] = {
     "alerts": Row(sealed=("alerts-notify.sops.yaml",), settings="alerts.yaml", publish=("alerts_provider",)),
-    "app-dns": Row(problems="jarvis.features:app_dns_problems", render="jarvis.features:app_dns_address",
-                   verify="jarvis.verify.platform:app_dns_checks", smoke="jarvis.verify.smoke:app_dns_probes"),
-    "app-hosting": Row(settings="apps.yaml", holds="apps", problems="jarvis.schema.env:apps_problems",
-                       render="jarvis.apps.values:rendered", verify="jarvis.verify.apps:apps_checks",
-                       smoke="jarvis.verify.smoke:admission_probes", secrets="jarvis.secrets.mint:app_credentials",
-                       namespaces="jarvis.verify.apps:app_namespaces", describe="jarvis.apps.describe:apps"),
+    "app-dns": Row(problems="jarvis.features.app_dns:app_dns_problems", render="jarvis.features.app_dns:app_dns_address",
+                   verify="jarvis.features.app_dns:app_dns_checks", smoke="jarvis.features.app_dns:app_dns_probes"),
+    "app-hosting": Row(settings="apps.yaml", holds="apps", problems="jarvis.features.app_hosting.problems:apps_problems",
+                       render="jarvis.features.app_hosting.render:rendered", verify="jarvis.features.app_hosting.verify:apps_checks",
+                       smoke="jarvis.features.app_hosting.verify:admission_probes", secrets="jarvis.features.app_hosting.backups:app_credentials",
+                       namespaces="jarvis.features.app_hosting.verify:app_namespaces", describe="jarvis.features.app_hosting.describe:apps"),
     "cluster-read": Row(provides={"http": {"service": "cluster-read", "port": 8080, "protocol": "TCP"}}),
-    "gpu": Row(verify="jarvis.verify.gpu:gpu_checks", describe="jarvis.describe.gpu:gpus"),
-    "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.verify.backups:offsite_checks"),
+    "gpu": Row(verify="jarvis.features.gpu.verify:gpu_checks", describe="jarvis.features.gpu.describe:gpus"),
+    "offsite-backup-copy": Row(sealed=("backups-offsite.sops.yaml",), verify="jarvis.features.offsite_backup_copy:offsite_checks"),
 }
 
 
@@ -75,9 +76,7 @@ def known() -> tuple[str, ...]:
 @functools.cache
 def objects(name: str) -> list[dict[str, Any]]:
     """The feature folder's build, where render finds the Services it provides; one that fails builds nothing."""
-    from jarvis.checks.rendered import _tool
-
-    proc = subprocess.run([_tool("kustomize"), "build", str(folder(name))], capture_output=True, text=True, check=False)
+    proc = subprocess.run([tool("kustomize"), "build", str(folder(name))], capture_output=True, text=True, check=False)
     return [doc for doc in yaml.safe_load_all(proc.stdout) if isinstance(doc, dict)] if proc.returncode == 0 else []
 
 
@@ -127,29 +126,8 @@ def rendered(env_dir: Path, listed: list[str], cluster_vars: dict[str, Any]) -> 
     )
 
 
-# App DNS's address: service_cidr's 53rd, inside the band Kubernetes keeps for static ClusterIPs
-# (its first 16 to 256 addresses, a sixteenth of the range), which it fills dynamically last.
-_APP_DNS_HOST = 53
-_STATIC_BAND_PREFIX = 22
-
-
 def service_range(cluster_vars: dict[str, Any]) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
         return ipaddress.ip_network(str(cluster_vars.get("service_cidr", "")).strip(), strict=True)
     except ValueError:
         return None  # env-schema reports service_cidr
-
-
-def app_dns_address(env_dir: Path, cluster_vars: dict[str, Any]) -> Rendered:
-    network = service_range(cluster_vars)
-    return Rendered(substitute={"app_dns_cluster_ip": str(network.network_address + _APP_DNS_HOST)} if network else {})
-
-
-def app_dns_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
-    network = service_range(cluster_vars)
-    if network is None or network.prefixlen <= _STATIC_BAND_PREFIX:
-        return []
-    return [
-        f"envs/{env_dir.name}/values/cluster-vars.yaml: service_cidr {network} is smaller than /{_STATIC_BAND_PREFIX}: App DNS"
-        f" takes its address {network.network_address + _APP_DNS_HOST}, which must sit in Kubernetes' static ClusterIP band"
-    ]

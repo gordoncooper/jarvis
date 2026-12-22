@@ -8,7 +8,7 @@ Before you push: `bash ci/run-checks`, `bash ci/lint` and the tests near your ch
 
 The suite runs in three jobs side by side: `suite (checks)` (the rule checks, lint, and every test but the Ansible role proofs), and the role proofs (`-m roles`, the files in `ROLE_PROOFS` in `ci/tests/conftest.py`) in two halves, `suite (roles_k3s)` and `suite (roles_others)`. The `ci` check passes only when all three do. pytest runs on every CPU (`-n auto`). Each test gets its own `tmp_path`, so tests never share a fixed path; where the temp dir must sit inside a worktree, use `pytest --basetemp=.scratch/tmp`.
 
-A command that reads an app file fetches the env's apps `repository`'s tags (`jarvis/apps/checkout.py`); `APPS_REPO`, a checkout with the tags, stands in for it, and the tests tag a copy of the fixture apps repository.
+A command that reads an app file fetches the env's apps `repository`'s tags (`jarvis/features/app_hosting/checkout.py`); `APPS_REPO`, a checkout with the tags, stands in for it, and the tests tag a copy of the fixture apps repository.
 
 ## What a change runs
 

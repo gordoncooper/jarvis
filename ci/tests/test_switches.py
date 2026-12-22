@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
+import graphlib
 import shutil
 from pathlib import Path
 
@@ -168,11 +170,42 @@ def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> 
     assert caught.value.messages == [f"envs/{copy.name}/values/cluster-vars.yaml: (top level): 'service_cidr' is a required property"]
 
 
-def test_every_feature_hook_resolves() -> None:
-    """Every hook a feature's row names resolves to a function, so a renamed one fails here, not in an env."""
+def _feature(module: str) -> str | None:
+    """The feature whose Python module is, by its folder's name; None for core's."""
+    return module.split(".")[2].replace("_", "-") if module.startswith("jarvis.features.") else None
+
+
+def test_every_feature_hook_resolves_in_its_features_module() -> None:
+    """Every hook a feature's row names is a function in jarvis/features/<name>, so a renamed or strayed one fails here, not in an env."""
     hooks = [(name, field.name) for name, row in _features.ROWS.items() for field in dataclasses.fields(row)
              if field.name not in ("sealed", "settings", "publish", "holds", "provides") and getattr(row, field.name)]  # fmt: skip
-    assert hooks and all(callable(_features.hook(name, field)) for name, field in hooks)
+    assert hooks
+    assert [(name, field, at) for name, field in hooks if _feature(at := _features.hook(name, field).__module__) != name] == []
+
+
+def _imports() -> dict[str, set[str]]:
+    """Each jarvis module's imports of other jarvis modules, the ones inside functions too."""
+    files = {".".join(path.relative_to(REPO_ROOT).with_suffix("").parts).removesuffix(".__init__"): path
+             for path in (REPO_ROOT / "jarvis").rglob("*.py")}  # fmt: skip
+    found: dict[str, set[str]] = {name: set() for name in files}
+    for name, path in files.items():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            assert not getattr(node, "level", 0), f"{name} has a relative import, which this doesn't follow"
+            if isinstance(node, ast.Import):
+                found[name] |= {each.name for each in node.names} & files.keys()
+            elif isinstance(node, ast.ImportFrom) and node.module in files:
+                found[name] |= {full if (full := f"{node.module}.{each.name}") in files else node.module for each in node.names}
+    return found
+
+
+def test_only_a_feature_imports_its_own_modules_and_no_import_goes_round() -> None:
+    """Core or another feature imports a feature's module, a module is of no feature core ships, or imports go round, inside functions too."""
+    imports = _imports()
+    reached = {(name, module) for name, modules in imports.items() for module in modules if _feature(module)}
+    assert reached
+    assert {(name, module) for name, module in reached if _feature(name) != _feature(module)} == set()
+    assert {_feature(name) for name in imports} - {None} <= set(_features.known())
+    graphlib.TopologicalSorter(imports).prepare()  # raises CycleError with the round
 
 
 def test_a_deleted_feature_folder_is_one_unknown_name(tmp_path: Path) -> None:

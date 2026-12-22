@@ -7,6 +7,21 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Changed
+
+- **A feature's Python in the CLI lives in `jarvis/features/<name>`**, as its manifests live in `core/feature/<name>/`.
+  App hosting's was `jarvis/apps/`, with parts in `verify`, `schema` and `secrets`. Core reaches a feature only through
+  its row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
+  what `jarvis render` writes, stay the same.
+
+### Upgrading
+
+- **An app author's local check** is `python -m jarvis.features.app_hosting.check` (was `python -m jarvis.apps.check`).
+  The app-check Action follows its tag.
+- **An instance that copied the agent kit** (`jarvis init --with-agents`) changes `jarvis.apps.remove` to
+  `jarvis.features.app_hosting.remove` in the deny lists of `.claude/settings.json` and `.cursor/cli.json`.
+  `jarvis app remove` stays denied as it was.
+
 ## v0.12.1
 
 ### Added

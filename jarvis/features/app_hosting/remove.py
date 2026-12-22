@@ -22,9 +22,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 
-from jarvis.apps import backups as _backups
-from jarvis.apps import values as _apps
-from jarvis.apps.app_file import name_problem
 from jarvis.cli.main import REFUSED
 from jarvis.env.runtime import (
     EnvError,
@@ -37,6 +34,9 @@ from jarvis.env.runtime import (
     reason,
     validate_cluster,
 )
+from jarvis.features.app_hosting import backups as _backups
+from jarvis.features.app_hosting import values as _apps
+from jarvis.features.app_hosting.app_file import name_problem
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.verify.backups import backed_up, freshness
 from jarvis.verify.common import CheckError, items

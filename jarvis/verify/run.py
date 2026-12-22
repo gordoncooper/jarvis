@@ -1,7 +1,7 @@
 """Fail-closed verification of one environment: read-only standing checks, and with --smoke the
 short-lived probes (jarvis/verify/smoke.py), which make their objects in namespace platform-smoke
 and delete them again. Core's checks and probes always run; a feature's run while the env lists
-it, through its row (jarvis/features.py)."""
+it, through its row (jarvis/features/__init__.py)."""
 
 from __future__ import annotations
 
@@ -20,19 +20,16 @@ from jarvis import features as _features
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import (
     EnvError,
+    Kubectl,
     instance_root,
     kubeconfig_for,
     repository_values,
     validate_cluster,
 )
-from jarvis.env.runtime import (
-    kubectl as run_kubectl,
-)
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.verify import platform as _platform
 from jarvis.verify import smoke as _smoke
 from jarvis.verify.backups import backups_checks
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Fetch, Issuer, bound_kubectl
 from jarvis.verify.platform import (
     _fetch,
     _inventory,
@@ -44,35 +41,13 @@ from jarvis.verify.platform import (
 
 REPO_ROOT = PRODUCT_ROOT
 
-REQUEST_TIMEOUT = "30s"
 # k3s renews its certificates, the kubeconfig's admin one too, when it starts within 120 days of
 # their expiry, and jarvis node update copies the kubeconfig again; this warns once a month is left.
 KUBECONFIG_WARN = timedelta(days=30)
-KUBECTL_TIMEOUT = 60.0
-Kubectl = _platform.Kubectl
-Fetch = _platform.Fetch
-Issuer = _platform.Issuer
 
 
 def _line(text: str) -> None:
     print(text, flush=True)
-
-
-def bound_kubectl(
-    args: Sequence[str],
-    input: str | None = None,
-    *,
-    repo_root: Path,
-    kubeconfig: Path,
-) -> CompletedProcess[str]:
-    return run_kubectl(
-        args,
-        input=input,
-        repo_root=repo_root,
-        kubeconfig=kubeconfig,
-        request_timeout=REQUEST_TIMEOUT,
-        timeout=KUBECTL_TIMEOUT,
-    )
 
 
 def run(
