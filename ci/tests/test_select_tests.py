@@ -101,7 +101,7 @@ def test_a_pull_request_that_changes_nothing_starts_neither_workflow() -> None:
     "event",
     [pytest.param("schedule", id="nightly"), pytest.param("push", id="a-tag-or-main"), pytest.param("workflow_dispatch", id="by-hand")],
 )
-@pytest.mark.parametrize(("what", "everything"), [pytest.param("suite", "all", id="suite"), pytest.param("e2e", "true", id="e2e"), pytest.param("quickstart", "true", id="quickstart")])
+@pytest.mark.parametrize(("what", "everything"), [pytest.param("suite", "all", id="suite"), pytest.param("e2e", "true", id="e2e"), pytest.param("upgrade", "true", id="upgrade"), pytest.param("quickstart", "true", id="quickstart")])
 def test_everything_but_a_pull_request_runs_everything(event: str, what: str, everything: str, capsys) -> None:
     """Nightly, a tag, main and a dispatch run each workflow and the whole suite, whatever changed."""
     assert select_tests.main([what, "--event", event]) == 0
@@ -322,26 +322,42 @@ def test_moving_a_file_out_of_core_counts_as_a_change_to_core(tmp_path) -> None:
     assert (select_tests.runs("e2e", change), select_tests.runs("quickstart", change)) == (True, True)
 
 
-def test_a_release_pr_runs_only_e2e_upgrade_when_diff_stays_within_release_files() -> None:
-    """A release/* PR touching only CHANGELOG.md, docs/quickstart.md and .github/workflows/e2e.yml runs only upgrade."""
-    release_diff = _change("CHANGELOG.md", _path("docs quickstart.md"), _path(".github workflows e2e.yml"))
-    assert select_tests.tests("release/v0.12.2", release_diff) == "none"
-    assert select_tests.runs("e2e", release_diff, "release/v0.12.2") is False
-    assert select_tests.runs("quickstart", release_diff, "release/v0.12.2") is False
-    assert select_tests.runs("upgrade", release_diff, "release/v0.12.2") is True
-
-    # Non-release branch touching the exact same files falls back to normal selection (never skipped)
-    assert select_tests.tests("agent/edit", release_diff) == "all"
-    assert select_tests.runs("e2e", release_diff, "agent/edit") is True
-    assert select_tests.runs("quickstart", release_diff, "agent/edit") is True
-    assert select_tests.runs("upgrade", release_diff, "agent/edit") is False
-
-    # Any extra file on a release/* branch falls back to normal selection so code cannot ride along unchecked
-    with_code = _change("CHANGELOG.md", _path("docs quickstart.md"), _path("jarvis cli up.py"))
-    assert select_tests.tests("release/v0.12.2", with_code) == "all"
-    assert select_tests.runs("e2e", with_code, "release/v0.12.2") is True
-    assert select_tests.runs("quickstart", with_code, "release/v0.12.2") is True
-    assert select_tests.runs("upgrade", with_code, "release/v0.12.2") is False
-
-    # Empty diff on a release/* branch does not count as a release PR
-    assert select_tests.runs("upgrade", _change(), "release/v0.12.2") is False
+@pytest.mark.parametrize(
+    ("branch", "names", "expected"),
+    [
+        pytest.param(
+            "release/v0.12.2",
+            ("CHANGELOG.md", _path("docs quickstart.md"), _path(".github workflows e2e.yml")),
+            ("none", False, False, True),
+            id="a-release-pr",
+        ),
+        pytest.param(
+            "agent/edit",
+            ("CHANGELOG.md", _path("docs quickstart.md"), _path(".github workflows e2e.yml")),
+            ("all", True, True, False),
+            id="another-branch-same-files",
+        ),
+        pytest.param(
+            "release/v0.12.2",
+            ("CHANGELOG.md", _path("docs quickstart.md"), _path("jarvis cli up.py")),
+            ("all", True, True, True),
+            id="a-release-pr-with-code",
+        ),
+        pytest.param(
+            "release/v0.12.2",
+            (),
+            ("all", False, False, False),
+            id="an-empty-diff",
+        ),
+    ],
+)
+def test_release_pr_selection(branch: str, names: tuple[str, ...], expected: tuple[str, bool, bool, bool]) -> None:
+    """Every release/* PR with a diff runs upgrade; one touching only the release files skips the rest."""
+    change = _change(*names)
+    got = (
+        select_tests.tests(branch, change),
+        select_tests.runs("e2e", change, branch),
+        select_tests.runs("quickstart", change, branch),
+        select_tests.runs("upgrade", change, branch),
+    )
+    assert got == expected
