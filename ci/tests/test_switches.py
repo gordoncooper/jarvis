@@ -190,6 +190,7 @@ def _imports() -> dict[str, set[str]]:
     found: dict[str, set[str]] = {name: set() for name in files}
     for name, path in files.items():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            assert not getattr(node, "level", 0), f"{name} has a relative import, which this doesn't follow"
             if isinstance(node, ast.Import):
                 found[name] |= {each.name for each in node.names} & files.keys()
             elif isinstance(node, ast.ImportFrom) and node.module in files:

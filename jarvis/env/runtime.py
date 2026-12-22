@@ -27,7 +27,7 @@ class EnvError(Exception):
 
 
 @functools.cache
-def warn(line: str, what: str = "apps") -> None:
+def warn(line: str, what: str) -> None:
     """One WARN line per run, as the apps checkout prints its own: env-schema and render each check every app."""
     print(f"WARN {what}: {line}", file=sys.stderr, flush=True)
 

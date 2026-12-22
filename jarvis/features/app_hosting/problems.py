@@ -63,7 +63,7 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
         off_card, no_role = _gpu_problems(spec, grants, nodes)
         errors.extend(f"{where}: {line}" for line in [*too_big, *off_card])
         for line in [*closed, *too_small, *no_role]:
-            warn(f"{where}: {line}")
+            warn(f"{where}: {line}", "apps")
         for label in web_labels(apps_root / app):
             if label in makers:
                 errors.append(f"{where}: web name {label}.apps.<dns suffix> is also app {makers[label]}'s; rename a web entry")

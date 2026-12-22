@@ -117,7 +117,7 @@ _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it 
     [
         pytest.param(Cluster(), False, id="fresh-backup"),
         pytest.param(Cluster(pvcs=[]), False, id="no-volume"),
-        pytest.param(Cluster(pvcs=[_pvc("cache", backup="none")], sources=[]), False, id="only-unbacked-volumes"),
+        pytest.param(Cluster(pvcs=[_pvc("cache", backup="none"), {**_pvc("new"), "spec": {}}], sources=[]), False, id="only-unbacked-volumes"),
         pytest.param(Cluster(sources=[]), True, id="forced-without-backup"),
         pytest.param(Cluster(sources=[_source("data", **STALE)]), True, id="forced-stale"),
         pytest.param(Cluster(namespace="terminating", sources=[]), False, id="namespace-already-going"),

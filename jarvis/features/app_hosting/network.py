@@ -202,10 +202,10 @@ def network_documents(app: str, grants: list[str], cluster_vars: dict[str, Any],
     # An egress rule with no peers opens every address, so the whole LAN opens only with ranges to name.
     if "lan-all" in grants and lan:
         docs.append(_egress_allow(app, "env-lan-all", [{"to": [{"ipBlock": {"cidr": cidr}} for cidr in lan]}]))
-    needs = {need: _egress_allow(app, f"env-need-{need}", sorted(rules, key=str)) for need, rules in opened.lan_needs.items()}
-    needs.update({need: _egress_allow(app, f"env-need-{need}", [{"to": [_pods(port)], "ports": [{"port": port.target, "protocol": port.protocol}]}],
-                                      port.origin()) for need, _provider, port in opened.needs})  # fmt: skip
-    docs += [doc for _need, doc in sorted(needs.items())]
+    allows = {need: _egress_allow(app, f"env-need-{need}", sorted(rules, key=str)) for need, rules in opened.lan_needs.items()}
+    allows.update({need: _egress_allow(app, f"env-need-{need}", [{"to": [_pods(port)], "ports": [{"port": port.target, "protocol": port.protocol}]}],
+                                       port.origin()) for need, _provider, port in opened.needs})  # fmt: skip
+    docs += [doc for _need, doc in sorted(allows.items())]
     for name, number, port in opened.lan:
         docs += _lan_port(app, name, number, port, str(cluster_vars["dns_suffix"]))
     return [*docs, *([backups_allow] if backups_allow else [])]

@@ -62,20 +62,6 @@ def allow(namespace: str) -> dict[str, Any]:
                 "ports": [{"port": APPS_PORT, "protocol": "TCP"}]}]}}  # fmt: skip
 
 
-def needing_credentials(data: dict[str, Any], apps_root: Path) -> list[str]:
-    """The apps with backups on whose app file keeps a backup: true volume; an unreadable one is the app check's to report."""
-    needing = []
-    for app in _apps.app_names(data):
-        try:
-            spec = (yaml.safe_load((apps_root / app / "app.yaml").read_text(encoding="utf-8")) or {}).get("spec") or {}
-        except (OSError, yaml.YAMLError, AttributeError):
-            continue
-        volumes = spec.get("volumes") if isinstance(spec, dict) else None
-        if _apps.backups_on(data, app) and any(isinstance(v, dict) and v.get("backup") is True for v in volumes or []):
-            needing.append(app)
-    return needing
-
-
 def registration_entry(namespace: str) -> str:
     """The registration as each stage lists its half under components."""
     return f"{REGISTRATION_DIR}/{namespace}"
@@ -155,10 +141,10 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
     env, secrets = env_dir.name, env_dir / "secrets"
     sealed = sorted(secrets.rglob(f"{secret_name('app-')}*.sops.yaml"))
     if sops is not None:
-        return [path for app in _apps_needing_credentials(env_dir)
+        return [path for app in _needing_credentials(env_dir)
                 for path in bootstrap_app(env_dir, f"app-{app}", sops, new_restic_password=new_restic_password)]
     try:
-        needing = _apps_needing_credentials(env_dir)
+        needing = _needing_credentials(env_dir)
     except SystemExit:
         needing = []  # the problems hook says why the apps can't be read
     return [
@@ -183,8 +169,8 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
     ]
 
 
-def _apps_needing_credentials(env_dir: Path) -> list[str]:
-    """The apps whose credential bootstrap mints if missing."""
+def _needing_credentials(env_dir: Path) -> list[str]:
+    """The listed apps with backups on whose app file keeps a backup: true volume; an unreadable one is the app check's to report."""
     data, errors = _apps.load_values(env_dir)
     if errors or not _apps.app_names(data):
         return []
@@ -192,4 +178,13 @@ def _apps_needing_credentials(env_dir: Path) -> list[str]:
         apps_root = checkout.apps_repo_root(env_dir)
     except checkout.AppsRepoError as exc:
         raise SystemExit(f"secrets: the env's apps decide which credentials to mint: {exc}") from exc
-    return needing_credentials(data, apps_root)
+    needing = []
+    for app in _apps.app_names(data):
+        try:
+            spec = (yaml.safe_load((apps_root / app / "app.yaml").read_text(encoding="utf-8")) or {}).get("spec") or {}
+        except (OSError, yaml.YAMLError, AttributeError):
+            continue
+        volumes = spec.get("volumes") if isinstance(spec, dict) else None
+        if _apps.backups_on(data, app) and any(isinstance(v, dict) and v.get("backup") is True for v in volumes or []):
+            needing.append(app)
+    return needing
