@@ -76,7 +76,7 @@ def test_key_check_fails_before_sops(
     key = tmp_path / "key.txt"
     if mode == "folder":
         key.mkdir()
-    elif mode is not None:
+    elif isinstance(mode, int):
         age.create_key(key)
         key.chmod(mode)
     owner = os.getuid() + other_owner

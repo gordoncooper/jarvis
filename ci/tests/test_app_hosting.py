@@ -316,7 +316,9 @@ def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> No
     """A provided need lets the caller in at the provider, and a deploy/ app reads its address and each LAN port's number."""
     grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.10/32 445/TCP", "lan-port https 8443"]
     resolver = _resolver(_OBJECTS, _FEATURE)
-    assert _network.caller_allow("web", "db", resolver.port("db", "sql")) == {
+    sql = resolver.port("db", "sql")
+    assert isinstance(sql, _network.Port), sql
+    assert _network.caller_allow("web", "db", sql) == {
         "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
         "metadata": {"name": "env-from-web-db", "namespace": "app-db", "annotations": {_network.COPIED_FROM: "app-db/db:5432/TCP"}},
         "spec": {"podSelector": {"matchLabels": {"app": "db"}}, "policyTypes": ["Ingress"],

@@ -167,7 +167,7 @@ def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
 def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """A usage error exits other than 2, or a form of help (jarvis --help, jarvis <command> --help, jarvis help <command>) needs an instance."""
     monkeypatch.chdir(tmp_path)
-    usage = cli.__doc__ + "\n"
+    usage = f"{cli.__doc__}\n"
     assert "Exit codes" in usage
     # Most of these words are in the usage too, so each form must print the command's own help, and both the same.
     for command, words in ((["restore"], "--as-of"), (["site"], "--tags"), (["node", "update"], "usage: jarvis node update"),

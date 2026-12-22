@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -138,7 +139,7 @@ def _env(tmp_path: Path, switches: str = "features: [app-dns]\n", **values: obje
     return tmp_path
 
 
-def _describe(root: Path, kubectl, *args: str | None, capsys, as_json: bool = False, env: str = ENV) -> tuple[int, object]:
+def _describe(root: Path, kubectl, *args: str | None, capsys, as_json: bool = False, env: str = ENV) -> tuple[int, Any]:
     code = describe.run(root, env, kubectl, *args, as_json=as_json, now=NOW)
     out, _ = capsys.readouterr()
     return code, json.loads(out) if as_json and code == 0 else out

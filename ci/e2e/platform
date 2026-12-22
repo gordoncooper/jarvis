@@ -23,10 +23,13 @@ drifted() {
 reconcile ${releases}
 drift="$(drifted '')"
 [[ -z "${drift}" ]] || fail "a core chart drifted on a new cluster: ${drift}"
-# The role applies the operator's chart as helm-controller, which then installs it: the Helm CLI holds none of its fields.
+# The role applies the operator's chart as helm-controller, which then installs it: it holds fields of every object, the
+# Helm CLI of none.
 objects="$(helm get manifest flux-operator -n flux-system | kubectl -n flux-system get -f - -o json --show-managed-fields)"
 held="$(jq -r '[(.items // [.])[] | select([(.metadata.managedFields // [])[].manager] | index("helm")) | "\(.kind)/\(.metadata.name)"] | join(" ")' <<< "${objects}")"
 [[ -z "${held}" ]] || fail "the Helm CLI still holds fields of the operator's ${held}"
+unheld="$(jq -r '[(.items // [.])[] | select([(.metadata.managedFields // [])[].manager] | index("helm-controller") | not) | "\(.kind)/\(.metadata.name)"] | join(" ")' <<< "${objects}")"
+[[ -z "${unheld}" ]] || fail "helm-controller holds no field of the operator's ${unheld}"
 kubectl -n platform-cert-manager scale deployment cert-manager-cainjector --replicas=2
 reconcile cert-manager
 [[ "$(kubectl -n platform-cert-manager get deployment cert-manager-cainjector -o jsonpath='{.spec.replicas}')" == 1 ]] \
@@ -35,7 +38,7 @@ reconcile cert-manager
 # The correcting reconcile leaves Drifted true and Ready unknown; the next, seconds later, settles both.
 kubectl -n flux-system wait helmrelease cert-manager --for=condition=Drifted=false --timeout=2m
 kubectl -n flux-system wait helmrelease cert-manager --for=condition=Ready --timeout=2m
-echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's $(jq '.items | length' <<< "${objects}") objects helm-controller's alone; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
+echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's $(jq '.items | length' <<< "${objects}") objects all applied by helm-controller and none by the Helm CLI; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
   | tee -a "${GITHUB_STEP_SUMMARY}"
 }
 

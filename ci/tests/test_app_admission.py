@@ -312,8 +312,8 @@ def _gpu_container(**resources: object) -> dict:
 
 def test_a_gpu_comes_only_through_cores_claim_and_the_envs_grant(tmp_path: Path) -> None:
     """A container keeps nvidia.com/gpu or names a device class's own resource, or a pod holds a claim the env doesn't grant, or off the node it names."""
-    claim = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": GPU_TEMPLATE}]}
-    claimed = {"containers": [_gpu_container(claims=[{"name": "gpu"}])], **claim}
+    claim: dict = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": GPU_TEMPLATE}]}
+    claimed: dict = {"containers": [_gpu_container(claims=[{"name": "gpu"}])], **claim}
     run_admission(tmp_path, ENV, "gpu", None, [
         (app_pod("claimed", "model", containers=[_gpu_container(claims=[{"name": "gpu"}])], **claim), PASS),
         (app_pod("on-its-node", "placed", nodeSelector={"kubernetes.io/hostname": "node3"}, **claimed), PASS),

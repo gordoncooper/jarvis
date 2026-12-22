@@ -8,6 +8,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import pytest
 from ansible_role_proof import fake_tool
@@ -47,7 +49,7 @@ backup_path: /var/lib/jarvis/backup
 """
 
 
-def _load():
+def _load() -> ModuleType:
     return importlib.import_module("jarvis.node.prep")
 
 
@@ -348,7 +350,7 @@ def test_show_git_diff_does_not_page(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     seen: dict[str, list[str]] = {}
     real_run = subprocess.run
 
-    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         # module.subprocess is the shared module: git_env's cached probe of git's variables runs through it too.
         if argv[:2] == ["git", "rev-parse"]:
             return real_run(argv, **kwargs)
@@ -454,7 +456,7 @@ def test_env_schema_oserror_is_prep_error(tmp_path: Path) -> None:
     assert isinstance(excinfo.value.__cause__, OSError)
 
 
-def _block_host_calls(module: object, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _block_host_calls(module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     host_calls: list[str] = []
 
     def record(name: str):
@@ -466,7 +468,7 @@ def _block_host_calls(module: object, monkeypatch: pytest.MonkeyPatch) -> list[s
 
     real_run = module.subprocess.run
 
-    def guarded_run(argv: object, *args: object, **kwargs: object) -> object:
+    def guarded_run(argv: list[str], *args: Any, **kwargs: Any) -> object:
         command = argv[0] if argv else ""
         if command in {"ssh", "ssh-keyscan", "ssh-copy-id", "ansible-playbook"}:
             host_calls.append(str(command))
@@ -485,7 +487,7 @@ def _block_host_calls(module: object, monkeypatch: pytest.MonkeyPatch) -> list[s
 
 
 def _stub_host_steps(
-    module: object, monkeypatch: pytest.MonkeyPatch, *, hostname: str = "cp-1"
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch, *, hostname: str = "cp-1"
 ) -> list[str]:
     """Replace every host-touching run() step. Returns the names that were called."""
     called: list[str] = []
@@ -520,7 +522,7 @@ def _stub_host_steps(
     return called
 
 
-def _accept_default_ansible_user(module: object, monkeypatch: pytest.MonkeyPatch) -> None:
+def _accept_default_ansible_user(module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "confirm", lambda *_args, **_kwargs: True)
 
 

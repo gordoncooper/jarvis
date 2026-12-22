@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ansible.errors import AnsibleFilterError
 
 _SIGNAL = "memory.available"
@@ -15,7 +17,7 @@ def _bytes(threshold: str, total: int) -> float:
     return float(number) * {"%": total / 100, **_FACTOR}[threshold.removeprefix(number)]
 
 
-def with_memory_reserve(eviction_hard: object, memtotal_mb: object, percent: object) -> str:
+def with_memory_reserve(eviction_hard: object, memtotal_mb: Any, percent: int | str) -> str:
     """eviction-hard with memory.available at least percent of the node's memory (the schema holds percent to 0-50)."""
     entries = [entry.strip() for entry in str(eviction_hard).split(",") if entry.strip()]
     reserve = int(percent)

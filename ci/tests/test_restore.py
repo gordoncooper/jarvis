@@ -615,7 +615,8 @@ def test_mover_placement_comes_from_the_workload_or_the_node(
     kind: str, template: dict, node: str | None, placement: dict
 ) -> None:
     """An unbound PVC's restore mover ignores --node or its workload's nodeSelector or nodeName, so local-path makes its volume elsewhere."""
-    cluster = _Cluster([], **{f"{kind}s": [_mounting(kind, template)]})
+    cluster = _Cluster([])
+    setattr(cluster, f"{kind}s", [_mounting(kind, template)])
     assert restore_tool.mover_placement(cluster.kubectl, "demo", "pending", node) == placement
 
 

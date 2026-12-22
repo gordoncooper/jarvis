@@ -38,7 +38,7 @@ def _env(tmp_path: Path) -> tuple[Path, Path, dict]:
     """An instance holding env-00, with lan-demo's grant, its wiring re-rendered."""
     instance = tmp_path / "instance"
     env_dir = copy_sample(instance, "app-hosting") / "envs" / "env-00"
-    values = {app: {"version": sample.example_pins()[app]} for app in APPS}
+    values: dict[str, dict] = {app: {"version": sample.example_pins()[app]} for app in APPS}
     values["lan-demo"]["grants"] = ["lan-port http 18080"]
     _write(env_dir, values)
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
@@ -46,8 +46,9 @@ def _env(tmp_path: Path) -> tuple[Path, Path, dict]:
     return instance, env_dir, values
 
 
-def _chart(app: str) -> dict | None:
-    return yaml.safe_load((EXAMPLES / app / "app.yaml").read_text(encoding="utf-8"))["spec"].get("chart")
+def _chart(app: str) -> dict:
+    """An example's chart, empty when it ships deploy/ manifests."""
+    return yaml.safe_load((EXAMPLES / app / "app.yaml").read_text(encoding="utf-8"))["spec"].get("chart", {})
 
 
 def _objects(app: str) -> list[dict]:

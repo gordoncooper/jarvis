@@ -1,8 +1,10 @@
-"""Narrow play tags: each lists the always-tagged checks and its own tasks, and never reaches the k3s install."""
+"""The Ansible the role tests run, and narrow play tags: each lists the always-tagged checks and its own tasks, and never reaches the k3s install."""
 
 from __future__ import annotations
 
 import re
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,6 +39,11 @@ K3S_INSTALL = [
     for task in load_ansible(path)
     if "name" in task
 ]
+
+
+def test_the_role_tests_run_the_venvs_ansible() -> None:
+    """ansible-playbook on PATH is another than the venv's, the version uv.lock pins."""
+    assert shutil.which("ansible-playbook") == str(Path(sys.prefix) / "bin" / "ansible-playbook")
 
 
 @pytest.mark.parametrize(
