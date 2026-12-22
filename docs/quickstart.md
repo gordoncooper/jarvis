@@ -19,7 +19,7 @@ Set these once in your shell. Every command after uses them:
 - `LOGIN`: the user you log in to the node as.
 
 ```bash
-JARVIS_VERSION=v0.12.1
+JARVIS_VERSION=v0.13.0
 REPO_URL=ssh://git@github.com/<you>/my-clusters
 BRANCH=main
 NODE=node1.home.lan
