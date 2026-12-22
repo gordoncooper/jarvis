@@ -23,7 +23,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Fixed
 
-- **`jarvis secrets`** writes nothing if any app check refuses, `--rotate` points to `jarvis up` when no kubeconfig is
+- **`jarvis secrets`** writes nothing when it refuses, `--rotate` points to `jarvis up` when no kubeconfig is
   present, and `--rotate age` restores every file on Ctrl-C.
 - **A stopped `jarvis restore`** no longer asks to overwrite data that is already back; re-running `--namespace --node`
   finishes only what was left.
