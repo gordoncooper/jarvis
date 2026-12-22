@@ -9,9 +9,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **A feature's Python lives in `jarvis/features/<name>`**, as its manifests live in `core/feature/<name>/`. App
-  hosting's was `jarvis/apps/`, with parts in `verify`, `schema` and `secrets`. Core reaches a feature only through its
-  row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
+- **A feature's Python in the CLI lives in `jarvis/features/<name>`**, as its manifests live in `core/feature/<name>/`.
+  App hosting's was `jarvis/apps/`, with parts in `verify`, `schema` and `secrets`. Core reaches a feature only through
+  its row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
   what `jarvis render` writes, stay the same.
 
 ### Upgrading
