@@ -207,7 +207,6 @@ class ClusterState:
         *,
         poll_interval: int = POLL_INTERVAL_SECONDS,
         stats_interval: int = STATS_INTERVAL_SECONDS,
-        history_seconds: int = STATS_HISTORY_SECONDS,
         refresh_cooldown: float = REFRESH_COOLDOWN_SECONDS,
         stale_after: float | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -215,7 +214,6 @@ class ClusterState:
         self.client = client
         self.poll_interval = max(30, poll_interval)
         self.stats_interval = max(5, stats_interval)
-        self.history_limit = max(1, history_seconds // self.stats_interval)
         self.refresh_cooldown = max(0.0, refresh_cooldown)
         self.stale_after = stale_after if stale_after is not None else float(self.poll_interval * 3)
         self._clock = clock
@@ -228,7 +226,7 @@ class ClusterState:
 
         self._cluster_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._stats_pack: tuple[bytes, bytes, str] = (b"", b"", "")
-        self._stats_history: deque[dict[str, Any]] = deque(maxlen=self.history_limit)
+        self._stats_history: deque[dict[str, Any]] = deque(maxlen=STATS_HISTORY_SECONDS // self.stats_interval)
         self._stats_history_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._fetched_at = ""
         self._last_attempt_mono: float | None = None

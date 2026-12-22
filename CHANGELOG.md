@@ -7,6 +7,10 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- **`cluster-read` (`GET /stats/history`):** serves the last 5 minutes of `/stats` samples in memory, oldest first, with `ETag` and gzip ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
+
 ### Changed
 
 - **A feature's Python in the CLI lives in `jarvis/features/<name>`**, as its manifests live in `core/feature/<name>/`.
