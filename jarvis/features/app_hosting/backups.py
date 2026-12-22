@@ -121,19 +121,18 @@ def registration_files(namespaces: list[str]) -> dict[str, str]:
             for stage in STAGES for namespace in namespaces}
 
 
-def bootstrap_app(env_dir: Path, namespace: str, sops: str, *, new_restic_password: bool = False) -> list[str]:
-    """Create-if-missing one hosted app's sealed credential, refused before the write when git already records it."""
-    repo, env, name = env_dir.parents[1], env_dir.name, secret_name(namespace)
-    path = _sops.secret_path(repo, env, name, namespace)
-    if path.exists():
-        return []
-    rel = path.relative_to(repo).as_posix()
+def bootstrap_apps(env_dir: Path, namespaces: list[str], sops: str, *, new_restic_password: bool = False) -> list[str]:
+    """Create-if-missing each hosted app's sealed credential, all refused before the first write when git already records one."""
+    repo, env = env_dir.parents[1], env_dir.name
+    missing = [namespace for namespace in namespaces if not _sops.secret_path(repo, env, secret_name(namespace), namespace).exists()]
     if not new_restic_password:
-        _mint.refuse_recorded(rel, f"jarvis secrets --env {env} --new-restic-password")
-    document = _mint.secret_doc({"name": name, "namespace": SECRET_NAMESPACE},
-                                _mint.restic_string_data(APPS_REPOSITORY, rest_username(namespace)))
-    _sops.encrypt_secret_to_file(repo_root=repo, env=env, name=name, namespace=namespace, document=document, sops_bin=sops)
-    return [rel]
+        for namespace in missing:
+            _mint.refuse_recorded(sealed_rel(env, namespace), f"jarvis secrets --env {env} --new-restic-password")
+    for namespace in missing:
+        document = _mint.secret_doc({"name": secret_name(namespace), "namespace": SECRET_NAMESPACE},
+                                    _mint.restic_string_data(APPS_REPOSITORY, rest_username(namespace)))
+        _sops.encrypt_secret_to_file(repo_root=repo, env=env, name=secret_name(namespace), namespace=namespace, document=document, sops_bin=sops)
+    return [sealed_rel(env, namespace) for namespace in missing]
 
 
 def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_password: bool = False) -> list[str]:
@@ -141,8 +140,7 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
     env, secrets = env_dir.name, env_dir / "secrets"
     sealed = sorted(secrets.rglob(f"{secret_name('app-')}*.sops.yaml"))
     if sops is not None:
-        return [path for app in _needing_credentials(env_dir)
-                for path in bootstrap_app(env_dir, f"app-{app}", sops, new_restic_password=new_restic_password)]
+        return bootstrap_apps(env_dir, [f"app-{app}" for app in _needing_credentials(env_dir)], sops, new_restic_password=new_restic_password)
     try:
         needing = _needing_credentials(env_dir)
     except SystemExit:

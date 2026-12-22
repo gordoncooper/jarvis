@@ -337,6 +337,7 @@ def _apps_cluster() -> Cluster:
         _obj("App", "notes", "app-notes", spec={"gpu": {"memory": "16G"}, "network": {
             "web": [{"service": "notes", "port": 80}], "needs": ["model"],
             "ports": [{"name": "http", "service": "notes", "port": 80, "protocol": "TCP"}]}}),
+        _obj("App", "lan-demo", "app-lan-demo", spec={"gpu": {}}),
         _obj("HTTPRoute", "app-web", "app-notes", spec={"hostnames": ["notes.apps.home.lan"]}),
         _obj("HTTPRoute", "files", "app-notes", spec={"hostnames": ["notes-files.apps.home.lan"]}),
         _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
@@ -366,6 +367,7 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
         "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"}],
         "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
     }
+    expected["lan-demo"]["gpu"] = "any"
     assert code == 0 and isinstance(model, dict) and model["apps"] == expected
     sources = "Sources{pad}git ok\n       {pad}cluster ok\n       {pad}apps ok\n"
     # The table's applied revision is its version and 12 hex; the named app's, whole. An image's text appears in neither.

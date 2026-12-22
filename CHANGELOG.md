@@ -17,9 +17,17 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   App hosting's was `jarvis/apps/`, with parts in `verify`, `schema` and `secrets`. Core reaches a feature only through
   its row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
   what `jarvis render` writes, stay the same.
+- **`jarvis restore --namespace --node` takes only the claims that need a node:** unbound, on a node that is gone, or
+  left unfinished by a stopped run. It names the ones it leaves. Without `--node`, a stopped run's claims go first.
 
 ### Fixed
 
+- **`jarvis secrets` writes nothing when it refuses.** A later app's refusal used to leave an earlier app's new
+  credential behind, unreported.
+- **`jarvis secrets --rotate`** names `jarvis up` as the next step when this machine has no kubeconfig for the env, not a
+  step that deletes the cluster's Secret, and `--rotate age` puts every file back on Ctrl-C.
+- **A stopped `jarvis restore`** no longer asks for another over data that is already back. `--namespace --node`, run
+  again, finishes what it left and never rolls a healthy claim back.
 - **The Quickstart's first block pastes into macOS's terminal.** An interactive zsh takes `#` as a word, so the block's
   comments left it at a `quote>` prompt with nothing set. What each value is now stands in the text above the block.
 

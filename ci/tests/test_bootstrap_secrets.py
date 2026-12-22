@@ -197,6 +197,23 @@ def test_bootstrap_refuses_a_bad_env_before_sops(root: Path, tmp_path: Path, env
     assert not marker.exists()
 
 
+def test_a_ca_or_root_it_cannot_make_stops_bootstrap_before_any_file(root: Path) -> None:
+    """bootstrap mints the k3s tokens, then refuses the env's CA; or a new restic password, then can't open the CA for a missing ca.crt."""
+    values = root / "envs" / ENV / "values" / "cluster-vars.yaml"
+    good, before = values.read_text(encoding="utf-8"), _tree(root)
+    values.write_text(good.replace(SUFFIX, "lan"), encoding="utf-8")
+    assert _refused(mint.bootstrap, ENV) == "refusing to mint a CA for dns_suffix 'lan', which the schema refuses"
+    values.write_text(good, encoding="utf-8")
+    assert _tree(root) == before
+    mint.bootstrap(ENV)
+    (root / RESTIC).unlink()
+    (root / CA_ROOT).unlink()
+    before = _tree(root)
+    # The env names no age key, so the CA stays sealed.
+    assert _refused(mint.bootstrap, ENV).startswith("secrets: the env names no working age key")
+    assert _tree(root) == before
+
+
 def test_tracked_restic_is_not_recreated_without_rotate(root: Path) -> None:
     """A deleted backups-restic file git records is not minted again, unless --new-restic-password is set."""
     _record_restic(root)
@@ -210,10 +227,12 @@ def test_tracked_restic_is_not_recreated_without_rotate(root: Path) -> None:
 
 
 def test_app_credential_is_its_own_and_not_minted_again_unasked(root: Path) -> None:
-    """An app's credential is sealed outside its folder or more than once, or one git records is minted again without --new-restic-password."""
+    """An app's credential is sealed outside its folder or more than once, or one git records is minted again without --new-restic-password, or after another app's was."""
     env_dir = root / "envs" / ENV
-    assert backups.bootstrap_app(env_dir, "app-shop", "sops") == [APP]
-    assert backups.bootstrap_app(env_dir, "app-shop", "sops") == []
+    assert backups.bootstrap_apps(env_dir, ["app-shop"], "sops") == [APP]
+    minted = _tree(root)
+    assert backups.bootstrap_apps(env_dir, ["app-shop"], "sops") == []
+    assert _tree(root) == minted
     doc = _opened(root, APP)
     assert doc["metadata"] == {"name": "backups-restic-app-shop", "namespace": "platform-backups", "annotations": PRUNE}
     _assert_restic_login(doc["stringData"], "rest:http://restic-apps.platform-backups.svc.cluster.local:8000/", "ns-app-shop")
@@ -222,7 +241,8 @@ def test_app_credential_is_its_own_and_not_minted_again_unasked(root: Path) -> N
     support.git(root, "commit", "-q", "-m", "app")
     (root / APP).unlink()
     before = _tree(root)
-    assert _refused(backups.bootstrap_app, env_dir, "app-shop", "sops") == REFUSAL.format(APP)
+    # An app before it in the list, whose credential git doesn't record, waits for its refusal too.
+    assert _refused(backups.bootstrap_apps, env_dir, ["app-first", "app-shop"], "sops") == REFUSAL.format(APP)
     assert _tree(root) == before
 
 

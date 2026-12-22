@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -434,7 +435,8 @@ def _reconcile(api: Api, *, succeeds: bool = True) -> str:
     script = next(doc for doc in yaml_docs(GRANT_REVOKE) if doc["kind"] == "ConfigMap")["data"]["revoke.py"]
     env = {"PATH": os.environ["PATH"], "KUBERNETES_SERVICE_HOST": "127.0.0.1", "KUBERNETES_SERVICE_PORT": str(api.port),
            "SERVICE_ACCOUNT_DIR": str(api.account)}
-    run = subprocess.run(["python3", "-c", script], env=env, capture_output=True, text=True, timeout=120)
+    # Without site-packages, as in the CronJob's plain Python image.
+    run = subprocess.run([sys.executable, "-S", "-c", script], env=env, capture_output=True, text=True, timeout=120)
     assert (run.returncode == 0) == succeeds, run.stdout + run.stderr
     return run.stdout
 
