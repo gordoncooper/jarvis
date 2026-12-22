@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Platform scenario steps for the e2e cluster job (drift, describe, alerts, App DNS).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${ROOT}"
+fail() { echo "::error::$*"; exit 1; }
+
+step_drift() {
+releases="$(kubectl -n flux-system get helmreleases -o json | jq -r '.items[] | select(.spec.driftDetection.mode == "enabled") | .metadata.name')"
+[[ "${releases}" == *cert-manager* ]] || fail "cert-manager's HelmRelease corrects no drift"
+reconcile() {
+  local asked name
+  asked="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+  for name in "$@"; do kubectl -n flux-system annotate helmrelease "${name}" --overwrite "reconcile.fluxcd.io/requestedAt=${asked}" >/dev/null; done
+  for name in "$@"; do kubectl -n flux-system wait helmrelease "${name}" --timeout=5m --for=jsonpath='{.status.lastHandledReconcileAt}'="${asked}" >/dev/null; done
+}
+drifted() {
+  kubectl -n flux-system get events --field-selector "involvedObject.kind=HelmRelease,reason=DriftDetected$1" \
+    -o jsonpath='{range .items[*]}{.involvedObject.name}: {.message}{"\n"}{end}'
+}
+# shellcheck disable=SC2086
+reconcile ${releases}
+drift="$(drifted '')"
+[[ -z "${drift}" ]] || fail "a core chart drifted on a new cluster: ${drift}"
+# The role applies the operator's chart as helm-controller, which then installs it: the Helm CLI holds none of its fields.
+objects="$(helm get manifest flux-operator -n flux-system | kubectl -n flux-system get -f - -o json --show-managed-fields)"
+held="$(jq -r '[(.items // [.])[] | select([(.metadata.managedFields // [])[].manager] | index("helm")) | "\(.kind)/\(.metadata.name)"] | join(" ")' <<< "${objects}")"
+[[ -z "${held}" ]] || fail "the Helm CLI still holds fields of the operator's ${held}"
+kubectl -n platform-cert-manager scale deployment cert-manager-cainjector --replicas=2
+reconcile cert-manager
+[[ "$(kubectl -n platform-cert-manager get deployment cert-manager-cainjector -o jsonpath='{.spec.replicas}')" == 1 ]] \
+  || fail "helm-controller left a hand edit to cert-manager-cainjector"
+[[ -n "$(drifted ',involvedObject.name=cert-manager')" ]] || fail "no DriftDetected event for the hand edit"
+# The correcting reconcile leaves Drifted true and Ready unknown; the next, seconds later, settles both.
+kubectl -n flux-system wait helmrelease cert-manager --for=condition=Drifted=false --timeout=2m
+kubectl -n flux-system wait helmrelease cert-manager --for=condition=Ready --timeout=2m
+echo "$(wc -w <<< "${releases}") core charts with no drift, the operator's $(jq '.items | length' <<< "${objects}") objects helm-controller's alone; cert-manager-cainjector scaled to 2 by hand, put back to 1" \
+  | tee -a "${GITHUB_STEP_SUMMARY}"
+}
+
+step_describe() {
+describe() { .venv/bin/jarvis --env "${E2E_ENV}" describe "$@"; }
+describe
+describe --json | jq -e '.sources.git == "ok" and .sources.cluster == "ok" and all(.sources[]; . == "ok")' >/dev/null \
+  || { echo "::error::jarvis describe did not read every source"; exit 1; }
+got="$(describe nodes --json | jq -r '.nodes | keys | join(" ")')"
+want="$(for node in ${NODES}; do echo "k3d-${E2E_ENV}-${node%%:*}"; done | LC_ALL=C sort | paste -sd' ')"
+[ "${got}" = "${want}" ] || { echo "::error::describe nodes lists ${got}, not the leg's ${want}"; exit 1; }
+got="$(describe cluster --json | jq -r '.cluster | keys | join(" ")')"
+want="$({ kubectl get ns -l jarvis.io/layer -o name | sed 's#^namespace/##'; echo kube-system; echo flux-system; } | LC_ALL=C sort | paste -sd' ')"
+[ "${got}" = "${want}" ] || { echo "::error::describe cluster lists ${got}, not core's namespaces ${want}"; exit 1; }
+describe cluster
+if [ "${FEATURES}" = all ]; then
+  got="$(describe apps --json | jq -r '[.apps | to_entries[] | select(.value.applied != null) | .key] | sort | join(" ")')"
+  want="$(.venv/bin/python -c 'import sys, yaml; print(" ".join(sorted(yaml.safe_load(open(sys.argv[1]))["apps"])))' "envs/${E2E_ENV}/values/apps.yaml")"
+  [ "${got}" = "${want}" ] || { echo "::error::describe apps lists ${got} as applied, not apps.yaml's ${want}"; exit 1; }
+  describe apps
+fi
+}
+
+step_alerts() {
+posts() { kubectl -n platform-testapp logs deploy/testapp | grep -c '"POST /alerts-e2e ' || true; }
+# Bring-up's own transient failures may have posted already: wait for one more than that.
+before="$(posts)"
+kubectl apply -f - <<'EOF'
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: alerts-e2e
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./alerts-e2e-missing
+  prune: false
+  serviceAccountName: flux-platform
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+EOF
+for attempt in $(seq 1 30); do
+  (( $(posts) > before )) && break
+  [ "${attempt}" -lt 30 ] || { kubectl -n flux-system logs deploy/notification-controller --tail=40 || true; exit 1; }
+  sleep 10
+done
+kubectl -n flux-system delete kustomization alerts-e2e
+}
+
+step_app_dns() {
+shopt -s inherit_errexit
+# Inventory ids are "<namespace>_<name>_<group>_<Kind>", a name's ":" written "__".
+applied() {
+  kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A -o json \
+    | jq -r '.items[].status.inventory.entries[]?.id | split("_") as $f | ($f | length) as $n
+        | "\($f[$n - 1])\(if $f[$n - 2] == "" then "" else "." + $f[$n - 2] end) \(if $f[0] == "" then "-" else $f[0] end) \($f[1:$n - 2] | join("_") | gsub("__"; ":"))"' \
+    | LC_ALL=C sort -u
+}
+# By the labels helm-controller puts on what Helm makes.
+made() {
+  kubectl get "$(kubectl api-resources --verbs=list -o name | grep -v '\.metrics\.k8s\.io$' | paste -sd, -)" -A \
+    -l helm.toolkit.fluxcd.io/name -o json \
+    | jq -r '.items[] | .metadata as $m | "\($m.labels["helm.toolkit.fluxcd.io/namespace"])/\($m.labels["helm.toolkit.fluxcd.io/name"]) \(.kind)/\($m.namespace // "-")/\($m.name)"' \
+    | LC_ALL=C sort -u
+}
+left() {
+  local kind namespace name got
+  while read -r kind namespace name; do
+    [[ -n "${kind}" ]] || continue
+    if [[ "${namespace}" == - ]]; then
+      got="$(kubectl get "${kind}" "${name}" --ignore-not-found -o json)"
+    else
+      got="$(kubectl get "${kind}" "${name}" -n "${namespace}" --ignore-not-found -o json)"
+    fi
+    [[ -z "${got}" ]] || jq -r --arg what "${kind} ${namespace}/${name}" \
+      '"\($what): finalizers \((.metadata.finalizers // []) + (.spec.finalizers // []) | join(",")), deleting since \(.metadata.deletionTimestamp // "never")"' <<<"${got}"
+  done <<<"$1"
+}
+switch() {
+  .venv/bin/python -c '
+import sys, yaml
+path, state = sys.argv[1], sys.argv[2]
+values = yaml.safe_load(open(path))
+values["features"] = [name for name in values.get("features") or [] if name != "app-dns"] + (["app-dns"] if state == "on" else [])
+open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
+' "envs/${E2E_ENV}/values/switches.yaml" "$1"
+  .venv/bin/jarvis --env "${E2E_ENV}" render
+  local head attempt
+  head="$(ci/e2e/env-repo push "e2e: App DNS $1")"
+  kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
+  for attempt in $(seq 1 30); do
+    [[ "$(kubectl -n flux-system get gitrepository flux-system -o jsonpath='{.status.artifact.revision}')" == *"@sha1:${head}" ]] && break
+    [ "${attempt}" -lt 30 ] || fail "Flux did not read ${head} within 150 s"
+    sleep 5
+  done
+  for attempt in $(seq 1 40); do
+    if .venv/bin/jarvis --env "${E2E_ENV}" verify > "${RUNNER_TEMP}/verify.log" 2>&1; then
+      cat "${RUNNER_TEMP}/verify.log"
+      echo "App DNS $1: jarvis verify passed after $(( (attempt - 1) * 10 )) s of waiting" | tee -a "${GITHUB_STEP_SUMMARY}"
+      return
+    fi
+    sleep 10
+  done
+  cat "${RUNNER_TEMP}/verify.log"
+  fail "jarvis verify did not pass with App DNS $1"
+}
+before="$(applied)"
+switch on
+added="$(LC_ALL=C comm -13 <(printf '%s\n' "${before}") <(applied))"
+[[ -n "${added}" ]] || fail "switching App DNS on added nothing to Flux's inventories"
+printf '%s\n' "${added}" | sed 's/^/applied: /' | tee -a "${GITHUB_STEP_SUMMARY}"
+# left() finds each, so the wait below can't pass on a wrong lookup.
+found="$(left "${added}")"
+[[ "$(grep -c . <<<"${found}" || true)" == "$(wc -l <<<"${added}")" ]] \
+  || fail "with App DNS on, left() finds only: ${found//$'\n'/; }"
+made_on="$(made)"
+helm_made=""
+for release in $(awk '$1 == "HelmRelease.helm.toolkit.fluxcd.io" {print $2 "/" $3}' <<<"${added}"); do
+  found="$(awk -v release="${release}" '$1 == release {print $2}' <<<"${made_on}")"
+  [[ -n "${found}" ]] || fail "found nothing Helm made for ${release} while it ran"
+  helm_made+="${found}"$'\n'
+done
+printf '%s' "${helm_made}" | sed 's/^/made by Helm: /' | tee -a "${GITHUB_STEP_SUMMARY}"
+switch off
+back="$(applied)"
+[[ "${back}" == "${before}" ]] || fail "switching App DNS off left Flux's inventories changed: $(diff <(printf '%s\n' "${before}") <(printf '%s\n' "${back}") | tr '\n' ' ' || true)"
+for attempt in $(seq 1 30); do
+  now="$(made | cut -d' ' -f2-)"
+  still="$(left "${added}"; [[ -z "${helm_made}" ]] || LC_ALL=C comm -12 <(LC_ALL=C sort <<<"${helm_made%$'\n'}") <(LC_ALL=C sort <<<"${now}"))"
+  [[ -z "${still}" ]] && break
+  [ "${attempt}" -lt 30 ] || fail "still there 5 minutes after App DNS went off: ${still//$'\n'/; }"
+  sleep 10
+done
+echo "App DNS off: the $(wc -l <<<"${added}") objects it applied and the $(grep -c . <<<"${helm_made}" || true) its releases made are gone, none on a finalizer" \
+  | tee -a "${GITHUB_STEP_SUMMARY}"
+}
+
+case "${1:-}" in
+  drift) step_drift ;;
+  describe) step_describe ;;
+  alerts) step_alerts ;;
+  app-dns) step_app_dns ;;
+  *) echo "usage: ci/e2e/platform drift|describe|alerts|app-dns" >&2; exit 2 ;;
+esac
