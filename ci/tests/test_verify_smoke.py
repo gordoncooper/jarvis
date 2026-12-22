@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from jarvis.features import app_dns
+from jarvis.features.app_hosting import verify as app_verify
 from jarvis.verify import run, smoke
 from jarvis.verify.common import CheckError, CheckWarning, Context
 from support import completed
@@ -55,7 +57,7 @@ class Cluster:
         # The default-deny probe pod's log.
         self.deny_log = "first closed\nlast closed\n"
 
-    def __call__(self, args, input=None):  # noqa: A002 - kubectl's own keyword
+    def __call__(self, args, input=""):  # noqa: A002 - kubectl's own keyword
         args = list(args)
         self.calls.append(args)
         if args[:3] == ["get", "namespace", smoke.NAMESPACE]:
@@ -207,29 +209,29 @@ def test_the_app_dns_probe_wants_traefiks_address_for_the_new_name(tmp_path: Pat
     """The App DNS probe passes before every edge address answers the new route's name with Traefik's, or stops asking."""
     asked: list[tuple[str, str]] = []
     answers = [None, EDGES, [], EDGES[:1]]
-    monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: asked.append((server, name)) or answers.pop(0))
+    monkeypatch.setattr(app_dns, "resolve", lambda server, name: asked.append((server, name)) or answers.pop(0))
     cluster = Cluster()
-    smoke.probe_app_dns(_ctx(tmp_path, cluster))
+    app_dns.probe_app_dns(_ctx(tmp_path, cluster))
     metadata = {"name": "smoke", "namespace": smoke.NAMESPACE}
     service = {"apiVersion": "v1", "kind": "Service", "metadata": metadata, "spec": {"ports": [{"name": "http", "port": 80}]}}
     route = {"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute", "metadata": metadata,
              "spec": {"parentRefs": [{"name": "jarvis", "namespace": "platform-gateway", "sectionName": "core"}],
                       "hostnames": [HOST], "rules": [{"backendRefs": [{"name": "smoke", "port": 80}]}]}}
     assert (cluster.changes, asked) == ([service, route], [(server, HOST) for server in EDGES for _ in range(2)])
-    monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: EDGES if server == EDGES[0] else ["192.0.2.1"])
+    monkeypatch.setattr(app_dns, "resolve", lambda server, name: EDGES if server == EDGES[0] else ["192.0.2.1"])
     with pytest.raises(CheckError) as raised:
-        smoke.probe_app_dns(_ctx(tmp_path / "again", cluster))
+        app_dns.probe_app_dns(_ctx(tmp_path / "again", cluster))
     assert str(raised.value) == f"App DNS at {EDGES[1]} did not answer {HOST} with Traefik's {', '.join(EDGES)} within 180 s"
 
 
 def test_the_app_dns_probe_refuses_a_route_the_core_door_does_not_accept(tmp_path: Path, monkeypatch) -> None:
     """The App DNS probe asks for a route's name before the core door reads the route Accepted (App DNS answers either way)."""
     asked: list[str] = []
-    monkeypatch.setattr(smoke._platform, "resolve", lambda server, name: asked.append(name) or EDGES)
+    monkeypatch.setattr(app_dns, "resolve", lambda server, name: asked.append(name) or EDGES)
     cluster = Cluster()
     cluster.route_accepted = {"type": "Accepted", "status": "False", "reason": "NotAllowedByListeners"}
     with pytest.raises(CheckError) as raised:
-        smoke.probe_app_dns(_ctx(tmp_path, cluster))
+        app_dns.probe_app_dns(_ctx(tmp_path, cluster))
     assert (str(raised.value), asked) == ("HTTPRoute platform-smoke/smoke was not Accepted on platform-gateway/jarvis "
                                           "section core (last: Accepted=False (NotAllowedByListeners)) within 180 s", [])
 
@@ -248,7 +250,7 @@ def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, con
     """A probe's copy differs from the pod's spec by more than its node, owner and one ungranted item, or the tenant's Service writes go untried."""
     cluster = Cluster()
     cluster.container = container
-    smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
+    app_verify.probe_admission(_ctx(tmp_path, cluster, APPS))
     assert cluster.dry_runs == [_copy("app-hello-web", **container), _copy("app-hello-web", securityContext=risky),
                                 _copy("app-hello-web", **container, resources={"limits": {"nvidia.com/gpu": "1"}})]
     assert cluster.tenant_runs == [(TENANT, "app-hello-web", "ClusterIP"), (TENANT, "app-hello-web", "LoadBalancer")]
@@ -257,26 +259,26 @@ def test_admission_admits_the_copy_and_refuses_the_risky_one(tmp_path: Path, con
 @pytest.mark.parametrize(
     ("probe", "change", "message"),
     [
-        pytest.param(smoke.probe_admission, {"bad_rc": 0},
+        pytest.param(app_verify.probe_admission, {"bad_rc": 0},
                      "app-hello-web admitted a pod with privileged, which the env does not grant it", id="risky-admitted"),
-        pytest.param(smoke.probe_admission, {"bad_stderr": "denied: some other rule"},
+        pytest.param(app_verify.probe_admission, {"bad_stderr": "denied: some other rule"},
                      "app-hello-web refused the privileged pod, but not for the grant: denied: some other rule",
                      id="refused-for-another-rule"),
-        pytest.param(smoke.probe_admission, {"plain_rc": 1},
+        pytest.param(app_verify.probe_admission, {"plain_rc": 1},
                      "a copy of running pod app-hello-web/hello-web-abc was refused: denied: other", id="copy-refused"),
         # A gone App's answer, which is no API server still starting: one dry run, not a wait.
-        pytest.param(smoke.probe_admission, {"refusals": [NO_PARAMS]},
+        pytest.param(app_verify.probe_admission, {"refusals": [NO_PARAMS]},
                      f"a copy of running pod app-hello-web/hello-web-abc was refused: {NO_PARAMS}", id="copy-refused-for-no-app"),
-        pytest.param(smoke.probe_admission, {"gpu_rc": 0},
+        pytest.param(app_verify.probe_admission, {"gpu_rc": 0},
                      "app-hello-web admitted a pod asking for nvidia.com/gpu outside core's claim", id="gpu-admitted"),
-        pytest.param(smoke.probe_admission, {"gpu_stderr": "denied: some other rule"},
+        pytest.param(app_verify.probe_admission, {"gpu_stderr": "denied: some other rule"},
                      "app-hello-web refused the nvidia.com/gpu pod, but not app-file: denied: some other rule", id="gpu-refused-for-another-rule"),
-        pytest.param(smoke.probe_admission, {"tenant_rc": {"ClusterIP": 0, "LoadBalancer": 0}},
+        pytest.param(app_verify.probe_admission, {"tenant_rc": {"ClusterIP": 0, "LoadBalancer": 0}},
                      "app-hello-web's tenant was admitted a LoadBalancer, which only core makes", id="tenant-loadbalancer-admitted"),
-        pytest.param(smoke.probe_admission, {"tenant_stderr": "denied: other"},
+        pytest.param(app_verify.probe_admission, {"tenant_stderr": "denied: other"},
                      "app-hello-web refused its tenant's LoadBalancer, but not for its type: denied: other",
                      id="tenant-loadbalancer-refused-for-another-rule"),
-        pytest.param(smoke.probe_admission, {"tenant_rc": {"ClusterIP": 1, "LoadBalancer": 1}},
+        pytest.param(app_verify.probe_admission, {"tenant_rc": {"ClusterIP": 1, "LoadBalancer": 1}},
                      f"app-hello-web's tenant was refused a ClusterIP Service: {TENANT_REFUSAL}", id="tenant-cluster-ip-refused"),
         pytest.param(smoke.probe_core_admission, {"refusals": [""]},
                      "platform-testapp still admitted the unpinned copy within 180 s", id="core-unpinned-admitted"),
@@ -303,27 +305,27 @@ def test_admission_waits_for_the_api_server_to_set_up_its_policies(tmp_path: Pat
     """In an API server's first minute the probe fails on a copy app-file refuses before it reads the App kind, or never gives up."""
     cluster = Cluster()
     cluster.refusals = [UNSET, UNSET, "", cluster.bad_stderr]
-    smoke.probe_admission(_ctx(tmp_path, cluster, APPS))
+    app_verify.probe_admission(_ctx(tmp_path, cluster, APPS))
     plain = _copy("app-hello-web")
     assert cluster.dry_runs == [plain] * 3 + [_copy("app-hello-web", securityContext={"privileged": True, "allowPrivilegeEscalation": True}),
                                               _copy("app-hello-web", resources={"limits": {"nvidia.com/gpu": "1"}})]
     cluster = Cluster()
     cluster.refusals = [UNSET] * 40
     with pytest.raises(CheckError) as raised:
-        smoke.probe_admission(_ctx(tmp_path / "never", cluster, APPS))
+        app_verify.probe_admission(_ctx(tmp_path / "never", cluster, APPS))
     assert (str(raised.value), len(cluster.dry_runs)) == (f"the API server had not set up admission (last: {UNSET}) within 180 s", 37)
 
 
 def test_admission_picks_a_risk_the_env_does_not_grant(tmp_path: Path) -> None:
     """The risky copy takes a risk the env does not grant the app; an app holding every grant warns."""
     cluster = Cluster()
-    smoke.probe_admission(_ctx(tmp_path, cluster, APPS + "    grants:\n      - privileged\n"))
+    app_verify.probe_admission(_ctx(tmp_path, cluster, APPS + "    grants:\n      - privileged\n"))
     plain, risky, _gpu = cluster.dry_runs
     assert risky == {**plain, "spec": {**plain["spec"], "hostNetwork": True}}
-    every = APPS + "    grants:\n" + "".join(f"      - {grant}\n" for grant, _ in smoke.RISKY)
+    every = APPS + "    grants:\n" + "".join(f"      - {grant}\n" for grant, _ in app_verify.RISKY)
     cluster = Cluster()
     with pytest.raises(CheckWarning) as raised:
-        smoke.probe_admission(_ctx(tmp_path / "all", cluster, every))
+        app_verify.probe_admission(_ctx(tmp_path / "all", cluster, every))
     assert (str(raised.value), cluster.dry_runs) == ("app hello-web holds every risky grant; no refusal to prove", [])
 
 

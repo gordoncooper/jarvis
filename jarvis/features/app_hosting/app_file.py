@@ -13,7 +13,11 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.apps import values as _apps
+from jarvis.checks import flux_build
+from jarvis.checks.rendered import helm_template, kubeconform, policies
+from jarvis.env.k3s import core_release
+from jarvis.env.runtime import tool
+from jarvis.features.app_hosting.network import service_port, var
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 
@@ -38,9 +42,7 @@ def name_problem(name: str) -> str:
 
 def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | None = None,
                  network: dict[str, str] | None = None, source: str | None = None) -> list[str]:
-    """Every problem with one app folder, or none; given the env's chart values, k3s release and network ConfigMap, as the env runs it.
-
-    source is the folder's own name in the apps repository, where the env runs it as a copy under folder's name."""
+    """Every problem with one app folder, or none: as the env runs it, given its values, k3s release and network, and a copy's source folder."""
     folder = Path(folder)
     if not folder.is_dir():
         return [f"{folder}: not a folder"]
@@ -73,7 +75,7 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
         return [f"{where}: {error}"]
     errors.extend(f"{where}: named port {port['name']}: {problem}"
                   for port in (app["spec"].get("network") or {}).get("ports") or []
-                  if isinstance(problem := _apps.service_port(found, f"app-{name}", port["service"], port["port"], port["protocol"]), str))
+                  if isinstance(problem := service_port(found, f"app-{name}", port["service"], port["port"], port["protocol"]), str))
     errors.extend(f"{where}: {problem}" for problem in admission_problems(app, name, found))
     return errors
 
@@ -81,8 +83,8 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
 def _stand_ins(spec: dict, name: str) -> dict[str, str]:
     """A value for each variable the app's file lets deploy/ read, so the app check's strict substitution refuses any other."""
     network = spec.get("network") or {}
-    return {**{_apps.var("need", need): f"{need}.{name}.{FOLDER_ZONE}:1" for need in network.get("needs") or []},
-            **{_apps.var("lan_port", port["name"]): "1" for port in network.get("ports") or []}}
+    return {**{var("need", need): f"{need}.{name}.{FOLDER_ZONE}:1" for need in network.get("needs") or []},
+            **{var("lan_port", port["name"]): "1" for port in network.get("ports") or []}}
 
 
 def objects(folder: Path, env_values: dict | None, k3s: str | None, network: dict[str, str], app: str | None = None) -> list[dict]:
@@ -102,9 +104,7 @@ def _objects(folder: str, env_values: str, k3s: str | None, network: str, own: s
 
 def substituted(values: dict, variables: dict[str, str], *, strict: bool) -> tuple[dict, str | None]:
     """values through flux envsubst, as Flux substitutes deploy/, with only variables in its environment; strict fails an unset one."""
-    from jarvis.checks.rendered import _tool
-
-    proc = subprocess.run([_tool("flux"), "envsubst", *(["--strict"] if strict else [])], input=yaml.safe_dump(values, sort_keys=False),
+    proc = subprocess.run([tool("flux"), "envsubst", *(["--strict"] if strict else [])], input=yaml.safe_dump(values, sort_keys=False),
                           capture_output=True, text=True, check=False, env=dict(variables))  # fmt: skip
     if proc.returncode:
         return values, proc.stderr.strip() or "flux envsubst failed"
@@ -115,11 +115,7 @@ def chart_objects(
     name: str, chart: dict, env_values: dict | None = None, k3s: str | None = None, release: str | None = None,
     network: dict[str, str] | None = None,
 ) -> tuple[list[dict], str | None]:
-    """The chart's objects as helm-controller installs them for app name (its release named for the app's folder), its values substituted
-    from network as render does, at the env's k3s release or core's."""
-    from jarvis.checks.rendered import helm_template
-    from jarvis.env.k3s import core_release
-
+    """The chart's objects as helm-controller installs them for app name, in release (its folder's name), its values substituted from network."""
     reads = {**(network or {}), "app_host": f"{name}.apps.{FOLDER_ZONE}"}
     values = []
     for where, each in (("chart values", chart.get("values") or {}), ("the env's values", env_values or {})):
@@ -143,11 +139,7 @@ def web_labels(folder: Path) -> list[str]:
 
 
 def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | None = None) -> list[str]:
-    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD.
-
-    host is the name the env runs it under, which starts its web host labels: a copy's, else the folder's."""
-    from jarvis.env.k3s import core_release
-
+    """The folder's rules (one App, named after its folder), then kubeconform against the App CRD; host is a copy's name, which starts its web names."""
     if app.get("apiVersion") != API_VERSION or app.get("kind") != KIND:
         return [f"apiVersion and kind are {API_VERSION} {KIND}"]
     metadata = app.get("metadata")
@@ -167,8 +159,6 @@ def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | No
 # and objects again: each verdict is kept by its input.
 @functools.cache
 def _schema_problems(app: str, k3s: str) -> tuple[str, ...]:
-    from jarvis.checks.rendered import kubeconform
-
     return tuple(kubeconform([yaml.safe_load(CRD_FILE.read_text(encoding="utf-8")), json.loads(app)], k3s))
 
 
@@ -181,9 +171,6 @@ def _kustomizations(folder: Path) -> list[Path]:
 
 def _deploy_objects(deploy: Path, name: str, network: dict[str, str], own: str) -> tuple[list[dict], str | None]:
     """deploy/'s objects as app name's own Flux Kustomization builds them from its source, which holds deploy/ alone (in folder own), without links."""
-    from jarvis.checks import flux_build
-    from jarvis.checks.rendered import _tool
-
     if deploy.is_symlink() or not deploy.is_dir():
         return [], f"missing; the app's objects live in {DEPLOY_DIR}/"
     wiring = (HOSTING / "app-deploy" / "deploy.yaml").read_text(encoding="utf-8").replace("${app_name}", name).replace("${app_folder}", own)
@@ -195,7 +182,7 @@ def _deploy_objects(deploy: Path, name: str, network: dict[str, str], own: str) 
         # localize goes first and refuses one outside its scope: no app puts the operator's own files in its objects. Its verify
         # step looks in the wrong place for a folder two or more below the scope, and flux build does that job.
         for number, folder in enumerate(_kustomizations(stage)):
-            proc = subprocess.run([_tool("kustomize"), "localize", str(folder), f"{work}/localized-{number}", "--scope", str(stage), "--no-verify"],
+            proc = subprocess.run([tool("kustomize"), "localize", str(folder), f"{work}/localized-{number}", "--scope", str(stage), "--no-verify"],
                                   capture_output=True, text=True, check=False, env={**git_env(), **flux_build.NO_REMOTE})  # fmt: skip
             if proc.returncode:
                 reason = proc.stderr.strip().replace(f"{work}/", "")
@@ -235,8 +222,6 @@ def userinfo(username: str) -> dict:
 def mutated(docs: list[dict], username: str, names: tuple[str, ...] = ("app-priority", "app-gpu"),
             context: tuple[dict, ...] = ()) -> tuple[list[dict], str]:
     """docs as the MutatingPolicies names leave them when username writes them (context: what they read), and the CLI's error."""
-    from jarvis.checks.rendered import _tool
-
     files = {"policy": [doc for file in ("priority.yaml", "gpu.yaml") for doc in yaml.safe_load_all((HOSTING / file).read_text(encoding="utf-8"))
                         if doc["kind"] == "MutatingPolicy" and doc["metadata"]["name"] in names],
              "resources": docs, "userinfo": [userinfo(username)],
@@ -249,7 +234,7 @@ def mutated(docs: list[dict], username: str, names: tuple[str, ...] = ("app-prio
             (Path(work) / f"{key}.yaml").write_text(yaml.safe_dump_all(value, sort_keys=False), encoding="utf-8")
         out = Path(work) / "out.yaml"
         proc = subprocess.run(
-            [_tool("kyverno"), "apply", f"{work}/policy.yaml", "--resource", f"{work}/resources.yaml", "--remove-color",
+            [tool("kyverno"), "apply", f"{work}/policy.yaml", "--resource", f"{work}/resources.yaml", "--remove-color",
              "--userinfo", f"{work}/userinfo.yaml", "--context-file", f"{work}/context.yaml", "--values-file",
              f"{work}/values.yaml", "--crd-paths", f"{work}/crd.yaml", "-o", str(out)],
             capture_output=True, text=True, check=False,
@@ -273,8 +258,6 @@ def admission_problems(app: dict, name: str, objects: list[dict]) -> list[str]:
 
 @functools.cache
 def _admission(key: str) -> tuple[str, ...]:
-    from jarvis.checks.rendered import policies
-
     app, name, objects = json.loads(key)
     namespace, tenant = f"app-{name}", f"system:serviceaccount:flux-system:app-{name}"
     objects = [{**doc, "metadata": {"namespace": namespace, **(doc.get("metadata") or {})}} for doc in objects]

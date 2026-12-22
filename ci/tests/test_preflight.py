@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 from ansible_role_proof import (
+    Run,
     changed,
     fake_systemctl,
     fake_tool,
@@ -43,7 +43,7 @@ _UNMARKED = ("Refuse host with foreign or unmarked k3s", "k3s is already present
 
 def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",), gpu: tuple[str, ...] = (),
           host_vars: dict[str, dict] | None = None, running: bool = False, is_active_rc: int | None = 4, fail: str = "",
-          **values: object) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+          **values: object) -> tuple[Run, list[str]]:
     """Run site.yml --tags always as jarvis site runs it for cp-1 and wk-1 on this machine, the sample env's vars with values over them (None drops one); return the run and its sorted systemctl calls but --version."""
     require_cli("ansible-playbook")
     hosts = {name: {"node_roles": ["control_plane" if name in control_plane else "workers", *(["gpu"] if name in gpu else [])],
@@ -61,7 +61,7 @@ def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",
     return run, sorted(call for call in log.read_text(encoding="utf-8").splitlines() if call != "--version")
 
 
-def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str]]:
+def _failures(run: Run) -> dict[str, tuple[str, str]]:
     """Each host's failed task in a json=True run, named as in its task file, and its msg."""
     return {host: (task["task"]["name"].split(" : ", 1)[-1], result.get("msg", "")) for play in run.json["plays"]
             for task in play["tasks"] for host, result in task["hosts"].items() if result.get("failed")}
@@ -91,7 +91,7 @@ def _failures(run: subprocess.CompletedProcess[str]) -> dict[str, tuple[str, str
     ],
 )
 def test_a_refused_host_stops_every_host_before_any_change(
-    tmp_path: Path, knobs: dict[str, object], refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
+    tmp_path: Path, knobs: dict, refusal: tuple[str, str], hosts: tuple[str, ...], probes: list[str]
 ) -> None:
     """A refusal of the opening play (arch, control plane count, instance, Flux files, an unmarked k3s, a probe) lets a host reach Base OS, change something or write a marker."""
     task, message = refusal
@@ -117,7 +117,7 @@ _ONCE = (_NO_FLUX_INSTANCE, _NO_FLUX_SYNC, _KEY_MODE)
         pytest.param({}, ("--check",), id="k3s-absent-check-mode"),
     ],
 )
-def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: dict[str, object], flags: tuple[str, ...]) -> None:
+def test_a_host_the_opening_play_passes_changes_nothing(tmp_path: Path, knobs: dict, flags: tuple[str, ...]) -> None:
     """A host the opening play should pass (k3s inactive or absent) fails it or changes something, in check mode too."""
     run, calls = _site(tmp_path, *flags, **knobs)
     assert run.returncode == 0 and changed(run) == dict.fromkeys(_BOTH, 0), run.output
@@ -154,7 +154,7 @@ def test_a_k3s_pin_that_skips_a_minor_or_goes_back_one_warns_and_goes_on(tmp_pat
     assert (changed(run), calls) == (dict.fromkeys(_BOTH, 0), _PROBES)
 
 
-def _running(tmp_path: Path, where: str) -> dict[str, object]:
+def _running(tmp_path: Path, where: str) -> dict:
     """_site's knobs for k3s this env marked on every host, or on the control plane alone (an agent joining); none for a new cluster."""
     if not where:
         return {}
@@ -167,7 +167,7 @@ def _running(tmp_path: Path, where: str) -> dict[str, object]:
     return {**dict.fromkeys(marked), "host_vars": {"cp-1": marked, "wk-1": {key: str(tmp_path / "missing") for key in marked}}}
 
 
-def _key(tmp_path: Path, mode: int, owner: int, runner: int) -> dict[str, object]:
+def _key(tmp_path: Path, mode: int, owner: int, runner: int) -> dict:
     """_site's knobs for an age key file of mode, given to owner, where `id -u` says runner. Nothing reads what it holds."""
     key = tmp_path / "age.key"
     key.write_text("not read\n", encoding="utf-8")
@@ -210,7 +210,7 @@ _SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster F
     ],
 )
 def test_the_opening_play_warns_of_what_it_can_go_on_with(
-    tmp_path: Path, knobs: dict[str, object], running: str, task: str, warned: dict[str, str]
+    tmp_path: Path, knobs: dict, running: str, task: str, warned: dict[str, str]
 ) -> None:
     """A WARN the opening play owes (a loose age key file, an unproven release, a gpu host with no NVIDIA device, a missing Flux file) is missing or stops the run, or another WARN prints."""
     key = _key(tmp_path, *knobs["key"]) if "key" in knobs else {}

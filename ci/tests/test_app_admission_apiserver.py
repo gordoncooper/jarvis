@@ -6,12 +6,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+from typing import Any
 
 import pytest
 from apiserver import Api as _Api
 from apiserver import eventually, serve, token
 
-from jarvis.apps.app_file import stand_in_crd
+from jarvis.features.app_hosting.app_file import stand_in_crd
 from support import (
     POLICIES,
     REPO_ROOT,
@@ -46,7 +48,7 @@ APPS = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "apps"
 CRD = REPO_ROOT / "core" / "feature" / "app-hosting" / "crd" / "app-crd.yaml"
 GRANT_REVOKE = REPO_ROOT / "core" / "feature" / "app-hosting" / "grant-revoke.yaml"
 WIRING_BINDING = REPO_ROOT / "core" / "feature" / "app-hosting" / "app" / "grant-revoke.yaml"
-PRIVILEGED = {"containers": [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]}
+PRIVILEGED: dict = {"containers": [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]}
 PATHS = {
     "Namespace": "/api/v1/namespaces",
     "CustomResourceDefinition": "/apis/apiextensions.k8s.io/v1/customresourcedefinitions",
@@ -92,7 +94,7 @@ class Api(_Api):
         assert status == 201, answer
         return json.loads(answer)
 
-    def get(self, doc: dict) -> dict | None:
+    def get(self, doc: dict) -> Any:
         """doc as the server holds it, or None once it is gone."""
         status, answer = self.request("GET", _path(doc))
         assert status in (200, 404), answer
@@ -433,7 +435,8 @@ def _reconcile(api: Api, *, succeeds: bool = True) -> str:
     script = next(doc for doc in yaml_docs(GRANT_REVOKE) if doc["kind"] == "ConfigMap")["data"]["revoke.py"]
     env = {"PATH": os.environ["PATH"], "KUBERNETES_SERVICE_HOST": "127.0.0.1", "KUBERNETES_SERVICE_PORT": str(api.port),
            "SERVICE_ACCOUNT_DIR": str(api.account)}
-    run = subprocess.run(["python3", "-c", script], env=env, capture_output=True, text=True, timeout=120)
+    # Without site-packages, as in the CronJob's plain Python image.
+    run = subprocess.run([sys.executable, "-S", "-c", script], env=env, capture_output=True, text=True, timeout=120)
     assert (run.returncode == 0) == succeeds, run.stdout + run.stderr
     return run.stdout
 
@@ -502,7 +505,7 @@ def test_a_moved_gpu_node_lets_an_older_replicaset_scale_down_and_holds_each_new
     """Naming the grant's node refuses scaling down a ReplicaSet made before it, so Recreate never starts the new one; or admits a pod off it."""
     app, node = "moved", _denied("app-grants", "grant: a pod with a resource claim runs on the node the env's grant gpu names"
                                  " (nodeSelector kubernetes.io/hostname)")
-    claimed = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}],
+    claimed: dict = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}],
                "containers": [{**app_pod("t", app)["spec"]["containers"][0], "resources": {"claims": [{"name": "gpu"}]}}]}
     replicas = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "metadata": {"name": "web-1", "namespace": f"app-{app}"},
                 "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "web"}}, "template": {

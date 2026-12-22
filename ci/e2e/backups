@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# Backup, restore and rebuild scenario steps for the e2e cluster job.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${ROOT}"
+
+step_offsite_target() {
+target="$(kubectl -n platform-backups get secret backups-offsite -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
+[[ "${target}" =~ ^rest:http://([a-z0-9-]+)\.([a-z0-9-]+)\.svc\.cluster\.local:([0-9]+)/$ ]] \
+  || { echo "::error::the env's off-host target is not a rest-server in the cluster"; exit 1; }
+service="${BASH_REMATCH[1]}" namespace="${BASH_REMATCH[2]}" port="${BASH_REMATCH[3]}"
+printf 'OFFSITE_SERVICE=%s\nOFFSITE_NAMESPACE=%s\nOFFSITE_PORT=%s\n' "${service}" "${namespace}" "${port}" >> "${GITHUB_ENV}"
+image="$(.venv/bin/python -c 'import sys, yaml; print(next(yaml.safe_load_all(open(sys.argv[1])))["spec"]["template"]["spec"]["containers"][0]["image"])' \
+  core/platform/backups/rest-server.yaml)"
+cat > "${RUNNER_TEMP}/offsite-target.yaml" <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${service}
+  namespace: ${namespace}
+spec:
+  selector:
+    matchLabels: {app: ${service}}
+  template:
+    metadata:
+      labels: {app: ${service}}
+    spec:
+      containers:
+        - name: rest-server
+          image: ${image}
+          securityContext: {runAsUser: 0}
+          env:
+            - {name: DATA_DIRECTORY, value: /data}
+            - {name: DISABLE_AUTHENTICATION, value: "1"}
+          ports:
+            - containerPort: 8000
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - {name: data, hostPath: {path: ${E2E_OFFSITE}, type: DirectoryOrCreate}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${service}
+  namespace: ${namespace}
+spec:
+  selector: {app: ${service}}
+  ports:
+    - {port: ${port}, targetPort: 8000}
+EOF
+kubectl create namespace "${namespace}"
+kubectl apply -f "${RUNNER_TEMP}/offsite-target.yaml"
+kubectl -n "${namespace}" rollout status "deployment/${service}" --timeout=5m
+}
+
+step_app_backup() {
+env_dir="envs/${E2E_ENV}"
+url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
+get() { curl -sS --cacert "${env_dir}/ca.crt" --max-time 20 "$@"; }
+marker="${E2E_MARKER}"
+for attempt in $(seq 1 30); do
+  printf '%s' "${marker}" | get -f -T - "${url}" && break
+  [ "${attempt}" -lt 30 ] || exit 1
+  sleep 10
+done
+# A new source syncs at once: delete it, and Kyverno makes it again.
+for attempt in $(seq 1 60); do
+  kubectl -n app-notes get replicationsource data >/dev/null 2>&1 && break
+  [ "${attempt}" -lt 60 ] || { echo "::error::no ReplicationSource app-notes/data"; exit 1; }
+  sleep 10
+done
+kubectl -n app-notes delete replicationsource data --wait
+for attempt in $(seq 1 60); do
+  [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
+  [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
+  sleep 10
+done
+core_password="$(kubectl -n platform-backups get secret backups-restic -o jsonpath='{.data.RESTIC_PASSWORD}')"
+app_password="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_PASSWORD}')"
+repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
+[[ -n "${app_password}" && "${app_password}" != "${core_password}" && "${repository}" == rest:http://restic-apps.* ]] \
+  || { echo "::error::core's backup credential reached app-notes"; exit 1; }
+# Only VolSync's movers read that credential: an app workload that mounts it is refused.
+out="$(kubectl --as=system:serviceaccount:flux-system:app-notes -n app-notes create --dry-run=server -f - 2>&1 <<'EOF'
+{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "e2e-reads-backups"},
+ "spec": {"selector": {"matchLabels": {"app": "e2e"}}, "template": {"metadata": {"labels": {"app": "e2e"}}, "spec": {
+   "priorityClassName": "hosted-app", "securityContext": {"runAsNonRoot": true, "seccompProfile": {"type": "RuntimeDefault"}},
+   "volumes": [{"name": "backups", "secret": {"secretName": "restic-data"}}],
+   "containers": [{"name": "c", "image": "e2e.invalid/x@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+     "volumeMounts": [{"name": "backups", "mountPath": "/backups"}],
+     "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}}}
+EOF
+)" && { echo "::error::app-notes may mount its backup credential"; exit 1; }
+[[ "${out}" == *"'app-file'"*"an app's pods read no backup credential"* ]] || { echo "::error::app-notes: ${out}"; exit 1; }
+}
+
+step_app_restore() {
+env_dir="envs/${E2E_ENV}"
+url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
+get() { curl -sS --cacert "${env_dir}/ca.crt" --max-time 20 "$@"; }
+marker="${E2E_MARKER}"
+back() {
+  for attempt in $(seq 1 30); do
+    [[ "$(get "${url}" || true)" == "${marker}" ]] && return
+    [ "${attempt}" -lt 30 ] || { echo "::error::${url} did not come back ($1)"; exit 1; }
+    sleep 5
+  done
+}
+get -f -X DELETE "${url}"
+[[ "$(get -o /dev/null -w '%{http_code}' "${url}")" == 404 ]]
+.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
+[[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
+back "deleted"
+# Its node gone: the claim bound to a volume shaped as local-path makes one, pinned to node e2e-gone, which never
+# existed. restore refuses until --node names where to make the claim again, then stops notes and restores.
+kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":true}}'
+kubectl -n app-notes scale deployment notes --replicas=0
+kubectl -n app-notes get pvc data -o json > "${RUNNER_TEMP}/bound.json"
+# The API server defaults the class and mode again, so Flux takes over none of the claim's fields.
+jq '{apiVersion, kind,
+  metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: (.metadata.labels // {}),
+    annotations: ((.metadata.annotations // {}) | with_entries(select(.key | test("^(pv|volume)\\.(beta\\.)?kubernetes\\.io/") | not)))},
+  spec: (.spec | del(.volumeName, .storageClassName, .volumeMode))}' "${RUNNER_TEMP}/bound.json" > "${RUNNER_TEMP}/claim.json"
+kubectl -n app-notes delete pvc data --wait --timeout=5m
+# Kyverno makes a claim's Secret and source only once those it made from the claim before are gone.
+kubectl -n app-notes wait --for=delete secret/restic-data replicationsource/data --timeout=2m
+jq '{apiVersion: "v1", kind: "PersistentVolume", metadata: {name: "e2e-gone-data",
+    annotations: {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path", "local.path.provisioner/selected-node": "e2e-gone"}},
+  spec: {capacity: .spec.resources.requests, accessModes: .spec.accessModes, storageClassName: .spec.storageClassName,
+    persistentVolumeReclaimPolicy: "Delete", volumeMode: "Filesystem", local: {path: "/var/lib/rancher/k3s/storage/e2e-gone-data"},
+    claimRef: {namespace: "app-notes", name: "data"},
+    nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: "kubernetes.io/hostname", operator: "In", values: ["e2e-gone"]}]}]}}}}' \
+  "${RUNNER_TEMP}/bound.json" | kubectl create -f -
+kubectl create -f "${RUNNER_TEMP}/claim.json"
+kubectl -n app-notes wait --for=jsonpath='{.status.phase}'=Bound pvc/data --timeout=2m
+kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":false}}'
+kubectl -n app-notes scale deployment notes --replicas=1
+out="$(.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes 2>&1)" && { echo "::error::restore went on without --node"; exit 1; }
+[[ "${out}" == *"app-notes/data: its volume's node e2e-gone is gone; pass --node <node>"* ]] || { echo "::error::${out}"; exit 1; }
+node="${WORKERS##* }"
+.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes --node "${node}"
+kubectl wait --for=delete pv/e2e-gone-data --timeout=2m
+[[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
+kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
+back "node gone"
+[[ -z "$(kubectl -n app-notes get pvc data -o jsonpath='{.metadata.annotations.restore\.jarvis\.io/remade}')" ]]
+# Flux applies its own claim over the one made again, which keeps the class Flux's lacks.
+asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+kubectl -n flux-system annotate kustomization app-notes --overwrite "reconcile.fluxcd.io/requestedAt=${asked}"
+kubectl -n flux-system wait kustomization/app-notes --timeout=5m \
+  --for=jsonpath='{.status.lastHandledReconcileAt}'="${asked}"
+kubectl -n flux-system wait kustomization/app-notes --for=condition=Ready --timeout=1m
+volume="$(kubectl get pv "$(kubectl -n app-notes get pvc data -o jsonpath='{.spec.volumeName}')" -o json \
+  | jq -r '[.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]? | select(.key == "kubernetes.io/hostname") | .values[]] | first // "unplaced"')"
+[[ "${volume}" == "${node}" ]] || { echo "::error::notes' volume was made again on ${volume}, not on --node ${node}"; exit 1; }
+echo "notes: ${url} backed up, then restored deleted, and with its node gone onto ${node}" \
+  | tee -a "${GITHUB_STEP_SUMMARY}"
+}
+
+step_etcd() {
+# k3s snapshots every 12 h; the drill needs a copy now.
+backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+# The save subcommand does not read the server's flags; give it the same snapshot dir.
+node="k3d-${E2E_ENV}-server-0"
+# The k3s role makes this folder on a real node.
+docker exec "${node}" mkdir -p "${backup_path}/etcd-snapshots"
+docker exec "${node}" k3s etcd-snapshot save --name e2e --etcd-snapshot-dir "${backup_path}/etcd-snapshots" \
+  || { docker logs --tail 40 "${node}" 2>&1 | grep -i snapshot; exit 1; }
+docker exec "${node}" ls -l "${backup_path}/etcd-snapshots"
+# The repository is new here: a scheduled run (:15) beside this one would race its restic init
+# (core/platform/backups/CONTRACT.md, Limits). Suspend the schedule and let a started run finish.
+kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":true}}'
+for i in $(seq 1 60); do
+  [ -z "$(kubectl -n platform-backups get cronjob etcd-snapshots -o jsonpath='{.status.active}')" ] && break
+  [ "$i" -lt 60 ] || { echo "::error::a scheduled etcd-snapshots run is still active after 10 minutes"; exit 1; }
+  sleep 10
+done
+kubectl -n platform-backups create job etcd-snapshots-e2e --from=cronjob/etcd-snapshots
+kubectl -n platform-backups wait --for=condition=complete job/etcd-snapshots-e2e --timeout=10m \
+  || { kubectl -n platform-backups logs job/etcd-snapshots-e2e --all-containers --tail 50 || true; exit 1; }
+kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":false}}'
+}
+
+step_offsite_copy() {
+# A scheduled run beside this one would race its restic init, as the etcd copy's would: suspend the schedule.
+kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":true}}'
+for i in $(seq 1 60); do
+  [ -z "$(kubectl -n platform-backups get cronjob restic-offsite -o jsonpath='{.status.active}')" ] && break
+  [ "$i" -lt 60 ] || { echo "::error::a scheduled restic-offsite run is still active after 10 minutes"; exit 1; }
+  sleep 10
+done
+kubectl -n platform-backups create job restic-offsite-e2e --from=cronjob/restic-offsite
+kubectl -n platform-backups wait --for=condition=complete job/restic-offsite-e2e --timeout=10m \
+  || { kubectl -n platform-backups logs job/restic-offsite-e2e --tail 50 || true; exit 1; }
+kubectl -n platform-backups patch cronjob restic-offsite --type merge -p '{"spec":{"suspend":false}}'
+kubectl -n platform-backups logs job/restic-offsite-e2e | tee -a "${GITHUB_STEP_SUMMARY}"
+kubectl -n "${OFFSITE_NAMESPACE}" port-forward "service/${OFFSITE_SERVICE}" "18000:${OFFSITE_PORT}" >/dev/null 2>&1 &
+forward=$!
+trap 'kill "${forward}" 2>/dev/null || true' EXIT
+for attempt in $(seq 1 30); do
+  curl -s -o /dev/null --max-time 2 http://127.0.0.1:18000/ && break
+  [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
+  sleep 1
+done
+# notes' repository at the same path on the target as on the apps server.
+repository="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
+export RESTIC_REPOSITORY="rest:http://127.0.0.1:18000/${repository#rest:http://*/}"
+RESTIC_PASSWORD="$(kubectl -n app-notes get secret restic-data -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d)"
+export RESTIC_PASSWORD
+file="$(restic ls latest --json | jq -r 'select((.type? // "") == "file" and ((.path? // "") | endswith("/e2e-restore.txt"))) | .path')"
+[[ -n "${file}" && "$(restic dump latest "${file}")" == "${E2E_MARKER}" ]] \
+  || { echo "::error::notes' e2e-restore.txt does not read back from the off-host copy"; exit 1; }
+echo "off-host copy: notes' ${file} reads back from ${repository#rest:http://*/}'s copy" | tee -a "${GITHUB_STEP_SUMMARY}"
+}
+
+step_rebuild() {
+env_dir="envs/${E2E_ENV}"
+backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+# The repositories restore --all selects.
+repos="host-etcd-snapshots $(kubectl get pvc -A -o json | .venv/bin/python -c 'import json, sys
+from jarvis.backups.restore import eligible
+for claim in json.load(sys.stdin)["items"]:
+    if eligible(claim):
+        print("ns-" + claim["metadata"]["namespace"] + "/pvc-" + claim["metadata"]["name"])' | sort | paste -sd' ')"
+k3d cluster delete "${E2E_ENV}"
+sudo find "${backup_path:?}" -mindepth 1 -delete
+[[ -z "$(sudo ls -A "${backup_path}")" ]]
+ci/e2e/cluster create
+kubectl create namespace "${OFFSITE_NAMESPACE}"
+kubectl apply -f "${RUNNER_TEMP}/offsite-target.yaml"
+kubectl -n "${OFFSITE_NAMESPACE}" rollout status "deployment/${OFFSITE_SERVICE}" --timeout=5m
+kubectl -n "${OFFSITE_NAMESPACE}" port-forward "service/${OFFSITE_SERVICE}" "18000:${OFFSITE_PORT}" >/dev/null 2>&1 &
+forward=$!
+trap 'kill "${forward}" 2>/dev/null || true' EXIT
+for attempt in $(seq 1 30); do
+  curl -s -o /dev/null --max-time 2 http://127.0.0.1:18000/ && break
+  [ "${attempt}" -lt 30 ] || { echo "::error::no port-forward to the off-host target"; exit 1; }
+  sleep 1
+done
+# Its step 1, with this checkout's sops.
+umask 077
+sealed() { SOPS_AGE_KEY_FILE="${RUNNER_TEMP}/age/keys.txt" "$(mise which sops)" -d --extract "[\"stringData\"][\"$2\"]" "${env_dir}/secrets/$1"; }
+sealed backups-restic.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-local"
+sealed backups-offsite.sops.yaml RESTIC_PASSWORD > "${RUNNER_TEMP}/password-off-host"
+# Its <target>, through the port-forward.
+target="$(sealed backups-offsite.sops.yaml RESTIC_REPOSITORY)"
+target="rest:http://127.0.0.1:18000/${target#rest:http://*/}"
+# Its step 2; an app's repository has its own password.
+restic="$(mise which restic)"
+for repo in ${repos}; do
+  local_password="${RUNNER_TEMP}/password-local" off_host_password="${RUNNER_TEMP}/password-off-host"
+  if [[ "${repo}" == ns-app-* ]]; then
+    app="${repo#ns-app-}"
+    app="${app%%/*}"
+    sealed "app-${app}/backups-restic-app-${app}.sops.yaml" RESTIC_PASSWORD > "${RUNNER_TEMP}/password-app"
+    local_password="${RUNNER_TEMP}/password-app" off_host_password="${RUNNER_TEMP}/password-app"
+  fi
+  sudo "${restic}" --repo "${backup_path}/restic/${repo}" init --from-repo "${target}${repo}" --copy-chunker-params \
+    --password-file "${local_password}" --from-password-file "${off_host_password}"
+  sudo "${restic}" --repo "${backup_path}/restic/${repo}" copy --from-repo "${target}${repo}" \
+    --password-file "${local_password}" --from-password-file "${off_host_password}"
+done
+rm -f "${RUNNER_TEMP}"/password-*
+echo "copied back from the off-host copy: ${repos}" | tee -a "${GITHUB_STEP_SUMMARY}"
+ci/e2e/cluster bootstrap
+held="$(kubectl -n kube-system get configmap backup-rebuild-hold -o jsonpath='{.data.repos}')"
+echo "rebuild hold: ${held//$'\n'/ }" | tee -a "${GITHUB_STEP_SUMMARY}"
+grep -qx 'ns-app-notes/pvc-data' <<<"${held}" || { echo "::error::the rebuild hold does not hold notes' repository"; exit 1; }
+ci/e2e/cluster wait
+# restore --all needs each held repository's claim.
+kubectl -n flux-system wait --for=create kustomization/app-notes --timeout=10m
+kubectl -n flux-system wait --for=condition=Ready kustomization/app-notes --timeout=10m
+kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=10m
+kubectl -n app-notes wait --for=create replicationsource/data --timeout=5m
+state="$(kubectl -n app-notes get replicationsource data -o jsonpath='{.spec.paused}/{.status.lastSyncTime}')"
+[[ "${state}" == "true/" ]] \
+  || { echo "::error::under the rebuild hold, notes' source reads paused/lastSyncTime '${state}', not 'true/'"; exit 1; }
+.venv/bin/jarvis --env "${E2E_ENV}" restore --all
+url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
+for attempt in $(seq 1 30); do
+  [[ "$(curl -sS --cacert "${env_dir}/ca.crt" --max-time 20 "${url}" || true)" == "${E2E_MARKER}" ]] && break
+  [ "${attempt}" -lt 30 ] || { echo "::error::${url} did not come back after the rebuild"; exit 1; }
+  sleep 5
+done
+for attempt in $(seq 1 60); do
+  [[ -n "$(kubectl -n app-notes get replicationsource data -o jsonpath='{.status.lastSyncTime}' 2>/dev/null)" ]] && break
+  [ "${attempt}" -lt 60 ] || { kubectl -n app-notes describe replicationsource data || true; exit 1; }
+  sleep 10
+done
+.venv/bin/jarvis --env "${E2E_ENV}" verify
+echo "rebuilt: ${url} came back from notes' repository, which backs up again" | tee -a "${GITHUB_STEP_SUMMARY}"
+}
+
+case "${1:-}" in
+  offsite-target) step_offsite_target ;;
+  app-backup) step_app_backup ;;
+  app-restore) step_app_restore ;;
+  etcd) step_etcd ;;
+  offsite-copy) step_offsite_copy ;;
+  rebuild) step_rebuild ;;
+  *) echo "usage: ci/e2e/backups offsite-target|app-backup|app-restore|etcd|offsite-copy|rebuild" >&2; exit 2 ;;
+esac

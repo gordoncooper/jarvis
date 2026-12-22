@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from typing import Any
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 POLL_INTERVAL_SECONDS = 300
 STATS_INTERVAL_SECONDS = 15
+STATS_HISTORY_SECONDS = 300
 REFRESH_COOLDOWN_SECONDS = 30.0
 KUBELET_PORT = 10250
 
@@ -224,6 +226,8 @@ class ClusterState:
 
         self._cluster_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._stats_pack: tuple[bytes, bytes, str] = (b"", b"", "")
+        self._stats_history: deque[dict[str, Any]] = deque(maxlen=STATS_HISTORY_SECONDS // self.stats_interval)
+        self._stats_history_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._fetched_at = ""
         self._last_attempt_mono: float | None = None
         self._last_success_mono: float | None = None
@@ -371,7 +375,12 @@ class ClusterState:
         }
         packed = _pack(sample)
         with self._lock:
+            self._stats_history.append(sample)
+            history_samples = list(self._stats_history)
             self._stats_pack = packed
+        history_packed = _pack({"intervalSeconds": self.stats_interval, "samples": history_samples})
+        with self._lock:
+            self._stats_history_pack = history_packed
         return sample
 
     def cluster_pack(self) -> tuple[bytes, bytes, str]:
@@ -381,6 +390,10 @@ class ClusterState:
     def stats_pack(self) -> tuple[bytes, bytes, str]:
         with self._lock:
             return self._stats_pack
+
+    def stats_history_pack(self) -> tuple[bytes, bytes, str]:
+        with self._lock:
+            return self._stats_history_pack
 
     def health(self) -> tuple[bool, dict[str, Any]]:
         with self._lock:
@@ -452,6 +465,9 @@ def make_handler(state: ClusterState) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/stats":
                 self._serve_pack(state.stats_pack())
+                return
+            if path == "/stats/history":
+                self._serve_pack(state.stats_history_pack())
                 return
             self._send_bytes(HTTPStatus.NOT_FOUND, b'{"error":"not found"}', "application/json")
 

@@ -112,9 +112,8 @@ def _seal(root: Path, env: str, name: str, namespace: str, data: dict[str, str])
 
 
 def _mint(root: Path, env: str) -> None:
-    import importlib
+    from jarvis.secrets import mint
 
-    mint = importlib.import_module("jarvis.secrets.mint")
     previous = mint.REPO_ROOT, mint._repo_root
     mint.REPO_ROOT, mint._repo_root = root, lambda: root
     try:

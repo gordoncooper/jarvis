@@ -21,7 +21,7 @@ What each env under `envs/<env>/` may set. Run from an instance repository, the 
 | `pod_cidr` and `service_cidr` are CIDRs | env-schema |
 | An `ssh://` root's host is among `flux_known_hosts` (by default GitHub's key) | env-schema |
 | Across hosts: exactly one `control_plane` and one `backup` host, at least one `edge` host | env-schema, and `jarvis init` before it writes |
-| Each feature in `switches.yaml` is one core knows: a row of `jarvis/features.py` whose folder holds a `kustomization.yaml` | env-schema, and the render refuses before it writes |
+| Each feature in `switches.yaml` is one core knows: a row of `jarvis/features/__init__.py` whose folder holds a `kustomization.yaml` | env-schema, and the render refuses before it writes |
 | Each listed feature's settings file holds to its schema, and its own rules (App DNS: `service_cidr` of /22 or larger) | env-schema |
 | An unlisted feature's settings hold nothing that needs it on (app hosting: no app under `apps`) | env-schema, render |
 | Hosted apps: each app at its pinned tag, its grants, `lan_cidrs` and its backup credential are app hosting's rules, in its Expects ([app-hosting](../core/feature/app-hosting/CONTRACT.md#expects)) | env-schema, render |

@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import sample
@@ -17,6 +18,7 @@ from ansible_role_proof import (
     K3S_ROLE_DIR,
     K3S_ROLE_TEMPLATES,
     LOCALHOST,
+    Run,
     ansible_render_template,
     changed,
     failed_task,
@@ -35,7 +37,7 @@ from conftest import require_cli
 _CONFIGS = ("config.yaml.j2", "agent-config.yaml.j2")
 
 
-def _render_configs(tmp_path: Path, hosts: dict[str, dict], **env: object) -> subprocess.CompletedProcess[str]:
+def _render_configs(tmp_path: Path, hosts: dict[str, dict], **env: Any) -> Run:
     """Each host's server and agent configs and ssh user as jarvis site renders them for the sample env, env's keys over it: tmp_path/<host>-<file>."""
     require_cli("ansible-playbook")
     inventory = tmp_path / "hosts.yml"
@@ -228,7 +230,7 @@ def test_private_data_directories_are_mode_0700(tmp_path: Path) -> None:
 _SERVICE = {"server": "k3s", "agent": "k3s-agent"}
 
 
-def _service_unit(tmp_path: Path, mode: str, *flags: str) -> subprocess.CompletedProcess[str]:
+def _service_unit(tmp_path: Path, mode: str, *flags: str) -> Run:
     """Run service-unit.yml in mode on tmp_path/systemd's unit files and the fake systemctl in tmp_path/bin."""
     extra = {"k3s_mode": mode, "k3s_service_name": _SERVICE[mode], "k3s_unit_dir": str(tmp_path / "systemd"),
              "local_path_data": "/srv/local-path", "backup_path": "/srv/backup"}
@@ -307,7 +309,7 @@ def _tokens(tmp_path: Path, sealed: str = _SERVER_TOKEN, node: str | None = None
     return {"k3s_token_file": str(sealed_file), "sops_age_key_file": str(tmp_path / ".age" / "keys.txt"), "k3s_data_dir": str(tmp_path / "k3s")}
 
 
-def _read_tokens(tmp_path: Path, tokens: dict[str, str], mode: str = "server") -> subprocess.CompletedProcess[str]:
+def _read_tokens(tmp_path: Path, tokens: dict[str, str], mode: str = "server") -> Run:
     """Run token.yml on a control-plane host, then the server config it feeds; the tokens it read go to tmp_path/facts.json."""
     require_cli("ansible-playbook")
     inventory = tmp_path / "hosts.yml"
@@ -393,7 +395,7 @@ _FRESH = ("Refuse a sealed secure-form server token on a server with no token fi
           " (see docs/backups.md, Rebuild a dead node).")
 
 
-def _refused(run: subprocess.CompletedProcess[str], task: str, message: str) -> bool:
+def _refused(run: Run, task: str, message: str) -> bool:
     """Whether run stopped at task with a message starting with message (_DIFFERS omits the runbook's path, which select-tests would read as naming core's backups folder)."""
     found = failed_task(run)
     return found is not None and found[0] == task and found[1].startswith(message)
@@ -421,7 +423,7 @@ def test_server_refuses_a_sealed_token_that_differs_from_the_node(
 
 
 def _server_role(tmp_path: Path, *, running: bool, node: str | None = None, installed: str = "v0.0.0+k3s1",
-                 pinned: str = "v0.0.0+k3s1") -> tuple[subprocess.CompletedProcess[str], Path]:
+                 pinned: str = "v0.0.0+k3s1") -> tuple[Run, Path]:
     """Run the opening play's guard (refuse.yml) and the whole role as a check-mode server on tmp paths; return the run and systemctl's log."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin", running=running)
@@ -453,7 +455,7 @@ def test_a_token_mismatch_stops_the_role_before_its_config(tmp_path: Path) -> No
     assert not [value for value in (_NODE_PASSPHRASE, _SERVER_TOKEN, _AGENT_TOKEN) if value in run.output], run.output
 
 
-def _would_run(run: subprocess.CompletedProcess[str], task: str) -> list[str] | None:
+def _would_run(run: Run, task: str) -> list[str] | None:
     """The argv a named command task would have run in a check-mode json=True run; None when its condition was false."""
     [result] = [result for play in run.json["plays"] for each in play["tasks"] for result in each["hosts"].values()
                 if each["task"]["name"].split(" : ", 1)[-1] == task]  # fmt: skip

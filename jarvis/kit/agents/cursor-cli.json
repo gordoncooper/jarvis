@@ -61,7 +61,7 @@
       "Shell(*:*jarvis.node.*)",
       "Shell(*:*jarvis.backups.drill*)",
       "Shell(*:*jarvis.backups.restore*)",
-      "Shell(*:*jarvis.apps.remove*)",
+      "Shell(*:*jarvis.features.app_hosting.remove*)",
       "Shell(*:*jarvis.secrets.mint*)",
       "Shell(*:*jarvis.verify.run*)",
       "Shell(*:*jarvis.describe.run*)",

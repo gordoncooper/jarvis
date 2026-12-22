@@ -4,9 +4,11 @@
   ci/quickstart/script --vars <file> [--until <text>] > quickstart.sh
 
 The script is the doc's ```bash blocks, in order, as written, with two changes:
-- the "Your choices" block is replaced by --vars, which must set exactly the variables it sets;
+- the first block, the reader's choices, is replaced by --vars, which must set exactly the variables it sets;
 - each `jarvis node prep` line reads its answers from "$QUICKSTART_ANSWERS", in the order the
   doc lists them.
+A comment in any block is an error: the reader pastes the blocks into a terminal, and macOS's, an
+interactive zsh, takes # as a word.
 --until stops before the first block that holds that text (the macOS job stops before the node).
 Standard library only: it runs before any install.
 """
@@ -19,9 +21,9 @@ import sys
 from pathlib import Path
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "quickstart.md"
-CHOICES = "# Your choices"
 _BLOCK = re.compile(r"^```bash\n(.*?)^```$", re.S | re.M)
 _ASSIGN = re.compile(r"^([A-Z_][A-Z0-9_]*)=", re.M)
+_COMMENT = re.compile(r"^(?:.*[ \t])?#.*", re.M)
 
 
 class QuickstartError(Exception):
@@ -38,8 +40,10 @@ def names(block: str) -> list[str]:
 
 def script(text: str, choices: str, *, until: str | None = None) -> str:
     found = blocks(text)
-    if not found or not found[0].startswith(CHOICES):
-        raise QuickstartError(f"the doc's first bash block must start with {CHOICES!r}")
+    if not found:
+        raise QuickstartError("the doc has no bash block")
+    if comment := _COMMENT.search("".join(found)):
+        raise QuickstartError(f"a comment in a bash block, which an interactive zsh doesn't skip; put it in the text above: {comment.group()}")
     if sorted(names(choices)) != sorted(names(found[0])):
         raise QuickstartError(f"--vars sets {sorted(names(choices))}; the doc's choices are {sorted(names(found[0]))}")
     lines = ["set -euxo pipefail", choices.rstrip("\n")]

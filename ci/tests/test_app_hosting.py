@@ -14,9 +14,13 @@ import sample
 import yaml
 
 from jarvis import features as _features
-from jarvis.apps import values as _apps
 from jarvis.checks.flux_build import env_tree
+from jarvis.env import runtime
 from jarvis.env import switches as _switches
+from jarvis.features.app_hosting import network as _network
+from jarvis.features.app_hosting import problems as _problems
+from jarvis.features.app_hosting import render as _render
+from jarvis.features.app_hosting import values as _apps
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
 from support import REPO_ROOT, copy_sample, flux_envsubst, no_match, sample_root, yaml_docs
@@ -207,8 +211,8 @@ _FEATURE = {"app-hosting": {"rest": {"service": "restic-apps", "port": 8000, "pr
 _FEATURE_OBJECTS = {"app-hosting": [_service("restic-apps", "platform-backups", {"app": "rest"}, 8000, "http")]}
 
 
-def _resolver(objects: dict = _OBJECTS, provides: dict | None = None) -> _apps.Providers:
-    return _apps.Providers({"web": _WEB, "db": _DB}, lambda app: objects.get(app, []), provides or {},
+def _resolver(objects: dict = _OBJECTS, provides: dict | None = None) -> _network.Providers:
+    return _network.Providers({"web": _WEB, "db": _DB}, lambda app: objects.get(app, []), provides or {},
                            lambda feature: _FEATURE_OBJECTS.get(feature, []))
 
 
@@ -246,7 +250,7 @@ def _grants(**grants: list[str]) -> dict:
 )  # fmt: skip
 def test_lan_ports_and_needs_open_only_a_service_that_exists(data: dict, objects: dict, provides: dict | None, problem: str) -> None:
     """A lan-port or provide line fails unless it opens a Service that exists, under a name and number free for it."""
-    assert _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver(objects, provides))[1] == [problem]
+    assert _network.resolve(data, {"web": _WEB, "db": _DB}, _resolver(objects, provides))[1] == [problem]
 
 
 # Cluster ranges outside RFC 1918, so the internet allow's exclusion of them is seen.
@@ -258,7 +262,7 @@ _LAN_NEEDS = ["provide nas 10.200.0.10/32 445/TCP", "provide nas 10.200.0.10/32 
 
 
 def _allow(name: str, rules: list[dict], origin: str | None = None) -> dict:
-    meta = {"name": name, "namespace": "app-web", **({"annotations": {_apps.COPIED_FROM: origin}} if origin else {})}
+    meta = {"name": name, "namespace": "app-web", **({"annotations": {_network.COPIED_FROM: origin}} if origin else {})}
     return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta,
             "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": rules}}  # fmt: skip
 
@@ -274,11 +278,11 @@ _DB_APP = _allow("env-need-db", [{"to": [{"namespaceSelector": {"matchLabels": {
 _LAN_HTTPS = [
     {"apiVersion": "v1", "kind": "Service",
      "metadata": {"name": "lan-https", "namespace": "app-web", "annotations": {"coredns.io/hostname": "web.apps.lab.example",
-                                                                                 _apps.COPIED_FROM: "app-web/web:8443/TCP"}},
+                                                                                 _network.COPIED_FROM: "app-web/web:8443/TCP"}},
      "spec": {"type": "LoadBalancer", "allocateLoadBalancerNodePorts": False, "selector": {"app": "web"},
               "ports": [{"name": "https", "port": 8443, "targetPort": "https", "protocol": "TCP"}]}},
     {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-     "metadata": {"name": "lan-https", "namespace": "app-web", "annotations": {_apps.COPIED_FROM: "app-web/web:8443/TCP"}},
+     "metadata": {"name": "lan-https", "namespace": "app-web", "annotations": {_network.COPIED_FROM: "app-web/web:8443/TCP"}},
      "spec": {"podSelector": {"matchLabels": {"app": "web"}}, "policyTypes": ["Ingress"],
               "ingress": [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": "https", "protocol": "TCP"}]}]}},
 ]  # fmt: skip
@@ -304,21 +308,23 @@ _BACKUPS = {"kind": "NetworkPolicy", "metadata": {"name": "env-backups"}}
 def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, backups: dict | None, expected: list[dict]) -> None:
     """render opens what each grant asks and nothing else; the whole LAN never opens with no ranges to name."""
     data = _grants(web=grants)
-    opened = _apps.resolve(data, {"web": _WEB, "db": _DB}, _resolver())[0]
-    assert _apps.network_documents("web", grants, _RANGES, settings, backups, opened["web"]) == expected
+    opened = _network.resolve(data, {"web": _WEB, "db": _DB}, _resolver())[0]
+    assert _network.network_documents("web", grants, _RANGES, settings, backups, opened["web"]) == expected
 
 
 def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> None:
     """A provided need lets the caller in at the provider, and a deploy/ app reads its address and each LAN port's number."""
     grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.10/32 445/TCP", "lan-port https 8443"]
     resolver = _resolver(_OBJECTS, _FEATURE)
-    assert _apps.caller_allow("web", "db", resolver.port("db", "sql")) == {
+    sql = resolver.port("db", "sql")
+    assert isinstance(sql, _network.Port), sql
+    assert _network.caller_allow("web", "db", sql) == {
         "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-        "metadata": {"name": "env-from-web-db", "namespace": "app-db", "annotations": {_apps.COPIED_FROM: "app-db/db:5432/TCP"}},
+        "metadata": {"name": "env-from-web-db", "namespace": "app-db", "annotations": {_network.COPIED_FROM: "app-db/db:5432/TCP"}},
         "spec": {"podSelector": {"matchLabels": {"app": "db"}}, "policyTypes": ["Ingress"],
                  "ingress": [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-web"}}}],
                               "ports": [{"port": 5432, "protocol": "TCP"}]}]}}  # fmt: skip
-    assert _apps.variables(grants, resolver) == {"lan_port_https": "8443", "need_back_up": "restic-apps.platform-backups.svc.cluster.local:8000",
+    assert _network.variables(grants, resolver) == {"lan_port_https": "8443", "need_back_up": "restic-apps.platform-backups.svc.cluster.local:8000",
                                                  "need_db": "db.app-db.svc.cluster.local:5432"}  # fmt: skip
 
 
@@ -327,7 +333,7 @@ def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, mon
     monkeypatch.setitem(_features.ROWS, "app-hosting", dataclasses.replace(_features.ROWS["app-hosting"], provides=_FEATURE["app-hosting"]))
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     _edit(env_dir / _apps.APPS_VALUES, "provide files notes:http", "provide files app-hosting:rest")
-    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    files = _render.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
     docs = {app: list(yaml.safe_load_all(files[f"apps/{app}/network.yaml"])) for app in ("hello-web", "notes")}
     rest = next(doc["spec"] for doc in _features.objects("app-hosting") if doc["kind"] == "Service" and doc["metadata"]["name"] == "restic-apps")
     pods, port = {"matchLabels": rest["selector"]}, [{"port": rest["ports"][0]["targetPort"], "protocol": "TCP"}]
@@ -351,19 +357,18 @@ def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
     """The features stage gives network-hold another address than k3s's cluster DNS, service_cidr's tenth, which kubelet hands pods."""
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     cluster_vars = {**yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")), "service_cidr": "10.96.0.0/12"}
-    assert _apps.rendered(env_dir, cluster_vars).substitute == {"cluster_dns_ip": "10.96.0.10"}
+    assert _render.rendered(env_dir, cluster_vars).substitute == {"cluster_dns_ip": "10.96.0.10"}
 
 
 @pytest.mark.parametrize("entry", ["model", "model-big"])
 def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -> None:
-    """A copy's App keeps its folder's name, more than the App is renamed, a copy reads another folder, a source follows its tag past
-    the commit render read, or an app gets an empty nameSuffix, which Flux's schema refuses."""
+    """A copy's App keeps its folder's name, something else is renamed, a copy reads another folder, a source follows its tag past the rendered commit, or an app gets an empty nameSuffix, which Flux refuses."""
     from jarvis.checks import flux_build
     from support import _kustomize_build
 
     data = {entry: {"app": "model", "version": "v0.1.0"}}
     shutil.copytree(REPO_ROOT / "core" / "feature" / "app-hosting", tmp_path / "core" / "feature" / "app-hosting")
-    for rel, text in _apps.app_files("env-00", entry, True, [], [], entry.removeprefix("model")).items():
+    for rel, text in _render.app_files("env-00", entry, True, [], [], entry.removeprefix("model")).items():
         (tmp_path / "envs" / "env-00" / "flux" / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "envs" / "env-00" / "flux" / rel).write_text(text, encoding="utf-8")
     built = yaml.safe_load_all(_kustomize_build(f"envs/env-00/flux/apps/{entry}", root=tmp_path))
@@ -387,9 +392,9 @@ def test_a_chart_copys_release_keeps_its_folders_name() -> None:
     """A chart copy's Helm release takes the copy's name, so its objects' names would no longer match its file's services."""
     data = {"wiki-two": {"app": "wiki", "version": "v0.1.0"}}
     chart = {"url": "oci://example.invalid/wiki", "version": "1.0.0"}
-    files = _apps.render("env-00", data, {**_RANGES, "dns_suffix": "env-00.example"}, {"repository": "https://example.invalid/apps"},
+    files = _render.render("env-00", data, {**_RANGES, "dns_suffix": "env-00.example"}, {"repository": "https://example.invalid/apps"},
                          {"wiki-two": {"chart": chart, "volumes": []}}, {}, _resolver())
-    release = next(doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL]) if doc["kind"] == "HelmRelease")
+    release = next(doc for doc in yaml.safe_load_all(files[_render.GENERATED_REL]) if doc["kind"] == "HelmRelease")
     assert (release["metadata"]["name"], release["spec"]["releaseName"], release["spec"]["targetNamespace"]) == ("app-wiki-two", "wiki", "app-wiki-two")
 
 
@@ -406,8 +411,8 @@ def test_render_pins_each_source_to_the_commit_its_tag_names(tmp_path: Path, mon
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
     values["apps"]["hello-web-two"] = {**values["apps"]["hello-web"], "app": "hello-web"}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
-    wirings = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL]) if doc["kind"] == "Kustomization"}
+    files = _render.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    wirings = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(files[_render.GENERATED_REL]) if doc["kind"] == "Kustomization"}
     assert {name: wirings[f"app-{name}-wiring"]["spec"]["postBuild"]["substitute"]["app_commit"] for name in ("hello-web", "hello-web-two")} == {
         "hello-web": tagged, "hello-web-two": tagged}
 
@@ -416,14 +421,13 @@ _DIGEST = "sha256:" + "a" * 64
 
 
 def test_render_writes_a_charts_digest_its_variables_and_an_apps_own_secrets() -> None:
-    """A chart's source loses its digest, its values keep a variable the app reads, or lose a literal one; or an app's own sealed
-    Secret is applied by no wiring, or by another app's, or decrypted by one with none."""
+    """A chart's source loses its digest, its values keep an app's variable or lose a literal one, an app's own sealed Secret isn't in its wiring alone, or a wiring with none decrypts."""
     chart = {"url": "oci://example.invalid/web", "version": "1.0.0", "digest": _DIGEST,
              "values": {"db": "${need_db}", "host": "${app_host}", "literal": "$${HOME}", "unset": "${need_nas:=none}"}}
     data = {"web": {"version": "v0.1.0", "grants": ["provide db db:sql"], "values": {"env": "${app_host}"}}, "db": {"version": "v0.1.0"}}
-    files = _apps.render("env-00", data, _RANGES, {"repository": "https://example.invalid/apps"}, {"web": {**_WEB, "chart": chart}, "db": _DB},
+    files = _render.render("env-00", data, _RANGES, {"repository": "https://example.invalid/apps"}, {"web": {**_WEB, "chart": chart}, "db": _DB},
                          {}, _resolver(), {"web": "c1", "db": "c2"}, {"web": ["web-keys.sops.yaml"], "db": []})
-    docs = {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(files[_apps.GENERATED_REL])}
+    docs = {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(files[_render.GENERATED_REL])}
     assert docs[("OCIRepository", "app-web")]["spec"]["ref"] == {"tag": "1.0.0", "digest": _DIGEST}
     assert yaml.safe_load(docs[("ConfigMap", "app-web-values")]["data"]["values.yaml"]) == {
         "db": "db.app-db.svc.cluster.local:5432", "host": "web.apps.lab.example", "literal": "${HOME}", "unset": "none"}
@@ -436,8 +440,7 @@ def test_render_writes_a_charts_digest_its_variables_and_an_apps_own_secrets() -
 
 
 def test_an_apps_own_sealed_secrets_are_its_wirings_but_for_its_backup_credential(tmp_path: Path) -> None:
-    """Render lists the app's backup credential in its wiring (backups register it), or leaves its other sealed files out, or reads
-    a copy's from its folder's."""
+    """Render lists an app's backup credential in its wiring (backups register it), leaves its other sealed files out, or reads a copy's from its folder's."""
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     (env_dir / "secrets" / "app-notes" / "notes-keys.sops.yaml").write_text("kind: Secret\n", encoding="utf-8")
     assert (env_dir / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").is_file()
@@ -449,7 +452,7 @@ def test_an_apps_own_sealed_secrets_are_its_wirings_but_for_its_backup_credentia
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
     values["apps"]["notes-two"] = {**values["apps"]["notes"], "app": "notes"}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-    files = _apps.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    files = _render.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
     assert {app: [item for item in yaml.safe_load(files[f"apps/{app}/kustomization.yaml"])["resources"] if item.endswith(".sops.yaml")]
             for app in ("notes", "notes-two")} == {"notes": ["../../../secrets/app-notes/notes-keys.sops.yaml"],
                                                    "notes-two": ["../../../secrets/app-notes-two/two-keys.sops.yaml"]}
@@ -476,7 +479,7 @@ _TEMPLATE = {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate"
 def test_render_sizes_each_app_and_its_gpu(entry: dict, spec: dict, cap: tuple[str, str], floor: str | None) -> None:
     """An app's quota isn't its entry's, else its file's, else core's default; or its claim template's floor isn't its grant's, else its file's."""
     data = {"model": {"version": "v0.1.0", **entry}}
-    quota, *template = _apps.resources_documents(data, "model", spec)
+    quota, *template = _render.resources_documents(data, "model", spec)
     cpu, memory = cap
     assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {"hard": {
         "limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory, "services.nodeports": "0"}}}
@@ -518,7 +521,7 @@ def test_an_app_asking_above_the_default_needs_its_entrys_resources(entry: dict,
 def test_a_gpu_grant_holds_its_floor_and_node_to_the_app_and_inventory(grant: str, ask: dict, errors: list[str], warnings: list[str]) -> None:
     """A floor below the app's own, or a node the inventory lacks, passes; a node without the gpu role goes unwarned."""
     nodes = {"node1": ["workers"], "node3": ["gpu"]}
-    assert env_schema._gpu_problems({"gpu": ask}, [grant], nodes) == (errors, warnings)
+    assert _problems._gpu_problems({"gpu": ask}, [grant], nodes) == (errors, warnings)
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
@@ -551,9 +554,7 @@ def test_the_gpu_grant_is_one_claim_in_the_namespaces_quota(grants: list[str], d
 
 
 def test_no_role_core_defines_updates_a_namespace() -> None:
-    """A role from core/flux, core/platform/kyverno or core/feature/app-hosting lets its holder update a Namespace, where an
-    app's grants live (a subresource's update writes its metadata too), mint a service account's token, or grant itself
-    more, or a binding names a role core doesn't define but flux-platform's own."""
+    """A role core defines lets its holder update a Namespace, where an app's grants live, mint a service account's token or grant itself more, or a binding names a role core doesn't define but flux-platform's own."""
     tree = env_tree(sample_root(*sample.ALL_FEATURES), "envs/env-00/flux")
     docs = tree.env_docs + [doc for path in tree.paths for doc in path.docs]
     roles = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs if doc["kind"] in ("ClusterRole", "Role")}
@@ -563,6 +564,7 @@ def test_no_role_core_defines_updates_a_namespace() -> None:
                     and {"*", *verbs} & set(rule.get("verbs") or []))
 
     rbac = {"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
+    # An update of a subresource writes its object's metadata too, where the grants are.
     granting = [key for key, role in roles.items() if role.get("aggregationRule") or any(
         reaches(rule, {""}, {"namespaces", "namespaces/status", "namespaces/finalize", "*/status", "*/finalize"}, {"update", "patch"})
         or reaches(rule, {""}, {"serviceaccounts/token"}, {"create"})
@@ -697,7 +699,7 @@ _SSH = f"envs/env-00/values/apps.yaml: repository: {no_match('ssh://git@example.
 def test_an_env_that_lists_an_app_names_its_https_apps_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                   change: dict, problems: list[str], refusal: str) -> None:
     """An env that lists an app passes without an https apps repository, or the checkout fetches before refusing."""
-    from jarvis.apps import checkout
+    from jarvis.features.app_hosting import checkout
 
     monkeypatch.delenv("APPS_REPO", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -733,7 +735,7 @@ def test_lan_ranges_stay_private_and_clear_of_the_cluster(tmp_path: Path, lan_ci
     env_dir = instance / "envs" / "env-00"
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
     (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump({"lan_cidrs": lan_cidrs}), encoding="utf-8")
-    assert env_schema.apps_problems(env_dir, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
+    assert _problems.apps_problems(env_dir, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
 
 
 def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -778,10 +780,10 @@ def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node
                        "gpu-demo-small": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu 8G wk-9"]}}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    _apps.warn.cache_clear()
+    runtime.warn.cache_clear()
     capsys.readouterr()
     where = "envs/env-00/values/apps.yaml"
-    assert env_schema.apps_problems(env_dir, cluster_vars) == [
+    assert _problems.apps_problems(env_dir, cluster_vars) == [
         f"{where}: gpu-demo-small v0.3.1: grants: gpu 8G: below the app's own floor, 16G; grant gpu 16G or more",
         f"{where}: gpu-demo-small v0.3.1: grants: gpu wk-9: no node wk-9 in the inventory; name a host in inventory/hosts.yml"]
     assert capsys.readouterr().err == (
@@ -839,8 +841,8 @@ def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytes
     values["apps"][app] = {"version": "v0.3.1", **({"grants": grants} if grants else {})}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    _apps.warn.cache_clear()
+    runtime.warn.cache_clear()
     capsys.readouterr()
-    assert env_schema.apps_problems(env_dir, cluster_vars) == errors
-    assert env_schema.apps_problems(env_dir, cluster_vars) == errors
+    assert _problems.apps_problems(env_dir, cluster_vars) == errors
+    assert _problems.apps_problems(env_dir, cluster_vars) == errors
     assert capsys.readouterr().err == warned

@@ -31,42 +31,47 @@ def _ansible_env(env: Mapping[str, str | None] | None = None) -> dict[str, str]:
     return {key: value for key, value in full.items() if value is not None}
 
 
-def playbook(
-    *args: object, env: Mapping[str, str | None] | None = None, json: bool = False
-) -> subprocess.CompletedProcess[str]:
-    """ansible-playbook from the Ansible directory with become off; env goes over os.environ (None unsets), and
-    json=True parses the json callback's document into .json. .output is then JSON: escaped values, no banners."""
+class Run(subprocess.CompletedProcess[str]):
+    """An ansible-playbook run: .output is its stdout and stderr, .json the json callback's document where asked for."""
+
+    output: str
+    json: dict
+
+
+def playbook(*args: object, env: Mapping[str, str | None] | None = None, json: bool = False) -> Run:
+    """ansible-playbook from the Ansible directory, become off, env over os.environ (None unsets); json=True fills .json, and .output is then JSON: escaped values, no banners."""
     env = {**({"ANSIBLE_STDOUT_CALLBACK": "ansible.posix.json"} if json else {}), **(env or {})}
     command = ["ansible-playbook", *map(str, args)]
     proc = subprocess.run(command, cwd=ANSIBLE_DIR, capture_output=True, text=True, check=False, env=_ansible_env(env))
-    proc.output = proc.stdout + proc.stderr  # type: ignore[attr-defined]
+    run = Run(proc.args, proc.returncode, proc.stdout, proc.stderr)
+    run.output = proc.stdout + proc.stderr
     if json:
-        proc.json = _document(proc)  # type: ignore[attr-defined]
-    return proc
+        run.json = _document(run)
+    return run
 
 
-def _document(proc: subprocess.CompletedProcess[str]) -> dict:
+def _document(proc: Run) -> dict:
     """The json callback's document. A run that stops before its first play prints none."""
     assert proc.stdout, proc.output
     return json.loads(proc.stdout)
 
 
-def changed(run: subprocess.CompletedProcess[str]) -> dict[str, int]:
+def changed(run: Run) -> dict[str, int]:
     """Each host's changed count in a json=True run, for every host the run reached."""
     return {host: counts["changed"] for host, counts in run.json["stats"].items()}
 
 
-def plays(run: subprocess.CompletedProcess[str]) -> list[str]:
+def plays(run: Run) -> list[str]:
     """The names of the plays a json=True run started, in order."""
     return [play["play"]["name"] for play in run.json["plays"]]
 
 
-def failed_task(run: subprocess.CompletedProcess[str]) -> tuple[str, str] | None:
+def failed_task(run: Run) -> tuple[str, str] | None:
     """The first task that failed in a json=True run, named as in its task file, and its msg; None if none did."""
     return next(((name, result.get("msg", "")) for name, _, result in _results(run) if result.get("failed")), None)
 
 
-def ran(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
+def ran(run: Run, task: str) -> dict[str, str]:
     """How task ended on each host that reached it in a json=True run (failed, unreachable, skipped, changed or ok); {} when none did."""
     return {host: next((end for end in ("failed", "unreachable", "skipped", "changed") if result.get(end)), "ok")
             for name, host, result in _results(run) if name == task}
@@ -77,13 +82,13 @@ def load_ansible(path: str) -> list[dict]:
     return yaml.safe_load((ANSIBLE_DIR / path).read_text(encoding="utf-8"))
 
 
-def said(run: subprocess.CompletedProcess[str], task: str) -> dict[str, str]:
+def said(run: Run, task: str) -> dict[str, str]:
     """Each host's msg from task, named as in its task file, in a json=True run; "skipped" where it skipped."""
     return {host: "skipped" if result.get("skipped") else result.get("msg", "") for name, host, result in _results(run)
             if name == task}
 
 
-def _results(run: subprocess.CompletedProcess[str]) -> Iterator[tuple[str, str, dict]]:
+def _results(run: Run) -> Iterator[tuple[str, str, dict]]:
     """(task name, host, result) for each host's result in a json=True run, in order; handlers count as tasks."""
     for play in run.json["plays"]:
         for task in play["tasks"]:
