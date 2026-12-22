@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 import jarvis.schema.env as env_schema
-from jarvis.apps import values as _apps
+from jarvis.env import runtime
 from jarvis.features import ROWS, folder
 from jarvis.node import site
 from jarvis.render import env as render
@@ -268,7 +268,7 @@ def test_a_values_file_nothing_reads_warns_once(tmp_path: Path, capsys: pytest.C
     (env / "secrets" / "alerts-notify.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
     for name in ("alerts.yaml", "alert.yaml"):
         (env / "values" / name).write_text("{}\n", encoding="utf-8")
-    _apps.warn.cache_clear()
+    runtime.warn.cache_clear()
     capsys.readouterr()
     assert (_problems(tmp_path), _problems(tmp_path, "env-test")) == ([], [])
     assert capsys.readouterr().err == "WARN env-schema: envs/env-test/values/alert.yaml: neither core nor any feature reads it\n"

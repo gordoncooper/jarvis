@@ -208,7 +208,7 @@ COMMANDS: dict[str, Command] = {
     "describe": _module_main("jarvis.describe.run"),
     "drill": _module_main("jarvis.backups.drill"),
     "restore": _module_main("jarvis.backups.restore"),
-    "app": _group("jarvis app remove <name> [--force]", remove=_module_main("jarvis.apps.remove")),
+    "app": _group("jarvis app remove <name> [--force]", remove=_module_main("jarvis.features.app_hosting.remove")),
 }
 
 

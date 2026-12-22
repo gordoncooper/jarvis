@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import functools
 import ipaddress
 import posixpath
 import re
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -253,12 +251,6 @@ def unopened(spec: dict[str, Any], grants: list[str]) -> tuple[list[str], list[s
     return refused, closed
 
 
-@functools.cache
-def warn(line: str, what: str = "apps") -> None:
-    """One WARN line per run, as the apps checkout prints its own: env-schema and render each check every app."""
-    print(f"WARN {what}: {line}", file=sys.stderr, flush=True)
-
-
 def _networks(cidrs: list[str]) -> list[ipaddress.IPv4Network]:
     """The valid IPv4 ranges among cidrs; lan_cidrs_problems reports the others."""
     found = []
@@ -364,7 +356,7 @@ def wiring_documents(env: str, data: dict[str, Any], settings: dict[str, Any], c
 
 def sealed_files(env_dir: Path, app: str) -> list[str]:
     """The app's own sealed Secrets, secrets/app-<name>/*.sops.yaml, but for its backup credential."""
-    from jarvis.apps import backups
+    from jarvis.features.app_hosting import backups
 
     credential = Path(backups.sealed_rel(env_dir.name, f"app-{app}")).name
     return sorted(path.name for path in (env_dir / "secrets" / f"app-{app}").glob("*.sops.yaml") if path.name != credential)
@@ -616,7 +608,7 @@ def chart_documents(app: str, chart: dict[str, Any], env_values: dict[str, Any] 
                     variables: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """An app's chart: its source (at its digest, if the file gives one), values with the app's variables substituted, and release
     (named for its folder, so its objects' names are its file's), kept in flux-system."""
-    from jarvis.apps.app_file import substituted
+    from jarvis.features.app_hosting.app_file import substituted
 
     name = f"app-{app}"
     meta = {"name": name, "namespace": "flux-system"}
@@ -660,7 +652,7 @@ _Dumper.add_representer(
 def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
     """App hosting's render hook: each listed app's wiring and folder at its pinned tag, each sealed credential's registration, and kube-dns's address."""
     from jarvis import features  # noqa: F811
-    from jarvis.apps import backups, checkout
+    from jarvis.features.app_hosting import backups, checkout
     from jarvis.schema.env import resolve_cluster_vars
 
     data, _ = load_values(env_dir)
@@ -684,9 +676,9 @@ def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
 def providers(env_dir: Path, data: dict[str, Any], specs: dict[str, dict[str, Any]], cluster_vars: dict[str, Any]) -> Providers:
     """The env's resolver: each listed app's objects at its tag as the env runs them, each listed feature's build."""
     from jarvis import features
-    from jarvis.apps import app_file, checkout
     from jarvis.env import switches
     from jarvis.env.k3s import release
+    from jarvis.features.app_hosting import app_file, checkout
 
     listed = [name for name in switches.listed(env_dir) if features.ROWS[name].provides]
     found: Providers

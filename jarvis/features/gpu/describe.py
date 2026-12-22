@@ -1,10 +1,10 @@
-"""The gpu feature's subject in jarvis describe (its row in jarvis/features.py): each card the cluster's nodes publish."""
+"""The gpu feature's subject in jarvis describe (its row in jarvis/features/__init__.py): each card the cluster's nodes publish."""
 
 from __future__ import annotations
 
 from jarvis.describe.run import Context, View
 from jarvis.env.runtime import EnvError
-from jarvis.verify import gpu as _gpu
+from jarvis.features.gpu import verify as _gpu
 from jarvis.verify.common import CheckError, items
 
 KINDS = "resourceslices.resource.k8s.io,resourceclaims.resource.k8s.io"

@@ -1,12 +1,12 @@
-"""App hosting's subject in jarvis describe (its row in jarvis/features.py): each app the env lists, and its objects."""
+"""App hosting's subject in jarvis describe (its row in jarvis/features/__init__.py): each app the env lists, and its objects."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from jarvis.apps import values as _apps
 from jarvis.describe.run import Context, View, area
 from jarvis.env.runtime import EnvError
+from jarvis.features.app_hosting import values as _apps
 from jarvis.verify.common import CheckError, items
 
 # What only app hosting's view reads.

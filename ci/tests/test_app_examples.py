@@ -1,4 +1,4 @@
-"""The jarvis-apps apps (a snapshot in fixtures/app-hosting/jarvis-apps: the examples env-00 lists, and gpu-demo) against jarvis/apps/check.py, the env's wiring, env-schema and admission."""
+"""The jarvis-apps apps (a snapshot in fixtures/app-hosting/jarvis-apps: the examples env-00 lists, and gpu-demo) against jarvis/features/app_hosting/check.py, the env's wiring, env-schema and admission."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ import pytest
 import sample
 import yaml
 
-from jarvis.apps import values as _apps
-from jarvis.apps.app_file import chart_objects, check_folder
-from jarvis.schema import env as env_schema
+from jarvis.features.app_hosting import problems as _problems
+from jarvis.features.app_hosting import values as _apps
+from jarvis.features.app_hosting.app_file import chart_objects, check_folder
 from support import (
     FILE_FAILS,
     PASS,
@@ -76,7 +76,7 @@ def test_committed_env_00_render_wires_the_examples_and_passes_env_schema() -> N
     subs = {d["spec"]["postBuild"]["substitute"]["app_name"]: d["spec"]["postBuild"]["substitute"] for d in docs if d and d["kind"] == "Kustomization"}
     assert list(subs) == APPS
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    assert env_schema.apps_problems(env_dir, cluster_vars) == []
+    assert _problems.apps_problems(env_dir, cluster_vars) == []
 
 
 def test_examples_pass_admission_with_the_env_line(tmp_path: Path) -> None:
@@ -105,6 +105,6 @@ def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> Non
     values["lan-demo"]["values"] = {"defaultPodOptions": {"hostNetwork": True}}
     _write(env_dir, values)
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    problems = env_schema.apps_problems(env_dir, cluster_vars)
+    problems = _problems.apps_problems(env_dir, cluster_vars)
     where = f"envs/env-00/{_apps.APPS_VALUES}: lan-demo {values['lan-demo']['version']}: lan-demo chart {_chart('lan-demo')['version']}"
     assert problems == [f"{where}: app-file: app-lan-demo/Deployment/lan-demo: grant: host network and host ports need the app file's risky.hostNetwork"]

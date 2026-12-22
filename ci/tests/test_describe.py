@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from jarvis.describe import run as describe
-from jarvis.verify.platform import CORE_LAYERS
+from jarvis.verify.common import CORE_LAYERS
 from support import completed, copy_sample, sample_root, write_env_marker
 
 ENV = "env-test"

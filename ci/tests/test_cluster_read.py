@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from jarvis import features as _features
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import values as _apps
 from jarvis.paths import PRODUCT_ROOT
 
 SERVER_PATH = PRODUCT_ROOT / "core" / "feature" / "cluster-read" / "server.py"

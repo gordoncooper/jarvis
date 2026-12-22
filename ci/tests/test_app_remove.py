@@ -1,4 +1,4 @@
-"""jarvis app remove (jarvis/apps/remove.py), against a stubbed kubectl."""
+"""jarvis app remove (jarvis/features/app_hosting/remove.py), against a stubbed kubectl."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jarvis.apps import remove
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import remove
+from jarvis.features.app_hosting import values as _apps
 from support import REPO_ROOT, _kustomize_build, completed, yaml_docs
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)

@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import values as _apps
 
 # Where an app's credential Secret lives. Its sealed file sits in a folder named for the app.
 SECRET_NAMESPACE = "platform-backups"

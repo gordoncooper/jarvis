@@ -3,7 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 patches:
   # A hosted app's repositories open only with that app's own password, which its registration
-  # mounts in restic-check (jarvis/apps/backups.py); core's never reaches them.
+  # mounts in restic-check (jarvis/features/app_hosting/backups.py); core's never reaches them.
   - patch: |-
       apiVersion: batch/v1
       kind: CronJob

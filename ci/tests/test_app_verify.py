@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from jarvis.verify.apps import (
+from jarvis.features.app_hosting.verify import (
     check_app_backups,
     check_app_baseline,
     check_copies,
