@@ -10,7 +10,7 @@ from pathlib import Path
 
 import apiserver
 import pytest
-from ansible_role_proof import LOCALHOST, failed_task, fake_tool, load_ansible, local_play, playbook, said
+from ansible_role_proof import LOCALHOST, Run, failed_task, fake_tool, load_ansible, local_play, playbook, said
 from conftest import require_cli
 
 
@@ -218,7 +218,7 @@ def cluster():
         yield api
 
 
-def _on_cp_1(tmp_path: Path, cluster: apiserver.Api, tasks: list[dict], extra: dict) -> object:
+def _on_cp_1(tmp_path: Path, cluster: apiserver.Api, tasks: list[dict], extra: dict) -> Run:
     """tasks on cp-1, the control plane, with the venv's Python (kubernetes.core's client) reaching only cluster."""
     require_cli("ansible-playbook")
     play = local_play(tmp_path, "".join(f"    - {json.dumps(task)}\n" for task in tasks), hosts="all")

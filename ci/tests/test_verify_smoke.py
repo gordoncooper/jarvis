@@ -57,7 +57,7 @@ class Cluster:
         # The default-deny probe pod's log.
         self.deny_log = "first closed\nlast closed\n"
 
-    def __call__(self, args, input=None):  # noqa: A002 - kubectl's own keyword
+    def __call__(self, args, input=""):  # noqa: A002 - kubectl's own keyword
         args = list(args)
         self.calls.append(args)
         if args[:3] == ["get", "namespace", smoke.NAMESPACE]:

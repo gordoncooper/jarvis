@@ -8,3 +8,6 @@ VENV="${VENV:-${ROOT}/.venv}"
 
 "${VENV}/bin/ruff" check .
 "${VENV}/bin/pyright" --pythonpath "${VENV}/bin/python"
+# pyright finds files by suffix alone: hand it the commands without one, which ruff lists (extend-include).
+"${VENV}/bin/ruff" check --show-files . | grep -v '/[^/]*[.][^/]*$' | tr '\n' '\0' \
+  | xargs -0 "${VENV}/bin/pyright" --pythonpath "${VENV}/bin/python"

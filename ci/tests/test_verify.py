@@ -104,7 +104,7 @@ def _pod(phase: str, created: str | None = "2026-10-31T11:59:50Z", waiting: str 
 
 def _replicaset(name: str, deployment: str | None = None, *, namespace: str = "kyverno") -> dict:
     """A ReplicaSet, which deployment owns when given."""
-    return {"metadata": {"namespace": namespace, "name": name, **_owned(deployment and ("Deployment", deployment))}}
+    return {"metadata": {"namespace": namespace, "name": name, **_owned(("Deployment", deployment) if deployment else None)}}
 
 
 def _workload(kind: str, wanted: int, made: int, refused: str = "", *, namespace: str = "app-shop",
@@ -966,8 +966,8 @@ _BACKUP_JOBS = {
 def test_each_backup_job_prints_its_line(tmp_path, monkeypatch, capsys, name: str, last, scheduled, line: str) -> None:
     """verify leaves out a backup CronJob's line, or shows the off-host copy for an env that doesn't list it."""
     key, label, what, knob, schedule, switches = _BACKUP_JOBS[name]
-    cluster = Cluster(switches=switches, jobs=[_job(name, f"{name}-1", "2026-10-31T11:00:00Z")],
-                      **{knob: _cronjob(schedule, last, scheduled)})  # fmt: skip
+    cluster = Cluster(switches=switches, jobs=[_job(name, f"{name}-1", "2026-10-31T11:00:00Z")])
+    setattr(cluster, knob, _cronjob(schedule, last, scheduled))
     line = line.format(label=label, what=what, name=name, schedule=schedule)
     assert _run(tmp_path, cluster, monkeypatch) == int(line.startswith("FAIL"))
     assert capsys.readouterr().out == _out(**{key: line})

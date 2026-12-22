@@ -327,7 +327,9 @@ def load_script(*parts: str):
     """A script of the repository with no .py suffix (ci/select-tests, say), as a module."""
     path = REPO_ROOT.joinpath(*parts)
     loader = importlib.machinery.SourceFileLoader(path.name.replace("-", "_"), str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
 

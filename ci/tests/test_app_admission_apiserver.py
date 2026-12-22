@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+from typing import Any
 
 import pytest
 from apiserver import Api as _Api
@@ -46,7 +47,7 @@ APPS = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "apps"
 CRD = REPO_ROOT / "core" / "feature" / "app-hosting" / "crd" / "app-crd.yaml"
 GRANT_REVOKE = REPO_ROOT / "core" / "feature" / "app-hosting" / "grant-revoke.yaml"
 WIRING_BINDING = REPO_ROOT / "core" / "feature" / "app-hosting" / "app" / "grant-revoke.yaml"
-PRIVILEGED = {"containers": [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]}
+PRIVILEGED: dict = {"containers": [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]}
 PATHS = {
     "Namespace": "/api/v1/namespaces",
     "CustomResourceDefinition": "/apis/apiextensions.k8s.io/v1/customresourcedefinitions",
@@ -92,7 +93,7 @@ class Api(_Api):
         assert status == 201, answer
         return json.loads(answer)
 
-    def get(self, doc: dict) -> dict | None:
+    def get(self, doc: dict) -> Any:
         """doc as the server holds it, or None once it is gone."""
         status, answer = self.request("GET", _path(doc))
         assert status in (200, 404), answer
@@ -502,7 +503,7 @@ def test_a_moved_gpu_node_lets_an_older_replicaset_scale_down_and_holds_each_new
     """Naming the grant's node refuses scaling down a ReplicaSet made before it, so Recreate never starts the new one; or admits a pod off it."""
     app, node = "moved", _denied("app-grants", "grant: a pod with a resource claim runs on the node the env's grant gpu names"
                                  " (nodeSelector kubernetes.io/hostname)")
-    claimed = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}],
+    claimed: dict = {"resourceClaims": [{"name": "gpu", "resourceClaimTemplateName": "env-gpu"}],
                "containers": [{**app_pod("t", app)["spec"]["containers"][0], "resources": {"claims": [{"name": "gpu"}]}}]}
     replicas = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "metadata": {"name": "web-1", "namespace": f"app-{app}"},
                 "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "web"}}, "template": {

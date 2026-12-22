@@ -34,7 +34,7 @@ STALE = {"lastSyncTime": "2026-12-08T02:00:00Z", "nextSyncTime": "2026-12-09T02:
 class Cluster:
     """app-notes as Flux leaves it once the env drops notes, unless a case says otherwise."""
 
-    def __init__(self, *, app: bool = False, namespace: bool | str = True, pvcs: list[dict] | None = None,
+    def __init__(self, *, app: bool = False, namespace: bool | str = True, pvcs: list | None = None,
                  sources: list[dict] | None = None, flux_system: set | None = None, secret: bool = True) -> None:
         self.app, self.namespace = app, namespace
         self.pvcs = [_pvc("data")] if pvcs is None else pvcs
@@ -52,7 +52,7 @@ class Cluster:
         if argv[:2] == ["get", "namespace"]:
             # A run cut short takes the label off a namespace already going.
             meta = {"terminating": {"deletionTimestamp": "2026-12-11T11:59:00Z"}, "unlabelled": {}}.get(
-                self.namespace, {"labels": {"hosting.jarvis.io/app": "notes"}})
+                str(self.namespace), {"labels": {"hosting.jarvis.io/app": "notes"}})
             return completed(argv, {"metadata": {"name": "app-notes", **meta}}) if self.namespace else _missing(argv, "namespaces")
         if verb == "get" and kind in ("pvc", "replicationsource"):
             return completed(argv, {"items": self.pvcs if kind == "pvc" else self.sources})

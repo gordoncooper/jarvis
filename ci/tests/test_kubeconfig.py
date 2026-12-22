@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import stat
-import subprocess
 from pathlib import Path
 
 import pytest
-from ansible_role_proof import changed, failed_task, local_play, playbook, role_tasks
+from ansible_role_proof import Run, changed, failed_task, local_play, playbook, role_tasks
 from conftest import require_cli
 
 _LOOPBACK = "https://127.0.0.1:6443"
@@ -35,7 +34,7 @@ current-context: default
 """
 
 
-def _kubeconfig(tmp_path: Path, *flags: str, source: str | None = _SOURCE) -> subprocess.CompletedProcess[str]:
+def _kubeconfig(tmp_path: Path, *flags: str, source: str | None = _SOURCE) -> Run:
     """Run the kubeconfig role for env fixture on control-1, source as the node's kubeconfig (None: none) and the controller's under tmp_path/home, as jarvis site passes it."""
     node_kubeconfig = tmp_path / "k3s.yaml"
     if source is not None:

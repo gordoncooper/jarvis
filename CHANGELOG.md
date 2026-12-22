@@ -14,6 +14,11 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   its row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
   what `jarvis render` writes, stay the same.
 
+### Fixed
+
+- **The Quickstart's first block pastes into macOS's terminal.** An interactive zsh takes `#` as a word, so the block's
+  comments left it at a `quote>` prompt with nothing set. What each value is now stands in the text above the block.
+
 ### Upgrading
 
 - **An app author's local check** is `python -m jarvis.features.app_hosting.check` (was `python -m jarvis.apps.check`).
