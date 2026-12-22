@@ -32,13 +32,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from jarvis import features as _features
-from jarvis.apps import backups as _app_backups
-from jarvis.apps import values as _apps
+from jarvis.env import scaffold
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import instance_root, kubeconfig_for, kubectl_command
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 from jarvis.secrets import age as _age
+from jarvis.secrets import recipients as _recipients
 from jarvis.secrets import sops as _sops
 
 REPO_ROOT = PRODUCT_ROOT
@@ -63,8 +63,6 @@ RESTIC_REPOSITORY = "rest:http://restic.platform-backups.svc.cluster.local:8000/
 class SecretSpec:
     filename: str
     build: Callable[[], dict]
-    # Sealed under envs/<env>/secrets/<folder>/ when set.
-    folder: str | None = None
 
 
 def _repo_root() -> Path:
@@ -190,7 +188,7 @@ def _guarded_metadata(metadata: dict[str, str]) -> dict[str, object]:
     return {**metadata, "annotations": {_PRUNE: "disabled"}}
 
 
-def _secret_doc(metadata: dict[str, str], string_data: dict[str, str]) -> dict:
+def secret_doc(metadata: dict[str, str], string_data: dict[str, str]) -> dict:
     return {
         "apiVersion": "v1",
         "kind": "Secret",
@@ -219,43 +217,16 @@ def _htpasswd_line(username: str, password: str) -> str:
     return f"{username}:{hashed}\n"
 
 
-def _restic_string_data() -> dict[str, str]:
+def restic_string_data(repository: str, username: str) -> dict[str, str]:
+    """A new restic password for repository, and a new login of username's to its server."""
     rest_password = _random_token(32)
     return {
         "RESTIC_PASSWORD": _random_token(32),
-        "RESTIC_REPOSITORY": RESTIC_REPOSITORY,
-        "RESTIC_REST_USERNAME": RESTIC_REST_USERNAME,
-        "RESTIC_REST_PASSWORD": rest_password,
-        "htpasswd": _htpasswd_line(RESTIC_REST_USERNAME, rest_password),
-    }
-
-
-def _app_restic_string_data(namespace: str) -> dict[str, str]:
-    """An app's own password and apps-server login. The user is ns-<namespace>, its folder."""
-    username = _app_backups.rest_username(namespace)
-    rest_password = _random_token(32)
-    return {
-        "RESTIC_PASSWORD": _random_token(32),
-        "RESTIC_REPOSITORY": _app_backups.APPS_REPOSITORY,
+        "RESTIC_REPOSITORY": repository,
         "RESTIC_REST_USERNAME": username,
         "RESTIC_REST_PASSWORD": rest_password,
         "htpasswd": _htpasswd_line(username, rest_password),
     }
-
-
-def _app_specs(namespace: str) -> list[SecretSpec]:
-    """One hosted app's sealed files. Add a spec here to give every app another one."""
-    name = _app_backups.secret_name(namespace)
-    return [
-        SecretSpec(
-            f"{name}.sops.yaml",
-            lambda: _secret_doc(
-                {"name": name, "namespace": _app_backups.SECRET_NAMESPACE},
-                _app_restic_string_data(namespace),
-            ),
-            folder=namespace,
-        ),
-    ]
 
 
 def _specs(env: str) -> list[SecretSpec]:
@@ -263,7 +234,7 @@ def _specs(env: str) -> list[SecretSpec]:
     return [
         SecretSpec(
             K3S_TOKEN_FILENAME,
-            lambda: _secret_doc(
+            lambda: secret_doc(
                 {"name": "k3s-token"},
                 {"server_token": _random_token(32), "agent_token": _random_token(32)},
             ),
@@ -277,9 +248,9 @@ def _specs(env: str) -> list[SecretSpec]:
         ),
         SecretSpec(
             "backups-restic.sops.yaml",
-            lambda: _secret_doc(
+            lambda: secret_doc(
                 {"name": "backups-restic", "namespace": "platform-backups"},
-                _restic_string_data(),
+                restic_string_data(RESTIC_REPOSITORY, RESTIC_REST_USERNAME),
             ),
         ),
     ]
@@ -395,116 +366,33 @@ def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
 
 
 def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: bool = False) -> list[str]:
+    """Write each file the env lacks, once everything that can refuse has passed; returns their paths."""
     created: list[str] = []
     _refuse_unsafe_regeneration(env, new_restic_password=new_restic_password)
     sops = sops_bin or _sops.require_sops()
-    env_dir = _repo_root() / "envs" / env
-    # Each listed feature's own secrets first: each reads what it needs before it writes.
-    for name in _switches.listed(env_dir):
-        if mint := _features.hook(name, "secrets"):
-            created += mint(env_dir, sops, new_restic_password=new_restic_password)
-    secrets = _secrets_dir(env)
-    ca_secret = secrets / CA_SECRET_FILENAME
-    ca_root = _ca_root_path(env)
-    for spec in _specs(env):
-        name = _secret_name(spec.filename)
-        path = _sops.secret_path(_repo_root(), env, name)
-        if path.exists():
-            continue
-        document = spec.build()
-        _sops.encrypt_secret_to_file(
-            repo_root=_repo_root(),
-            env=env,
-            name=name,
-            document=document,
-            sops_bin=sops,
-        )
-        created.append(str(path.relative_to(_repo_root())))
-        if spec.filename == CA_SECRET_FILENAME and not ca_root.exists():
-            _write_public_root(ca_root, document["stringData"]["tls.crt"])
-            created.append(str(ca_root.relative_to(_repo_root())))
-    if not ca_root.exists() and ca_secret.exists():
-        print(
-            f"secrets: {ca_root.relative_to(_repo_root())} is missing; "
-            "decrypting tls.crt needs the age key",
-            file=sys.stderr,
-        )
-        _write_public_root(ca_root, _extract_tls_crt(ca_secret, sops, env))
-        created.append(str(ca_root.relative_to(_repo_root())))
-    return created
-
-
-def bootstrap_app(env: str, namespace: str, *, sops_bin: str | None = None, new_restic_password: bool = False) -> list[str]:
-    """Create-if-missing one hosted app's sealed credential, every refusal before the first write."""
     repo = _repo_root()
-    missing = []
-    for spec in _app_specs(namespace):
-        path = _sops.secret_path(repo, env, _secret_name(spec.filename), spec.folder)
-        if path.exists():
-            continue
-        if not new_restic_password:
-            refuse_recorded(path.relative_to(repo).as_posix(), f"jarvis secrets --env {env} --new-restic-password")
-        missing.append((spec, path))
-    sops = (sops_bin or _sops.require_sops()) if missing else ""
-    created: list[str] = []
-    for spec, path in missing:
-        _sops.encrypt_secret_to_file(
-            repo_root=repo,
-            env=env,
-            name=_secret_name(spec.filename),
-            namespace=spec.folder,
-            document=spec.build(),
-            sops_bin=sops,
-        )
-        created.append(str(path.relative_to(repo)))
+    ca_root = _ca_root_path(env)
+    documents = {name: spec.build() for spec in _specs(env)
+                 if not _sops.secret_path(repo, env, name := _secret_name(spec.filename)).exists()}  # fmt: skip
+    ca_secret = _secrets_dir(env) / CA_SECRET_FILENAME
+    lost_root = None
+    if not ca_root.exists() and ca_secret.exists():
+        print(f"secrets: {ca_root.relative_to(repo)} is missing; decrypting tls.crt needs the age key", file=sys.stderr)
+        lost_root = _public_certificate(_extract_tls_crt(ca_secret, sops, env))
+    # Each listed feature's own secrets first: its hook refuses before it writes.
+    for name in _switches.listed(repo / "envs" / env):
+        if mint := _features.hook(name, "secrets"):
+            created += mint(repo / "envs" / env, sops, new_restic_password=new_restic_password)
+    for name, document in documents.items():
+        _sops.encrypt_secret_to_file(repo_root=repo, env=env, name=name, document=document, sops_bin=sops)
+        created.append(str(_sops.secret_path(repo, env, name).relative_to(repo)))
+        if name == _secret_name(CA_SECRET_FILENAME):
+            _write_public_root(ca_root, document["stringData"]["tls.crt"])
+            created.append(str(ca_root.relative_to(repo)))
+    if lost_root is not None:
+        _write_public_root(ca_root, lost_root)
+        created.append(str(ca_root.relative_to(repo)))
     return created
-
-
-def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_password: bool = False) -> list[str]:
-    """App hosting's secrets hook: with sops, mints each app credential the env lacks; without, a line for each one amiss."""
-    env, secrets = env_dir.name, env_dir / "secrets"
-    sealed = sorted(secrets.rglob(f"{_app_backups.secret_name('app-')}*.sops.yaml"))
-    if sops is not None:
-        return [path for app in _apps_needing_credentials(env_dir)
-                for path in bootstrap_app(env, f"app-{app}", sops_bin=sops, new_restic_password=new_restic_password)]
-    try:
-        needing = _apps_needing_credentials(env_dir)
-    except SystemExit:
-        needing = []  # the problems hook says why the apps can't be read
-    return [
-        f"envs/{env}/{_apps.APPS_VALUES}: {app}: backups are on and it keeps a backup: true volume, so its credential is"
-        f" sealed: jarvis secrets --env {env} (or set backups: false)"
-        for app in needing
-        if not (env_dir.parents[1] / _app_backups.sealed_rel(env, f"app-{app}")).is_file()
-    ] + [
-        f"envs/{env}/{path.relative_to(env_dir)}: an app credential is sealed only in its own folder, envs/{env}/secrets/{namespace}/"
-        for path in sealed
-        if path.parent != secrets / (namespace := path.name.removeprefix(_app_backups.secret_name("")).removesuffix(".sops.yaml"))
-    ] + [
-        f"envs/{env}/{path.relative_to(env_dir)}: an app credential's Secret is in namespace {_app_backups.SECRET_NAMESPACE};"
-        f" delete the file and seal it again from a manifest that names {_app_backups.SECRET_NAMESPACE}"
-        for path in sealed
-        if _sops.clear_namespace(path) != _app_backups.SECRET_NAMESPACE
-    ] + [
-        f"envs/{env}/{path.relative_to(env_dir)}: an app's own Secret is in its namespace, {path.parent.name}, which its wiring"
-        f" applies it to as core's account; delete the file and seal it again from a manifest that names {path.parent.name}"
-        for path in sorted(secrets.glob("app-*/*.sops.yaml"))
-        if path not in sealed and _sops.clear_namespace(path) != path.parent.name
-    ]
-
-
-def _apps_needing_credentials(env_dir: Path) -> list[str]:
-    """The apps whose credential bootstrap mints if missing (jarvis.apps.backups.needing_credentials)."""
-    from jarvis.apps import checkout as _apps_checkout
-
-    data, errors = _apps.load_values(env_dir)
-    if errors or not _apps.app_names(data):
-        return []
-    try:
-        apps_root = _apps_checkout.apps_repo_root(env_dir)
-    except _apps_checkout.AppsRepoError as exc:
-        raise SystemExit(f"secrets: the env's apps decide which credentials to mint: {exc}") from exc
-    return _app_backups.needing_credentials(data, apps_root)
 
 
 def _key_file(env: str) -> Path:
@@ -516,8 +404,6 @@ def _key_file(env: str) -> Path:
 
 def _lifecycle(args: argparse.Namespace) -> int:
     """The recipient and rotation operations: each changes the rule or a key, then re-encrypts."""
-    from jarvis.secrets import recipients as _recipients
-
     repo, env = _repo_root(), args.env
     key_file = _key_file(env)
     os.environ["SOPS_AGE_KEY_FILE"] = str(key_file)
@@ -538,24 +424,25 @@ def _lifecycle(args: argparse.Namespace) -> int:
             old, new = _recipients.rotate(repo, env, key_file)
             print(f"PASS new working key {new} in {key_file}, in place of {old} in .sops.yaml")
         changed = _recipients.update(repo, env)
-    except (_recipients.RecipientsError, _age.AgeError) as exc:
-        print(f"FAIL secrets: {exc}")
+    except BaseException as exc:
+        refused = isinstance(exc, (_recipients.RecipientsError, _age.AgeError))
+        print(f"FAIL secrets: {exc if refused else 'stopped partway'}")
         restored = _restore(before)
         if restored:
             print(f"     Put back as they were: {', '.join(_display(repo, path) for path in restored)}.")
             if args.add_recovery_key:
                 print("     The recovery key printed above was never used: discard it.")
-        return 1
+        if refused:
+            return 1
+        raise
     for rel in changed:
         print(f"PASS re-encrypted {rel}")
     if not changed:
         print(f"PASS every sealed file of {env} opens for exactly its recipients; nothing changed")
     if args.rotate == "age":
         print(
-            "Next: commit and push, then put the new key in the cluster: "
-            f"{kubectl_command(kubeconfig_for(env))} -n flux-system delete secret sops-age && jarvis site --env {env} --tags flux-operator "
-            f"(it recreates sops-age from {_key_file(env)}). Once Flux is Ready, delete every other "
-            "key's lines from that file, so it holds the new working key only."
+            f"Next: commit and push, then {_into_cluster(env, 'sops-age')}. That makes the cluster's sops-age from {_key_file(env)}. Once"
+            " Flux is Ready, delete every other key's lines from that file, so it holds the new working key only."
         )
     elif changed:
         print("Next: commit and push the re-encrypted files.")
@@ -586,10 +473,18 @@ def _display(repo: Path, path: Path) -> str:
     return path.relative_to(repo).as_posix() if path.is_relative_to(repo) else str(path)
 
 
+def _into_cluster(env: str, secret: str) -> str:
+    """The commands that put a key made anew in the env's cluster: jarvis up makes the Secret, but never replaces one."""
+    kubeconfig = kubeconfig_for(env)
+    replace = f"{kubectl_command(kubeconfig)} -n flux-system delete secret {secret} && jarvis site --env {env} --tags flux-operator"
+    if kubeconfig.is_file():
+        return replace
+    return (f"jarvis up --env {env}; if the cluster already runs (its kubeconfig isn't on this machine), instead"
+            f" jarvis site --env {env} --tags kubeconfig && {replace}")
+
+
 def _rotate_deploy_key(env: str) -> int:
     """A new read-only deploy key: sealed in place of the old one, if there is one, its public half printed."""
-    from jarvis.env import scaffold
-
     replaces = _sops.secret_path(_repo_root(), env, "flux-deploy-key").exists()
     _private, public = scaffold.deploy_key(env)
     _sops.encrypt_secret_to_file(
@@ -601,8 +496,7 @@ def _rotate_deploy_key(env: str) -> int:
     )
     print(f"PASS sealed a new envs/{env}/secrets/flux-deploy-key.sops.yaml")
     then = (
-        f"{kubectl_command(kubeconfig_for(env))} -n flux-system delete secret flux-deploy-key && jarvis site --env {env} --tags"
-        " flux-operator; once Flux reads the repo again, remove the old deploy key from the forge"
+        f"{_into_cluster(env, 'flux-deploy-key')}. Once Flux reads the repo, remove the old deploy key from the forge"
         if replaces else f"jarvis up --env {env}"
     )
     print(f"Next: add this read-only deploy key to the repository on the forge, commit and push, then {then}.\n  {public}")

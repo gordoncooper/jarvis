@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from jarvis.describe import run as describe
-from jarvis.verify.platform import CORE_LAYERS
+from jarvis.verify.common import CORE_LAYERS
 from support import completed, copy_sample, sample_root, write_env_marker
 
 ENV = "env-test"
@@ -138,7 +139,7 @@ def _env(tmp_path: Path, switches: str = "features: [app-dns]\n", **values: obje
     return tmp_path
 
 
-def _describe(root: Path, kubectl, *args: str | None, capsys, as_json: bool = False, env: str = ENV) -> tuple[int, object]:
+def _describe(root: Path, kubectl, *args: str | None, capsys, as_json: bool = False, env: str = ENV) -> tuple[int, Any]:
     code = describe.run(root, env, kubectl, *args, as_json=as_json, now=NOW)
     out, _ = capsys.readouterr()
     return code, json.loads(out) if as_json and code == 0 else out
@@ -336,6 +337,7 @@ def _apps_cluster() -> Cluster:
         _obj("App", "notes", "app-notes", spec={"gpu": {"memory": "16G"}, "network": {
             "web": [{"service": "notes", "port": 80}], "needs": ["model"],
             "ports": [{"name": "http", "service": "notes", "port": 80, "protocol": "TCP"}]}}),
+        _obj("App", "lan-demo", "app-lan-demo", spec={"gpu": {}}),
         _obj("HTTPRoute", "app-web", "app-notes", spec={"hostnames": ["notes.apps.home.lan"]}),
         _obj("HTTPRoute", "files", "app-notes", spec={"hostnames": ["notes-files.apps.home.lan"]}),
         _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
@@ -365,6 +367,7 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
         "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"}],
         "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
     }
+    expected["lan-demo"]["gpu"] = "any"
     assert code == 0 and isinstance(model, dict) and model["apps"] == expected
     sources = "Sources{pad}git ok\n       {pad}cluster ok\n       {pad}apps ok\n"
     # The table's applied revision is its version and 12 hex; the named app's, whole. An image's text appears in neither.

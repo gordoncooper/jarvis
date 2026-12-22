@@ -17,12 +17,12 @@ import pytest
 import sample
 import yaml
 
-from jarvis.apps import checkout
 from jarvis.cli import core as cli_core
 from jarvis.cli import doctor, up
 from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
 from jarvis.env.pin import pin_problem
+from jarvis.features.app_hosting import checkout
 from jarvis.node import site
 from support import REPO_ROOT, copy_sample, git, render_switches, sample_root, serve_as
 
@@ -167,7 +167,7 @@ def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
 def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """A usage error exits other than 2, or a form of help (jarvis --help, jarvis <command> --help, jarvis help <command>) needs an instance."""
     monkeypatch.chdir(tmp_path)
-    usage = cli.__doc__ + "\n"
+    usage = f"{cli.__doc__}\n"
     assert "Exit codes" in usage
     # Most of these words are in the usage too, so each form must print the command's own help, and both the same.
     for command, words in ((["restore"], "--as-of"), (["site"], "--tags"), (["node", "update"], "usage: jarvis node update"),
@@ -230,7 +230,7 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
 
 def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
-    from jarvis.apps import remove
+    from jarvis.features.app_hosting import remove
 
     seen: list[list[str]] = []
     monkeypatch.setattr(remove, "main", lambda argv: seen.append(argv) or 0)

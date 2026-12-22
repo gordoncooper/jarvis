@@ -6,12 +6,11 @@ import base64
 import contextlib
 import json
 import os
-import subprocess
 import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import apiserver
 import jinja2
@@ -22,6 +21,7 @@ from ansible_role_proof import (
     FLUX_OPERATOR_ROLE_DIR,
     FLUX_OPERATOR_ROLE_TASKS,
     LOCALHOST,
+    Run,
     changed,
     env_name,
     failed_task,
@@ -135,7 +135,8 @@ _CRDS = (
 _PLURALS = {crd["spec"]["names"]["kind"]: crd["spec"]["names"]["plural"] for crd in _CRDS}
 
 
-def _get(api: apiserver.Api, path: str) -> dict | None:
+def _get(api: apiserver.Api, path: str) -> Any:
+    """The object at path, or None when there is none."""
     status, answer = api.request("GET", path)
     if status == 404:
         return None
@@ -219,7 +220,7 @@ def _version(api: apiserver.Api, path: str) -> int:
 
 
 def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tuple[str, ...] = (),
-          env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> subprocess.CompletedProcess[str]:
+          env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> Run:
     """Run the flux-operator role (or its tasks_from files in order) on localhost against kubeconfig's server alone; shown runs it again as jarvis site prints it."""
     require_cli("ansible-playbook")
     tasks = "".join(role_tasks("flux-operator", name) for name in tasks_from) or role_tasks("flux-operator")
@@ -286,7 +287,7 @@ _DERIVE = "Derive the public key of each identity in the age private key file"
 
 
 def _sops_age(kubeconfig: Path, tmp_path: Path, keyfile: Path, *recipients: str,
-              env: dict[str, str] | None = None, shown: bool = False) -> subprocess.CompletedProcess[str]:
+              env: dict[str, str] | None = None, shown: bool = False) -> Run:
     """sops_age.yml's checks, then sops_age_secret.yml's create."""
     return _role(tmp_path, kubeconfig, "-e", f"jarvis_env={_SOPS_ENV}", *_key_vars(keyfile, *recipients),
                  tasks_from=("sops_age.yml", "sops_age_secret.yml"), env=env, shown=shown)
@@ -484,7 +485,7 @@ def _sync_file() -> Path:
 _RESTIC = ("ns-demo/pvc-drill", "ns-decoy/notpvc")
 
 
-def _instance_extra(kubeconfig: Path, tmp_path: Path, *repos: str) -> list[str]:
+def _instance_extra(kubeconfig: Path, tmp_path: Path, *repos: str) -> list[str | Path]:
     """instance.yml's inputs: core's FluxInstance, the sample env's sync.yaml, and a backup host holding restic repos."""
     for repo in repos:
         (tmp_path / "backup" / "restic" / repo).mkdir(parents=True)
@@ -614,13 +615,11 @@ def _release() -> dict[str, dict]:
     return {doc["kind"]: doc["spec"] for name in ("oci-repository.yaml", "helmrelease.yaml") for doc in yaml_docs(folder / name)}
 
 
-def test_every_core_helmrelease_puts_back_a_hand_edit() -> None:
-    """A field a core chart sets, edited by hand, stays edited, since its HelmRelease doesn't correct drift (the
-    contract's Drift correction row)."""
+def test_every_core_helmrelease_turns_drift_correction_on() -> None:
+    """A core HelmRelease leaves drift correction off, or to a warning or with fields it ignores (the contract's Drift correction row)."""
     releases = {doc["metadata"]["name"]: doc["spec"].get("driftDetection") for path in sorted((REPO_ROOT / "core").rglob("*.yaml"))
                 for doc in yaml_docs(path) if doc.get("kind") == "HelmRelease"}  # fmt: skip
-    names = ("cert-manager", "dra-driver-nvidia-gpu", "flux-operator", "k8s-gateway", "kyverno", "volsync")
-    assert releases == dict.fromkeys(names, {"mode": "enabled"})
+    assert "flux-operator" in releases and releases == dict.fromkeys(releases, {"mode": "enabled"})
 
 
 def _chart(image: str = "operator", **annotations: str) -> dict[str, dict]:

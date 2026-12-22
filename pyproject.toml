@@ -52,19 +52,25 @@ exclude-newer = "3 days"
 module-root = ""
 
 [tool.ruff]
-target-version = "py312"
 line-length = 120
 # The extensionless commands, which ruff would not find by suffix.
 extend-include = ["ci/e2e/make-env", "ci/e2e/stalled", "ci/quickstart/script", "ci/release-notes", "ci/select-tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B"]
+select = ["E", "F", "W", "I", "UP", "B", "TID252"]
 # Long lines are mostly prose in messages and test docstrings; no formatter rewrites them.
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["jarvis", "support"]
 
+# The structure tests read absolute imports (ci/tests/test_switches.py).
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# Every Python file but those pyright leaves out by itself (dot-folders, caches, node_modules).
 [tool.pyright]
-include = ["jarvis"]
-pythonVersion = "3.12"
+# requires-python's floor: pyright reads no floor, and would take the venv's own Python.
+pythonVersion = "3.13"
+# ci/e2e/make-env finds the tests' sample instance here.
+extraPaths = ["ci/tests"]

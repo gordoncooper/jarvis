@@ -49,6 +49,10 @@ def eventually(check, what: str, seconds: int = 60):
 
 
 class Api:
+    # Set by the fixture that serves it: a kubeconfig for this server alone, and a mounted service account's directory.
+    config: Path
+    account: Path
+
     def __init__(self, port: int, token: str) -> None:
         self.port, self.url, self.token = port, f"https://127.0.0.1:{port}", token
         # Its own self-signed certificate, on loopback. No proxy, whatever the environment says.

@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
+
+# The tests run the venv's Ansible, the pinned one, before any the machine has (CI's runner image ships one).
+os.environ["PATH"] = f"{Path(sys.prefix) / 'bin'}{os.pathsep}{os.environ['PATH']}"
 
 # Background git maintenance holds locks inside a test's repo while the test deletes it, and a
 # commit a test makes (support.git) needs an identity: a fixture one.
@@ -66,6 +72,11 @@ def example_copy(tmp_path_factory: pytest.TempPathFactory):
 
 def ci_mode() -> bool:
     return os.environ.get("CI", "").lower() in {"1", "true", "yes"}
+
+
+def pytest_report_header() -> list[str]:
+    """CI's log says which Ansible its tests run."""
+    return subprocess.run(["ansible", "--version"], capture_output=True, text=True, check=True).stdout.splitlines() if ci_mode() else []
 
 
 def require_cli(name: str) -> str:

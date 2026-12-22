@@ -327,7 +327,9 @@ def load_script(*parts: str):
     """A script of the repository with no .py suffix (ci/select-tests, say), as a module."""
     path = REPO_ROOT.joinpath(*parts)
     loader = importlib.machinery.SourceFileLoader(path.name.replace("-", "_"), str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
 
@@ -456,7 +458,7 @@ def hosting_mutated(docs: list[dict], names: tuple[str, ...], namespaces: Iterab
     """docs as app hosting's built MutatingPolicies names leave them at admission, namespaces labelled as app namespaces."""
     import yaml
 
-    from jarvis.apps.app_file import _namespace_values, userinfo
+    from jarvis.features.app_hosting.app_file import _namespace_values, userinfo
 
     kyverno = shutil.which("kyverno") or pytest.fail("kyverno CLI not found on PATH (run make deps)")
     policies = [doc for doc in hosting_built("MutatingPolicy") if doc["metadata"]["name"] in names]
@@ -500,7 +502,7 @@ def app_doc(apps: Path, name: str, **spec: object) -> dict:
 
 def app_wiring(app: str, grants: list[str]) -> list[dict]:
     """What the app's wiring applies, rendered with the env's grants for it."""
-    from jarvis.apps import values
+    from jarvis.features.app_hosting import values
 
     data = {app: {"version": "v0.1.0", "grants": grants}}
     substitutes = {**values.substitutes(data, app, _APP_SETTINGS), "dns_suffix": SUFFIX}
@@ -519,7 +521,7 @@ def app_deploy(apps: Path, app: str) -> list[dict]:
 def app_mutated(env: dict[str, tuple[dict, list[str]]], docs: list[dict], user: str | None = None,
                 names: tuple[str, ...] = ("app-priority", "app-gpu")) -> list[dict]:
     """docs as the MutatingPolicies names leave them at admission in env, written by user (default: the tenant of the first doc's namespace)."""
-    from jarvis.apps.app_file import mutated
+    from jarvis.features.app_hosting.app_file import mutated
 
     user = user or _TENANT.format(app=docs[0]["metadata"]["namespace"].removeprefix("app-"))
     namespaces = tuple(doc for app, (_doc, grants) in env.items() for doc in app_wiring(app, grants) if doc["kind"] == "Namespace")
@@ -571,7 +573,7 @@ def run_admission(
     """kyverno test on cases, (object, {policy: pass|fail|skip}), in env, as user (None: the CLI's own); fails with the CLI's table."""
     import yaml
 
-    from jarvis.apps.app_file import app_file_binding, userinfo
+    from jarvis.features.app_hosting.app_file import app_file_binding, userinfo
 
     kyverno = shutil.which("kyverno") or pytest.fail("kyverno CLI not found on PATH (run make deps)")
     work = tmp_path / label

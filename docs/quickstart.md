@@ -10,15 +10,20 @@ From nothing to a verified cluster on one node. Every command runs on your contr
 
 ## 1. Your choices
 
-Set these once in your shell, with your GitHub account for `<you>`. Every command after uses them.
+Set these once in your shell. Every command after uses them:
+
+- `JARVIS_VERSION`: the core release to start from.
+- `REPO_URL`: your new, empty, private repository, with your GitHub account for `<you>`.
+- `BRANCH`: the branch Flux follows.
+- `NODE`: your node's name, as your controller resolves it.
+- `LOGIN`: the user you log in to the node as.
 
 ```bash
-# Your choices: every command below reads them.
-JARVIS_VERSION=v0.12.1                           # the core release to start from
-REPO_URL=ssh://git@github.com/<you>/my-clusters  # your new, empty, private repository
-BRANCH=main                                      # the branch Flux follows
-NODE=node1.home.lan                              # your node's name, as your controller resolves it
-LOGIN=ubuntu                                     # the user you log in to the node as
+JARVIS_VERSION=v0.12.1
+REPO_URL=ssh://git@github.com/<you>/my-clusters
+BRANCH=main
+NODE=node1.home.lan
+LOGIN=ubuntu
 ```
 
 ## 2. Install the tools

@@ -1,4 +1,4 @@
-"""jarvis app remove (jarvis/apps/remove.py), against a stubbed kubectl."""
+"""jarvis app remove (jarvis/features/app_hosting/remove.py), against a stubbed kubectl."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jarvis.apps import remove
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import remove
+from jarvis.features.app_hosting import render as _render
 from support import REPO_ROOT, _kustomize_build, completed, yaml_docs
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -34,7 +34,7 @@ STALE = {"lastSyncTime": "2026-12-08T02:00:00Z", "nextSyncTime": "2026-12-09T02:
 class Cluster:
     """app-notes as Flux leaves it once the env drops notes, unless a case says otherwise."""
 
-    def __init__(self, *, app: bool = False, namespace: bool | str = True, pvcs: list[dict] | None = None,
+    def __init__(self, *, app: bool = False, namespace: bool | str = True, pvcs: list | None = None,
                  sources: list[dict] | None = None, flux_system: set | None = None, secret: bool = True) -> None:
         self.app, self.namespace = app, namespace
         self.pvcs = [_pvc("data")] if pvcs is None else pvcs
@@ -52,7 +52,7 @@ class Cluster:
         if argv[:2] == ["get", "namespace"]:
             # A run cut short takes the label off a namespace already going.
             meta = {"terminating": {"deletionTimestamp": "2026-12-11T11:59:00Z"}, "unlabelled": {}}.get(
-                self.namespace, {"labels": {"hosting.jarvis.io/app": "notes"}})
+                str(self.namespace), {"labels": {"hosting.jarvis.io/app": "notes"}})
             return completed(argv, {"metadata": {"name": "app-notes", **meta}}) if self.namespace else _missing(argv, "namespaces")
         if verb == "get" and kind in ("pvc", "replicationsource"):
             return completed(argv, {"items": self.pvcs if kind == "pvc" else self.sources})
@@ -117,7 +117,7 @@ _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it 
     [
         pytest.param(Cluster(), False, id="fresh-backup"),
         pytest.param(Cluster(pvcs=[]), False, id="no-volume"),
-        pytest.param(Cluster(pvcs=[_pvc("cache", backup="none")], sources=[]), False, id="only-unbacked-volumes"),
+        pytest.param(Cluster(pvcs=[_pvc("cache", backup="none"), {**_pvc("new"), "spec": {}}], sources=[]), False, id="only-unbacked-volumes"),
         pytest.param(Cluster(sources=[]), True, id="forced-without-backup"),
         pytest.param(Cluster(sources=[_source("data", **STALE)]), True, id="forced-stale"),
         pytest.param(Cluster(namespace="terminating", sources=[]), False, id="namespace-already-going"),
@@ -211,7 +211,7 @@ def _deploy_patches() -> list[dict]:
 
 def _chart_patches() -> list[dict]:
     """The post-render patches of a chart app's HelmRelease, as render writes it."""
-    release = next(doc for doc in _apps.chart_documents("wiki", {"url": "oci://example.invalid/wiki", "version": "1.0.0"}, None)
+    release = next(doc for doc in _render.chart_documents("wiki", {"url": "oci://example.invalid/wiki", "version": "1.0.0"}, None)
                    if doc["kind"] == "HelmRelease")
     return [patch for renderer in release["spec"]["postRenderers"] for patch in renderer["kustomize"]["patches"]]
 

@@ -60,7 +60,7 @@
       "Bash(*jarvis.node.*)",
       "Bash(*jarvis.backups.drill*)",
       "Bash(*jarvis.backups.restore*)",
-      "Bash(*jarvis.apps.remove*)",
+      "Bash(*jarvis.features.app_hosting.remove*)",
       "Bash(*jarvis.secrets.mint*)",
       "Bash(*jarvis.verify.run*)",
       "Bash(*jarvis.describe.run*)",

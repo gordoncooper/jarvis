@@ -16,6 +16,7 @@ import yaml
 from jarvis import paths as _paths
 from jarvis.checks.flux_build import env_tree
 from jarvis.env.k3s import release
+from jarvis.env.runtime import tool
 from jarvis.schema.env import env_dirs, kubernetes_version_from_k3s
 
 GIT_RULES = Path(__file__).with_name("git-rules.yaml")
@@ -29,13 +30,6 @@ def _cache(name: str) -> Path:
     """A download cache in the jarvis cache; what it holds is pinned, so one cache serves every run."""
     path = _paths.cache_dir() / name
     path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def _tool(name: str) -> str:
-    path = shutil.which(name)
-    if path is None:
-        raise RuntimeError(f"{name} is not on PATH (run jarvis doctor)")
     return path
 
 
@@ -68,7 +62,7 @@ def _pulled(chart: tuple[str, ...]) -> tuple[str, str]:
     folder = _cache("charts") / hashlib.sha256("\0".join(chart).encode()).hexdigest()[:32]
     if not folder.is_dir():
         work = tempfile.mkdtemp(prefix=".pull-", dir=folder.parent)
-        proc = subprocess.run([_tool("helm"), "pull", *chart, "--destination", work], capture_output=True, text=True, check=False)
+        proc = subprocess.run([tool("helm"), "pull", *chart, "--destination", work], capture_output=True, text=True, check=False)
         if proc.returncode:
             shutil.rmtree(work, ignore_errors=True)
             return "", proc.stderr.strip()
@@ -93,7 +87,7 @@ def helm_template(release_name: str, namespace: str, chart: tuple[str, ...], val
             path.write_text(text, encoding="utf-8")
             files += ["--values", str(path)]
         proc = subprocess.run(
-            [_tool("helm"), "template", release_name, archive, "--namespace", namespace, *files,
+            [tool("helm"), "template", release_name, archive, "--namespace", namespace, *files,
              "--kube-version", kube, "--include-crds", "--skip-tests"],
             capture_output=True, text=True, check=False,
         )  # fmt: skip
@@ -145,7 +139,7 @@ def _forbid_unknown_fields(node: object) -> None:
 
 def _crd_schemas(docs: list[dict], out: Path) -> None:
     """A kubeconform schema location from the CRDs among docs and those the flux CLI installs."""
-    proc = subprocess.run([_tool("flux"), "install", "--export"], capture_output=True, text=True, check=False)
+    proc = subprocess.run([tool("flux"), "install", "--export"], capture_output=True, text=True, check=False)
     if proc.returncode:
         raise RuntimeError(f"flux install --export failed: {proc.stderr.strip()}")
     flux = proc.stdout
@@ -172,7 +166,7 @@ def kubeconform(docs: list[dict], k3s: str) -> list[str]:
         # No CRD is sent: kubernetes-json-schema has none for them, and e2e's API server checks them.
         docs = [doc for doc in docs if doc.get("kind") != "CustomResourceDefinition" and not (doc.get("kind") == "Secret" and "sops" in doc)]
         proc = subprocess.run(
-            [_tool("kubeconform"), "-strict", "-output", "json", "-kubernetes-version", kube,
+            [tool("kubeconform"), "-strict", "-output", "json", "-kubernetes-version", kube,
              "-cache", str(_cache("kubeconform")),
              "-schema-location", work + _LAYOUT, "-schema-location", str(SCHEMAS) + _LAYOUT,
              "-schema-location", "default"],
@@ -219,7 +213,7 @@ def policies(docs: list[dict], rules: list[dict], inputs: dict[str, list[dict]] 
             path.write_text(yaml.safe_dump_all(given, sort_keys=False), encoding="utf-8")
             flags += [flag, str(path)]
         proc = subprocess.run(
-            [_tool("kyverno"), "apply", str(rule_file), "--resource", str(objects), *flags,
+            [tool("kyverno"), "apply", str(rule_file), "--resource", str(objects), *flags,
              "--policy-report", "--output-format", "json", "--remove-color"],
             capture_output=True, text=True, check=False,
         )  # fmt: skip

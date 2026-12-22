@@ -14,11 +14,12 @@ The deny lists, `jarvis validate`, and the checks in `ci/rule-checks.txt`, each 
 
 ## Subtract first
 
-- **Net lines lead the PR.** Paste the four lines this prints as the body's first lines. Growth in tests, docs or tooling gets one sentence on what a user gets from it; the reviewer sends back growth that buys nothing.
+- **Net lines lead the PR.** Paste the four lines this prints as the body's first lines. Growth in tests, docs or tooling gets one sentence on what a user gets from it; the reviewer sends back growth that buys nothing. For a stacked PR, `BASE` is its parent's branch.
 
   ```bash
-  git fetch -q origin main
-  net() { printf '%-8s %s\n' "$1" "$(shift; git diff --shortstat origin/main...HEAD -- "$@")"; }
+  BASE=main
+  git fetch -q origin "$BASE"
+  net() { printf '%-8s %s\n' "$1" "$(shift; git diff --shortstat "origin/$BASE...HEAD" -- "$@")"; }
   net product core infra jarvis schema ':!*.md'
   net tests ci/tests
   net docs '*.md'

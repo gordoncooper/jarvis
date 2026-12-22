@@ -52,6 +52,8 @@ After `--rotate age`:
 
 After `--rotate deploy-key`: add the printed key to the forge (read-only), commit and push, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n flux-system delete secret flux-deploy-key && jarvis site --env <env> --tags flux-operator`. Once Flux reads the repository, remove the old key from the forge.
 
+Before the cluster's first `jarvis up`, that command takes the place of either rotation's `kubectl` and `jarvis site` step.
+
 The restic password: [backups.md](backups.md#rotate-the-restic-password). The k3s server token: `k3s token rotate` on the server, then seal the new one with `--force` as [Rebuild a dead node](backups.md#rebuild-a-dead-node) says, commit, and run `jarvis site --env <env>` at once. Restoring an older snapshot needs the old token, which git history keeps.
 
 ## Rotate the CA
