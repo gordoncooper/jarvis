@@ -7,29 +7,27 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.13.0
+
 ### Added
 
-- **`cluster-read` (`GET /stats/history`):** serves the last 5 minutes of `/stats` samples in memory, oldest first, with `ETag` and gzip ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
+- **`cluster-read` (`GET /stats/history`):** serves the last 5 minutes of `/stats` samples in memory, oldest first,
+  with `ETag` and gzip ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
 
 ### Changed
 
-- **A feature's Python in the CLI lives in `jarvis/features/<name>`**, as its manifests live in `core/feature/<name>/`.
-  App hosting's was `jarvis/apps/`, with parts in `verify`, `schema` and `secrets`. Core reaches a feature only through
-  its row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
-  what `jarvis render` writes, stay the same.
-- **`jarvis restore --namespace --node` takes only the claims that need a node:** unbound, on a node that is gone, or
-  left unfinished by a stopped run. It names the ones it leaves. Without `--node`, a stopped run's claims go first.
+- **Feature modules live under `jarvis/features/<name>`** (app hosting moved from `jarvis/apps/`). CLI behaviour and
+  `jarvis render` output are unchanged ([CONTRACT.md](core/feature/CONTRACT.md)).
+- **`jarvis restore --namespace --node`** restores only claims that need a node (unbound, on a gone node, or left
+  unfinished by a stopped run) and names any it leaves; without `--node`, a stopped run's claims go first.
 
 ### Fixed
 
-- **`jarvis secrets` writes nothing when it refuses.** A later app's refusal used to leave an earlier app's new
-  credential behind, unreported.
-- **`jarvis secrets --rotate`** names `jarvis up` as the next step when this machine has no kubeconfig for the env, not a
-  step that deletes the cluster's Secret, and `--rotate age` puts every file back on Ctrl-C.
-- **A stopped `jarvis restore`** no longer asks for another over data that is already back. `--namespace --node`, run
-  again, finishes what it left and never rolls a healthy claim back.
-- **The Quickstart's first block pastes into macOS's terminal.** An interactive zsh takes `#` as a word, so the block's
-  comments left it at a `quote>` prompt with nothing set. What each value is now stands in the text above the block.
+- **`jarvis secrets`** writes nothing if any app check refuses, `--rotate` points to `jarvis up` when no kubeconfig is
+  present, and `--rotate age` restores every file on Ctrl-C.
+- **A stopped `jarvis restore`** no longer asks to overwrite data that is already back; re-running `--namespace --node`
+  finishes only what was left.
+- **The Quickstart's choices block** pastes cleanly into interactive zsh on macOS (comments moved above the block).
 
 ### Upgrading
 
