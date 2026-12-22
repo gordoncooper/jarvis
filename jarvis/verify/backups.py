@@ -9,10 +9,10 @@ from zoneinfo import ZoneInfo
 from cronsim import CronSim, CronSimError
 
 from jarvis import features as _features
-from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, mover_result, volsync_status
+from jarvis.backups.volsync import HOLD_NAME, HOLD_NAMESPACE, eligible, mover_result, volsync_status
 from jarvis.env import switches as _switches
-from jarvis.env.runtime import json_object, kubeconfig_for, kubectl_command, not_found, reason
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, core_namespaces, items
+from jarvis.env.runtime import Kubectl, json_object, kubeconfig_for, kubectl_command, not_found, reason
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, core_namespaces, items
 
 BACKUP_NAMESPACE = "platform-backups"
 SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
@@ -45,13 +45,8 @@ def check_secret(kubectl: Kubectl) -> None:
 
 
 def backed_up(pvcs: list[dict]) -> list[dict]:
-    """The claims backups cover: bound, not annotated backup: none, and not a VolSync mover's own."""
-    return [
-        pvc for pvc in pvcs
-        if (pvc.get("spec") or {}).get("volumeName")
-        and ((pvc.get("metadata") or {}).get("annotations") or {}).get("backup") != "none"
-        and ((pvc.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/created-by") != "volsync"
-    ]
+    """The claims backups cover: bound, and eligible."""
+    return [pvc for pvc in pvcs if (pvc.get("spec") or {}).get("volumeName") and eligible(pvc)]
 
 
 def _when(stamp: object, what: str) -> datetime:

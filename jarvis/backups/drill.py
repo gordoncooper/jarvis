@@ -16,9 +16,10 @@ from subprocess import CompletedProcess
 import yaml
 
 from jarvis.backups.etcd_image import etcd_snapshot_image
-from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, volsync_status
+from jarvis.backups.volsync import HOLD_NAME, HOLD_NAMESPACE, volsync_status
 from jarvis.env.runtime import (
     EnvError,
+    Kubectl,
     instance_root,
     json_object,
     kubeconfig_for,
@@ -52,7 +53,6 @@ DELETE_TIMEOUT_SECONDS = 60
 NOT_COPIED = "ETCD-NOT-COPIED"
 # The etcd pod prints this when k3s has written no snapshot yet (a new cluster, before its first).
 NO_SNAPSHOT = "ETCD-NO-SNAPSHOT"
-Kubectl = Callable[..., CompletedProcess[str]]
 Restore = Callable[[Sequence[str]], CompletedProcess[str]]
 
 

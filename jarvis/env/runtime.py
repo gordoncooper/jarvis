@@ -38,6 +38,13 @@ def instance_root(product_root: Path) -> Path:
     return Path(value).expanduser().resolve() if value else product_root
 
 
+def tool(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        raise RuntimeError(f"{name} is not on PATH (run jarvis doctor)")
+    return path
+
+
 def tool_env(repo_root: Path) -> dict[str, str]:
     env = os.environ.copy()
     # The CLIs come from mise (the jarvis CLI puts its bin paths on PATH); only the venv is ours to add.

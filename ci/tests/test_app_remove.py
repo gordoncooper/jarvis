@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from jarvis.features.app_hosting import remove
-from jarvis.features.app_hosting import values as _apps
+from jarvis.features.app_hosting import render as _render
 from support import REPO_ROOT, _kustomize_build, completed, yaml_docs
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -211,7 +211,7 @@ def _deploy_patches() -> list[dict]:
 
 def _chart_patches() -> list[dict]:
     """The post-render patches of a chart app's HelmRelease, as render writes it."""
-    release = next(doc for doc in _apps.chart_documents("wiki", {"url": "oci://example.invalid/wiki", "version": "1.0.0"}, None)
+    release = next(doc for doc in _render.chart_documents("wiki", {"url": "oci://example.invalid/wiki", "version": "1.0.0"}, None)
                    if doc["kind"] == "HelmRelease")
     return [patch for renderer in release["spec"]["postRenderers"] for patch in renderer["kustomize"]["patches"]]
 

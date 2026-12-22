@@ -11,6 +11,8 @@ from jarvis import features as _features
 from jarvis.env.k3s import release
 from jarvis.env.runtime import warn
 from jarvis.features.app_hosting import checkout as _apps_checkout
+from jarvis.features.app_hosting import network as _network
+from jarvis.features.app_hosting import render as _render
 from jarvis.features.app_hosting import values as _apps
 from jarvis.features.app_hosting.app_file import check_folder, web_labels
 
@@ -40,13 +42,13 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
             specs[app] = dict(_apps.app_spec(apps_root, app) or {})
         except (yaml.YAMLError, KeyError, TypeError):
             specs[app] = {}  # check_folder reports the file
-    resolver = _apps.providers(env_dir, data, specs, cluster_vars)
+    resolver = _render.providers(env_dir, data, specs, cluster_vars)
     makers: dict[str, str] = {}
     nodes = _inventory_roles(env_dir)
     for app, spec in specs.items():
         where = f"{rel}: {app} {data[app]['version']}"
         env_values, grants = data[app].get("values"), _apps.grants_for(data, app)
-        network = _apps.variables(grants, resolver)
+        network = _network.variables(grants, resolver)
         problems = check_folder(apps_root / app, env_values, release(cluster_vars)[0], network, _apps.folder(data, app))
         errors.extend(f"{where}: {problem}" for problem in problems)
         if problems:
@@ -67,7 +69,7 @@ def apps_problems(env_dir: Path, cluster_vars: dict[str, Any]) -> list[str]:
                 errors.append(f"{where}: web name {label}.apps.<dns suffix> is also app {makers[label]}'s; rename a web entry")
             makers.setdefault(label, app)
     # Only once every app passed: an app whose objects fail to build would read as missing its Services.
-    return errors or [f"{rel}: {problem}" for problem in _apps.resolve(data, specs, resolver)[1]]
+    return errors or [f"{rel}: {problem}" for problem in _network.resolve(data, specs, resolver)[1]]
 
 
 def _inventory_roles(env_dir: Path) -> dict[str, list[str]]:

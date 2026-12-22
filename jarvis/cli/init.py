@@ -32,7 +32,9 @@ import yaml
 from jarvis import features as _features
 from jarvis.env import scaffold
 from jarvis.secrets import age as _age
+from jarvis.secrets import mint
 from jarvis.secrets import recipients as _recipients
+from jarvis.secrets import sops as _sops
 
 
 def parser(command: str) -> argparse.ArgumentParser:
@@ -166,8 +168,6 @@ def _recovery_key(given: str | None) -> str:
 
 def _secrets(instance: Path, spec: scaffold.EnvSpec, *, new_restic_password: bool = False) -> None:
     """Mint the env's own secrets (k3s tokens, CA, restic login), so the new env is whole."""
-    from jarvis.secrets import mint
-
     os.environ["INSTANCE"] = str(instance)
     for path in mint.bootstrap(spec.name, new_restic_password=new_restic_password):
         print(f"PASS minted {path}")
@@ -176,8 +176,6 @@ def _secrets(instance: Path, spec: scaffold.EnvSpec, *, new_restic_password: boo
 def _deploy_key(instance: Path, spec: scaffold.EnvSpec) -> str | None:
     if not spec.repo_url.startswith("ssh://"):
         return None
-    from jarvis.secrets import sops as _sops
-
     private, public = scaffold.deploy_key(spec.name)
     _sops.encrypt_secret_to_file(
         repo_root=instance,
@@ -260,8 +258,6 @@ def run_init(argv: list[str], core: tuple[str, str]) -> int:
 
 
 def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
-    from jarvis.secrets import mint
-
     args = parser("env add").parse_args(argv)
     existing = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
     if not existing:

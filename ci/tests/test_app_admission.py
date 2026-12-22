@@ -19,7 +19,7 @@ import yaml
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
 from jarvis.features.app_hosting.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
-from jarvis.features.app_hosting.values import GPU_TEMPLATE
+from jarvis.features.app_hosting.render import GPU_TEMPLATE
 from support import (
     BOTH_FAIL,
     FILE_FAILS,
@@ -514,8 +514,7 @@ def test_app_namespaces_and_apps_keep_their_names(tmp_path: Path) -> None:
 
 def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, capsys: pytest.CaptureFixture[str],
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    """A chart's values read a variable no deploy/ app may, even one the process holds, or the check's failure doesn't say each policy
-    reports its first refusal."""
+    """A chart's values read a variable no deploy/ app may, even one the process holds, or a failure doesn't say each policy reports its first refusal."""
     from jarvis.features.app_hosting import check
 
     monkeypatch.setenv("github_token", "leaked")

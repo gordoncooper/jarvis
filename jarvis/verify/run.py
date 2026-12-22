@@ -20,16 +20,16 @@ from jarvis import features as _features
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import (
     EnvError,
+    Kubectl,
     instance_root,
     kubeconfig_for,
     repository_values,
     validate_cluster,
 )
 from jarvis.paths import PRODUCT_ROOT
-from jarvis.verify import platform as _platform
 from jarvis.verify import smoke as _smoke
 from jarvis.verify.backups import backups_checks
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context, bound_kubectl
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Fetch, Issuer, bound_kubectl
 from jarvis.verify.platform import (
     _fetch,
     _inventory,
@@ -44,9 +44,6 @@ REPO_ROOT = PRODUCT_ROOT
 # k3s renews its certificates, the kubeconfig's admin one too, when it starts within 120 days of
 # their expiry, and jarvis node update copies the kubeconfig again; this warns once a month is left.
 KUBECONFIG_WARN = timedelta(days=30)
-Kubectl = _platform.Kubectl
-Fetch = _platform.Fetch
-Issuer = _platform.Issuer
 
 
 def _line(text: str) -> None:

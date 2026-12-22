@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from jarvis import paths as _paths
+from jarvis.env.runtime import tool
 from jarvis.schema import values as _values
 
 FOLDER = "core/feature"
@@ -54,8 +55,8 @@ ROWS: dict[str, Row] = {
     "app-dns": Row(problems="jarvis.features.app_dns:app_dns_problems", render="jarvis.features.app_dns:app_dns_address",
                    verify="jarvis.features.app_dns:app_dns_checks", smoke="jarvis.features.app_dns:app_dns_probes"),
     "app-hosting": Row(settings="apps.yaml", holds="apps", problems="jarvis.features.app_hosting.problems:apps_problems",
-                       render="jarvis.features.app_hosting.values:rendered", verify="jarvis.features.app_hosting.verify:apps_checks",
-                       smoke="jarvis.features.app_hosting.verify:admission_probes", secrets="jarvis.secrets.mint:app_credentials",
+                       render="jarvis.features.app_hosting.render:rendered", verify="jarvis.features.app_hosting.verify:apps_checks",
+                       smoke="jarvis.features.app_hosting.verify:admission_probes", secrets="jarvis.features.app_hosting.backups:app_credentials",
                        namespaces="jarvis.features.app_hosting.verify:app_namespaces", describe="jarvis.features.app_hosting.describe:apps"),
     "cluster-read": Row(provides={"http": {"service": "cluster-read", "port": 8080, "protocol": "TCP"}}),
     "gpu": Row(verify="jarvis.features.gpu.verify:gpu_checks", describe="jarvis.features.gpu.describe:gpus"),
@@ -75,9 +76,7 @@ def known() -> tuple[str, ...]:
 @functools.cache
 def objects(name: str) -> list[dict[str, Any]]:
     """The feature folder's build, where render finds the Services it provides; one that fails builds nothing."""
-    from jarvis.checks.rendered import _tool
-
-    proc = subprocess.run([_tool("kustomize"), "build", str(folder(name))], capture_output=True, text=True, check=False)
+    proc = subprocess.run([tool("kustomize"), "build", str(folder(name))], capture_output=True, text=True, check=False)
     return [doc for doc in yaml.safe_load_all(proc.stdout) if isinstance(doc, dict)] if proc.returncode == 0 else []
 
 

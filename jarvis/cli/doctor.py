@@ -18,8 +18,11 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from jarvis.cli.core import pinned_tool_paths
+from jarvis.env.scaffold import HOOK_MARK, PRE_COMMIT, hook_path, install_hook
 from jarvis.env.switches import root_ref
-from jarvis.paths import git_env
+from jarvis.paths import PRODUCT_ROOT, git_env
+from jarvis.secrets.age import AgeError, key_path, recipients
 
 # The commands jarvis runs on the controller: mise.toml's CLIs, Ansible from the venv, and the
 # system's git and ssh.
@@ -51,9 +54,6 @@ def _hosts(env_dir: Path) -> list[str]:
 
 
 def check_tools() -> list[tuple[str, str]]:
-    from jarvis.cli.core import pinned_tool_paths
-    from jarvis.paths import PRODUCT_ROOT
-
     unpinned = [] if pinned_tool_paths(PRODUCT_ROOT) is not None else [(
         "WARN",
         "mise is missing or cannot list core's pinned CLIs, so this machine's own versions run: "
@@ -66,8 +66,6 @@ def check_tools() -> list[tuple[str, str]]:
 
 
 def check_age_key(env_dir: Path) -> list[tuple[str, str]]:
-    from jarvis.secrets.age import AgeError, key_path
-
     try:
         path = key_path(_values(env_dir).get("age_key_file"))
     except AgeError as exc:
@@ -126,8 +124,6 @@ def check_hosts(env_dir: Path) -> list[tuple[str, str]]:
 
 def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
     """An env's secrets open for the working key and an offline recovery key."""
-    from jarvis.secrets.age import recipients
-
     keys = recipients(instance / ".sops.yaml", env_dir.name)
     if len(keys) >= 2:
         return [("PASS", f"envs/{env_dir.name}/secrets/ open for {len(keys)} age keys (working and recovery)")]
@@ -137,8 +133,6 @@ def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
 
 def check_hook(instance: Path) -> list[tuple[str, str]]:
     """The pre-commit hook jarvis init installs, put in a clone that lacks it or in place of an older release's."""
-    from jarvis.env.scaffold import HOOK_MARK, PRE_COMMIT, hook_path, install_hook
-
     hook = hook_path(instance)
     if hook is None:
         return [("WARN", f"{instance} is not a git repository; commits are not checked before they are made")]

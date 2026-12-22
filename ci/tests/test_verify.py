@@ -23,7 +23,7 @@ import dns.rrset
 import pytest
 import yaml
 
-from jarvis.backups.restore import HOLD_NAME
+from jarvis.backups.volsync import HOLD_NAME
 from jarvis.env import flux_state, runtime
 from jarvis.env.runtime import kubectl_command
 from jarvis.features import app_dns
