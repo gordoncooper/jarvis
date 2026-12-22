@@ -15,6 +15,7 @@ from conftest import require_cli
 from cryptography import x509
 
 import support
+from jarvis.features.app_hosting import backups
 from jarvis.secrets import mint
 from jarvis.secrets.sops import SopsError
 
@@ -210,8 +211,9 @@ def test_tracked_restic_is_not_recreated_without_rotate(root: Path) -> None:
 
 def test_app_credential_is_its_own_and_not_minted_again_unasked(root: Path) -> None:
     """An app's credential is sealed outside its folder or more than once, or one git records is minted again without --new-restic-password."""
-    assert mint.bootstrap_app(ENV, "app-shop") == [APP]
-    assert mint.bootstrap_app(ENV, "app-shop") == []
+    env_dir = root / "envs" / ENV
+    assert backups.bootstrap_app(env_dir, "app-shop", "sops") == [APP]
+    assert backups.bootstrap_app(env_dir, "app-shop", "sops") == []
     doc = _opened(root, APP)
     assert doc["metadata"] == {"name": "backups-restic-app-shop", "namespace": "platform-backups", "annotations": PRUNE}
     _assert_restic_login(doc["stringData"], "rest:http://restic-apps.platform-backups.svc.cluster.local:8000/", "ns-app-shop")
@@ -220,7 +222,7 @@ def test_app_credential_is_its_own_and_not_minted_again_unasked(root: Path) -> N
     support.git(root, "commit", "-q", "-m", "app")
     (root / APP).unlink()
     before = _tree(root)
-    assert _refused(mint.bootstrap_app, ENV, "app-shop") == REFUSAL.format(APP)
+    assert _refused(backups.bootstrap_app, env_dir, "app-shop", "sops") == REFUSAL.format(APP)
     assert _tree(root) == before
 
 

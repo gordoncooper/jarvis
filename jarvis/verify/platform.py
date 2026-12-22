@@ -15,7 +15,7 @@ import yaml
 from jarvis import paths as _paths
 from jarvis.env import flux_state
 from jarvis.env.k3s import release
-from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, kubectl_command, reason, tool_env
+from jarvis.env.runtime import EnvError, Kubectl, json_object, kubeconfig_for, kubectl_command, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ROOT_SOURCE
 from jarvis.verify.common import (
@@ -26,7 +26,6 @@ from jarvis.verify.common import (
     Context,
     Fetch,
     Issuer,
-    Kubectl,
     core_namespaces,
     items,
     role_label_prefix,

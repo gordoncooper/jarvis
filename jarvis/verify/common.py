@@ -8,10 +8,9 @@ from datetime import datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 
-from jarvis.env.runtime import json_object
+from jarvis.env.runtime import Kubectl, json_object
 from jarvis.env.runtime import kubectl as run_kubectl
 
-Kubectl = Callable[..., CompletedProcess[str]]
 # (host, ca_file, address): the call connects to address in place of resolving host.
 Fetch = Callable[..., tuple[int, str]]
 Issuer = Callable[..., tuple[int, str]]

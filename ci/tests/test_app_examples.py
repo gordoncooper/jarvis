@@ -9,6 +9,7 @@ import sample
 import yaml
 
 from jarvis.features.app_hosting import problems as _problems
+from jarvis.features.app_hosting import render as _render
 from jarvis.features.app_hosting import values as _apps
 from jarvis.features.app_hosting.app_file import chart_objects, check_folder
 from support import (
@@ -41,7 +42,7 @@ def _env(tmp_path: Path) -> tuple[Path, Path, dict]:
     values["lan-demo"]["grants"] = ["lan-port http 18080"]
     _write(env_dir, values)
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    (env_dir / "flux" / _apps.GENERATED_REL).write_text(_apps.rendered(env_dir, cluster_vars).files[_apps.GENERATED_REL], encoding="utf-8")
+    (env_dir / "flux" / _render.GENERATED_REL).write_text(_render.rendered(env_dir, cluster_vars).files[_render.GENERATED_REL], encoding="utf-8")
     return instance, env_dir, values
 
 
@@ -72,7 +73,7 @@ def test_app_check_passes_each_example(app: str) -> None:
 def test_committed_env_00_render_wires_the_examples_and_passes_env_schema() -> None:
     """env-00's committed render is the examples' wiring, and env-schema passes it."""
     env_dir = sample_root("app-hosting") / "envs" / "env-00"
-    docs = yaml.safe_load_all((env_dir / "flux" / _apps.GENERATED_REL).read_text(encoding="utf-8"))
+    docs = yaml.safe_load_all((env_dir / "flux" / _render.GENERATED_REL).read_text(encoding="utf-8"))
     subs = {d["spec"]["postBuild"]["substitute"]["app_name"]: d["spec"]["postBuild"]["substitute"] for d in docs if d and d["kind"] == "Kustomization"}
     assert list(subs) == APPS
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))

@@ -1,4 +1,4 @@
-"""Hosted-app standing checks (core/feature/app-hosting/CONTRACT.md, Health). Read-only."""
+"""Hosted apps' standing checks, which only read, and their admission probe (core/feature/app-hosting/CONTRACT.md, Health)."""
 
 from __future__ import annotations
 
@@ -6,11 +6,12 @@ import copy
 import json
 from pathlib import Path
 
-from jarvis.env.runtime import kubeconfig_for, kubectl_command, reason
+from jarvis.env.runtime import Kubectl, kubeconfig_for, kubectl_command, reason
+from jarvis.features.app_hosting import network as _network
 from jarvis.features.app_hosting import values as _apps
 from jarvis.verify import smoke
 from jarvis.verify.backups import backed_up, scheduled_job
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, items
 
 BASELINE_POLICIES = ("default-deny", "cluster-dns", "same-namespace")
 
@@ -128,14 +129,14 @@ def check_copies(kubectl: Kubectl) -> None:
     # Only core makes a LoadBalancer or a NetworkPolicy in an app namespace; a tenant's own Service can carry any annotation.
     for kind, item in [*(("Service", item) for item in services if (item.get("spec") or {}).get("type") == "LoadBalancer"),
                        *(("NetworkPolicy", item) for item in _list(kubectl, "networkpolicies", "list NetworkPolicies"))]:
-        origin = ((item.get("metadata") or {}).get("annotations") or {}).get(_apps.COPIED_FROM)
+        origin = ((item.get("metadata") or {}).get("annotations") or {}).get(_network.COPIED_FROM)
         if not origin:
             continue
         where = f"{kind} {'/'.join(_key(item))}"
         namespace, _, rest = origin.partition("/")
         service, _, port = rest.partition(":")
         number, _, protocol = port.partition("/")
-        live = _apps.service_port(services, namespace, service, int(number), protocol)
+        live = _network.service_port(services, namespace, service, int(number), protocol)
         selector, target = _copied(kind, item)
         if isinstance(live, str):
             problems.append(f"{where}: copied from {origin}, where the cluster has {live}")
@@ -200,7 +201,7 @@ def apps_checks(ctx: Context) -> list[Check]:
     ]
 
 
-# One risky item each, and the env exception that grants it (core/feature/app-hosting, Config).
+# One risky item each, and the grant that opens it (core/feature/app-hosting/GRANTS.md).
 def _host_network(spec: dict) -> None:
     spec["hostNetwork"] = True
 

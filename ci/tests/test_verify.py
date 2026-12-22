@@ -23,7 +23,7 @@ import dns.rrset
 import pytest
 import yaml
 
-from jarvis.backups.restore import HOLD_NAME
+from jarvis.backups.volsync import HOLD_NAME
 from jarvis.env import flux_state, runtime
 from jarvis.env.runtime import kubectl_command
 from jarvis.features import app_dns
@@ -1109,7 +1109,7 @@ _NO_GPU = ("gpu node {} publishes no GPU: its driver isn't loaded (a reboot due 
                  "node2: Example GPU 8G, 7680Mi, driver 580.196.7; node3: Example GPU 8G, 7680Mi, driver 580.196.7;"
                  " Example GPU 8G, 7680Mi, driver 580.196.7", id="each-card"),
     # Another driver's slice, and a device of another type, name no GPU.
-    pytest.param({"node2": {"gpu"}}, [_plugin_pod("node2", "False")],
+    pytest.param({"node2": {"gpu"}}, [_plugin_pod("node2", "True")],
                  [_gpu_slice("node2", _CARD, driver="other.example.com"), _gpu_slice("node2", ("mig-0", "mig", "Example GPU 8G"))],
                  CheckError(_NO_GPU.format("node2")), id="no-gpu-published"),
     pytest.param({"node2": {"gpu"}, "node3": {"gpu"}}, [_plugin_pod("node2", "True"), _plugin_pod("node3", "False")],

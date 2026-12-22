@@ -7,10 +7,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from jarvis.env.runtime import json_object, reason
+from jarvis.env.runtime import Kubectl, json_object, reason
 from jarvis.features import Rendered, service_range
 from jarvis.verify import platform, smoke
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, items
 
 APP_DNS_NAMESPACE = "platform-app-dns"
 # App DNS's address: service_cidr's 53rd, inside the band Kubernetes keeps for static ClusterIPs
