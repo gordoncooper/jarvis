@@ -366,42 +366,32 @@ def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
 
 
 def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: bool = False) -> list[str]:
+    """Write each file the env lacks, once everything that can refuse has passed; returns their paths."""
     created: list[str] = []
     _refuse_unsafe_regeneration(env, new_restic_password=new_restic_password)
     sops = sops_bin or _sops.require_sops()
-    env_dir = _repo_root() / "envs" / env
-    # Each listed feature's own secrets first: each reads what it needs before it writes.
-    for name in _switches.listed(env_dir):
-        if mint := _features.hook(name, "secrets"):
-            created += mint(env_dir, sops, new_restic_password=new_restic_password)
-    secrets = _secrets_dir(env)
-    ca_secret = secrets / CA_SECRET_FILENAME
+    repo = _repo_root()
     ca_root = _ca_root_path(env)
-    for spec in _specs(env):
-        name = _secret_name(spec.filename)
-        path = _sops.secret_path(_repo_root(), env, name)
-        if path.exists():
-            continue
-        document = spec.build()
-        _sops.encrypt_secret_to_file(
-            repo_root=_repo_root(),
-            env=env,
-            name=name,
-            document=document,
-            sops_bin=sops,
-        )
-        created.append(str(path.relative_to(_repo_root())))
-        if spec.filename == CA_SECRET_FILENAME and not ca_root.exists():
-            _write_public_root(ca_root, document["stringData"]["tls.crt"])
-            created.append(str(ca_root.relative_to(_repo_root())))
+    documents = {name: spec.build() for spec in _specs(env)
+                 if not _sops.secret_path(repo, env, name := _secret_name(spec.filename)).exists()}  # fmt: skip
+    ca_secret = _secrets_dir(env) / CA_SECRET_FILENAME
+    lost_root = None
     if not ca_root.exists() and ca_secret.exists():
-        print(
-            f"secrets: {ca_root.relative_to(_repo_root())} is missing; "
-            "decrypting tls.crt needs the age key",
-            file=sys.stderr,
-        )
-        _write_public_root(ca_root, _extract_tls_crt(ca_secret, sops, env))
-        created.append(str(ca_root.relative_to(_repo_root())))
+        print(f"secrets: {ca_root.relative_to(repo)} is missing; decrypting tls.crt needs the age key", file=sys.stderr)
+        lost_root = _extract_tls_crt(ca_secret, sops, env)
+    # Each listed feature's own secrets first: its hook refuses before it writes.
+    for name in _switches.listed(repo / "envs" / env):
+        if mint := _features.hook(name, "secrets"):
+            created += mint(repo / "envs" / env, sops, new_restic_password=new_restic_password)
+    for name, document in documents.items():
+        _sops.encrypt_secret_to_file(repo_root=repo, env=env, name=name, document=document, sops_bin=sops)
+        created.append(str(_sops.secret_path(repo, env, name).relative_to(repo)))
+        if name == _secret_name(CA_SECRET_FILENAME):
+            _write_public_root(ca_root, document["stringData"]["tls.crt"])
+            created.append(str(ca_root.relative_to(repo)))
+    if lost_root is not None:
+        _write_public_root(ca_root, lost_root)
+        created.append(str(ca_root.relative_to(repo)))
     return created
 
 
@@ -448,10 +438,8 @@ def _lifecycle(args: argparse.Namespace) -> int:
         print(f"PASS every sealed file of {env} opens for exactly its recipients; nothing changed")
     if args.rotate == "age":
         print(
-            "Next: commit and push, then put the new key in the cluster: "
-            f"{kubectl_command(kubeconfig_for(env))} -n flux-system delete secret sops-age && jarvis site --env {env} --tags flux-operator "
-            f"(it recreates sops-age from {_key_file(env)}). Once Flux is Ready, delete every other "
-            "key's lines from that file, so it holds the new working key only."
+            f"Next: commit and push, then {_into_cluster(env, 'sops-age')}. That makes the cluster's sops-age from {_key_file(env)}. Once"
+            " Flux is Ready, delete every other key's lines from that file, so it holds the new working key only."
         )
     elif changed:
         print("Next: commit and push the re-encrypted files.")
@@ -482,6 +470,16 @@ def _display(repo: Path, path: Path) -> str:
     return path.relative_to(repo).as_posix() if path.is_relative_to(repo) else str(path)
 
 
+def _into_cluster(env: str, secret: str) -> str:
+    """The commands that put a key made anew in the env's cluster: jarvis up makes the Secret, but never replaces one."""
+    kubeconfig = kubeconfig_for(env)
+    replace = f"{kubectl_command(kubeconfig)} -n flux-system delete secret {secret} && jarvis site --env {env} --tags flux-operator"
+    if kubeconfig.is_file():
+        return replace
+    return (f"jarvis up --env {env}; if the cluster already runs (its kubeconfig isn't on this machine), instead"
+            f" jarvis site --env {env} --tags kubeconfig && {replace}")
+
+
 def _rotate_deploy_key(env: str) -> int:
     """A new read-only deploy key: sealed in place of the old one, if there is one, its public half printed."""
     replaces = _sops.secret_path(_repo_root(), env, "flux-deploy-key").exists()
@@ -495,8 +493,7 @@ def _rotate_deploy_key(env: str) -> int:
     )
     print(f"PASS sealed a new envs/{env}/secrets/flux-deploy-key.sops.yaml")
     then = (
-        f"{kubectl_command(kubeconfig_for(env))} -n flux-system delete secret flux-deploy-key && jarvis site --env {env} --tags"
-        " flux-operator; once Flux reads the repo again, remove the old deploy key from the forge"
+        f"{_into_cluster(env, 'flux-deploy-key')}. Once Flux reads the repo, remove the old deploy key from the forge"
         if replaces else f"jarvis up --env {env}"
     )
     print(f"Next: add this read-only deploy key to the repository on the forge, commit and push, then {then}.\n  {public}")

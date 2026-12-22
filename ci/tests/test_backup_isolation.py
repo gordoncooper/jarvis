@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from jarvis.features.app_hosting import backups
 from jarvis.schema.env import ValidationError, validate_one_env
@@ -156,15 +157,22 @@ def _tree(root: Path) -> dict[Path, bytes | None]:
     return {path: path.read_bytes() if path.is_file() else None for path in root.rglob("*")}
 
 
-def test_bootstrap_app_mints_an_app_credential_once(instance: Path) -> None:
-    """bootstrap_app mints a missing app credential in its app's folder; a second run changes nothing."""
+def test_secrets_writes_nothing_when_a_later_app_is_refused(instance: Path) -> None:
+    """jarvis secrets seals one app's credential, then stops at the next app's, which git records."""
     env_dir = instance / "envs" / "env-00"
-    sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    values, sealed = env_dir / "values" / "apps.yaml", env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    notes = yaml.safe_load(values.read_text(encoding="utf-8"))["apps"]["notes"]
+    values.write_text(yaml.safe_dump({"apps": {"another": {**notes, "app": "notes"}, "notes": notes}}, sort_keys=False), encoding="utf-8")
+    for args in (("init", "-q"), ("add", "--", str(sealed)), ("commit", "-q", "-m", "sealed")):
+        git(instance, *args)
     sealed.unlink()
-    assert backups.bootstrap_app(env_dir, APP, "sops") == [str(sealed.relative_to(instance))]
     before = _tree(instance)
-    assert backups.bootstrap_app(env_dir, APP, "sops") == []
+    with pytest.raises(SystemExit) as refused:
+        mint.main(["--env", "env-00"])
+    assert str(refused.value).startswith(f"refusing to recreate envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml because git")
     assert _tree(instance) == before
+    assert mint.main(["--env", "env-00", "--new-restic-password"]) == 0
+    assert sealed.is_file() and (env_dir / "secrets" / "app-another" / "backups-restic-app-another.sops.yaml").is_file()
 
 
 def test_new_restic_password_reaches_a_listed_apps_recorded_credential(instance: Path) -> None:

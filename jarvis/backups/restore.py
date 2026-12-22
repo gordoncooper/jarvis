@@ -2,7 +2,8 @@
 
 Pauses that PVC's ReplicationSource first (annotation backup: paused),
 after the workloads that mount it are stopped. A claim whose volume's
-node is gone is made again first, then restored on --node.
+node is gone is made again first, then restored on --node; one with
+backup: none is only made again.
 """
 
 from __future__ import annotations
@@ -92,6 +93,9 @@ class _Quiesce:
         self.claim: dict | None = None
         # The claim carries REMADE, or will once the printed claim is made.
         self.remade = False
+        # What the mover did: put the data back, or found no snapshot.
+        self.restored = False
+        self.empty = False
 
 
 def _line(text: str) -> None:
@@ -535,7 +539,15 @@ def _print_left(
             f"{command} delete replicationdestination restore-{pvc}"
             f" -n {namespace} --wait=true"
         )
-    if state.remade:
+    unmark = f"{command} annotate pvc {pvc} -n {namespace} {REMADE}-"
+    if state.restored:
+        if state.remade:
+            _line(unmark)
+        _line(f"{namespace}/{pvc} has its data back: run the lines above, and don't restore it again, which would undo what its app writes from then on")
+    elif state.remade and state.empty:
+        _line(f"{namespace}/{pvc} has no snapshot, so this restore would stop at it again: to keep it empty, run the lines above, then"
+              f" {unmark} (in a restore --all, --accept-empty {namespace}/{pvc} instead)")
+    elif state.remade:
         _line(f"{namespace}/{pvc} is not restored yet: run the lines above, then this restore again")
 
 
@@ -815,6 +827,7 @@ def _restore_one(
         if _NO_SNAPSHOT in logs:
             # The mover exits 0 and still sets lastManualSync. That is not a restore.
             if not accept_empty:
+                state.empty = True
                 raise Fail(f"{namespace}/{pvc}: no eligible snapshots")
             _delete_destination(kubectl, namespace, pvc)
             state.destination = False
@@ -825,6 +838,7 @@ def _restore_one(
             _hold_back(state, held_back)
             _unquiesce(kubectl, namespace, state)
             raise NoSnapshot(namespace, pvc)
+        state.restored = True
         _delete_destination(kubectl, namespace, pvc)
         state.destination = False
         if not _wait(
@@ -1097,6 +1111,8 @@ def run(
         _validate_environment(kubectl, env)
         if override is not None:
             override = normalize_as_of(override)
+        if node is not None:
+            _check_node(kubectl, node)
         chosen, present, unbound, claims = _select(kubectl, None if all_pvcs else in_namespace)
         gone = stranded(kubectl, claims)
         hold = _hold_repos(kubectl)
@@ -1127,9 +1143,9 @@ def run(
         remade = sorted(key for key in gone if key not in enrolled)
         marked = {(claim["metadata"]["namespace"], claim["metadata"]["name"]) for claim in claims
                   if REMADE in (claim["metadata"].get("annotations") or {})} & enrolled  # fmt: skip
-        # Under --namespace, a claim whose node is gone or that a stopped run made again goes with the unbound ones; the
-        # others hold their data on a node still there, and would restore from before they were made.
-        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if (gone or marked) and not all_pvcs
+        # With --node, or a claim a stopped run made again, --namespace takes that claim, the unbound ones and those whose
+        # node is gone; the others hold their data on a node still there, and would restore from before they were made.
+        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if (node is not None or marked) and not all_pvcs
                 and (namespace, pvc) not in gone.keys() | marked | unbound]  # fmt: skip
         if kept:
             chosen = [item for item in chosen if f"{item[0]}/{item[1]}" not in kept]
@@ -1139,9 +1155,7 @@ def run(
             _line("nothing to restore: no rebuild hold and no PVC")
             return 0
         if not chosen and not remade and (hold is None or not all_pvcs):
-            raise Fail("no PVC to restore")
-        if node is not None:
-            _check_node(kubectl, node)
+            raise Fail("no PVC to restore" + (": --node takes only an unbound one or one whose node is gone" if kept else ""))
         # An unbound claim whose mover cannot be placed stops the run before the first change.
         placements = {
             (namespace, pvc): mover_placement(kubectl, namespace, pvc, node)
@@ -1244,7 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--node",
         help="Node for each unbound PVC this run restores (default: where its workload runs); required when a PVC's node"
-        " is gone, as restore makes that PVC again, unbound",
+        " is gone, as restore makes that PVC again, unbound; with --namespace, the run leaves every other PVC as it is",
     )
     args = parser.parse_args(argv)
     kubeconfig = kubeconfig_for(args.env)

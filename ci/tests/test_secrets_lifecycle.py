@@ -31,7 +31,19 @@ def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = support.copy_sample(tmp_path / "instance")
     monkeypatch.setenv("INSTANCE", str(root))
     monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(root / ".age" / "keys.txt"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return root
+
+
+def _replacing(secret: str) -> str:
+    """The commands that replace secret in the env's own cluster, never the controller's default one's."""
+    return f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret {secret} && jarvis site --env {ENV} --tags flux-operator"
+
+
+def _bring_up() -> None:
+    """The kubeconfig jarvis site writes once the env's cluster runs."""
+    kubeconfig_for(ENV).parent.mkdir(parents=True)
+    kubeconfig_for(ENV).touch()
 
 
 def _opens(path: Path, key_file: Path) -> bool:
@@ -102,6 +114,7 @@ def test_update_recipients_follows_the_rule(instance: Path, capsys) -> None:
 
 def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: Path, tmp_path: Path, capsys) -> None:
     """--rotate age leaves the old working key opening a file, or drops the recovery key."""
+    _bring_up()
     key_file = instance / ".age" / "keys.txt"
     old_secret = _identity(key_file.read_text())
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
@@ -114,14 +127,11 @@ def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: 
     rule = age.recipients(instance / ".sops.yaml", ENV)
     assert rule == [held[0], recovery_public]
     files = recipients.sealed_files(instance / "envs" / ENV)
-    # The printed step names this env's cluster, never the controller's default kubeconfig.
     assert capsys.readouterr().out == (
         f"PASS new working key {held[0]} in {key_file}, in place of {old_public} in .sops.yaml\n"
         + "".join(f"PASS re-encrypted {path.relative_to(instance).as_posix()}\n" for path in files)
-        + "Next: commit and push, then put the new key in the cluster: "
-        f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret sops-age && jarvis site --env {ENV} --tags "
-        f"flux-operator (it recreates sops-age from {key_file}). Once Flux is Ready, delete every other key's lines "
-        "from that file, so it holds the new working key only.\n"
+        + f"Next: commit and push, then {_replacing('sops-age')}. That makes the cluster's sops-age from {key_file}. Once Flux is Ready,"
+        " delete every other key's lines from that file, so it holds the new working key only.\n"
     )
     new_only = _one_identity(tmp_path, _identity(key_file.read_text()), "new.txt")
     old_only = _one_identity(tmp_path, old_secret, "old.txt")
@@ -142,13 +152,16 @@ def test_a_key_that_is_not_a_recipient_cannot_rotate(instance: Path, tmp_path: P
 
 
 def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None:
-    """--rotate deploy-key keeps the old key, doesn't print the new public half and the forge step, or sends an env's first key to replace one."""
+    """--rotate deploy-key keeps the old key, doesn't print the new public half and the forge step, or sends an env with no cluster yet to replace its Secret."""
     sealed = instance / "envs" / ENV / "secrets" / "flux-deploy-key.sops.yaml"
     assert not sealed.exists()
     seen = []
-    replace = (f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret flux-deploy-key && jarvis site --env {ENV} "
-               "--tags flux-operator; once Flux reads the repo again, remove the old deploy key from the forge")  # fmt: skip
-    for then in (f"jarvis up --env {ENV}", replace):
+    replace, forge = _replacing("flux-deploy-key"), ". Once Flux reads the repo, remove the old deploy key from the forge"
+    before_the_cluster = (f"jarvis up --env {ENV}; if the cluster already runs (its kubeconfig isn't on this machine), instead"
+                          f" jarvis site --env {ENV} --tags kubeconfig && {replace}{forge}")
+    for then in (f"jarvis up --env {ENV}", before_the_cluster, replace + forge):
+        if then == replace + forge:
+            _bring_up()
         assert mint.main(["--env", ENV, "--rotate", "deploy-key"]) == 0
         seen.append(sealed.read_bytes())
         identity = yaml.safe_load(subprocess.check_output(["sops", "decrypt", str(sealed)], text=True))["stringData"]["identity"]
@@ -161,7 +174,7 @@ def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None
             f"Next: add this read-only deploy key to the repository on the forge, commit and push, then {then}.\n"
             f"  {public.decode()} flux-{ENV}\n"
         )
-    assert seen[0] != seen[1]
+    assert len(set(seen)) == 3
 
 
 def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) -> None:
