@@ -211,8 +211,8 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{port}"
-        # Before initial poll: /healthz and /cluster both return 503
-        for path in ("/healthz", "/cluster", "/stats"):
+        # Before initial poll: /healthz, /cluster, /stats and /stats/history all return 503
+        for path in ("/healthz", "/cluster", "/stats", "/stats/history"):
             with pytest.raises(urllib.error.HTTPError) as exc:
                 urllib.request.urlopen(f"{base}{path}")
             assert exc.value.code == 503
@@ -223,14 +223,18 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
         with urllib.request.urlopen(f"{base}/healthz") as resp:
             assert json.loads(resp.read())["ready"] is True
 
-        for endpoint in ("/cluster", "/stats"):
+        for endpoint, pack in (
+            ("/cluster", state.cluster_pack),
+            ("/stats", state.stats_pack),
+            ("/stats/history", state.stats_history_pack),
+        ):
             req = urllib.request.Request(f"{base}{endpoint}", headers={"Accept-Encoding": "gzip"})
             with urllib.request.urlopen(req) as resp:
                 assert resp.headers.get("Content-Encoding") == "gzip"
                 assert resp.headers.get("Cache-Control") == "no-cache"
                 etag = resp.headers.get("ETag")
                 assert etag
-                assert isinstance(json.loads(gzip.decompress(resp.read())), dict)
+                assert gzip.decompress(resp.read()) == pack()[0]
             with pytest.raises(urllib.error.HTTPError) as exc:
                 urllib.request.urlopen(urllib.request.Request(f"{base}{endpoint}", headers={"If-None-Match": etag}))
             assert exc.value.code == 304
@@ -345,3 +349,19 @@ def test_feature_provides_port() -> None:
     assert port.port == 8080
     assert port.target == 8080
     assert resolver.address("cluster-read", "http") == "cluster-read.platform-cluster-read.svc.cluster.local:8080"
+
+
+def test_stats_history_keeps_five_minutes_oldest_first() -> None:
+    srv = _load_server_module()
+    node = {"kind": "Node", "metadata": {"name": "node1"}, "status": {"addresses": [{"type": "InternalIP", "address": "192.0.2.1"}]}}
+    client = _FakeClient([node], {})
+    state = srv.ClusterState(client)
+    state.poll_cluster()
+
+    polled = []
+    for tick in range(1, 22):
+        client.stats["192.0.2.1"] = {"node": {"cpu": {"usageCoreNanoSeconds": tick * 1_000_000_000}}}
+        state.poll_stats()
+        polled.append(json.loads(state.stats_pack()[0]))
+
+    assert json.loads(state.stats_history_pack()[0]) == {"intervalSeconds": 15, "samples": polled[-20:]}
