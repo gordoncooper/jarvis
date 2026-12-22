@@ -32,10 +32,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from jarvis import features as _features
-from jarvis.apps import backups as _app_backups
-from jarvis.apps import values as _apps
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import instance_root, kubeconfig_for, kubectl_command
+from jarvis.features.app_hosting import backups as _app_backups
+from jarvis.features.app_hosting import values as _apps
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 from jarvis.secrets import age as _age
@@ -494,8 +494,8 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
 
 
 def _apps_needing_credentials(env_dir: Path) -> list[str]:
-    """The apps whose credential bootstrap mints if missing (jarvis.apps.backups.needing_credentials)."""
-    from jarvis.apps import checkout as _apps_checkout
+    """The apps whose credential bootstrap mints if missing (jarvis.features.app_hosting.backups.needing_credentials)."""
+    from jarvis.features.app_hosting import checkout as _apps_checkout
 
     data, errors = _apps.load_values(env_dir)
     if errors or not _apps.app_names(data):

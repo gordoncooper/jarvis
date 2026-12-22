@@ -11,7 +11,7 @@ import pytest
 from apiserver import Api as _Api
 from apiserver import eventually, serve, token
 
-from jarvis.apps.app_file import stand_in_crd
+from jarvis.features.app_hosting.app_file import stand_in_crd
 from support import (
     POLICIES,
     REPO_ROOT,

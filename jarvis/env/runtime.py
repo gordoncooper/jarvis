@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shlex
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -22,6 +24,12 @@ INSTANCE_VAR = "INSTANCE"
 
 class EnvError(Exception):
     pass
+
+
+@functools.cache
+def warn(line: str, what: str = "apps") -> None:
+    """One WARN line per run, as the apps checkout prints its own: env-schema and render each check every app."""
+    print(f"WARN {what}: {line}", file=sys.stderr, flush=True)
 
 
 def instance_root(product_root: Path) -> Path:

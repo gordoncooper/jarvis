@@ -107,7 +107,7 @@ def _retag(remote: Path, marker: str) -> None:
 @pytest.fixture
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """No APPS_REPO, the user's cache at tmp_path/cache, and no repository fetched yet this run."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     monkeypatch.delenv("APPS_REPO", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -117,7 +117,7 @@ def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_each_env_reads_its_own_apps_repository(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An env's app read fetches from another env's repository or cache, or reads an app other than at its pinned tag."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     urls = {name: _apps_remote(tmp_path / name, monkeypatch) for name in ("one", "two")}
     _retag(tmp_path / "two", "two")
@@ -131,7 +131,7 @@ def test_each_env_reads_its_own_apps_repository(tmp_path: Path, cache: Path, mon
 def test_a_tag_moved_upstream_is_read_where_it_now_points(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch,
                                                          capsys: pytest.CaptureFixture[str]) -> None:
     """A later run reads a pinned tag where the apps repository now points it, not the cached copy."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     env_dir = _write_env(tmp_path / "instance", "env-b", _apps_remote(tmp_path / "remote", monkeypatch), ["notes"])
     first = _checkout.apps_repo_root(env_dir)
@@ -146,7 +146,7 @@ def test_a_tag_moved_upstream_is_read_where_it_now_points(tmp_path: Path, cache:
 
 def test_a_copy_reads_its_apps_folder_at_its_own_tag_under_its_own_name(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A copy reads another folder than its app's, or its app's at another entry's tag, or isn't found under its own name."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     remote = tmp_path / "remote"
     url = _apps_remote(remote, monkeypatch)
@@ -165,7 +165,7 @@ def test_the_pinned_view_goes_when_the_run_ends(tmp_path: Path, cache: Path, mon
     """A run leaves its pinned view of the apps in the temporary folder."""
     url = _apps_remote(tmp_path / "remote", monkeypatch)
     env_dir = _write_env(tmp_path / "instance", "env-b", url, ["notes"])
-    script = "import sys; from pathlib import Path; from jarvis.apps.checkout import apps_repo_root; print(apps_repo_root(Path(sys.argv[1])))"
+    script = "import sys; from pathlib import Path; from jarvis.features.app_hosting.checkout import apps_repo_root; print(apps_repo_root(Path(sys.argv[1])))"
     proc = subprocess.run([RUN_MODULE[0], "-c", script, str(env_dir)], cwd=REPO_ROOT, capture_output=True, text=True, check=False,
                           env={**os.environ, "APPS_REPO": str(tmp_path / "remote")})
     assert proc.returncode == 0, proc.stderr
@@ -175,7 +175,7 @@ def test_the_pinned_view_goes_when_the_run_ends(tmp_path: Path, cache: Path, mon
 def test_fetch_from_a_hook_in_a_linked_worktree_leaves_the_instance_as_it_was(tmp_path: Path, cache: Path,
                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     """The apps checkout from a git hook in a linked worktree writes into the instance's repository through the exported GIT_DIR and GIT_INDEX_FILE."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     instance = tmp_path / "instance"
     _write_env(instance, "env-b", _apps_remote(tmp_path / "remote", monkeypatch), ["notes"])
@@ -197,7 +197,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
     tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An unreachable apps repository passes with nothing cached, or fails though its tags are cached, or a missing pin fails without saying what to do."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     remote = tmp_path / "remote"
     url = serve_as(monkeypatch, remote, f"https://example.invalid/apps/{remote.name}")
@@ -226,7 +226,7 @@ def test_an_unreachable_repository_fails_until_its_tags_are_cached_then_warns(
 
 def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The checks never fall back to the tip for an app whose pinned tag is missing."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     url = _apps_remote(tmp_path / "remote", monkeypatch)
     env_dir = _write_env(tmp_path / "instance", "env-b", url, ["notes"])
@@ -240,7 +240,7 @@ def test_a_pin_the_checkout_lacks_fails(tmp_path: Path, cache: Path, monkeypatch
 
 def test_a_pin_newer_than_the_clone_fetches_its_tags_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A clone that predates a pinned tag asks the operator to fetch, or moves a branch."""
-    from jarvis.apps import checkout as _checkout
+    from jarvis.features.app_hosting import checkout as _checkout
 
     remote = tmp_path / "remote"
     _apps_remote(remote, monkeypatch)

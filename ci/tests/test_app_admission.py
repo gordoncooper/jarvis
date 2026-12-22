@@ -1,4 +1,4 @@
-"""Hosted-app admission offline: core/feature/app-hosting/policies, with namespaces rendered from core/feature/app-hosting/app, and the app check (jarvis/apps/app_file.py)."""
+"""Hosted-app admission offline: core/feature/app-hosting/policies, with namespaces rendered from core/feature/app-hosting/app, and the app check (jarvis/features/app_hosting/app_file.py)."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ import pytest
 import sample
 import yaml
 
-from jarvis.apps.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
-from jarvis.apps.values import GPU_TEMPLATE
 from jarvis.checks import flux_build
 from jarvis.checks.rendered import policies
+from jarvis.features.app_hosting.app_file import check_folder, mutated, objects, stand_in_crd, userinfo
+from jarvis.features.app_hosting.values import GPU_TEMPLATE
 from support import (
     BOTH_FAIL,
     FILE_FAILS,
@@ -516,7 +516,7 @@ def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, caps
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """A chart's values read a variable no deploy/ app may, even one the process holds, or the check's failure doesn't say each policy
     reports its first refusal."""
-    from jarvis.apps import check
+    from jarvis.features.app_hosting import check
 
     monkeypatch.setenv("github_token", "leaked")
     folder = tmp_path / "wiki"
@@ -547,7 +547,7 @@ def test_a_charts_values_and_the_envs_read_the_apps_variables(tmp_path: Path, ne
 
 @pytest.mark.parametrize("app", ["web-demo", "notes", "photos"])
 def test_app_check_passes_the_sample_apps(app: str) -> None:
-    """jarvis/apps/check.py passes each sample app folder."""
+    """jarvis/features/app_hosting/check.py passes each sample app folder."""
     assert check_folder(APPS / app) == []
 
 

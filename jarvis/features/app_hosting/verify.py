@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import copy
+import json
 from pathlib import Path
 
-from jarvis.apps import values as _apps
-from jarvis.env.runtime import kubeconfig_for, kubectl_command
+from jarvis.env.runtime import kubeconfig_for, kubectl_command, reason
+from jarvis.features.app_hosting import values as _apps
+from jarvis.verify import smoke
 from jarvis.verify.backups import backed_up, scheduled_job
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
 
@@ -179,7 +182,7 @@ def app_namespaces(env_dir: Path) -> set[str]:
 
 
 def apps_checks(ctx: Context) -> list[Check]:
-    """App hosting's standing checks (its row in jarvis/features.py), with an app listed or none."""
+    """App hosting's standing checks (its row in jarvis/features/__init__.py), with an app listed or none."""
     env_dir = ctx.repo_root / "envs" / ctx.env
     data, errors = _apps.load_values(env_dir)
     if errors:
@@ -195,3 +198,78 @@ def apps_checks(ctx: Context) -> list[Check]:
         *([(75, "hosted app GPU nodes", lambda: check_gpu_nodes(ctx.kubectl, data))]
           if any((_apps.gpu_grant(_apps.grants_for(data, app)) or ("", ""))[1] for app in _apps.app_names(data)) else []),
     ]
+
+
+# One risky item each, and the env exception that grants it (core/feature/app-hosting, Config).
+def _host_network(spec: dict) -> None:
+    spec["hostNetwork"] = True
+
+
+def _host_path(spec: dict) -> None:
+    spec.setdefault("volumes", []).append({"name": "smoke-host", "hostPath": {"path": "/tmp"}})
+
+
+RISKY = (("privileged", smoke.privileged), ("host-network", _host_network), ("host-path", _host_path))
+
+
+def _granted(data: dict, app: str) -> set[str]:
+    return {grant.split()[0] for grant in _apps.grants_for(data, app)}
+
+
+def _tenant_service(ctx: Context, app: str, kind: str):
+    body = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": f"smoke-{smoke.token()}", "namespace": f"app-{app}"},
+            "spec": {"type": kind, "selector": {"smoke": smoke.token()}, "ports": [{"port": 8080}]}}
+    return ctx.kubectl(["create", "--dry-run=server", "-o", "name", f"--as=system:serviceaccount:flux-system:app-{app}", "-f", "-"],
+                       input=json.dumps(body))
+
+
+def probe_admission(ctx: Context) -> None:
+    data, errors = _apps.load_values(ctx.repo_root / "envs" / ctx.env)
+    if errors:
+        raise CheckError(f"values: {'; '.join(errors)}")
+    # The ClusterIP body admitted, app-tenant refusing the LoadBalancer refuses its type.
+    for app in _apps.app_names(data)[:1]:
+        proc = _tenant_service(ctx, app, "ClusterIP")
+        if proc.returncode:
+            raise CheckError(f"app-{app}'s tenant was refused a ClusterIP Service: {reason(proc)}")
+        proc = _tenant_service(ctx, app, "LoadBalancer")
+        if not proc.returncode:
+            raise CheckError(f"app-{app}'s tenant was admitted a LoadBalancer, which only core makes")
+        if "'app-tenant'" not in (proc.stderr or ""):
+            raise CheckError(f"app-{app} refused its tenant's LoadBalancer, but not for its type: {reason(proc)}")
+    for app in _apps.app_names(data):
+        pod = smoke.running_pod(ctx, f"app-{app}")
+        if pod is None:
+            continue
+        risky = next(((grant, change) for grant, change in RISKY if grant not in _granted(data, app)), None)
+        if risky is None:
+            raise CheckWarning(f"app {app} holds every risky grant; no refusal to prove")
+        grant, change = risky
+        plain = smoke.pod_copy(pod, f"smoke-{smoke.token()}")
+        proc = smoke.dry_run(ctx, plain)
+        if proc.returncode:
+            raise CheckError(f"a copy of running pod app-{app}/{pod['metadata'].get('name')} was refused: {reason(proc)}")
+        bad = copy.deepcopy(plain)
+        change(bad["spec"])
+        proc = smoke.dry_run(ctx, bad)
+        if not proc.returncode:
+            raise CheckError(f"app-{app} admitted a pod with {grant}, which the env does not grant it")
+        if "grant:" not in (proc.stderr or ""):
+            raise CheckError(f"app-{app} refused the {grant} pod, but not for the grant: {reason(proc)}")
+        # A GPU only through core's claim: app-gpu turns a workload's nvidia.com/gpu into one, never a pod's.
+        gpu = copy.deepcopy(plain)
+        gpu["spec"]["containers"][0].setdefault("resources", {}).setdefault("limits", {})["nvidia.com/gpu"] = "1"
+        proc = smoke.dry_run(ctx, gpu)
+        if not proc.returncode:
+            raise CheckError(f"app-{app} admitted a pod asking for nvidia.com/gpu outside core's claim")
+        if "'app-file'" not in (proc.stderr or ""):
+            raise CheckError(f"app-{app} refused the nvidia.com/gpu pod, but not app-file: {reason(proc)}")
+        return
+    raise CheckWarning("no listed app has a running pod to copy")
+
+
+def admission_probes(ctx: Context) -> list[Check]:
+    """App hosting's probe (its row in jarvis/features/__init__.py)."""
+    return [(30, "smoke: app admission admits a running pod's copy and refuses an ungranted risk, a GPU outside a claim and a"
+                 " tenant LoadBalancer",
+             lambda: probe_admission(ctx))]

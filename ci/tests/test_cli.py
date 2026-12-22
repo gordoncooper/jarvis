@@ -17,12 +17,12 @@ import pytest
 import sample
 import yaml
 
-from jarvis.apps import checkout
 from jarvis.cli import core as cli_core
 from jarvis.cli import doctor, up
 from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
 from jarvis.env.pin import pin_problem
+from jarvis.features.app_hosting import checkout
 from jarvis.node import site
 from support import REPO_ROOT, copy_sample, git, render_switches, sample_root, serve_as
 
@@ -230,7 +230,7 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
 
 def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
-    from jarvis.apps import remove
+    from jarvis.features.app_hosting import remove
 
     seen: list[list[str]] = []
     monkeypatch.setattr(remove, "main", lambda argv: seen.append(argv) or 0)

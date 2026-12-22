@@ -12,8 +12,7 @@ from jarvis import features as _features
 from jarvis.backups.restore import HOLD_NAME, HOLD_NAMESPACE, mover_result, volsync_status
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import json_object, kubeconfig_for, kubectl_command, not_found, reason
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, items
-from jarvis.verify.platform import core_namespaces
+from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Kubectl, core_namespaces, items
 
 BACKUP_NAMESPACE = "platform-backups"
 SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
@@ -210,11 +209,6 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
 
 def check_repository_integrity(kubectl: Kubectl, *, env: str, now: datetime) -> str | None:
     return scheduled_job(kubectl, "restic-check", "repository check", kubectl_command(kubeconfig_for(env)), now)
-
-
-def offsite_checks(ctx: Context) -> list[Check]:
-    """The off-host copy's standing check (its row in jarvis/features.py)."""
-    return [(66, "off-host copy", lambda: scheduled_job(ctx.kubectl, "restic-offsite", "off-host copy", kubectl_command(kubeconfig_for(ctx.env)), ctx.now))]
 
 
 def backups_checks(ctx: Context) -> list[Check]:

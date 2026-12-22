@@ -24,11 +24,12 @@ import pytest
 import yaml
 
 from jarvis.backups.restore import HOLD_NAME
-from jarvis.env import flux_state
+from jarvis.env import flux_state, runtime
 from jarvis.env.runtime import kubectl_command
-from jarvis.verify import apps as verify_apps
+from jarvis.features import app_dns
+from jarvis.features.app_hosting import verify as verify_apps
+from jarvis.features.gpu import verify as verify_gpu
 from jarvis.verify import backups as verify_backups
-from jarvis.verify import gpu as verify_gpu
 from jarvis.verify import platform as verify_platform
 from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
@@ -330,7 +331,7 @@ class Cluster:
             items = [{"metadata": {"namespace": ns, "name": name, "annotations": self.claim_annotations},
                       "spec": {"volumeName": f"pv-{name}"}} for ns, name in self.pvcs]  # fmt: skip
             return completed(argv, {"items": items})
-        # App hosting's reads (jarvis/verify/apps.py): its bindings, and a namespace for each volume's.
+        # App hosting's reads (jarvis/features/app_hosting/verify.py): its bindings, and a namespace for each volume's.
         hosting = {"namespaces": [{"metadata": {"name": namespace}} for namespace in dict.fromkeys(ns for ns, _ in self.pvcs)],
                    "validatingadmissionpolicybindings": [{"metadata": {"name": name}} for name in ("app-file", "app-grants")],
                    "networkpolicies": [], "limitranges": [], "resourcequotas": [], "httproutes.gateway.networking.k8s.io": [],
@@ -380,8 +381,8 @@ def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubec
             raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in cluster.lan_dns[host]]
 
-    monkeypatch.setattr(verify_platform.socket, "getaddrinfo", getaddrinfo)
-    monkeypatch.setattr(verify_platform, "resolve", lambda server, name: cluster.app_dns[server] if name == "testapp.test.example" else [])
+    monkeypatch.setattr(app_dns.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(app_dns, "resolve", lambda server, name: cluster.app_dns[server] if name == "testapp.test.example" else [])
     return verify_tool.run(root, "env-test", kubectl or cluster.kubectl, fetch or cluster.fetch, issuer or cluster.issuer,
                            now=NOW, smoke=smoke)
 
@@ -827,7 +828,7 @@ def test_app_dns_that_answers_is_told_from_silence(monkeypatch, server, answers:
         return dns.message.from_wire(response.to_wire())
 
     monkeypatch.setattr(dns.query, "udp", udp)
-    assert verify_platform._answers("192.0.2.10", "testapp.test.example") == answers
+    assert app_dns._answers("192.0.2.10", "testapp.test.example") == answers
 
 
 @pytest.mark.parametrize(("checks", "label", "pvcs", "knobs", "outcome"), [
@@ -1006,7 +1007,7 @@ def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: seen.append((list(args), kwargs["timeout"])) or completed(args))
     kubeconfig = verify_tool.kubeconfig_for("fixture")
-    verify_tool.run_kubectl(["get", "nodes"], repo_root=REPO_ROOT, kubeconfig=kubeconfig)
+    runtime.kubectl(["get", "nodes"], repo_root=REPO_ROOT, kubeconfig=kubeconfig)
     verify_tool.bound_kubectl(["get", "nodes"], repo_root=REPO_ROOT, kubeconfig=kubeconfig)
     assert kubeconfig == tmp_path / ".kube" / "jarvis-fixture.yaml"
     assert seen == [

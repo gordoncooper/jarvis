@@ -14,9 +14,11 @@ import sample
 import yaml
 
 from jarvis import features as _features
-from jarvis.apps import values as _apps
 from jarvis.checks.flux_build import env_tree
+from jarvis.env import runtime
 from jarvis.env import switches as _switches
+from jarvis.features.app_hosting import problems as _problems
+from jarvis.features.app_hosting import values as _apps
 from jarvis.schema import env as env_schema
 from jarvis.schema import values as _values
 from support import REPO_ROOT, copy_sample, flux_envsubst, no_match, sample_root, yaml_docs
@@ -518,7 +520,7 @@ def test_an_app_asking_above_the_default_needs_its_entrys_resources(entry: dict,
 def test_a_gpu_grant_holds_its_floor_and_node_to_the_app_and_inventory(grant: str, ask: dict, errors: list[str], warnings: list[str]) -> None:
     """A floor below the app's own, or a node the inventory lacks, passes; a node without the gpu role goes unwarned."""
     nodes = {"node1": ["workers"], "node3": ["gpu"]}
-    assert env_schema._gpu_problems({"gpu": ask}, [grant], nodes) == (errors, warnings)
+    assert _problems._gpu_problems({"gpu": ask}, [grant], nodes) == (errors, warnings)
 
 
 def test_each_wiring_applies_the_apps_own_folder() -> None:
@@ -697,7 +699,7 @@ _SSH = f"envs/env-00/values/apps.yaml: repository: {no_match('ssh://git@example.
 def test_an_env_that_lists_an_app_names_its_https_apps_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                   change: dict, problems: list[str], refusal: str) -> None:
     """An env that lists an app passes without an https apps repository, or the checkout fetches before refusing."""
-    from jarvis.apps import checkout
+    from jarvis.features.app_hosting import checkout
 
     monkeypatch.delenv("APPS_REPO", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -733,7 +735,7 @@ def test_lan_ranges_stay_private_and_clear_of_the_cluster(tmp_path: Path, lan_ci
     env_dir = instance / "envs" / "env-00"
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
     (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump({"lan_cidrs": lan_cidrs}), encoding="utf-8")
-    assert env_schema.apps_problems(env_dir, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
+    assert _problems.apps_problems(env_dir, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
 
 
 def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -778,10 +780,10 @@ def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node
                        "gpu-demo-small": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu 8G wk-9"]}}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    _apps.warn.cache_clear()
+    runtime.warn.cache_clear()
     capsys.readouterr()
     where = "envs/env-00/values/apps.yaml"
-    assert env_schema.apps_problems(env_dir, cluster_vars) == [
+    assert _problems.apps_problems(env_dir, cluster_vars) == [
         f"{where}: gpu-demo-small v0.3.1: grants: gpu 8G: below the app's own floor, 16G; grant gpu 16G or more",
         f"{where}: gpu-demo-small v0.3.1: grants: gpu wk-9: no node wk-9 in the inventory; name a host in inventory/hosts.yml"]
     assert capsys.readouterr().err == (
@@ -839,8 +841,8 @@ def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytes
     values["apps"][app] = {"version": "v0.3.1", **({"grants": grants} if grants else {})}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
     cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    _apps.warn.cache_clear()
+    runtime.warn.cache_clear()
     capsys.readouterr()
-    assert env_schema.apps_problems(env_dir, cluster_vars) == errors
-    assert env_schema.apps_problems(env_dir, cluster_vars) == errors
+    assert _problems.apps_problems(env_dir, cluster_vars) == errors
+    assert _problems.apps_problems(env_dir, cluster_vars) == errors
     assert capsys.readouterr().err == warned

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import values as _apps
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 
