@@ -791,6 +791,7 @@ def test_a_claim_whose_node_is_gone_stays_while_a_pod_mounts_it(annotations: dic
 
 
 _LEFT_KEPT = ["left as they are, on a node still there: demo/a-kept"]
+_LEFT_FIRST = [f"{_LEFT_KEPT[0]}; an earlier restore left demo/drill unfinished, so this one finishes that first"]
 
 
 @pytest.mark.parametrize(("items", "node", "left", "restored"), [
@@ -815,7 +816,7 @@ def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], nod
     assert [pvc["metadata"]["name"] for pvc in cluster.items if restore_tool.REMADE in pvc["metadata"].get("annotations", {})] == []
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
-        *left, *(["node node-a: no PVC needed it"] if node and restored == ["drill"] else []),
+        *(_LEFT_FIRST if left else []), *(["node node-a: no PVC needed it"] if node and restored == ["drill"] else []),
         "pause demo/drill", "restore demo/drill as-of 2026-10-29T06:00:09Z", "PASS restore demo/drill snapshot unknown",
         *(["pause demo/extra", "remake demo/extra: node node-gone is gone", "restore demo/extra as-of 2026-10-29T06:00:09Z",
            "PASS restore demo/extra snapshot unknown"] if "extra" in restored else []),
@@ -830,11 +831,13 @@ def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], nod
     pytest.param(_pvc("demo", "kept"), None, ["a-new", "kept"], id="without-node"),
 ])  # fmt: skip
 def test_the_same_restore_finishes_one_stopped_on_an_unbound_claim(other: dict, node: str | None, restored: list[str]) -> None:
-    """Once a stopped restore's mover has bound a claim, the same command leaves it out as healthy, or keeps its mark, or leaves out one not reached."""
+    """Once a stopped restore's mover, or the app it started again, has bound a claim, the same command leaves it out as healthy, or keeps its mark."""
     cluster = _Cluster([_pvc("demo", "a-new", volume=""), other], deployments=[_mounting("deployment", {}, claim="a-new")],
                        destination_done=False)
     assert _run(cluster, node=node, restore_budget_s=0) == 1
     assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == ["a-new"]
+    # The printed lines start the app, which binds every claim it mounts.
+    cluster.bound.add(other["metadata"]["name"])
     cluster.destination_done, cluster.applied = True, []
     assert _run(cluster, node=node) == 0
     assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored

@@ -769,7 +769,6 @@ def _restore_one(
     placement: dict | None,
     gone: str | None,
     marked: bool,
-    mark: bool,
     as_of: str | None,
     resume: bool,
     accept_empty: bool,
@@ -785,11 +784,6 @@ def _restore_one(
     state = _Quiesce()
     state.remade, state.held = marked, not resume
     try:
-        if mark:
-            # Under restore's own manager, or Flux drops it once the printed lines resume the claim's Kustomization.
-            _ok(kubectl(["annotate", "pvc", pvc, "-n", namespace, f"{REMADE}=unbound", f"--field-manager={FIELD_MANAGER}"]),
-                f"annotate {namespace}/{pvc}")  # fmt: skip
-            state.remade = True
         current = _pvc_body(kubectl, namespace, pvc)
         _quiesce(kubectl, namespace, pvc, current, state, held_back)
         _line(f"pause {namespace}/{pvc}")
@@ -1168,7 +1162,9 @@ def run(
                 and (namespace, pvc) not in gone.keys() | marked | unbound]  # fmt: skip
         if kept:
             chosen = [item for item in chosen if f"{item[0]}/{item[1]}" not in kept]
-            _line(f"left as they are, on a node still there: {', '.join(kept)}")
+            unfinished = ", ".join(sorted(f"{namespace}/{pvc}" for namespace, pvc in marked))
+            _line(f"left as they are, on a node still there: {', '.join(kept)}"
+                  + (f"; an earlier restore left {unfinished} unfinished, so this one finishes that first" if marked else ""))
         if not chosen and not remade and all_pvcs and hold is None:
             # A fresh env has no volumes yet; that is a finished restore, not a failure.
             _line("nothing to restore: no rebuild hold and no PVC")
@@ -1183,6 +1179,13 @@ def run(
         }
         if node is not None and not placements and not remade:
             _line(f"node {node}: no PVC needed it")
+        # Every unbound claim, before the first change: once this run stops, the lines it prints start the app, which binds
+        # each one it mounts, empty. Without --node, a mark would keep the re-run from the claims this run doesn't reach.
+        for namespace, pvc in sorted(unbound - marked) if node is not None and not all_pvcs else ():
+            # Under restore's own manager, or Flux drops it once it applies the claim again.
+            _ok(kubectl(["annotate", "pvc", pvc, "-n", namespace, f"{REMADE}=unbound", f"--field-manager={FIELD_MANAGER}"]),
+                f"annotate {namespace}/{pvc}")  # fmt: skip
+            marked.add((namespace, pvc))
         done: list[tuple[str, str]] = []
         # A resumed Kustomization re-applies its claim, and Kyverno pauses the claim's source while the hold or the
         # claim's pause is there: under a hold this run lifts, each resumes after the lift, or once the run stops short.
@@ -1203,8 +1206,6 @@ def run(
                         placement=placements.get((namespace, pvc)),
                         gone=gone.get((namespace, pvc)),
                         marked=(namespace, pvc) in marked,
-                        # Without --node, a mark would keep the re-run from the claims this run doesn't reach.
-                        mark=node is not None and not all_pvcs and (namespace, pvc) in unbound - marked,
                         as_of=override,
                         resume=hold is None,
                         accept_empty=f"{namespace}/{pvc}" in accepted_names,
