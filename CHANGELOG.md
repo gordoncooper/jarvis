@@ -16,8 +16,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **Feature modules live under `jarvis/features/<name>`** (app hosting moved from `jarvis/apps/`). CLI behaviour and
-  `jarvis render` output are unchanged ([CONTRACT.md](core/feature/CONTRACT.md)).
+- **Feature modules live under `jarvis/features/<name>`** (app hosting moved from `jarvis/apps/`). The move changes no
+  command's output and nothing `jarvis render` writes ([CONTRACT.md](core/feature/CONTRACT.md)).
 - **`jarvis restore --namespace --node`** restores only claims that need a node (unbound, on a gone node, or left
   unfinished by a stopped run) and names any it leaves; without `--node`, a stopped run's claims go first.
 
@@ -25,7 +25,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - **`jarvis secrets`** writes nothing when it refuses, `--rotate` points to `jarvis up` when no kubeconfig is
   present, and `--rotate age` restores every file on Ctrl-C.
-- **A stopped `jarvis restore`** no longer asks to overwrite data that is already back; re-running `--namespace --node`
+- **A stopped `jarvis restore`** no longer tells you to run it again over data that is already back; re-running `--namespace --node`
   finishes only what was left.
 - **The Quickstart's choices block** pastes cleanly into interactive zsh on macOS (comments moved above the block).
 
