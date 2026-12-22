@@ -69,6 +69,13 @@ def _not_found(argv: list[str], kind: str, name: str) -> CompletedProcess[str]:
 _FORBIDDEN = "Error from server (Forbidden): the server does not allow access to the requested resource"
 
 
+def _deliver(signum: int) -> None:
+    """Run the handler drill set for signum."""
+    handler = signal.getsignal(signum)
+    assert callable(handler), handler
+    handler(signum, None)
+
+
 @dataclass
 class Cluster:
     """kubectl and jarvis restore on a fake cluster (the env's marker, the live templates, cronjob None: missing, the rebuild hold, the drill's pods); records each call, and each change."""
@@ -159,7 +166,7 @@ class Cluster:
             self.changes.append(shlex.join(argv))
             if argv[:2] == ["delete", "namespace"] and self.cleanup_signal:
                 signum, self.cleanup_signal = self.cleanup_signal, None
-                signal.getsignal(signum)(signum, None)
+                _deliver(signum)
             if argv[0] == "delete" and argv[2] == self.stuck:
                 stuck = f"timed out waiting for the condition on {argv[1]}s/{argv[2]}"
                 return completed(argv, returncode=1, stderr=stuck)
@@ -174,7 +181,7 @@ class Cluster:
                 return completed(argv, "done\n")
             return completed(argv, returncode=1, stderr=f"unexpected kubectl: {argv}")
         if self.interrupt and argv[:3] == ["get", "pod", "drill-reader"] and (namespace, argv[2]) in self.pods:
-            signal.getsignal(self.interrupt)(self.interrupt, None)
+            _deliver(self.interrupt)
         if argv[:2] == ["get", "replicationsource"]:
             self.source_reads += 1
             assert self.source_reads < 5, "drill keeps waiting on a backup that cannot come"

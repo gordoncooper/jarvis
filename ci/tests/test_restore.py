@@ -611,7 +611,8 @@ def test_mover_placement_comes_from_the_workload_or_the_node(
     kind: str, template: dict, node: str | None, placement: dict
 ) -> None:
     """An unbound PVC's restore mover ignores --node or its workload's nodeSelector or nodeName, so local-path makes its volume elsewhere."""
-    cluster = _Cluster([], **{f"{kind}s": [_mounting(kind, template)]})
+    cluster = _Cluster([])
+    setattr(cluster, f"{kind}s", [_mounting(kind, template)])
     assert restore_tool.mover_placement(cluster.kubectl, "demo", "pending", node) == placement
 
 
@@ -688,8 +689,7 @@ def test_a_claim_is_stranded_only_when_no_node_its_volume_names_is_left(nodes: t
 
 
 def test_restore_makes_again_a_claim_whose_node_is_gone(capsys) -> None:
-    """restore deletes a claim before its writers and Kustomization stop, makes it again while Kyverno still holds what
-    it made from the old one, keeps the old volume or loses the claim's own fields, or restores from before its backups."""
+    """restore deletes a claim before its writers stop, makes it again while Kyverno still holds what it made from the old one, keeps the old volume, loses the claim's own fields, or restores from before its backups."""
     cluster = _Cluster([_stranded()], pvs=[_ON_GONE_NODE], deployments=[_WRITER], generated=2)
     clock = [0.0]
     assert _run(cluster, node="node-a", monotonic=lambda: clock[0], sleep=lambda seconds: clock.append(clock.pop() + seconds)) == 0
@@ -719,9 +719,7 @@ _CACHE = _pvc("demo", "volsync-src-drill-cache", volume="pv-old", labels={"app.k
 ])  # fmt: skip
 def test_a_claim_whose_node_is_gone_is_restored_alone_in_its_namespace(scope: dict, restored: list[str], left: list[str],
                                                                        capsys) -> None:
-    """restore --namespace --node restores the namespace's claim on a node still there, from before it was made, beside
-    the one whose node is gone, leaves out an unbound one, or makes VolSync's own claim again; or restore --all (a
-    rebuild) leaves one out."""
+    """restore --namespace --node restores a claim on a node still there beside the one whose node is gone, leaves out an unbound one, or makes VolSync's own claim again; or restore --all (a rebuild) leaves one out."""
     cluster = _Cluster([_stranded(), _pvc("demo", "kept"), _pvc("demo", "new", volume=""), _CACHE], pvs=[_ON_GONE_NODE])
     assert _run(cluster, node="node-a", **scope) == 0
     assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored
@@ -795,8 +793,7 @@ def test_a_claim_whose_node_is_gone_stays_while_a_pod_mounts_it(annotations: dic
 ])  # fmt: skip
 def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], left: list[str], restored: list[str],
                                                           capsys) -> None:
-    """After a restore --namespace --node that stopped once it made a claim again, the same command rolls back the
-    namespace's healthy claim, or leaves out the one made again; or that claim keeps restore's mark."""
+    """After a restore --namespace --node that stopped once it made a claim again, the same command rolls back the namespace's healthy claim, or leaves out the one made again; or that claim keeps restore's mark."""
     cluster = _Cluster(items, pvs=[_ON_GONE_NODE], destination_done=False)
     assert _run(cluster, node="node-a", restore_budget_s=0) == 1
     out = capsys.readouterr().out.splitlines()

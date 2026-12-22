@@ -11,6 +11,7 @@ import pytest
 import sample
 import yaml
 from ansible_role_proof import fake_tool
+from conftest import require_cli
 
 from jarvis.checks import rendered
 from jarvis.checks.rendered import _chart, _key, core_rules, git_rules, kubeconform, policies
@@ -277,7 +278,7 @@ def test_validate_fails_each_chart_it_cannot_pull_and_renders_a_pulled_one_from_
     (chart / "templates" / "cached.yaml").write_text(
         "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-cached\n  namespace: {{ .Release.Namespace }}\n",
         encoding="utf-8")
-    real = shutil.which("helm")
+    real = require_cli("helm")
     subprocess.run([real, "package", str(chart), "--destination", str(tmp_path)], check=True, capture_output=True)
     fake_tool(tmp_path / "bin", "helm", _HELM)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
