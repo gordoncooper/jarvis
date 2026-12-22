@@ -99,6 +99,9 @@ class _Quiesce:
         self.as_of = ""
         # A rebuild hold is set, which only jarvis restore --all lifts.
         self.held = False
+        # The claims after this one, and whether the same command leaves a finished one as it is.
+        self.rest: list[str] = []
+        self.narrowed = False
 
 
 def _line(text: str) -> None:
@@ -354,6 +357,8 @@ def _suspend(kubectl: Kubectl, owners: list[dict], state: _Quiesce, held_back: l
         )
         if body is None or (body.get("spec") or {}).get("suspend") is True:
             continue
+        # Recorded before each call here: one whose answer is lost still prints its undo line.
+        state.kustomizations.append((ref_ns, ref_name))
         _ok(
             kubectl(
                 [
@@ -370,7 +375,6 @@ def _suspend(kubectl: Kubectl, owners: list[dict], state: _Quiesce, held_back: l
             ),
             f"suspend kustomization {ref_ns}/{ref_name}",
         )
-        state.kustomizations.append((ref_ns, ref_name))
 
 
 def _suspend_cronjobs(
@@ -385,6 +389,7 @@ def _suspend_cronjobs(
         spec = cronjob.get("spec") or {}
         if not name or not _cronjob_owns(cronjob, pvc) or spec.get("suspend") is True:
             continue
+        state.cronjobs.append(name)
         _ok(
             kubectl(
                 [
@@ -401,7 +406,6 @@ def _suspend_cronjobs(
             ),
             f"suspend cronjob {namespace}/{name}",
         )
-        state.cronjobs.append(name)
 
 
 def _scale_kind(
@@ -543,24 +547,35 @@ def _print_left(
         )
     for ref_ns, ref_name in state.kustomizations:
         _line(_resume_line(kubeconfig, ref_ns, ref_name))
-    claim = f"{namespace}/{pvc}"
     unmark = f"{command} annotate pvc {pvc} -n {namespace} {REMADE}-"
-    if state.held and state.mover in ("finished", "restored"):
-        _line(f"{claim}: jarvis restore --all, which lifts the rebuild hold, restores it again: run that first, then the lines above,"
-              " which start its app")
-    elif state.mover == "restored":
-        if state.remade:
-            _line(unmark)
-        _line(f"{claim} has its data back: run the lines above, and don't restore it again, which would undo what its app writes from then on")
-    elif state.mover == "finished":
+    if state.mover == "restored" and state.remade and not state.held:
+        _line(unmark)
+    if step := _next_step(f"{namespace}/{pvc}", unmark, state):
+        _line(step)
+
+
+def _next_step(claim: str, unmark: str, state: _Quiesce) -> str:
+    """A stopped run's last line: what to do around the lines above it, or "" when they are all there is."""
+    rest = ", ".join(state.rest)
+    then = f". Then this restore again, for {rest}, which it didn't reach" if rest else ""
+    if state.mover in ("finished", "restored") and (state.held or (rest and not state.narrowed)):
+        again = "jarvis restore --all, which lifts the rebuild hold," if state.held else "this restore, run again,"
+        return (f"{claim}: {again} restores it again{f' and does {rest}, not reached yet' if rest else ''}: run that first, then the"
+                " lines above, which start its app")
+    if state.mover == "restored" and rest:
+        return f"{claim} has its data back: run the lines above{then}; that leaves {claim} as it is"
+    if state.mover == "restored":
+        return f"{claim} has its data back: run the lines above, and don't restore it again, which would undo what its app writes from then on"
+    if state.mover == "finished":
         back = f"; if the data is back, {unmark}" if state.remade else ""
-        _line(f"{claim}: its mover finished, but restore didn't learn what it did: run the lines above, and look at the data before"
-              f" you restore it again{back}")
-    elif state.mover == "empty" and state.remade:
-        _line(f"{claim} has no snapshot as of {state.as_of}: run the lines above, then this restore again with another --as-of, or, to keep"
-              f" the claim empty, {unmark} (under --all, this restore again with --accept-empty {claim})")
-    elif state.remade:
-        _line(f"{claim} is not restored yet: run the lines above, then this restore again")
+        return (f"{claim}: its mover finished, but restore didn't learn what it did: run the lines above, and look at the data before you"
+                f" restore it again{back}{then}")
+    if state.mover == "empty" and state.remade:
+        return (f"{claim} has no snapshot as of {state.as_of}: run the lines above, then this restore again with another --as-of, or, to keep"
+                f" the claim empty, {unmark} (under --all, this restore again with --accept-empty {claim}){then}")
+    if state.remade:
+        return f"{claim} is not restored yet: run the lines above, then this restore again"
+    return f"This run didn't reach {rest}: run the lines above, if any, then this restore again" if rest and state.narrowed else ""
 
 
 def _pod_template(obj: dict, kind: str) -> dict:
@@ -769,6 +784,8 @@ def _restore_one(
     placement: dict | None,
     gone: str | None,
     marked: bool,
+    narrowed: bool,
+    rest: list[str],
     as_of: str | None,
     resume: bool,
     accept_empty: bool,
@@ -782,16 +799,16 @@ def _restore_one(
 ) -> None:
     """Restore one PVC, made again first when its node is gone; with held_back, its Flux Kustomizations stay suspended and join it, for the run to resume later."""
     state = _Quiesce()
-    state.remade, state.held = marked, not resume
+    state.remade, state.held, state.narrowed, state.rest = marked, not resume, narrowed, rest
     try:
         current = _pvc_body(kubectl, namespace, pvc)
         _quiesce(kubectl, namespace, pvc, current, state, held_back)
         _line(f"pause {namespace}/{pvc}")
+        state.paused = True
         _ok(
             kubectl(["annotate", "pvc", pvc, "-n", namespace, "backup=paused", "--overwrite"]),
             f"annotate {namespace}/{pvc}",
         )
-        state.paused = True
         unbound = not (current.get("spec") or {}).get("volumeName")
         if unbound and placement is None:
             raise Fail(f"{namespace}/{pvc}: was bound when selected and is unbound now")
@@ -881,6 +898,8 @@ def _remake_only(
     pvc: str,
     gone: str,
     *,
+    narrowed: bool,
+    rest: list[str],
     kubeconfig: Path,
     monotonic: Mono,
     sleep: Sleeper,
@@ -889,6 +908,7 @@ def _remake_only(
 ) -> None:
     """Make again a backup: none claim whose node is gone; it binds where its pod next runs."""
     state = _Quiesce()
+    state.narrowed, state.rest = narrowed, rest
     try:
         _quiesce(kubectl, namespace, pvc, _pvc_body(kubectl, namespace, pvc), state, held_back)
         if not _wait(lambda: not volume_holders(kubectl, namespace, pvc), budget_s=pause_budget_s,
@@ -1158,7 +1178,8 @@ def run(
                   if REMADE in (claim["metadata"].get("annotations") or {})} & enrolled  # fmt: skip
         # With --node, or a claim a stopped run marked, --namespace takes that claim, the unbound ones and those whose node
         # is gone; the others hold their data on a node still there, and would restore from before they were made.
-        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if (node is not None or marked) and not all_pvcs
+        narrowed = not all_pvcs and (node is not None or bool(marked))
+        kept = [f"{namespace}/{pvc}" for namespace, pvc, _created in chosen if narrowed
                 and (namespace, pvc) not in gone.keys() | marked | unbound]  # fmt: skip
         if kept:
             chosen = [item for item in chosen if f"{item[0]}/{item[1]}" not in kept]
@@ -1180,8 +1201,8 @@ def run(
         if node is not None and not placements and not remade:
             _line(f"node {node}: no PVC needed it")
         # Every unbound claim, before the first change: once this run stops, the lines it prints start the app, which binds
-        # each one it mounts, empty. Without --node, a mark would keep the re-run from the claims this run doesn't reach.
-        for namespace, pvc in sorted(unbound - marked) if node is not None and not all_pvcs else ():
+        # each one it mounts, empty. In a run that takes every claim, a mark would keep the re-run from the ones not reached.
+        for namespace, pvc in sorted(unbound - marked) if narrowed else ():
             # Under restore's own manager, or Flux drops it once it applies the claim again.
             _ok(kubectl(["annotate", "pvc", pvc, "-n", namespace, f"{REMADE}=unbound", f"--field-manager={FIELD_MANAGER}"]),
                 f"annotate {namespace}/{pvc}")  # fmt: skip
@@ -1191,10 +1212,12 @@ def run(
         # claim's pause is there: under a hold this run lifts, each resumes after the lift, or once the run stops short.
         held_back: list[tuple[str, str]] = []
         try:
-            for namespace, pvc, created in sorted([*chosen, *((namespace, pvc, "") for namespace, pvc in remade)]):
+            todo = sorted([*chosen, *((namespace, pvc, "") for namespace, pvc in remade)])
+            for position, (namespace, pvc, created) in enumerate(todo, start=1):
+                rest = [f"{namespace}/{pvc}" for namespace, pvc, _created in todo[position:]]
                 if (namespace, pvc) in remade:
-                    _remake_only(kubectl, namespace, pvc, gone[(namespace, pvc)], kubeconfig=kubeconfig, monotonic=clock,
-                                 sleep=pause, pause_budget_s=pause_budget_s,
+                    _remake_only(kubectl, namespace, pvc, gone[(namespace, pvc)], narrowed=narrowed, rest=rest,
+                                 kubeconfig=kubeconfig, monotonic=clock, sleep=pause, pause_budget_s=pause_budget_s,
                                  held_back=held_back if all_pvcs and hold is not None else None)  # fmt: skip
                     continue
                 try:
@@ -1206,6 +1229,8 @@ def run(
                         placement=placements.get((namespace, pvc)),
                         gone=gone.get((namespace, pvc)),
                         marked=(namespace, pvc) in marked,
+                        narrowed=narrowed,
+                        rest=rest,
                         as_of=override,
                         resume=hold is None,
                         accept_empty=f"{namespace}/{pvc}" in accepted_names,
