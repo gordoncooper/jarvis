@@ -83,7 +83,7 @@ jobs:
       - name: Install the pinned CLIs (mise.lock), k3d included
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.12
           install_args: --locked
           # mise.dev.toml's tools too (k3d).
           mise_env: dev
@@ -267,7 +267,7 @@ jobs:
       - name: Install the pinned CLIs (mise.lock), k3d included
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.12
           install_args: --locked
           mise_env: dev
           add_shims_to_path: false
