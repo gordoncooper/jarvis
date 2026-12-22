@@ -71,7 +71,7 @@ jobs:
         if: matrix.group == 'checks'
         run: uv lock --check
 
-      # A docs-only PR runs no tests and a Renovate PR only the tests its files reach (ci/select-tests);
+      # A docs-only or pure release PR runs no tests and a Renovate PR only the tests its files reach (ci/select-tests);
       # every other PR, and main, runs the whole suite. The installs and the rule checks always run.
       - name: Select tests
         id: select
