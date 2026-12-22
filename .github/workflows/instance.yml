@@ -77,7 +77,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.12
           install: false
 
       - name: Render each env with its pinned core
@@ -105,7 +105,7 @@ jobs:
       - name: Mint the render App's token
         id: token
         if: steps.render.outputs.changed == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ inputs.render-client-id }}
           private-key: ${{ secrets.render-private-key }}
@@ -158,7 +158,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.12
           install: false
 
       # The pinned core's own tools, from its mise.toml and uv.lock, and its jarvis CLI: the same
