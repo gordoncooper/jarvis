@@ -26,9 +26,15 @@ from jarvis.env.pin import TAG_PREFIX, PinError, core_pin
 from jarvis.env.runtime import EnvError, Kubectl, instance_root, kubeconfig_for, repository_values, validate_cluster
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ROOT_SOURCE
-from jarvis.verify.common import CheckError, items
-from jarvis.verify.platform import LAYER, UNLABELLED_CORE, core_namespaces, role_label_prefix
-from jarvis.verify.run import bound_kubectl
+from jarvis.verify.common import (
+    LAYER,
+    UNLABELLED_CORE,
+    CheckError,
+    bound_kubectl,
+    core_namespaces,
+    items,
+    role_label_prefix,
+)
 
 # Every kind core's views read, in one call; core installs each one's CRD.
 KINDS = ",".join(("nodes", "namespaces", "deployments", "statefulsets", "daemonsets", "cronjobs", "persistentvolumeclaims",

@@ -12,7 +12,7 @@ import yaml
 from conftest import require_cli
 
 import support
-from jarvis.apps import backups
+from jarvis.features.app_hosting import backups
 from jarvis.secrets import encrypt
 from jarvis.secrets.sops import SopsError
 

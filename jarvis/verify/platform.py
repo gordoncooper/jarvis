@@ -1,12 +1,11 @@
-"""Platform standing checks, which always run, and App DNS's, which runs while the env lists it."""
+"""Platform standing checks, which always run."""
 
 from __future__ import annotations
 
 import json
-import socket
 import subprocess
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -16,10 +15,21 @@ import yaml
 from jarvis import paths as _paths
 from jarvis.env import flux_state
 from jarvis.env.k3s import release
-from jarvis.env.runtime import EnvError, json_object, kubeconfig_for, kubectl_command, reason, tool_env
+from jarvis.env.runtime import EnvError, Kubectl, json_object, kubeconfig_for, kubectl_command, reason, tool_env
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ROOT_SOURCE
-from jarvis.verify.common import Check, CheckError, CheckWarning, Context, Fetch, Issuer, Kubectl, items
+from jarvis.verify.common import (
+    UNLABELLED_CORE,
+    Check,
+    CheckError,
+    CheckWarning,
+    Context,
+    Fetch,
+    Issuer,
+    core_namespaces,
+    items,
+    role_label_prefix,
+)
 
 REPO_ROOT = PRODUCT_ROOT
 FLUX_RESOURCES = (
@@ -32,14 +42,8 @@ HTTP_TIMEOUT_SECONDS = 30
 # k3s's bundled Traefik, which ServiceLB serves on the edge hosts.
 TRAEFIK_NAMESPACE = "kube-system"
 TRAEFIK_SERVICE = "traefik"
-APP_DNS_NAMESPACE = "platform-app-dns"
 # How long a pod may go without being Ready, or a new StatefulSet without its pods.
 NOT_READY_SECONDS = 300
-LAYER = "jarvis.io/layer"
-# Core's own namespaces, by its layer label, as core's other namespace selectors pick them.
-CORE_LAYERS = f"{LAYER} in (platform,feature)"
-# The two core runs on and doesn't label.
-UNLABELLED_CORE = {"kube-system", "flux-system"}
 WORKLOADS = "deployments,statefulsets,daemonsets"
 # How long kubectl rollout status waits on a workload that isn't there yet. Verify judges the
 # state now, so only long enough for a busy API server to answer; one there passes at once.
@@ -47,10 +51,6 @@ ROLLOUT_TIMEOUT = "5s"
 # The charts k3s's helm-controller installs (Traefik and its CRDs), and Helm's record of a release.
 HELM_CHARTS = "helmcharts.helm.cattle.io"
 HELM_RELEASE = "helm.sh/release.v1"
-
-
-def role_label_prefix() -> str:
-    return "node-role.jarvis.io/"
 
 
 def _run(
@@ -269,11 +269,6 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
         raise CheckError("; ".join(problems))
 
 
-def core_namespaces(kubectl: Kubectl) -> set[str]:
-    listed = items(kubectl(["get", "namespaces", "-l", CORE_LAYERS, "-o", "json"]), "list core namespaces")
-    return {str((item.get("metadata") or {}).get("name")) for item in listed}
-
-
 def _pods_by_workload(kubectl: Kubectl) -> dict[str | None, list[dict]]:
     """Every pod, by the workload that owns it as "<Kind> <namespace>/<name>" (its DaemonSet or StatefulSet, or the Deployment owning its ReplicaSet); None for the rest."""
     def controller(meta: dict) -> tuple[object, object]:
@@ -296,7 +291,7 @@ def _pods_by_workload(kubectl: Kubectl) -> dict[str | None, list[dict]]:
 
 
 def check_workloads(kubectl: Kubectl) -> None:
-    """Every Deployment, StatefulSet and DaemonSet in core's namespaces has rolled out, as kubectl rollout status judges it, naming each of its pods not Ready with its node."""
+    """Every Deployment, StatefulSet and DaemonSet in the namespaces core labels has rolled out, as kubectl rollout status judges it; one that hasn't names its pods not Ready, with their nodes."""
     core = core_namespaces(kubectl)
     pods, waiting = None, []
     for item in items(kubectl(["get", WORKLOADS, "-A", "-o", "json"]), f"list {WORKLOADS}"):
@@ -411,7 +406,7 @@ def check_pods(kubectl: Kubectl, now: datetime) -> None:
         raise CheckWarning("; ".join(sorted(others)))
 
 
-def _published(service: dict, what: str) -> list[str]:
+def published(service: dict, what: str) -> list[str]:
     """The addresses ServiceLB publishes a LoadBalancer at: each edge node's."""
     ingress = ((service.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
     addresses = [str(item["ip"]) for item in ingress if isinstance(item, dict) and item.get("ip")]
@@ -423,14 +418,7 @@ def _published(service: dict, what: str) -> list[str]:
 def traefik_addresses(kubectl: Kubectl) -> list[str]:
     """Where the LAN reaches every web name."""
     what = f"Service {TRAEFIK_NAMESPACE}/{TRAEFIK_SERVICE}"
-    return _published(json_object(kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"]), what), what)
-
-
-def app_dns_addresses(kubectl: Kubectl) -> list[str]:
-    """Where App DNS answers on port 53."""
-    listed = items(kubectl(["get", "services", "-n", APP_DNS_NAMESPACE, "-o", "json"]), f"list {APP_DNS_NAMESPACE} services")
-    balancer = next((item for item in listed if (item.get("spec") or {}).get("type") == "LoadBalancer"), {})
-    return _published(balancer, f"App DNS's Service in {APP_DNS_NAMESPACE}")
+    return published(json_object(kubectl(["get", "service", "-n", TRAEFIK_NAMESPACE, TRAEFIK_SERVICE, "-o", "json"]), what), what)
 
 
 def canary_body() -> str:
@@ -458,63 +446,6 @@ def check_https(repo_root: Path, env: str, dns_suffix: str, fetch: Fetch, issuer
     if problems:
         raise CheckError("; ".join(problems))
     return cert_issuer
-
-
-def _answers(server: str, name: str) -> list[str] | None:
-    """The A records server gives for name, empty when it answers with none (yet); None when nothing answers."""
-    import dns.exception
-    import dns.resolver
-
-    resolver = dns.resolver.Resolver(configure=False)
-    resolver.nameservers = [server]
-    resolver.lifetime = 5
-    try:
-        return sorted(record.address for record in resolver.resolve(name, "A"))
-    except dns.exception.Timeout:
-        return None
-    except dns.resolver.NoNameservers as exc:
-        # Raised for an answer such as SERVFAIL, and with no route to server: only an answer carries a response.
-        return [] if any(response is not None for *_, response in exc.kwargs["errors"]) else None
-    except dns.exception.DNSException:
-        return []
-
-
-# Kept as a module name so the tests can replace it.
-resolve: Callable[[str, str], list[str] | None] = _answers
-
-
-def _addresses(host: str) -> set[str]:
-    """What this controller's own resolver gives for host; empty when it gives nothing."""
-    try:
-        return {str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
-    except socket.gaierror:
-        return set()
-
-
-def check_app_dns_names(kubectl: Kubectl, dns_suffix: str) -> str | None:
-    """App DNS answers testapp with Traefik's addresses at every edge address; no answer at any warns, and a note says when this machine's own DNS doesn't."""
-    host, expected, found = f"testapp.{dns_suffix}", traefik_addresses(kubectl), _addresses(f"testapp.{dns_suffix}")
-    answers = {server: resolve(server, host) for server in app_dns_addresses(kubectl)}
-    problems = [f"at {server}, {host} is {', '.join(given) or 'nothing'}, not Traefik's {', '.join(expected)}"
-                for server, given in answers.items() if given is not None and (not given or set(given) - set(expected))]
-    if silent := [server for server, given in answers.items() if given is None]:
-        unanswered = (f"no answer for {host} at {', '.join(silent)}: check the pods in {APP_DNS_NAMESPACE}, and that this machine"
-                      " reaches port 53 there")
-        if len(silent) == len(answers):
-            # The network between looks the same from here, and App DNS's pods have their own checks.
-            raise CheckWarning(unanswered)
-        problems.append(unanswered)
-    if problems:
-        raise CheckError("; ".join(problems))
-    if found & set(expected):
-        return None
-    # How clients reach App DNS is the network's owner's, so verify only says what this machine sees.
-    return f"{host} resolves to {', '.join(sorted(found)) or 'nothing'} on this machine, whose DNS doesn't ask App DNS"
-
-
-def app_dns_checks(ctx: Context) -> list[Check]:
-    """App DNS's standing check (its row in jarvis/features.py)."""
-    return [(80, "App DNS names", lambda: check_app_dns_names(ctx.kubectl, str(ctx.values["dns_suffix"])))]
 
 
 def platform_checks(ctx: Context) -> list[Check]:

@@ -64,7 +64,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
    ```
 
    Either way, the objects meet admission: [its table](../core/feature/app-hosting/GRANTS.md#what-admission-holds). Nothing waits for an app's pods, so a long first start, such as a model download, needs a `startupProbe` that outlasts it. Images by digest are your apps repository's choice; core asks for none.
-3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.apps.check "$PWD/myapp"`, where `<core>` is the folder under `~/.cache/jarvis/core/` named after the env's core tag. CI runs it with no env: `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; like the cluster, each policy reports only its first refusal of an object, so fix it and run again. An object's misspelt field, or a web entry with no such Service, shows only in the cluster.
+3. Check it from your apps repository: `mise -C <core> exec -- <core>/.venv/bin/python -m jarvis.features.app_hosting.check "$PWD/myapp"`, where `<core>` is the folder under `~/.cache/jarvis/core/` named after the env's core tag. CI runs it with no env: `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; like the cluster, each policy reports only its first refusal of an object, so fix it and run again. An object's misspelt field, or a web entry with no such Service, shows only in the cluster.
 4. Release it as the tag an env runs, `myapp/v0.1.0`, and never move a released tag: an env pins the commit it named, so a moved tag shows up as a render diff on the env's next pull request.
 
 ## Limits

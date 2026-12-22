@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis.features.app_hosting import backups
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import mint
 from support import copy_sample, flux_built, git, render_switches, sample_root, set_switches
@@ -138,7 +139,7 @@ def test_an_apps_own_sealed_secret_stays_in_its_namespace(tmp_path: Path, namesp
     """An app's own sealed Secret in another namespace passes, which its wiring would apply there as core's account."""
     env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
     (env_dir / "secrets" / APP / "keys.sops.yaml").write_text(f"kind: Secret\nmetadata:\n    name: keys\n    namespace: {namespace}\n", encoding="utf-8")
-    assert mint.app_credentials(env_dir) == lines
+    assert backups.app_credentials(env_dir) == lines
 
 
 @pytest.fixture
@@ -157,11 +158,12 @@ def _tree(root: Path) -> dict[Path, bytes | None]:
 
 def test_bootstrap_app_mints_an_app_credential_once(instance: Path) -> None:
     """bootstrap_app mints a missing app credential in its app's folder; a second run changes nothing."""
-    sealed = instance / "envs" / "env-00" / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+    env_dir = instance / "envs" / "env-00"
+    sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     sealed.unlink()
-    assert mint.bootstrap_app("env-00", APP, sops_bin=shutil.which("sops")) == [str(sealed.relative_to(instance))]
+    assert backups.bootstrap_app(env_dir, APP, "sops") == [str(sealed.relative_to(instance))]
     before = _tree(instance)
-    assert mint.bootstrap_app("env-00", APP, sops_bin=shutil.which("sops")) == []
+    assert backups.bootstrap_app(env_dir, APP, "sops") == []
     assert _tree(instance) == before
 
 

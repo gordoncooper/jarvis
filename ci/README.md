@@ -8,7 +8,7 @@ Before you push: `bash ci/run-checks`, `bash ci/lint` and the tests near your ch
 
 The suite runs in three jobs side by side: `suite (checks)` (the rule checks, lint, and every test but the Ansible role proofs), and the role proofs (`-m roles`, the files in `ROLE_PROOFS` in `ci/tests/conftest.py`) in two halves, `suite (roles_k3s)` and `suite (roles_others)`. The `ci` check passes only when all three do. pytest runs on every CPU (`-n auto`). Each test gets its own `tmp_path`, so tests never share a fixed path; where the temp dir must sit inside a worktree, use `pytest --basetemp=.scratch/tmp`.
 
-A command that reads an app file fetches the env's apps `repository`'s tags (`jarvis/apps/checkout.py`); `APPS_REPO`, a checkout with the tags, stands in for it, and the tests tag a copy of the fixture apps repository.
+A command that reads an app file fetches the env's apps `repository`'s tags (`jarvis/features/app_hosting/checkout.py`); `APPS_REPO`, a checkout with the tags, stands in for it, and the tests tag a copy of the fixture apps repository.
 
 ## What a change runs
 
@@ -34,7 +34,7 @@ A Renovate PR (`renovate/*`) runs only the tests that name its changed files, or
 
 ## End to end
 
-`.github/workflows/e2e.yml` brings up a k3d cluster from the commit under test and runs an operator's checks on it. Its env is written by `jarvis init`'s code (`ci/e2e/make-env`) and sealed to a key that lives only on the runner; Flux reads it from a repository the runner serves (`ci/e2e/env-repo`), and core from this repository at the commit, so the job pushes nothing and runs on a fork's pull request too. Three legs run side by side:
+`.github/workflows/e2e.yml` brings up a k3d cluster from the commit under test and runs an operator's checks on it; its scenario steps live in `ci/e2e/` (`platform`, `apps`, `backups`). Its env is written by `jarvis init`'s code (`ci/e2e/make-env`) and sealed to a key that lives only on the runner; Flux reads it from a repository the runner serves (`ci/e2e/env-repo`), and core from this repository at the commit, so the job pushes nothing and runs on a fork's pull request too. Three legs run side by side:
 
 - **every feature on**, on three nodes (a dedicated control plane with the `backup` role, two agents with `workers` and `edge`), with the example apps (`jarvis/kit/examples-apps.yaml`): each step's name says what it proves;
 - **rebuilt from the off-host copy**, on the same nodes and features: once an app's volume is backed up, the etcd copy taken and the off-host copy made, the cluster is rebuilt from that copy, its backup folder lost, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;

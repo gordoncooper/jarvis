@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from jarvis import features as _features
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import network as _network
 from jarvis.paths import PRODUCT_ROOT
 
 SERVER_PATH = PRODUCT_ROOT / "core" / "feature" / "cluster-read" / "server.py"
@@ -337,9 +337,9 @@ def test_kube_client_ignores_only_404_and_failed_list_keeps_snapshot() -> None:
 
 def test_feature_provides_port() -> None:
     assert "cluster-read" in _features.known()
-    resolver = _apps.Providers({}, lambda _: [], {"cluster-read": _features.ROWS["cluster-read"].provides}, _features.objects)
+    resolver = _network.Providers({}, lambda _: [], {"cluster-read": _features.ROWS["cluster-read"].provides}, _features.objects)
     port = resolver.port("cluster-read", "http")
-    assert isinstance(port, _apps.Port)
+    assert isinstance(port, _network.Port)
     assert port.namespace == "platform-cluster-read"
     assert port.service == "cluster-read"
     assert port.port == 8080

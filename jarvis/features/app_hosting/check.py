@@ -1,7 +1,7 @@
 """Validate hosted app folders (core/feature/app-hosting/CONTRACT.md).
 
-    jarvis/apps/check.py <folder>...
-    jarvis/apps/check.py --repo <apps repository> [--exclude <name>]...
+    jarvis/features/app_hosting/check.py <folder>...
+    jarvis/features/app_hosting/check.py --repo <apps repository> [--exclude <name>]...
 
 --repo checks every top-level folder of the apps repository except hidden ones and each
 --exclude (the repository's own tooling); a folder without app.yaml fails. The apps
@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from jarvis.apps.app_file import check_folder
+from jarvis.features.app_hosting.app_file import check_folder
 
 
 def repo_folders(repo: Path, exclude: list[str]) -> list[Path]:

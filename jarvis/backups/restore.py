@@ -19,8 +19,10 @@ from subprocess import CompletedProcess
 
 import yaml
 
+from jarvis.backups.volsync import HOLD_NAME, HOLD_NAMESPACE, eligible, movers_own, volsync_status
 from jarvis.env.runtime import (
     EnvError,
+    Kubectl,
     instance_root,
     kubeconfig_for,
     kubectl_command,
@@ -47,9 +49,6 @@ _RESTORING = re.compile(r"(?im)^\s*restoring\b")
 _SNAPSHOT_ID = re.compile(r"(?im)^\s*restoring\s+snapshot\s+([0-9a-f]{8})\b")
 _FLUX_NAME = "kustomize.toolkit.fluxcd.io/name"
 _FLUX_NS = "kustomize.toolkit.fluxcd.io/namespace"
-# The rebuild hold (core/platform/backups/CONTRACT.md): verify and drill read these names too.
-HOLD_NAMESPACE = "kube-system"
-HOLD_NAME = "backup-rebuild-hold"
 _DONE_PHASES = {"Succeeded", "Failed"}
 _NODE_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
 _HOSTNAME = "kubernetes.io/hostname"
@@ -62,7 +61,6 @@ _OLD_VOLUME = re.compile(r"(pv|volume)\.(beta\.)?kubernetes\.io/")
 # On a claim made again and not yet restored, naming the node that was gone: a stopped run's same command finishes it.
 REMADE = "restore.jarvis.io/remade"
 
-Kubectl = Callable[..., CompletedProcess[str]]
 Mono = Callable[[], float]
 Sleeper = Callable[[float], None]
 
@@ -145,15 +143,6 @@ def normalize_as_of(value: str) -> str:
     if stamp.tzinfo is None:
         raise Fail(f"--as-of must include a timezone: {value}")
     return stamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _volsync(item: dict) -> bool:
-    return ((item.get("metadata") or {}).get("labels") or {}).get("app.kubernetes.io/created-by") == "volsync"
-
-
-def eligible(item: dict) -> bool:
-    annotations = (item.get("metadata") or {}).get("annotations") or {}
-    return annotations.get("backup") != "none" and not _volsync(item)
 
 
 def destination_body(namespace: str, pvc: str, as_of: str, manual: str, placement: dict | None = None) -> dict:
@@ -736,24 +725,6 @@ def _snapshot_id(logs: str) -> str:
     return found.group(1)
 
 
-def mover_result(status: dict) -> str:
-    """A VolSync object's latest mover result and the last line of its log, as VolSync keeps them."""
-    latest = status.get("latestMoverStatus") or {}
-    lines = [line.strip() for line in str(latest.get("logs") or "").splitlines() if line.strip()]
-    result = str(latest.get("result") or "no mover result yet")
-    return f"latest mover {result}: {lines[-1]}" if lines else f"latest mover {result}"
-
-
-def volsync_status(body: dict | None) -> str:
-    """A ReplicationSource's or ReplicationDestination's conditions and latest mover, printed before a wait gives up."""
-    if body is None:
-        return "it does not exist"
-    status = body.get("status") or {}
-    conditions = [f"{item.get('type')} {item.get('status')}: {item.get('message') or item.get('reason')}"
-                  for item in status.get("conditions") or [] if isinstance(item, dict)]
-    return "; ".join([*conditions, mover_result(status)])
-
-
 def _mover_logs(kubectl: Kubectl, namespace: str, pvc: str) -> str:
     # VolSync 0.17 writes the filtered mover log here, then deletes the Job.
     name = f"restore-{pvc}"
@@ -938,7 +909,7 @@ def _select(
         if not namespace or not name:
             continue
         present.add((namespace, name))
-        if not _volsync(item):
+        if not movers_own(item):
             claims.append(item)
         if not eligible(item):
             continue

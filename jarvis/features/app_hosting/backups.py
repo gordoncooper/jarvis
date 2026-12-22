@@ -1,4 +1,4 @@
-"""Hosted apps' backups: each app's own credential, and the registration the render writes for it."""
+"""Hosted apps' backups: each app's own credential, minted and sealed, and the registration the render writes for it."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ from typing import Any
 
 import yaml
 
-from jarvis.apps import values as _apps
+from jarvis.features.app_hosting import checkout
+from jarvis.features.app_hosting import values as _apps
+from jarvis.secrets import mint as _mint
+from jarvis.secrets import sops as _sops
 
 # Where an app's credential Secret lives. Its sealed file sits in a folder named for the app.
 SECRET_NAMESPACE = "platform-backups"
@@ -57,20 +60,6 @@ def allow(namespace: str) -> dict[str, Any]:
                 "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": SECRET_NAMESPACE}},
                         "podSelector": {"matchLabels": {"app.kubernetes.io/name": APPS_SERVER}}}],
                 "ports": [{"port": APPS_PORT, "protocol": "TCP"}]}]}}  # fmt: skip
-
-
-def needing_credentials(data: dict[str, Any], apps_root: Path) -> list[str]:
-    """The apps with backups on whose app file keeps a backup: true volume; an unreadable one is the app check's to report."""
-    needing = []
-    for app in _apps.app_names(data):
-        try:
-            spec = (yaml.safe_load((apps_root / app / "app.yaml").read_text(encoding="utf-8")) or {}).get("spec") or {}
-        except (OSError, yaml.YAMLError, AttributeError):
-            continue
-        volumes = spec.get("volumes") if isinstance(spec, dict) else None
-        if _apps.backups_on(data, app) and any(isinstance(v, dict) and v.get("backup") is True for v in volumes or []):
-            needing.append(app)
-    return needing
 
 
 def registration_entry(namespace: str) -> str:
@@ -130,3 +119,72 @@ def registration_files(namespaces: list[str]) -> dict[str, str]:
     """Each registration's two halves, under flux/<stage>/backups/<namespace>/."""
     return {f"{stage}/{registration_entry(namespace)}/kustomization.yaml": registration_component(namespace, stage)
             for stage in STAGES for namespace in namespaces}
+
+
+def bootstrap_app(env_dir: Path, namespace: str, sops: str, *, new_restic_password: bool = False) -> list[str]:
+    """Create-if-missing one hosted app's sealed credential, refused before the write when git already records it."""
+    repo, env, name = env_dir.parents[1], env_dir.name, secret_name(namespace)
+    path = _sops.secret_path(repo, env, name, namespace)
+    if path.exists():
+        return []
+    rel = path.relative_to(repo).as_posix()
+    if not new_restic_password:
+        _mint.refuse_recorded(rel, f"jarvis secrets --env {env} --new-restic-password")
+    document = _mint.secret_doc({"name": name, "namespace": SECRET_NAMESPACE},
+                                _mint.restic_string_data(APPS_REPOSITORY, rest_username(namespace)))
+    _sops.encrypt_secret_to_file(repo_root=repo, env=env, name=name, namespace=namespace, document=document, sops_bin=sops)
+    return [rel]
+
+
+def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_password: bool = False) -> list[str]:
+    """App hosting's secrets hook: with sops, mints each app credential the env lacks; without, a line for each one amiss."""
+    env, secrets = env_dir.name, env_dir / "secrets"
+    sealed = sorted(secrets.rglob(f"{secret_name('app-')}*.sops.yaml"))
+    if sops is not None:
+        return [path for app in _needing_credentials(env_dir)
+                for path in bootstrap_app(env_dir, f"app-{app}", sops, new_restic_password=new_restic_password)]
+    try:
+        needing = _needing_credentials(env_dir)
+    except SystemExit:
+        needing = []  # the problems hook says why the apps can't be read
+    return [
+        f"envs/{env}/{_apps.APPS_VALUES}: {app}: backups are on and it keeps a backup: true volume, so its credential is"
+        f" sealed: jarvis secrets --env {env} (or set backups: false)"
+        for app in needing
+        if not (env_dir.parents[1] / sealed_rel(env, f"app-{app}")).is_file()
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app credential is sealed only in its own folder, envs/{env}/secrets/{namespace}/"
+        for path in sealed
+        if path.parent != secrets / (namespace := path.name.removeprefix(secret_name("")).removesuffix(".sops.yaml"))
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app credential's Secret is in namespace {SECRET_NAMESPACE};"
+        f" delete the file and seal it again from a manifest that names {SECRET_NAMESPACE}"
+        for path in sealed
+        if _sops.clear_namespace(path) != SECRET_NAMESPACE
+    ] + [
+        f"envs/{env}/{path.relative_to(env_dir)}: an app's own Secret is in its namespace, {path.parent.name}, which its wiring"
+        f" applies it to as core's account; delete the file and seal it again from a manifest that names {path.parent.name}"
+        for path in sorted(secrets.glob("app-*/*.sops.yaml"))
+        if path not in sealed and _sops.clear_namespace(path) != path.parent.name
+    ]
+
+
+def _needing_credentials(env_dir: Path) -> list[str]:
+    """The listed apps with backups on whose app file keeps a backup: true volume; an unreadable one is the app check's to report."""
+    data, errors = _apps.load_values(env_dir)
+    if errors or not _apps.app_names(data):
+        return []
+    try:
+        apps_root = checkout.apps_repo_root(env_dir)
+    except checkout.AppsRepoError as exc:
+        raise SystemExit(f"secrets: the env's apps decide which credentials to mint: {exc}") from exc
+    needing = []
+    for app in _apps.app_names(data):
+        try:
+            spec = (yaml.safe_load((apps_root / app / "app.yaml").read_text(encoding="utf-8")) or {}).get("spec") or {}
+        except (OSError, yaml.YAMLError, AttributeError):
+            continue
+        volumes = spec.get("volumes") if isinstance(spec, dict) else None
+        if _apps.backups_on(data, app) and any(isinstance(v, dict) and v.get("backup") is True for v in volumes or []):
+            needing.append(app)
+    return needing

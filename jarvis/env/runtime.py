@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shlex
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -24,10 +26,23 @@ class EnvError(Exception):
     pass
 
 
+@functools.cache
+def warn(line: str, what: str) -> None:
+    """One WARN line per run, as the apps checkout prints its own: env-schema and render each check every app."""
+    print(f"WARN {what}: {line}", file=sys.stderr, flush=True)
+
+
 def instance_root(product_root: Path) -> Path:
     """The checkout that holds envs/<env> and its .sops.yaml: INSTANCE, or else the product checkout itself."""
     value = os.environ.get(INSTANCE_VAR, "")
     return Path(value).expanduser().resolve() if value else product_root
+
+
+def tool(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        raise RuntimeError(f"{name} is not on PATH (run jarvis doctor)")
+    return path
 
 
 def tool_env(repo_root: Path) -> dict[str, str]:
