@@ -378,7 +378,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
     lost_root = None
     if not ca_root.exists() and ca_secret.exists():
         print(f"secrets: {ca_root.relative_to(repo)} is missing; decrypting tls.crt needs the age key", file=sys.stderr)
-        lost_root = _extract_tls_crt(ca_secret, sops, env)
+        lost_root = _public_certificate(_extract_tls_crt(ca_secret, sops, env))
     # Each listed feature's own secrets first: its hook refuses before it writes.
     for name in _switches.listed(repo / "envs" / env):
         if mint := _features.hook(name, "secrets"):
@@ -424,14 +424,17 @@ def _lifecycle(args: argparse.Namespace) -> int:
             old, new = _recipients.rotate(repo, env, key_file)
             print(f"PASS new working key {new} in {key_file}, in place of {old} in .sops.yaml")
         changed = _recipients.update(repo, env)
-    except (_recipients.RecipientsError, _age.AgeError) as exc:
-        print(f"FAIL secrets: {exc}")
+    except BaseException as exc:
+        refused = isinstance(exc, (_recipients.RecipientsError, _age.AgeError))
+        print(f"FAIL secrets: {exc if refused else 'stopped partway'}")
         restored = _restore(before)
         if restored:
             print(f"     Put back as they were: {', '.join(_display(repo, path) for path in restored)}.")
             if args.add_recovery_key:
                 print("     The recovery key printed above was never used: discard it.")
-        return 1
+        if refused:
+            return 1
+        raise
     for rel in changed:
         print(f"PASS re-encrypted {rel}")
     if not changed:

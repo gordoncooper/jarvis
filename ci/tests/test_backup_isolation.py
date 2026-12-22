@@ -12,6 +12,7 @@ import yaml
 from jarvis.features.app_hosting import backups
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import mint
+from jarvis.secrets.sops import encrypt_secret_to_file
 from support import copy_sample, flux_built, git, render_switches, sample_root, set_switches
 
 APP = "app-notes"
@@ -173,6 +174,21 @@ def test_secrets_writes_nothing_when_a_later_app_is_refused(instance: Path) -> N
     assert _tree(instance) == before
     assert mint.main(["--env", "env-00", "--new-restic-password"]) == 0
     assert sealed.is_file() and (env_dir / "secrets" / "app-another" / "backups-restic-app-another.sops.yaml").is_file()
+
+
+def test_secrets_checks_the_ca_before_it_seals_an_app_credential(instance: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """jarvis secrets seals an app's credential, then refuses the ca.crt it is to restore: the sealed CA holds no certificate."""
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(instance / ".age" / "keys.txt"))
+    env_dir = instance / "envs" / "env-00"
+    encrypt_secret_to_file(repo_root=instance, env="env-00", name="cert-manager-ca", sops_bin="sops",
+                           document=mint.secret_doc({"name": "cert-manager-ca"}, {"tls.crt": "not a certificate"}))
+    (env_dir / "ca.crt").unlink()
+    (env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml").unlink()
+    before = _tree(instance)
+    with pytest.raises(SystemExit) as refused:
+        mint.main(["--env", "env-00"])
+    assert str(refused.value) == "refusing to write a CA root that is not a certificate"
+    assert _tree(instance) == before
 
 
 def test_new_restic_password_reaches_a_listed_apps_recorded_credential(instance: Path) -> None:

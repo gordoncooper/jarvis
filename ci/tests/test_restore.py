@@ -190,7 +190,7 @@ class _Cluster:
                 for arg in argv[5:]:
                     if arg.endswith("-"):
                         annotations.pop(arg[:-1], None)
-                    elif "=" in arg:
+                    elif "=" in arg and not arg.startswith("--"):
                         annotations |= dict([arg.split("=", 1)])
                 pvc["metadata"]["annotations"] = annotations
         if argv[:2] == ["annotate", "pvc"] and "backup=paused" in argv:
@@ -260,8 +260,10 @@ def _restored(*pvcs: str) -> list[str]:
 
 
 _DRILL_WRITTEN = ["pause demo/drill", f"restore demo/drill as-of {_AS_OF}"]
-_DRILL_UNDO = [f"{_KUBECTL} annotate pvc drill -n demo backup-",
-               f"{_KUBECTL} delete replicationdestination restore-drill -n demo --wait=true"]  # fmt: skip
+_DRILL_UNDO = [f"{_KUBECTL} delete replicationdestination restore-drill -n demo --wait=true",
+               f"{_KUBECTL} annotate pvc drill -n demo backup-"]  # fmt: skip
+_UNLEARNED = ("demo/drill: its mover finished, but restore didn't learn what it did: run the lines above, and look at the data before you"
+              " restore it again")
 _PAUSE_DRILL = ["annotate", "pvc", "drill", "-n", "demo", "backup=paused", "--overwrite"]
 _APPLY = ["apply", "-f", "-"]
 _RESUME_DRILL = ["annotate", "pvc", "drill", "-n", "demo", "backup-"]
@@ -468,7 +470,7 @@ def test_restore_writes_nothing_until_the_source_has_paused(knobs: dict, flags: 
     assert _run(cluster, pause_budget_s=0, **flags) == 1
     assert (cluster.applied, cluster.resumed) == ([], set())
     assert capsys.readouterr().out.splitlines() == [
-        "pause demo/drill", f"{_KUBECTL} annotate pvc drill -n demo backup-",
+        "pause demo/drill", f"{_KUBECTL} annotate pvc drill -n demo backup-", *([_RERUN_DRILL] if flags else []),
         "SUMMARY restored=0 accepted=0 retired=0", f"FAIL demo/drill: not ready to restore: {message}",
     ]
 
@@ -483,20 +485,20 @@ def test_pass_line_names_the_snapshot(capsys) -> None:
 
 
 @pytest.mark.parametrize(
-    ("knobs", "message"),
+    ("knobs", "left", "message"),
     [
-        pytest.param({"logs": _NO_SNAPSHOT_LOG}, "no eligible snapshots", id="no-snapshot"),
-        pytest.param({"logs": ""}, "mover log has no restore result", id="empty-mover-log"),
-        pytest.param({"destination_done": False}, 'ReplicationDestination did not finish: Synchronizing False: Secret '
+        pytest.param({"logs": _NO_SNAPSHOT_LOG}, [], "no eligible snapshots", id="no-snapshot"),
+        pytest.param({"logs": ""}, [_UNLEARNED], "mover log has no restore result", id="empty-mover-log"),
+        pytest.param({"destination_done": False}, [], 'ReplicationDestination did not finish: Synchronizing False: Secret '
                      '"restic-drill" not found; latest mover no mover result yet', id="destination-never-finishes"),
     ],
 )
-def test_restore_that_fails_after_writing_keeps_the_pause_for_a_rerun(knobs: dict, message: str, capsys) -> None:
+def test_restore_that_fails_after_writing_keeps_the_pause_for_a_rerun(knobs: dict, left: list[str], message: str, capsys) -> None:
     """A restore that fails after writing prints PASS, resumes the source or leaves out the undo plan, or a rerun then doesn't restore."""
     cluster = _Cluster(**knobs)
     assert _run(cluster, restore_budget_s=0) == 1
     assert capsys.readouterr().out.splitlines() == [
-        *_DRILL_WRITTEN, *_DRILL_UNDO, "SUMMARY restored=0 accepted=0 retired=0", f"FAIL demo/drill: {message}",
+        *_DRILL_WRITTEN, *_DRILL_UNDO, *left, "SUMMARY restored=0 accepted=0 retired=0", f"FAIL demo/drill: {message}",
     ]
     assert cluster.resumed == set()
     cluster.logs, cluster.destination_done = _SNAPSHOT_LOG, True
@@ -551,13 +553,15 @@ def _as_mover(placement: dict) -> dict:
 
 
 def test_unbound_pvc_is_restored_by_a_mover_placed_on_the_node(capsys) -> None:
-    """An unbound PVC's restore mover lands off --node, so its volume is made on another node."""
+    """An unbound PVC's restore mover lands off --node, or its mark is under a kubectl manager's name, whose fields Flux drops."""
     cluster = _Cluster([_pvc("demo", "pending", volume="")])
     assert _run(cluster, node="node-a") == 0
     assert _changes(cluster) == [
+        ["annotate", "pvc", "pending", "-n", "demo", f"{restore_tool.REMADE}=unbound", "--field-manager=jarvis-restore"],
         ["annotate", "pvc", "pending", "-n", "demo", "backup=paused", "--overwrite"],
         _APPLY,
         ["delete", "replicationdestination", "restore-pending", "-n", "demo", "--wait=true", "--ignore-not-found=true"],
+        ["annotate", "pvc", "pending", "-n", "demo", f"{restore_tool.REMADE}-"],
         ["annotate", "pvc", "pending", "-n", "demo", "backup-"],
     ]
     assert [(doc["spec"]["restic"]["destinationPVC"], _placement(doc)) for doc in cluster.applied] == [
@@ -665,6 +669,7 @@ def _made(**annotations: str) -> dict:
 _CREATE = ["create", "--field-manager=jarvis-restore", "-o", "json", "-f", "-"]
 _REMADE = {restore_tool.REMADE: "node-gone"}
 _UNMARK_DRILL = ["annotate", "pvc", "drill", "-n", "demo", f"{restore_tool.REMADE}-"]
+_UNMARK_LINE = f"{_KUBECTL} {' '.join(_UNMARK_DRILL)}"
 _RESUME_DEMO_LINE = f"{_KUBECTL} {' '.join(_RESUME_DEMO[:-1])} '{{\"spec\":{{\"suspend\":false}}}}'"
 _RERUN_DRILL = "demo/drill is not restored yet: run the lines above, then this restore again"
 _KYVERNO_MADE = ["get", "secrets,replicationsources", "-n", "demo", "-l", "generate.kyverno.io/trigger-uid=old-uid", "-o", "name"]
@@ -785,12 +790,15 @@ def test_a_claim_whose_node_is_gone_stays_while_a_pod_mounts_it(annotations: dic
     assert capsys.readouterr().out.splitlines() == lines
 
 
-@pytest.mark.parametrize(("items", "left", "restored"), [
-    pytest.param([_pvc("demo", "a-kept"), _stranded()], ["left as they are, on a node still there: demo/a-kept"],
-                 ["drill"], id="a-healthy-claim-stays"),
-    pytest.param([_stranded(), _stranded("extra")], [], ["drill", "extra"], id="the-claim-made-again-goes-too"),
+_LEFT_KEPT = ["left as they are, on a node still there: demo/a-kept"]
+
+
+@pytest.mark.parametrize(("items", "node", "left", "restored"), [
+    pytest.param([_pvc("demo", "a-kept"), _stranded()], "node-a", _LEFT_KEPT, ["drill"], id="a-healthy-claim-stays"),
+    pytest.param([_pvc("demo", "a-kept"), _stranded()], None, _LEFT_KEPT, ["drill"], id="a-healthy-claim-stays-without-node"),
+    pytest.param([_stranded(), _stranded("extra")], "node-a", [], ["drill", "extra"], id="the-claim-made-again-goes-too"),
 ])  # fmt: skip
-def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], left: list[str], restored: list[str],
+def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], node: str | None, left: list[str], restored: list[str],
                                                           capsys) -> None:
     """After a restore --namespace --node that stopped once it made a claim again, the same command rolls back the namespace's healthy claim, or leaves out the one made again; or that claim keeps restore's mark."""
     cluster = _Cluster(items, pvs=[_ON_GONE_NODE], destination_done=False)
@@ -798,22 +806,39 @@ def test_the_same_restore_after_a_stopped_one_finishes_it(items: list[dict], lef
     out = capsys.readouterr().out.splitlines()
     assert out[:-1] == [
         *left, "pause demo/drill", "remake demo/drill: node node-gone is gone", "restore demo/drill as-of 2026-10-29T06:00:09Z",
-        f"{_KUBECTL} annotate pvc drill -n demo backup-", _RESUME_DEMO_LINE,
-        f"{_KUBECTL} delete replicationdestination restore-drill -n demo --wait=true", _RERUN_DRILL,
+        *_DRILL_UNDO, _RESUME_DEMO_LINE, _RERUN_DRILL,
         "SUMMARY restored=0 accepted=0 retired=0",
     ]  # fmt: skip
     cluster.destination_done, cluster.applied = True, []
-    assert _run(cluster, node="node-a") == 0
+    assert _run(cluster, node=node) == 0
     assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored
     assert [pvc["metadata"]["name"] for pvc in cluster.items if restore_tool.REMADE in pvc["metadata"].get("annotations", {})] == []
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
-        *left, *(["node node-a: no PVC needed it"] if restored == ["drill"] else []),
+        *left, *(["node node-a: no PVC needed it"] if node and restored == ["drill"] else []),
         "pause demo/drill", "restore demo/drill as-of 2026-10-29T06:00:09Z", "PASS restore demo/drill snapshot unknown",
         *(["pause demo/extra", "remake demo/extra: node node-gone is gone", "restore demo/extra as-of 2026-10-29T06:00:09Z",
            "PASS restore demo/extra snapshot unknown"] if "extra" in restored else []),
         f"SUMMARY restored={len(restored)} accepted=0 retired=0",
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize(("other", "node", "restored"), [
+    pytest.param(_pvc("demo", "b-new", volume=""), "node-a", ["a-new", "b-new"], id="beside-another-unbound"),
+    pytest.param(_pvc("demo", "kept"), "node-a", ["a-new"], id="beside-a-healthy-one"),
+    # Unmarked without --node, so the claims the first run didn't reach go too.
+    pytest.param(_pvc("demo", "kept"), None, ["a-new", "kept"], id="without-node"),
+])  # fmt: skip
+def test_the_same_restore_finishes_one_stopped_on_an_unbound_claim(other: dict, node: str | None, restored: list[str]) -> None:
+    """Once a stopped restore's mover has bound a claim, the same command leaves it out as healthy, or keeps its mark, or leaves out one not reached."""
+    cluster = _Cluster([_pvc("demo", "a-new", volume=""), other], deployments=[_mounting("deployment", {}, claim="a-new")],
+                       destination_done=False)
+    assert _run(cluster, node=node, restore_budget_s=0) == 1
+    assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == ["a-new"]
+    cluster.destination_done, cluster.applied = True, []
+    assert _run(cluster, node=node) == 0
+    assert [doc["spec"]["restic"]["destinationPVC"] for doc in cluster.applied] == restored
+    assert restore_tool.REMADE not in json.dumps(cluster.items)
 
 
 def _stopping(cluster: _Cluster, call: list[str]):
@@ -839,7 +864,7 @@ def test_the_same_restore_leaves_a_healthy_claim_when_the_stop_left_no_mark(anno
     assert _run(cluster, node="node-a") == 1
     assert cluster.applied == []
     assert capsys.readouterr().out.splitlines() == [
-        "left as they are, on a node still there: demo/a-kept", "SUMMARY restored=0 accepted=0 retired=0",
+        *_LEFT_KEPT, "SUMMARY restored=0 accepted=0 retired=0",
         "FAIL no PVC to restore: --node takes only an unbound one or one whose node is gone",
     ]  # fmt: skip
 
@@ -868,29 +893,36 @@ def test_restore_waits_for_what_kyverno_makes_for_the_claim_made_again() -> None
 _HAS_DATA = "demo/drill has its data back: run the lines above, and don't restore it again, which would undo what its app writes from then on"
 
 
-@pytest.mark.parametrize(("claim", "stop", "lines"), [
-    pytest.param(_stranded(), _UNMARK_DRILL, [
-        _DRILL_UNDO[0], _RESUME_DEMO_LINE, f"{_KUBECTL} annotate pvc drill -n demo {restore_tool.REMADE}-", _HAS_DATA], id="made-again"),
-    pytest.param(_pvc("demo", "drill"), _DELETE_DESTINATION, [*_DRILL_UNDO, _HAS_DATA], id="ordinary"),
+@pytest.mark.parametrize(("knobs", "flags", "stop", "lines"), [
+    pytest.param({"items": [_stranded()], "pvs": [_ON_GONE_NODE]}, {"node": "node-a"}, _UNMARK_DRILL, [
+        _DRILL_UNDO[1], _RESUME_DEMO_LINE, _UNMARK_LINE, _HAS_DATA], id="made-again"),
+    pytest.param({}, {}, _DELETE_DESTINATION, [*_DRILL_UNDO, _HAS_DATA], id="ordinary"),
+    pytest.param(_HOLD, _ALL, _DELETE_DESTINATION, [
+        *_DRILL_UNDO, "demo/drill: jarvis restore --all, which lifts the rebuild hold, restores it again: run that first, then the lines"
+        " above, which start its app"], id="under-a-hold"),
 ])  # fmt: skip
-def test_a_restore_stopped_after_the_data_is_back_never_asks_for_another(claim: dict, stop: list[str], lines: list[str], capsys) -> None:
-    """A restore stopped once the data is back says the claim isn't restored, or leaves out the line that takes its mark off."""
-    cluster = _Cluster([claim], pvs=[_ON_GONE_NODE])
+def test_a_restore_stopped_after_the_data_is_back_never_asks_for_another(
+    knobs: dict, flags: dict, stop: list[str], lines: list[str], capsys
+) -> None:
+    """A restore stopped once the data is back asks for another over what the app writes, or leaves out the line that takes its mark off."""
+    cluster = _Cluster(**knobs)
     with pytest.raises(KeyboardInterrupt):
-        _run(cluster, kubectl=_stopping(cluster, stop), node="node-a" if claim["spec"]["volumeName"] == "pv-old" else None)
+        _run(cluster, kubectl=_stopping(cluster, stop), **flags)
     out = capsys.readouterr().out.splitlines()
     assert out[-len(lines) - 1].startswith("restore demo/drill as-of ") and out[-len(lines) :] == lines
 
 
-def test_a_claim_made_again_with_no_snapshot_names_what_ends_the_restore(capsys) -> None:
-    """A claim made again that has no snapshot sends the operator to the same restore, which stops at it again."""
-    cluster = _Cluster([_stranded()], pvs=[_ON_GONE_NODE], logs=_NO_SNAPSHOT_LOG)
+@pytest.mark.parametrize(("logs", "line", "failure"), [
+    pytest.param(_NO_SNAPSHOT_LOG, "demo/drill has no snapshot as of 2026-10-29T06:00:09Z: run the lines above, then this restore again with"
+                 f" another --as-of, or, to keep the claim empty, {_UNMARK_LINE} (under --all, this restore again with --accept-empty"
+                 " demo/drill)", "no eligible snapshots", id="no-snapshot"),
+    pytest.param("", f"{_UNLEARNED}; if the data is back, {_UNMARK_LINE}", "mover log has no restore result", id="empty-mover-log"),
+])  # fmt: skip
+def test_a_claim_made_again_names_what_ends_its_restore(logs: str, line: str, failure: str, capsys) -> None:
+    """A claim made again whose restore found no snapshot, or may have put the data back, sends the operator to the same restore."""
+    cluster = _Cluster([_stranded()], pvs=[_ON_GONE_NODE], logs=logs)
     assert _run(cluster, node="node-a") == 1
-    assert capsys.readouterr().out.splitlines()[-3:] == [
-        "demo/drill has no snapshot, so this restore would stop at it again: to keep it empty, run the lines above, then"
-        f" {_KUBECTL} annotate pvc drill -n demo {restore_tool.REMADE}- (in a restore --all, --accept-empty demo/drill instead)",
-        "SUMMARY restored=0 accepted=0 retired=0", "FAIL demo/drill: no eligible snapshots",
-    ]  # fmt: skip
+    assert capsys.readouterr().out.splitlines()[-3:] == [line, "SUMMARY restored=0 accepted=0 retired=0", f"FAIL demo/drill: {failure}"]
 
 
 def test_a_claim_made_again_and_accepted_empty_loses_the_mark(capsys) -> None:
@@ -1049,10 +1081,10 @@ def test_interrupt_prints_complete_undo_plan(capsys) -> None:
     with pytest.raises(KeyboardInterrupt):
         _run(cluster)
     undo = [
+        "delete replicationdestination restore-drill -n demo --wait=true",
         "annotate pvc drill -n demo backup-",
         "scale deployment writer -n demo --replicas=2",
         """patch cronjob scheduled-writer -n demo --type merge -p '{"spec":{"suspend":false}}'""",
-        "delete replicationdestination restore-drill -n demo --wait=true",
     ]
     assert capsys.readouterr().out.splitlines() == [
         *_DRILL_WRITTEN, *(f"{_KUBECTL} {command}" for command in undo),

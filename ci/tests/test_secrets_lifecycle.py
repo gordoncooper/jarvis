@@ -238,24 +238,30 @@ def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
     assert _snapshot([instance / ".sops.yaml", key_file, *files]) == before
 
 
+@pytest.mark.parametrize("stop", [pytest.param(recipients.RecipientsError("sops updatekeys failed"), id="sops-fails"),
+                                  pytest.param(KeyboardInterrupt(), id="ctrl-c")])
 @pytest.mark.parametrize("flags", [OPERATIONS[0], OPERATIONS[2]])
-def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypatch, flags: list[str]) -> None:
-    """A re-encryption that fails partway leaves .sops.yaml, a sealed file or the key file changed."""
+def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypatch, flags: list[str], stop: BaseException) -> None:
+    """A re-encryption that fails or is stopped partway leaves .sops.yaml, a sealed file or the key file changed."""
     key_file = instance / ".age" / "keys.txt"
     sealed = recipients.sealed_files(instance / "envs" / ENV)
     rules = []
 
     def fail_after_one(repo: Path, env: str) -> list[str]:
-        # The first file is re-encrypted for the new rule, then sops fails on the next.
+        # The first file is re-encrypted for the new rule, then the next stops it.
         rules.append(age.recipients(repo / ".sops.yaml", env))
         sealed[0].write_bytes(sealed[0].read_bytes() + b"# re-encrypted\n")
-        raise recipients.RecipientsError("sops updatekeys failed")
+        raise stop
 
     monkeypatch.setattr(recipients, "update", fail_after_one)
     files = [instance / ".sops.yaml", key_file, *sealed]
     before = _snapshot(files)
     old = age.public_key(key_file)
-    assert mint.main(["--env", ENV, *flags]) == 1
+    if isinstance(stop, KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            mint.main(["--env", ENV, *flags])
+    else:
+        assert mint.main(["--env", ENV, *flags]) == 1
     printed, failure = capsys.readouterr().out.split("FAIL secrets: ")
     assert _snapshot(files) == before
     if flags == ["--rotate", "age"]:
@@ -270,4 +276,4 @@ def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypa
         )
         put_back = f".sops.yaml, {sealed[0].relative_to(instance)}"
         discard = "     The recovery key printed above was never used: discard it.\n"
-    assert failure == f"sops updatekeys failed\n     Put back as they were: {put_back}.\n{discard}"
+    assert failure == f"{str(stop) or 'stopped partway'}\n     Put back as they were: {put_back}.\n{discard}"

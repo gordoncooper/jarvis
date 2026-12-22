@@ -13,9 +13,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   App hosting's was `jarvis/apps/`, with parts in `verify`, `schema` and `secrets`. Core reaches a feature only through
   its row, and a test holds it to that ([CONTRACT.md](core/feature/CONTRACT.md)). What each command does and prints, and
   what `jarvis render` writes, stay the same.
-- **`jarvis restore --namespace --node` takes only the claims that need a node:** the unbound ones, and those whose node
-  is gone or that a stopped run made again. It says which it leaves as they are. Without `--node` it restores the
-  namespace's every claim, as before.
+- **`jarvis restore --namespace --node` takes only the claims that need a node:** the unbound ones, those whose node is
+  gone, and those a stopped run left unfinished. It says which it leaves as they are. Without `--node` it restores the
+  namespace's every claim, as before, unless a stopped run left one unfinished.
 
 ### Fixed
 
@@ -24,8 +24,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - **`jarvis secrets --rotate age` and `--rotate deploy-key`** print `jarvis up` as the next step when this machine has no
   kubeconfig for the env, where they printed a step that deletes the cluster's Secret.
 - **A `jarvis restore` that stops** after a claim's data is back says so and prints what is left to run, where it could
-  ask for the same restore again, over what the app had written since. The same command after a stop never rolls a
-  healthy claim back, and a claim with no snapshot gets the command that keeps it empty.
+  ask for the same restore again, over what the app had written since. `jarvis restore --namespace --node`, run again
+  after a stop, finishes that claim and never rolls a healthy one back.
+- **`jarvis secrets --rotate age`, `--add-recovery-key` and `--update-recipients`** put every file back on Ctrl-C too.
 
 ### Upgrading
 

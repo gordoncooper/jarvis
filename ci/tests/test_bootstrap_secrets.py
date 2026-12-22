@@ -230,7 +230,9 @@ def test_app_credential_is_its_own_and_not_minted_again_unasked(root: Path) -> N
     """An app's credential is sealed outside its folder or more than once, or one git records is minted again without --new-restic-password, or after another app's was."""
     env_dir = root / "envs" / ENV
     assert backups.bootstrap_apps(env_dir, ["app-shop"], "sops") == [APP]
+    minted = _tree(root)
     assert backups.bootstrap_apps(env_dir, ["app-shop"], "sops") == []
+    assert _tree(root) == minted
     doc = _opened(root, APP)
     assert doc["metadata"] == {"name": "backups-restic-app-shop", "namespace": "platform-backups", "annotations": PRUNE}
     _assert_restic_login(doc["stringData"], "rest:http://restic-apps.platform-backups.svc.cluster.local:8000/", "ns-app-shop")
