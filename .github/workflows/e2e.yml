@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.paths.outputs.run }}
+      upgrade: ${{ steps.paths.outputs.upgrade }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,11 +35,14 @@ jobs:
         id: paths
         env:
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail
-          run="$(python3 ci/select-tests e2e --event "${GITHUB_EVENT_NAME}" --base "origin/${BASE_REF}")"
+          run="$(python3 ci/select-tests e2e --event "${GITHUB_EVENT_NAME}" --base "origin/${BASE_REF}" --branch "${HEAD_REF}")"
+          upgrade="$(python3 ci/select-tests upgrade --event "${GITHUB_EVENT_NAME}" --base "origin/${BASE_REF}" --branch "${HEAD_REF}")"
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
-          echo "e2e runs: ${run}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "upgrade=${upgrade}" >> "${GITHUB_OUTPUT}"
+          printf 'e2e runs: %s\nupgrade runs: %s\n' "${run}" "${upgrade}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
   cluster:
     needs: changes
@@ -1160,20 +1164,23 @@ jobs:
           kubectl -n kyverno logs deploy/kyverno-background-controller --tail=100 || true
           kubectl get replicationsources.volsync.backube,persistentvolumeclaims -A -o yaml || true
 
-  # A move from the last release, on all but pull requests (ci/README.md, End to end).
+  # A move from the last release: on release/* PRs and on tags, nightly and dispatch (ci/README.md, End to end).
   upgrade:
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.upgrade == 'true'
     name: upgrade (from the last release)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       E2E_ENV: e2e
       E2E_BRANCH: main
+      CORE_REF: ${{ github.event.pull_request.number && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
       KUBECONFIG: /home/runner/.kube/jarvis-e2e.yaml
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # Every tag, for the last release.
           fetch-depth: 0
 
@@ -1210,7 +1217,7 @@ jobs:
           mise trust --quiet --all
           mise install --locked
           mise exec -- uv sync --frozen
-          echo "from ${tag} ($(git rev-parse --short HEAD)) to ${GITHUB_REF} ($(git -C "${GITHUB_WORKSPACE}" rev-parse --short HEAD))" \
+          echo "from ${tag} ($(git rev-parse --short HEAD)) to ${CORE_REF} ($(git -C "${GITHUB_WORKSPACE}" rev-parse --short HEAD))" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
           printf 'E2E_RELEASE=%s\nE2E_RELEASE_DIR=%s\n' "${tag}" "${release}" >> "${GITHUB_ENV}"
 
@@ -1242,8 +1249,8 @@ jobs:
           set -euo pipefail
           cp -r "${E2E_RELEASE_DIR}/envs" .
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
-          sed -i "s|^core_git_ref:.*|core_git_ref: ${GITHUB_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
-          grep -qx "core_git_ref: ${GITHUB_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
+          sed -i "s|^core_git_ref:.*|core_git_ref: ${CORE_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
+          grep -qx "core_git_ref: ${CORE_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           # This leg skips jarvis up's host step, which moves k3s, so the node keeps the release's k3s and the env pins it.
           (cd "${E2E_RELEASE_DIR}" && .venv/bin/python -c 'from jarvis.env.k3s import core_release
           print("k3s_version: %s\nk3s_sha256: %s" % core_release())') >> "envs/${E2E_ENV}/values/cluster-vars.yaml"
@@ -1252,14 +1259,14 @@ jobs:
           .venv/bin/jarvis --env "${E2E_ENV}" render
           git diff --no-index --stat "${E2E_RELEASE_DIR}/envs/${E2E_ENV}" "envs/${E2E_ENV}" | tee -a "${GITHUB_STEP_SUMMARY}" || true
           .venv/bin/jarvis --env "${E2E_ENV}" validate
-          ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${GITHUB_REF}"
+          ci/e2e/env-repo push "e2e: core from ${E2E_RELEASE} to ${CORE_REF}"
           # jarvis up's site, less its host plays: the flux-operator role, by this commit.
           ci/e2e/cluster bootstrap
           .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
           revision="$(kubectl -n flux-system get gitrepository core -o jsonpath='{.status.artifact.revision}')"
           echo "core source: ${revision}" | tee -a "${GITHUB_STEP_SUMMARY}"
-          [[ "${revision}" == "${GITHUB_REF}@sha1:$(git rev-parse HEAD)" ]] || { echo "::error::Flux's core source is not at this commit"; exit 1; }
+          [[ "${revision}" == "${CORE_REF}@sha1:$(git rev-parse HEAD)" ]] || { echo "::error::Flux's core source is not at this commit"; exit 1; }
 
       - name: jarvis verify --smoke, after the move
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
@@ -1273,14 +1280,18 @@ jobs:
           kubectl -n flux-system logs deploy/kustomize-controller --tail=100 || true
           kubectl -n flux-system logs deploy/helm-controller --tail=100 || true
 
-  # The required check: green when every cluster leg passed, or when the change reaches no cluster.
+  # The required check: green when every leg that ran (cluster or upgrade) passed, or when none ran.
   e2e:
-    needs: [changes, cluster]
+    needs: [changes, cluster, upgrade]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every cluster leg passed, or none ran
+      - name: Every e2e job passed, or none ran
         env:
-          RESULT: ${{ needs.cluster.result }}
+          CLUSTER: ${{ needs.cluster.result }}
+          UPGRADE: ${{ needs.upgrade.result }}
           CHANGES: ${{ needs.changes.result }}
-        run: test "${CHANGES}" = success && { test "${RESULT}" = success || test "${RESULT}" = skipped; }
+        run: |
+          test "${CHANGES}" = success \
+            && { test "${CLUSTER}" = success || test "${CLUSTER}" = skipped; } \
+            && { test "${UPGRADE}" = success || test "${UPGRADE}" = skipped; }

@@ -16,6 +16,8 @@ A command that reads an app file fetches the env's apps `repository`'s tags (`ja
 
 | A change to | Tests | e2e | quickstart |
 | --- | --- | --- | --- |
+| A `release/*` PR touching only `CHANGELOG.md`, `docs/quickstart.md` and `.github/workflows/e2e.yml` | none (the rule checks run) | `upgrade` only | no |
+| Any other `release/*` PR with a diff | normal selection | normal selection + `upgrade` | normal selection |
 | `*.md` and `LICENSE`, `docs/quickstart.md` aside | none (the rule checks run) | no | no |
 | `docs/quickstart.md` | none (the rule checks run) | no | yes |
 | `ci/quickstart/` | all | no | yes |
@@ -32,13 +34,13 @@ A Renovate PR (`renovate/*`) runs only the tests that name its changed files, or
 
 ## End to end
 
-`.github/workflows/e2e.yml` brings up a k3d cluster from the commit under test and runs an operator's checks on it. Its env is written by `jarvis init`'s code (`ci/e2e/make-env`) and sealed to a key that lives only on the runner; Flux reads it from a repository the runner serves (`ci/e2e/env-repo`), and core from this repository at the commit, so the job pushes nothing and runs on a fork's pull request too. Three legs run side by side, and `e2e` passes when each does:
+`.github/workflows/e2e.yml` brings up a k3d cluster from the commit under test and runs an operator's checks on it. Its env is written by `jarvis init`'s code (`ci/e2e/make-env`) and sealed to a key that lives only on the runner; Flux reads it from a repository the runner serves (`ci/e2e/env-repo`), and core from this repository at the commit, so the job pushes nothing and runs on a fork's pull request too. Three legs run side by side:
 
 - **every feature on**, on three nodes (a dedicated control plane with the `backup` role, two agents with `workers` and `edge`), with the example apps (`jarvis/kit/examples-apps.yaml`): each step's name says what it proves;
 - **rebuilt from the off-host copy**, on the same nodes and features: once an app's volume is backed up, the etcd copy taken and the off-host copy made, the cluster is rebuilt from that copy, its backup folder lost, as [Rebuild a dead node](../docs/backups.md#rebuild-a-dead-node) says;
 - **core only**, on one node: `jarvis verify --smoke`, `jarvis describe` and `jarvis drill`, then App DNS switched on and off again.
 
-It runs nightly, by hand, on every `v*` tag and on every pull request; one whose change reaches no cluster (above) runs no cluster leg, and `e2e` passes. A leg's wait ends as soon as Flux reports a stalled resource, and prints each not-ready pod's waiting reason and message (`ci/e2e/stalled`). Another job, `upgrade (from the last release)`, runs on all but pull requests: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke`. A release PR dispatches it ([releasing](../docs/releasing.md#cut-a-release)).
+It runs nightly, by hand, on every `v*` tag and on every pull request; one whose change reaches no cluster (above) runs no cluster leg. A leg's wait ends as soon as Flux reports a stalled resource, and prints each not-ready pod's waiting reason and message (`ci/e2e/stalled`). Another job, `upgrade (from the last release)`, runs on every `release/*` PR with a diff (a pure one touching only the release files skips the cluster legs, `quickstart` and pytest) as well as on tags, nightly and by hand: it brings the env up at the newest `v*` tag below the commit, with that tag's own code, moves it to the commit as **Upgrading** says, with `jarvis validate` before the push and `jarvis up`'s steps but the host ones after it, and runs `jarvis verify --smoke` ([releasing](../docs/releasing.md#cut-a-release)); where it runs, `e2e` passes only when it does too.
 
 ## Quickstart
 

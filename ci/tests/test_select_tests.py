@@ -101,7 +101,7 @@ def test_a_pull_request_that_changes_nothing_starts_neither_workflow() -> None:
     "event",
     [pytest.param("schedule", id="nightly"), pytest.param("push", id="a-tag-or-main"), pytest.param("workflow_dispatch", id="by-hand")],
 )
-@pytest.mark.parametrize(("what", "everything"), [pytest.param("suite", "all", id="suite"), pytest.param("e2e", "true", id="e2e"), pytest.param("quickstart", "true", id="quickstart")])
+@pytest.mark.parametrize(("what", "everything"), [pytest.param("suite", "all", id="suite"), pytest.param("e2e", "true", id="e2e"), pytest.param("upgrade", "true", id="upgrade"), pytest.param("quickstart", "true", id="quickstart")])
 def test_everything_but_a_pull_request_runs_everything(event: str, what: str, everything: str, capsys) -> None:
     """Nightly, a tag, main and a dispatch run each workflow and the whole suite, whatever changed."""
     assert select_tests.main([what, "--event", event]) == 0
@@ -320,3 +320,44 @@ def test_moving_a_file_out_of_core_counts_as_a_change_to_core(tmp_path) -> None:
     change = select_tests.Change.from_git("main", repo=tmp_path)
     assert change.names == ["core/a.yaml", "docs/a.yaml"]
     assert (select_tests.runs("e2e", change), select_tests.runs("quickstart", change)) == (True, True)
+
+
+@pytest.mark.parametrize(
+    ("branch", "names", "expected"),
+    [
+        pytest.param(
+            "release/v0.12.2",
+            ("CHANGELOG.md", _path("docs quickstart.md"), _path(".github workflows e2e.yml")),
+            ("none", False, False, True),
+            id="a-release-pr",
+        ),
+        pytest.param(
+            "agent/edit",
+            ("CHANGELOG.md", _path("docs quickstart.md"), _path(".github workflows e2e.yml")),
+            ("all", True, True, False),
+            id="another-branch-same-files",
+        ),
+        pytest.param(
+            "release/v0.12.2",
+            ("CHANGELOG.md", _path("docs quickstart.md"), _path("jarvis cli up.py")),
+            ("all", True, True, True),
+            id="a-release-pr-with-code",
+        ),
+        pytest.param(
+            "release/v0.12.2",
+            (),
+            ("all", False, False, False),
+            id="an-empty-diff",
+        ),
+    ],
+)
+def test_release_pr_selection(branch: str, names: tuple[str, ...], expected: tuple[str, bool, bool, bool]) -> None:
+    """Every release/* PR with a diff runs upgrade; one touching only the release files skips the rest."""
+    change = _change(*names)
+    got = (
+        select_tests.tests(branch, change),
+        select_tests.runs("e2e", change, branch),
+        select_tests.runs("quickstart", change, branch),
+        select_tests.runs("upgrade", change, branch),
+    )
+    assert got == expected

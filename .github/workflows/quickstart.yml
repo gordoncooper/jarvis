@@ -43,9 +43,10 @@ jobs:
         id: paths
         env:
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail
-          run="$(python3 ci/select-tests quickstart --event "${GITHUB_EVENT_NAME}" --base "origin/${BASE_REF}")"
+          run="$(python3 ci/select-tests quickstart --event "${GITHUB_EVENT_NAME}" --base "origin/${BASE_REF}" --branch "${HEAD_REF}")"
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
           echo "quickstart runs: ${run}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
