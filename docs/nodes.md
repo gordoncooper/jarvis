@@ -65,7 +65,7 @@ For any node but the env's control plane, backup node and only edge node, `<host
 2. Its volumes stay on its disk, and each claim stays bound to it. Back up each one first ([Back up a volume now](backups.md#back-up-a-volume-now)).
 3. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml drain <host> --ignore-daemonsets --delete-emptydir-data --timeout=300s`, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>`. A drain that times out names the pod a PodDisruptionBudget holds: delete it, and drain again.
 4. On the node, run k3s's uninstall script as [Start over](operations.md#start-over)'s step 1 does. Without k3s, the node can join any env.
-5. For each namespace with a claim on it, `jarvis restore --env <env> --namespace <namespace> --node <node>`, with another node for `<node>`: it makes each claim that was on it again there and restores it from its latest backup, takes the namespace's unbound claims too, and leaves its other claims as they are; if it stops, its last line says what to run next. A `backup: none` claim comes back empty, where its pod next runs.
+5. For each namespace with a claim on it, `jarvis restore --env <env> --namespace <namespace> --node <node>`, with another node for `<node>`: it makes each claim that was on it again there and restores it from its latest backup, takes the namespace's unbound claims too, and leaves its other claims as they are; if it stops, run the lines it prints, then it again, unless its last line says otherwise. A `backup: none` claim comes back empty, where its pod next runs.
 6. Take it out of `inventory/hosts.yml`, commit and push. If it was an edge node, the env's names must now resolve to the other edge nodes.
 
 ## A data disk
