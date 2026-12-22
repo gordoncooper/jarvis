@@ -1292,4 +1292,6 @@ jobs:
           UPGRADE: ${{ needs.upgrade.result }}
           CHANGES: ${{ needs.changes.result }}
         run: |
-          test "${CHANGES}" = success             && { test "${CLUSTER}" = success || test "${CLUSTER}" = skipped; }             && { test "${UPGRADE}" = success || test "${UPGRADE}" = skipped; }
+          test "${CHANGES}" = success \
+            && { test "${CLUSTER}" = success || test "${CLUSTER}" = skipped; } \
+            && { test "${UPGRADE}" = success || test "${UPGRADE}" = skipped; }
