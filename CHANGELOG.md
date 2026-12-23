@@ -9,22 +9,33 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Added
 
-- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default, and stay a live copy
-  everywhere else, k3s's local-path included. `jarvis describe` says which each volume gets (`--json`: `backup`, in place
-  of `backed_up`).
+- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default; elsewhere, local-path
+  included, they stay a live copy. `jarvis describe` says which (`--json`: `backup`, in place of `backed_up`).
+- **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore, and says what each volume holds.
 
 ### Changed
 
-- **A backup's mover** may use a whole CPU (100m before, in an app's namespace), and no longer counts against the app's
-  `resources`.
+- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags. The app
+  stops once, and starts once every volume is back; no finished volume is restored again.
+- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (pass `--as-of` if it
+  still holds its data), an unfinished Job mounts it, or scaling down would delete it. `--accept-empty` works with
+  `--namespace`.
+- **`jarvis verify`** fails on an unfinished restore, warns of a backup running for over an hour, and notes an empty volume.
+- **A backup's mover** may use a whole CPU, and no longer counts against the app's `resources`.
+- The `PASS restore` line ends with restic's own line, in place of `snapshot <id>`.
 
 ### Fixed
 
+- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway, and the first backup
+  after it holds the restored data.
+- **`--node`** finds a lost volume by its own node rule, whatever the storage driver.
 - **A hosted app's StatefulSet** can start: admission refused the claims it makes.
 
 ### Upgrading
 
-- **If your storage driver's chart installs the snapshot CRDs** (`volumesnapshots`, `volumesnapshotclasses`,
+- Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
+  earlier one left, `restore.jarvis.io/remade` included.
+- If your storage driver's chart installs the snapshot CRDs (`volumesnapshots`, `volumesnapshotclasses`,
   `volumesnapshotcontents`), turn that off before the move: core now owns them.
 
 ## v0.13.0

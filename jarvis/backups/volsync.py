@@ -1,10 +1,36 @@
-"""What verify and the drill read of the restore command: the rebuild hold's name, the claims backups cover, and VolSync's own status."""
+"""What verify, the drill and app remove read of the restore command: the rebuild hold, a restore's record, the claims backups cover, and VolSync's own status."""
 
 from __future__ import annotations
 
 # The rebuild hold (core/platform/backups/CONTRACT.md).
 HOLD_NAMESPACE = "kube-system"
 HOLD_NAME = "backup-rebuild-hold"
+# A restore's record, one ConfigMap for each namespace it restores, labelled with it. A core reads only its own format.
+RECORD_NAMESPACE = "kube-system"
+RECORD_LABEL = "restore.jarvis.io/namespace"
+RECORD_FORMAT = "1"
+LIST_RECORDS = ["get", "configmap", "-n", RECORD_NAMESPACE, "-l", RECORD_LABEL, "-o", "json"]
+
+
+def record_name(namespace: str) -> str:
+    return f"jarvis-restore-{namespace}"
+
+
+def record_origin(record: dict) -> str:
+    data = record.get("data") or {}
+    return f"began at {data.get('started')} on {data.get('host')}"
+
+
+def other_format(record: dict) -> str:
+    """Why this core can't read a record, or ""."""
+    data = record.get("data") or {}
+    return "" if data.get("format") == RECORD_FORMAT else f"finish it with core {data.get('core')}, which wrote its record"
+
+
+def unfinished(record: dict, env: str) -> str:
+    """What a record means to whoever finds it, and what finishes its restore."""
+    return (f"{record['metadata']['labels'][RECORD_LABEL]}: a restore that {record_origin(record)} is running, or stopped partway: if none runs, "
+            + (other_format(record) or f"jarvis restore {record['data'].get('command')} --env {env} finishes it"))
 
 
 def movers_own(item: dict) -> bool:
