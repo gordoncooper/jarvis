@@ -69,8 +69,7 @@ _OLD_VOLUME = re.compile(r"(pv|volume)\.(beta\.)?kubernetes\.io/")
 # The labels each Flux controller puts on what it applies, by the kind that applied it.
 _FLUX = {"kustomization": "kustomize.toolkit.fluxcd.io", "helmrelease": "helm.toolkit.fluxcd.io"}
 _WORKLOADS = {"deployment": "apps_Deployment", "statefulset": "apps_StatefulSet", "cronjob": "batch_CronJob"}
-# No CPU limit: an app's namespace gives the mover its LimitRange's, which the app's quota has room for.
-MOVER_RESOURCES = {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"memory": "256Mi"}}
+MOVER_RESOURCES = {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "256Mi"}}
 # What a mover takes of a placement.
 _MOVER = {"affinity": "moverAffinity", "tolerations": "moverTolerations"}
 _SNAPSHOTS_POD = "jarvis-restore-snapshots"

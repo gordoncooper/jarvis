@@ -31,7 +31,7 @@ ValidatingAdmissionPolicies in `policies/admission.yaml`; `python -m jarvis.feat
 | PriorityClass `hosted-app` only, which MutatingPolicy `app-priority` sets on every workload | `app-file` |
 | Each new pod but a Job's or a host-network one starts with core's init container `network-hold`, unchanged, which MutatingPolicy `app-network-hold` puts first (in a Job's pods too): it waits up to 60 s for the pod's NetworkPolicies to be in place | `app-file` |
 | No pod reads a declared volume's backup credential (Secret `restic-<claim>`) or carries the backup movers' label `app.kubernetes.io/created-by: volsync` | `app-file` |
-| Each PVC is a declared volume (a StatefulSet's `<volume>-<set>-<n>`), annotated `backup: none` exactly when declared `backup: false`, with no `volumeName`, `dataSource` or `dataSourceRef` | `app-file` |
+| Each PVC is a declared volume (or a StatefulSet's `<volume>-<set>-<n>`, which the tenant itself never writes), annotated `backup: none` exactly when declared `backup: false`, with no `volumeName`, `dataSource` or `dataSourceRef` | `app-file` |
 | Each HTTPRoute names its hostnames, each a web entry's, one label under `apps.<dns_suffix>`; the tenant ships one only for an `ownRoute` entry | `app-file`, `app-grants` |
 | A container asks for `nvidia.com/gpu` only where the App asks for `gpu`, and MutatingPolicy `app-gpu` makes that the claim from its template, tolerating the `dedicated` taint; no container asks for a device class's own resource | `app-file` |
 | A pod with a resource claim needs the grant `gpu`, and runs on the node it names, if any | `app-grants` |

@@ -284,6 +284,11 @@ spec:
         object.metadata.ownerReferences.exists(o,
           o.apiVersion.startsWith('volsync.backube/') &&
           o.kind in ['ReplicationSource', 'ReplicationDestination'])
+    # The scheduler places a VolSync claim and the binder binds it. Named by account: anyone can write an owner reference.
+    - name: bindsVolsyncClaim
+      expression: >-
+        request.operation == 'UPDATE' && variables.volsyncOwned &&
+        request.userInfo.username in ['system:serviceaccount:kube-system:persistent-volume-binder', 'system:kube-controller-manager', 'system:kube-scheduler']
     # A VolSync claim being deleted may drop its PVC protection finalizer and change nothing else, whoever writes.
     - name: finishesVolsyncClaimDelete
       expression: >-
@@ -319,14 +324,11 @@ spec:
         (object.kind == 'PersistentVolumeClaim' ? [object] :
          object.kind == 'StatefulSet' && has(object.spec.volumeClaimTemplates) ? object.spec.volumeClaimTemplates : []
         ).all(claim,
-          (object.kind == 'PersistentVolumeClaim' && request.operation == 'UPDATE' &&
-           request.userInfo.username in ['system:serviceaccount:kube-system:persistent-volume-binder', 'system:kube-controller-manager', 'system:kube-scheduler'] &&
-           variables.volsyncOwned) ||
-          variables.finishesVolsyncClaimDelete ||
+          variables.bindsVolsyncClaim || variables.finishesVolsyncClaimDelete ||
           (params.spec.volumes.exists(v,
             (v.name == claim.metadata.name ||
-             (object.kind == 'PersistentVolumeClaim' && claim.metadata.name.startsWith(v.name + '-') &&
-              request.userInfo.username == 'system:serviceaccount:kube-system:statefulset-controller')) &&
+             (object.kind == 'PersistentVolumeClaim' && claim.metadata.name.matches('^' + v.name + '-.+-[0-9]+$') &&
+              !request.userInfo.username.startsWith('system:serviceaccount:flux-system:app-'))) &&
             v.backup == !(has(claim.metadata.annotations) && claim.metadata.annotations[?'backup'].orValue('') == 'none'))))
       message: >-
         every PVC (and StatefulSet claim template, whose claims the StatefulSet controller names
@@ -370,12 +372,14 @@ spec:
           (has(c.resources.limits) && 'memory' in c.resources.limits &&
            quantity(string(c.resources.requests.memory)).compareTo(quantity(string(c.resources.limits.memory))) == 0))
       message: "a hosted app's container sets a memory limit equal to its memory request (or a limit alone)"
-    # A claim binds only to the volume the cluster provisions for it; the binder sets volumeName as it binds.
+    # A claim binds only to the volume the cluster provisions for it; the binder sets volumeName as it binds. VolSync's
+    # own claim of a snapshot names it in dataSource.
     - expression: >-
         (object.kind == 'PersistentVolumeClaim' ? [object.spec] :
          object.kind == 'StatefulSet' && has(object.spec.volumeClaimTemplates) ?
            object.spec.volumeClaimTemplates.map(t, has(t.spec) ? t.spec : {}) : []
-        ).all(s, !has(s.dataSource) && !has(s.dataSourceRef) &&
+        ).all(s, variables.bindsVolsyncClaim || variables.finishesVolsyncClaimDelete ||
+          !has(s.dataSource) && !has(s.dataSourceRef) &&
           (!has(s.volumeName) || s.volumeName == '' ||
            (object.kind == 'PersistentVolumeClaim' &&
             (request.userInfo.username in ['system:serviceaccount:kube-system:persistent-volume-binder', 'system:kube-controller-manager'] ||
@@ -520,26 +524,6 @@ spec:
       expression: "object.kind == 'HTTPRoute' && has(object.spec.hostnames) ? object.spec.hostnames : []"
     - name: grants
       expression: "has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
-    - name: volsyncOwned
-      expression: >-
-        object.kind == 'PersistentVolumeClaim' && has(object.metadata.ownerReferences) &&
-        object.metadata.ownerReferences.exists(o,
-          o.apiVersion.startsWith('volsync.backube/') &&
-          o.kind in ['ReplicationSource', 'ReplicationDestination'])
-    # A VolSync claim being deleted may drop its PVC protection finalizer and change nothing else, whoever writes.
-    - name: finishesVolsyncClaimDelete
-      expression: >-
-        request.operation == 'UPDATE' && variables.volsyncOwned &&
-        has(oldObject.metadata.deletionTimestamp) && has(oldObject.metadata.finalizers) &&
-        'kubernetes.io/pvc-protection' in oldObject.metadata.finalizers &&
-        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
-          oldObject.metadata.finalizers.filter(f, f != 'kubernetes.io/pvc-protection') &&
-        has(oldObject.metadata.ownerReferences) && object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
-        object.spec == oldObject.spec &&
-        (has(object.metadata.labels) ? object.metadata.labels : {}) ==
-          (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
-        (has(object.metadata.annotations) ? object.metadata.annotations : {}) ==
-          (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {})
   validations:
     - expression: "!variables.usesPrivileged || variables.grants[?'hosting.jarvis.io/privileged'].orValue('') == 'true'"
       message: "grant: anything beyond Pod Security restricted (see app-file) needs the env's grant privileged"

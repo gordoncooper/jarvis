@@ -98,10 +98,12 @@ def line(ctx: Context, obj: dict, *, qualified: bool = False) -> dict[str, Any]:
     elif kind == "CronJob":
         found |= {"schedule": spec.get("schedule"), "last_success": status.get("lastSuccessfulTime")}
     elif kind == "PersistentVolumeClaim":
-        # Backed up: a ReplicationSource names the claim, which is all a backup shows.
+        # A ReplicationSource names a backed-up claim, and says how each backup reads it.
         sources = [source for source in ctx.objects.get("ReplicationSource", []) if _meta(source).get("namespace")
                    == _meta(obj).get("namespace") and (source.get("spec") or {}).get("sourcePVC") == _meta(obj).get("name")]
-        found |= {"size": (status.get("capacity") or {}).get("storage"), "backed_up": bool(sources),
+        copies = [((source.get("spec") or {}).get("restic") or {}).get("copyMethod") for source in sources]
+        found |= {"size": (status.get("capacity") or {}).get("storage"),
+                  "backup": next(("snapshot" if copy == "Snapshot" else "live copy" for copy in copies), None),
                   "last_sync": next(((source.get("status") or {}).get("lastSyncTime") for source in sources), None)}
     elif kind == "Service":
         found |= {"ports": [f"{port.get('port')}/{port.get('protocol', 'TCP')}" for port in spec.get("ports") or []],
@@ -164,7 +166,7 @@ def cluster(ctx: Context) -> View:
         "doors": [{key: each.get(key) for key in ("name", "hostname", "protocol")}
                   for gateway in ctx.objects.get("Gateway", []) for each in (gateway.get("spec") or {}).get("listeners") or []],
         "load_balancers": [line(ctx, obj, qualified=True) for obj in objects(ctx, "Service")],
-        "volumes": [each for claim in ctx.objects.get("PersistentVolumeClaim", []) if (each := line(ctx, claim, qualified=True))["backed_up"]],
+        "volumes": [each for claim in ctx.objects.get("PersistentVolumeClaim", []) if (each := line(ctx, claim, qualified=True))["backup"]],
         "snapshots": {"count": len(snapshots), "nodes": sorted({str((each.get("spec") or {}).get("nodeName")) for each in snapshots}),
                       "newest": max(filter(None, ((each.get("status") or {}).get("creationTime") for each in snapshots)), default=None)},
         "jobs": [line(ctx, obj, qualified=True) for obj in objects(ctx, "CronJob", ctx.areas)],

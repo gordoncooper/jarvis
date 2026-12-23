@@ -40,6 +40,10 @@ spec:
       expression: pvc-backup's
     - name: secret
       expression: pvc-backup's
+    - name: provisioned
+      expression: pvc-backup's
+    - name: snapshot
+      expression: pvc-backup's
     - name: source
       expression: pvc-backup's
     - name: generated
