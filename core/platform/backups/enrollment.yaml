@@ -54,6 +54,23 @@ spec:
               + "ns-" + object.metadata.namespace + "/pvc-" + object.metadata.name))
           })
         }
+    # The claim's volume, unless it was made by hand: its class may provision nothing, a mover's cache and claim of a
+    # snapshot included.
+    - name: provisioned
+      expression: >-
+        dyn(resource.list("v1", "persistentvolumes", "").items)
+        .filter(v, v.metadata.name == object.spec.?volumeName.orValue("") &&
+          v.metadata.?annotations["pv.kubernetes.io/provisioned-by"].hasValue())
+    # Whether the volume's CSI driver has a VolumeSnapshotClass marked default, the one the snapshot controller uses.
+    - name: snapshot
+      expression: >-
+        variables.provisioned.exists(v, has(v.spec.csi) &&
+          dyn(resource.list("snapshot.storage.k8s.io/v1", "volumesnapshotclasses", "").items).exists(c,
+            c.driver == v.spec.csi.driver &&
+            c.metadata.?annotations["snapshot.storage.kubernetes.io/is-default-class"].orValue("") == "true"))
+    # The mover's cache takes the claim's own class, since the default one may not reach the volume's node. A snapshot's
+    # mover takes the volume's own node rule, since its driver may open the snapshot nowhere else, and tolerates that
+    # node's being dedicated; VolSync places a live copy's by the app's pod.
     - name: source
       expression: >-
         {
@@ -66,8 +83,21 @@ spec:
             "trigger": {"schedule": "${backup_schedule}"},
             "restic": {
               "repository": "restic-" + object.metadata.name,
-              "copyMethod": "Direct",
+              "copyMethod": variables.snapshot ? "Snapshot" : "Direct",
               "cacheCapacity": "1Gi",
+              ?"cacheStorageClassName": size(variables.provisioned) > 0 ? object.spec.?storageClassName : optional.none(),
+              ?"moverAffinity": variables.snapshot
+                ? variables.provisioned[0].spec.?nodeAffinity.?required.optMap(rule,
+                  {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": rule}})
+                : optional.none(),
+              ?"moverTolerations": variables.snapshot
+                ? variables.provisioned[0].spec.?nodeAffinity.?required.optMap(rule,
+                  [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}])
+                : optional.none(),
+              "moverResources": {
+                "requests": {"cpu": "50m", "memory": "256Mi"},
+                "limits": {"cpu": "1", "memory": "256Mi"}
+              },
               "pruneIntervalDays": 7,
               "retain": {
                 "daily": int("${backup_retention_daily}"),

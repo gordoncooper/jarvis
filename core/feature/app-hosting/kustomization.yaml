@@ -26,6 +26,10 @@ replacements:
      targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=hold].expression"]}]}
   - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=secret].expression"},
      targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=secret].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=provisioned].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=provisioned].expression"]}]}
+  - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=snapshot].expression"},
+     targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=snapshot].expression"]}]}
   - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=source].expression"},
      targets: [{select: {kind: GeneratingPolicy, name: pvc-backup-app}, fieldPaths: ["spec.variables.[name=source].expression"]}]}
   - {source: {kind: GeneratingPolicy, name: pvc-backup, fieldPath: "spec.variables.[name=generated].expression"},

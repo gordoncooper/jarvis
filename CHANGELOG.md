@@ -9,30 +9,35 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Added
 
-- **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore, and says what each volume holds.
+- **Backups read a snapshot** where the volume's CSI driver has a VolumeSnapshotClass marked default. `jarvis describe` says
+  which do (`--json`: `backup`, replacing `backed_up`).
 
 ### Changed
 
-- **A `jarvis restore` that stopped partway** is finished by running it again, with no flags.
-- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time, an unfinished Job
-  mounts it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
+- **A stopped `jarvis restore`** is finished by running it again, or ended with `--namespace <namespace> --give-up`.
+- **`jarvis restore`** refuses before it stops an app if a volume has no snapshot as of its time, an unfinished Job mounts
+  it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
 - **`jarvis verify`** fails on an unfinished restore, warns of a backup running for over an hour, and notes an empty volume.
-- The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
-- **A removed app's backups still open:** leave its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` when you take
-  it out of `values/apps.yaml`. To drop them, delete that file and `<backup_path>/restic/ns-app-<name>`; once that's
-  pushed, `jarvis app remove <name>` again deletes the Secret.
+- **Backup and restore movers** may use a whole CPU, and no longer count against an app's `resources`.
+- The `PASS restore` line ends with VolSync's own line.
+- **A removed app's backups still open** while the env keeps `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`
+  ([Retire an app](docs/add-a-hosted-app.md#retire-an-app)).
 
 ### Fixed
 
 - **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway.
-- **`jarvis restore`** finds a lost volume by its own node rule, and can restore one on a node kept for GPU apps.
-- **`jarvis init --with-examples`** and `jarvis env add` write nothing when the examples can't be fetched or rendered.
+- **`jarvis restore`** finds a lost volume by its own node rule, on a node kept for GPU apps too.
+- **A hosted app's StatefulSet** can start.
+- **`jarvis init --with-examples`** and `jarvis env add` write nothing when an example can't be fetched or rendered.
 
 ### Upgrading
 
-- Finish any stopped `jarvis restore` before the move, as its last line says: this release can't.
-- An app removed before this release still fails `restic-check`. Put its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`
-  back from Git history and render, or delete `<backup_path>/restic/ns-app-<name>` on the backup node.
+- Finish any stopped `jarvis restore` before the move: this release can't.
+- Core now owns the `snapshot.storage.k8s.io` CRDs. If a chart of yours installs them, before the move annotate each
+  `helm.sh/resource-policy: keep`, then turn them off in the chart. Without the annotation, that deletes them and every
+  snapshot.
+- An app removed before this release still fails `restic-check`: put its credential file back from Git history and render, or
+  delete `<backup_path>/restic/ns-app-<name>` on the backup node.
 
 ## v0.13.0
 

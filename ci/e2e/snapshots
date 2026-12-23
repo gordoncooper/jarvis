@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# A backup read from a snapshot, for the e2e cluster job: a StatefulSet of app-notes on kubernetes-csi's hostpath driver
+# (ci/e2e/csi-hostpath.yaml), backed up twice, then restored.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${ROOT}"
+claim=data-e2e-0
+app() { kubectl -n app-notes "$@"; }
+fail() {
+  echo "::error::$*"
+  app get pods,pvc,volumesnapshots,replicationsources -o wide || true
+  app get replicationsource "${claim}" -o yaml || true
+  kubectl -n e2e-csi logs daemonset/hostpath --all-containers --prefix --tail=30 || true
+  exit 1
+}
+# The driver mounts each volume for the kubelet, which a node with shared mounts sees; k3d's nodes don't share theirs.
+for node in ${WORKERS}; do docker exec "${node}" mount --make-rshared /; done
+kubectl apply -f ci/e2e/csi-hostpath.yaml
+kubectl -n e2e-csi rollout status deployment/snapshot-controller --timeout=5m
+kubectl -n e2e-csi rollout status daemonset/hostpath --timeout=5m
+
+image="$(kubectl -n platform-testapp get deployment testapp -o jsonpath='{.spec.template.spec.containers[0].image}')"
+# As the app's tenant: core sets its class and its first init container, and the claim is <volume>-<set>-<n>.
+app --as=system:serviceaccount:flux-system:app-notes create -f - <<EOF
+{"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": {"name": "e2e"}, "spec": {
+  "serviceName": "e2e", "selector": {"matchLabels": {"app": "e2e"}},
+  "template": {"metadata": {"labels": {"app": "e2e"}}, "spec": {
+    "securityContext": {"runAsNonRoot": true, "runAsUser": 101, "fsGroup": 101, "seccompProfile": {"type": "RuntimeDefault"}},
+    "containers": [{"name": "app", "image": "${image}", "volumeMounts": [{"name": "data", "mountPath": "/data"}],
+      "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "50m", "memory": "32Mi"}},
+      "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}},
+  "volumeClaimTemplates": [{"metadata": {"name": "data"}, "spec": {"storageClassName": "e2e-hostpath",
+    "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "64Mi"}}}}]}}
+EOF
+app rollout status statefulset/e2e --timeout=5m || fail "the StatefulSet's claim did not bind"
+
+write() { app exec e2e-0 -c app -- sh -c 'printf %s "$1" > /data/marker' sh "$1"; }
+synced() {
+  app wait --for=create "replicationsource/${claim}" --timeout=2m || fail "no ReplicationSource ${claim}"
+  app wait --for=jsonpath='{.status.lastSyncTime}' "replicationsource/${claim}" --timeout=5m || fail "a backup did not finish"
+  # Until VolSync's claim of the snapshot is gone, no later backup runs.
+  app wait --for=delete "pvc/volsync-${claim}-src" --timeout=1m || fail "VolSync's claim of the snapshot stayed"
+}
+backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+restic="$(mise which restic)"
+newest() {
+  sudo env RESTIC_PASSWORD="$(app get secret "restic-${claim}" -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d)" \
+    "${restic}" --repo "${backup_path}/restic/ns-app-notes/pvc-${claim}" --no-lock --quiet dump latest /marker
+}
+synced
+[[ "$(app get replicationsource "${claim}" -o jsonpath='{.spec.restic.copyMethod}')" == Snapshot ]] || fail "its backup is a live copy"
+write "${E2E_MARKER}"
+app delete replicationsource "${claim}" --wait
+synced
+[[ "$(newest)" == "${E2E_MARKER}" ]] || fail "the second backup holds '$(newest)'"
+
+as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+write "written since"
+# A paused source still takes the snapshot it is due, and holds it until the pause ends: here, of what the restore replaces.
+app annotate pvc "${claim}" backup=paused
+app delete replicationsource "${claim}" --wait
+app wait --for=create "volumesnapshot/volsync-${claim}-src" --timeout=2m || fail "the paused source took no snapshot"
+app wait --for=jsonpath='{.status.readyToUse}'=true "volumesnapshot/volsync-${claim}-src" --timeout=2m || fail "the snapshot is not ready"
+.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes --as-of "${as_of}"
+app rollout status statefulset/e2e --timeout=5m
+held="$(app exec e2e-0 -c app -- cat /data/marker)"
+[[ "${held}" == "${E2E_MARKER}" ]] || fail "after the restore the volume holds '${held}'"
+synced
+[[ "$(newest)" == "${E2E_MARKER}" ]] || fail "the newest backup after the restore holds '$(newest)'"
+echo "app-notes/${claim}: a StatefulSet's claim, backed up twice from snapshots, restored, and backed up as restored" \
+  | tee -a "${GITHUB_STEP_SUMMARY}"
+
+volume="$(app get pvc "${claim}" -o jsonpath='{.spec.volumeName}')"
+app delete statefulset e2e --wait
+app delete pvc "${claim}" --wait
+app wait --for=delete "replicationsource/${claim}" "pvc/volsync-src-${claim}-cache" --timeout=2m
+kubectl wait --for=delete "pv/${volume}" --timeout=2m
+kubectl delete -f ci/e2e/csi-hostpath.yaml

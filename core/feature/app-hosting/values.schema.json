@@ -128,7 +128,7 @@
             }
           },
           "resources": {
-            "description": "The cap on the app's namespace: its summed CPU and memory requests, and its summed limits, a rollout's extra pod and a backup's mover included. Default: the app file's resources, or 500m CPU and 512Mi; an app whose file asks for more needs this line.",
+            "description": "The cap on the app's namespace: its summed CPU and memory requests, and its summed limits, a rollout's extra pod included. Default: the app file's resources, or 500m CPU and 512Mi; an app whose file asks for more needs this line.",
             "type": "object",
             "additionalProperties": false,
             "required": [
