@@ -856,7 +856,7 @@ class _Restore:
         if claim is not None:
             entry["uid"] = claim["metadata"]["uid"]
         going = _get(self.kubectl, "replicationdestination", f"restore-{name}", namespace)
-        if going and (claim is None or lost or not entry["backedUp"] or not self._ours(record, claim, going)):
+        if going and (claim is None or lost or not self._ours(record, claim, going)):
             self._note_written(record, name, going)
             self._save(record)
             self._clear(namespace, name)
