@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
+import functools
+import io
+import itertools
 import json
 import subprocess
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -1163,3 +1170,708 @@ def test_restore_stops_the_statefulset_whose_claim_template_made_the_pvc(capsys)
         ["scale", "statefulset", "db", "-n", "demo", "--replicas=3"],
     ]
     assert capsys.readouterr().out.splitlines() == [*_restored("demo/data-db-0"), "SUMMARY restored=1 accepted=0 retired=0"]
+
+
+# The stop model: a restore stopped at every kubectl call, then the same command again.
+
+
+def _volume_ruled(*terms: list[tuple[str, str, list[str]]]) -> dict:
+    """A volume's spec, whose node rule is these terms."""
+    return {"nodeAffinity": {"required": {"nodeSelectorTerms": [
+        {"matchExpressions": [{"key": key, "operator": operator, "values": values} for key, operator, values in term]} for term in terms]}}}
+
+
+_NODE = {"node": "node-a"}
+_START = datetime(2026, 10, 29, 6, tzinfo=UTC)
+_FRESH = ("restored", "used")
+
+
+class _Killed(BaseException):
+    """The process is gone: no handler of its own can reach the cluster again."""
+
+
+@functools.cache
+def _stamp(seconds: int) -> str:
+    return (_START + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass
+class _Mover:
+    """One VolSync mover: its pod writes claim until it has run its polls, whether or not its destination is still there."""
+
+    destination: str
+    claim: tuple[str, str]
+    job: str
+    as_of: str
+    was: str
+    left: int = 3
+    killed: bool = False
+
+
+class _Model:
+    """kubectl on a cluster with controllers: Flux's parent and apps, Kyverno's Secrets and sources, VolSync's movers, and apps that write."""
+
+    PLURALS = {"pods": "pod", "jobs": "job", "nodes": "node", "secrets": "secret", "replicationsources": "replicationsource"}  # noqa: RUF012
+
+    def __init__(self) -> None:
+        self.objects: dict[tuple[str, str, str], dict] = {}
+        self.managers: dict[tuple[str, str, str], str] = {}
+        self.time = self.calls = self.version = 0
+        self.stop: tuple[int, bool, str] | None = None
+        self.stop_when: tuple[str, str, str] | None = None
+        self.dead = False
+        self.log: list[str] = []
+        self.bad: list[str] = []
+        self.data: dict[tuple[str, str], str] = {}
+        self.backups: dict[tuple[str, str], str] = {}
+        self.last: dict[tuple[str, str], str] = {}
+        self.held: dict[str, str] = {}
+        self.movers: list[_Mover] = []
+        # Each claim and as-of a mover has written.
+        self.written: set[tuple[str, str, str]] = set()
+        self.stale: dict[tuple[str, str, str], int] = {}
+        # Claims an app's pods still hold as they stop.
+        self.leaving: dict[tuple[str, str], int] = {}
+        self.want: set[tuple[str, str]] = set()
+        self.healthy: set[tuple[str, str]] = set()
+        # The as-of every wanted claim must end with, where a case names one.
+        self.as_of: str | None = None
+        # Apps whose pods can't be placed as they are, so their claims stay unbound until they start anew.
+        self.pending: set[str] = set()
+        self.git: dict[tuple[str, str, str], dict] = {}
+        self.arrivals: list[Callable[[_Model], None]] = []
+        self.given_up = self.recorded = self.left_writing = False
+        # What a case can bend: a mover's log, movers that never end, sources that never pause, more pods and Jobs, when each
+        # repository's snapshots were taken, and what a VolSync, Kyverno or Flux event between two polls does.
+        self.mover_log = _RESTORED_LOG
+        self.never_done = self.never_paused = False
+        self.snapshots: dict[str, list[str]] = {}
+        self.lagging: set[tuple[str, str]] = set()
+        self.on_tick: Callable[[_Model], None] | None = None
+        self.took = False
+        # What happens right after a change, by how it reads; the change a run is stopped before; and the last object written.
+        self.on_change: dict[str, Callable[[_Model], object]] = {}
+        self.stop_before: str | None = None
+        self.wrote: dict = {}
+        self.changes: list[str] = []
+        self.out: list[str] = []
+        self.add("node", "", "node-a", metadata={"labels": {"kubernetes.io/hostname": "node-a"}})
+        self.add("pv", "", "pv-old", spec=_volume_ruled([("kubernetes.io/hostname", "In", ["node-gone"])]))
+        self.add("configmap", "flux-system", "cluster-vars", data={"jarvis_env": "env-00"})
+        self.add("cronjob", "platform-backups", "restic-check", spec={"suspend": False, "jobTemplate": {"spec": {"template": {"spec": {
+            "containers": [{"name": "restic", "image": "restic", "volumeMounts": []}], "volumes": []}}}}})
+        self.add("kustomization", "flux-system", "platform", spec={}, status={"inventory": {"entries": [{"id": "core_core_apps_Deployment"}]}})
+
+    # What a case is made of.
+
+    def add(self, kind: str, namespace: str, name: str, *, metadata: dict | None = None, **body: object) -> dict:
+        self.version += 1
+        meta = {"name": name, "uid": f"uid-{self.version}", "creationTimestamp": _stamp(self.time), "resourceVersion": str(self.version),
+                **({"namespace": namespace} if namespace else {}), **(metadata or {})}  # fmt: skip
+        if namespace and kind == "pvc" and ("namespace", "", namespace) not in self.objects:
+            self.add("namespace", "", namespace)
+        self.objects[kind, namespace, name] = obj = {"metadata": meta, **body}
+        return obj
+
+    def claim(self, name: str, data: str = "live", *, namespace: str = "demo", flux: str | None = "kustomization", want: bool = True,
+              backup: str | None = None) -> None:
+        """A claim, backed up unless backup says none: live data on a node still there, lost on one that is gone, or none while unbound."""
+        volume = {"live": f"pv-{name}", "lost": "pv-old", "none": ""}[data]
+        labels = _owned(flux, namespace)
+        self.add("pvc", namespace, name, spec={"volumeName": volume}, metadata={
+            "creationTimestamp": "2026-10-29T00:00:10Z", "labels": labels, **({"annotations": {"backup": backup}} if backup else {})})  # fmt: skip
+        self.data[namespace, name] = data
+        if want and not backup:
+            self.want.add((namespace, name))
+        elif data == "live":
+            self.healthy.add((namespace, name))
+        if flux:
+            self.owner(flux, namespace)["claims"].append(name)
+            self.list_in(flux, namespace, f"{namespace}_{name}__PersistentVolumeClaim")
+        self.kyverno(namespace, name)
+
+    def app(self, kind: str, name: str, *claims: str, namespace: str = "demo", replicas: int = 2, flux: str | None = "kustomization",
+            forged: bool = False) -> None:
+        obj = _mounting(kind, {}, name=name, claim=claims[0], replicas=replicas)
+        template = _pod_spec(kind, obj)
+        template["volumes"] = [{"name": claim, "persistentVolumeClaim": {"claimName": claim}} for claim in claims]
+        labels = _owned(flux, namespace) | (_owned("kustomization", "platform") if forged else {})
+        self.add(kind, namespace, name, metadata={"labels": labels}, spec=obj["spec"])
+        if flux:
+            self.owner(flux, namespace)["apps"][kind, name] = replicas
+            self.list_in(flux, namespace, f"{namespace}_{name}_{'batch' if kind == 'cronjob' else 'apps'}_{_KINDS[kind]}")
+
+    def owner(self, kind: str, namespace: str) -> dict:
+        """What Git holds for an app's Kustomization or HelmRelease, which its own parent Kustomization applies."""
+        if (kind, "flux-system", namespace) not in self.objects:
+            self.add(kind, "flux-system", namespace, spec={}, status={"inventory": {"entries": []}})
+        return self.git.setdefault((kind, "flux-system", namespace), {"claims": [], "apps": {}})
+
+    def list_in(self, kind: str, namespace: str, entry: str) -> None:
+        self.objects[kind, "flux-system", namespace]["status"]["inventory"]["entries"].append({"id": entry})
+
+    def hold(self, *repositories: str) -> None:
+        self.add("configmap", "kube-system", restore_tool.HOLD_NAME, data={"repos": "\n".join(repositories) + "\n"})
+        for kind, namespace, name in list(self.objects):
+            if kind == "pvc":
+                self.kyverno(namespace, name)
+
+    # The controllers.
+
+    def held_back(self) -> bool:
+        return ("configmap", "kube-system", restore_tool.HOLD_NAME) in self.objects
+
+    def kyverno(self, namespace: str, name: str) -> None:
+        """What Kyverno makes for a claim it saw written, once nothing it made from an older one has the name."""
+        claim = self.objects.get(("pvc", namespace, name))
+        if claim is None or claim["metadata"].get("annotations", {}).get("backup") == "none":
+            return
+        made = {"labels": {"generate.kyverno.io/trigger-uid": claim["metadata"]["uid"]}}
+        if ("secret", namespace, f"restic-{name}") not in self.objects:
+            self.add("secret", namespace, f"restic-{name}", metadata=made)
+        if not claim["spec"].get("volumeName"):
+            return
+        paused = not self.never_paused and (self.held_back() or claim["metadata"].get("annotations", {}).get("backup") == "paused")
+        source = self.objects.get(("replicationsource", namespace, name))
+        if source is None:
+            source = self.add("replicationsource", namespace, name, metadata=made, spec={"paused": True})
+            # VolSync takes a snapshot at once, paused or not, and uploads it once it isn't.
+            self.held[source["metadata"]["uid"]] = self.data[namespace, name]
+        elif paused and not source["spec"]["paused"]:
+            # Its schedule comes due while it is paused.
+            self.held[source["metadata"]["uid"]] = self.data[namespace, name]
+        if source["spec"]["paused"] and not paused:
+            if self.data[namespace, name] not in _FRESH and (namespace, name) in self.want and not self.given_up and self.log:
+                self.bad.append(f"backups of {name} resumed over data not back")
+            self.backups[namespace, name] = self.held.pop(source["metadata"]["uid"])
+        source["spec"]["paused"] = paused
+
+    def volsync(self, namespace: str, name: str) -> None:
+        """A destination applied: a mover for a new one or another as-of, the same mover for a new id."""
+        destination = self.objects["replicationdestination", namespace, name]
+        spec, status = destination["spec"], destination["status"]
+        uid, claim = destination["metadata"]["uid"], (namespace, spec["restic"]["destinationPVC"])
+        running = [mover for mover in self.movers if mover.destination == uid and not mover.killed]
+        if running and status.get("as_of") == spec["restic"]["restoreAsOf"]:
+            return
+        if not running and status.get("lastManualSync") == spec["trigger"]["manual"]:
+            return
+        for mover in running:
+            mover.killed, mover.left = True, 2
+        status["as_of"] = spec["restic"]["restoreAsOf"]
+        body = self.objects["pvc", *claim]
+        if claim in self.leaving:
+            self.bad.append(f"a mover wrote {claim[1]} beside the app's last pod")
+        if (*claim, spec["restic"]["restoreAsOf"]) in self.written:
+            self.bad.append(f"restored {claim[1]} twice")
+        self.written.add((*claim, spec["restic"]["restoreAsOf"]))
+        if self.data[claim] == "used":
+            self.bad.append(f"rolled back {claim[1]}, which its app had written to")
+        if ("secret", namespace, spec["restic"]["repository"]) not in self.objects:
+            self.bad.append(f"a mover started before {claim[1]} had its Secret")
+        was, self.data[claim] = self.data[claim], "half"
+        self.movers.append(_Mover(uid, claim, f"volsync-dst-{name}", spec["restic"]["restoreAsOf"], was))
+        if not body["spec"].get("volumeName"):
+            body["spec"]["volumeName"] = f"pv-{claim[1]}"
+            self.kyverno(*claim)
+
+    def reconcile(self, key: tuple[str, str, str]) -> None:
+        """An app's Kustomization, or its HelmRelease as an upgrade lands, applies what Git holds, unless it is suspended."""
+        if self.objects[key]["spec"].get("suspend"):
+            return
+        namespace = key[2]
+        for (kind, name), replicas in self.git[key]["apps"].items():
+            app = self.objects[kind, namespace, name]
+            if kind != "cronjob":
+                app["spec"]["replicas"] = replicas
+            elif self.managers.get((kind, namespace, name), "").startswith("kubectl"):
+                app["spec"]["suspend"] = False
+        for name in self.git[key]["claims"]:
+            claim = self.objects.get(("pvc", namespace, name))
+            if claim is None:
+                self.add("pvc", namespace, name, metadata={"labels": _owned(key[0], namespace)}, spec={"volumeName": ""})
+                self.data[namespace, name] = "none"
+                self.kyverno(namespace, name)
+            elif self.managers.get(("pvc", namespace, name), "").startswith("kubectl") and claim["metadata"].get("annotations", {}).pop("backup", None):
+                self.kyverno(namespace, name)
+
+    def flux(self) -> None:
+        """The parents' interval: each drops what a manager named kubectl… set on its child, which then reconciles."""
+        for key in self.git:
+            if self.managers.get(key, "").startswith("kubectl"):
+                self.objects[key]["spec"].pop("suspend", None)
+            self.reconcile(key)
+
+    def tick(self) -> None:
+        """One poll's worth of time."""
+        if self.on_tick:
+            self.on_tick(self)
+        for claim in sorted(self.lagging):
+            self.kyverno(*claim)
+        self.lagging.clear()
+        self.leaving = {claim: left - 1 for claim, left in self.leaving.items() if left > 1}
+        self.flux()
+        for key in [key for key, left in self.stale.items() if left <= 0]:
+            # Kyverno makes nothing for a claim written while these were there, until the claim is written again.
+            del self.stale[key], self.objects[key]
+        self.stale = {key: left - 1 for key, left in self.stale.items()}
+        for mover in list(self.movers):
+            mover.left -= 0 if self.never_done and not mover.killed else 1
+            if mover.left > 0:
+                continue
+            self.movers.remove(mover)
+            if mover.killed:
+                continue
+            self.data[mover.claim] = "restored" if "Restic completed" in self.mover_log and "No eligible" not in self.mover_log else mover.was
+            self.last[mover.claim] = mover.as_of
+            destination = next(obj for (kind, *_), obj in self.objects.items()
+                               if kind == "replicationdestination" and obj["metadata"]["uid"] == mover.destination)  # fmt: skip
+            destination["status"] |= {"lastManualSync": destination["spec"]["trigger"]["manual"],
+                                      "latestMoverStatus": {"result": "Successful", "logs": self.mover_log}}  # fmt: skip
+        self.live()
+
+    def live(self) -> None:
+        """Every app that can run does: it binds its claims, and writes."""
+        for (kind, namespace, name), app in list(self.objects.items()):
+            if kind not in _KINDS or namespace == "platform-backups":
+                continue
+            spec = app["spec"]
+            if name in self.pending or (spec.get("suspend") if kind == "cronjob" else not spec["replicas"]):
+                continue
+            claims = [(namespace, volume["persistentVolumeClaim"]["claimName"]) for volume in _pod_spec(kind, app)["volumes"]]
+            bodies = [body for claim in claims if (body := self.objects.get(("pvc", *claim)))]
+            if len(bodies) < len(claims) or any(body["spec"].get("volumeName") == "pv-old" for body in bodies):
+                continue
+            if any(mover.claim in claims for mover in self.movers):
+                self.bad.append(f"{name} ran beside a mover")
+            back = {self.data[claim] in _FRESH for claim in claims if claim in self.want}
+            if len(back) > 1 and not self.given_up:
+                self.bad.append(f"{name} ran on some claims restored and some not")
+            for claim, body in zip(claims, bodies, strict=True):
+                if not body["spec"].get("volumeName"):
+                    body["spec"]["volumeName"] = f"pv-{claim[1]}"
+                    self.data[claim] = "empty"
+                    self.kyverno(*claim)
+                if self.data[claim] == "restored":
+                    self.data[claim] = "used"
+
+    def pods(self, namespace: str) -> list[dict]:
+        found = [obj for (kind, where, _), obj in self.objects.items() if kind == "pod" and where == namespace]
+        for (kind, where, name), app in self.objects.items():
+            if kind in ("deployment", "statefulset") and where == namespace and app["spec"]["replicas"]:
+                found.append({"metadata": {"name": f"{name}-0"}, "spec": _pod_spec(kind, app), "status": {"phase": "Running"}})
+        for (where, name), _ in self.leaving.items():
+            if where == namespace:
+                found.append({"metadata": {"name": "stopping", "deletionTimestamp": "now"}, "status": {"phase": "Running"},
+                              "spec": {"volumes": [{"persistentVolumeClaim": {"claimName": name}}]}})  # fmt: skip
+        for mover in self.movers:
+            if mover.claim[0] == namespace:
+                volumes = [{"persistentVolumeClaim": {"claimName": mover.claim[1]}}]
+                found.append({"metadata": {"name": f"{mover.job}-x", "ownerReferences": [{"kind": "Job", "name": mover.job, "controller": True}],
+                                           **({"deletionTimestamp": "now"} if mover.killed else {})},
+                              "spec": {"volumes": volumes}, "status": {"phase": "Running"}})  # fmt: skip
+        return found
+
+    def jobs(self, namespace: str) -> list[dict]:
+        found = [obj for (kind, where, _), obj in self.objects.items() if kind == "job" and where == namespace]
+        return found + [{"metadata": {"name": mover.job, "ownerReferences": [
+                            {"kind": "ReplicationDestination", "name": f"restore-{mover.claim[1]}", "controller": True}]},
+                         "spec": {"parallelism": 1, "template": {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": mover.claim[1]}}]}}}}
+                        for mover in self.movers if mover.claim[0] == namespace and not mover.killed]  # fmt: skip
+
+    # The API server.
+
+    def kubectl(self, args: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
+        argv = list(args)
+        if self.dead:
+            raise _Killed
+        self.calls += 1
+        self.log.append(argv[0])
+        if self.stop_before and argv[0] not in ("get", "logs") and _said(argv, input) == self.stop_before:
+            raise KeyboardInterrupt
+        if self.stop is None or self.stop[0] != self.calls:
+            out = self.answer(argv, input)
+            if self.stop_when not in self.objects:
+                return out
+            self.dead = True
+            raise _Killed
+        _, after, how = self.stop
+        if after:
+            self.answer(argv, input)
+        if how == "error":
+            return completed(argv, returncode=1, stderr="Unable to connect to the server: lost")
+        self.dead = how == "kill"
+        raise _Killed if self.dead else KeyboardInterrupt
+
+    def answer(self, argv: list[str], input: str | None) -> CompletedProcess[str]:
+        if argv[0] == "get":
+            return self.get(argv)
+        if argv[0] == "logs":
+            return completed(argv, self.objects["pod", argv[3], argv[1]]["log"])
+        self.time += 1
+        self.changes.append(_said(argv, input))
+        out = self.change(argv, input)
+        self.live()
+        if after := self.on_change.pop(self.changes[-1], None):
+            after(self)
+        return out
+
+    def get(self, argv: list[str]) -> CompletedProcess[str]:
+        namespace = "" if "-n" not in argv else argv[argv.index("-n") + 1]
+        kinds = [self.PLURALS.get(kind, kind) for kind in argv[1].split(",")]
+        if not argv[2].startswith("-"):
+            obj = self.objects.get((kinds[0], namespace, argv[2]))
+            return _absent(argv) if obj is None else completed(argv, f"{kinds[0]}/{argv[2]}\n" if "name" in argv else obj)
+        if kinds == ["pod"]:
+            found = self.pods(namespace)
+        elif kinds == ["job"]:
+            found = self.jobs(namespace)
+        else:
+            found = [obj for (kind, where, _), obj in self.objects.items() if kind in kinds and ("-A" in argv or where == namespace)]
+        if "-l" in argv:
+            label, _, value = argv[argv.index("-l") + 1].partition("=")
+            found = [obj for obj in found if label in obj["metadata"].get("labels", {}) and value in ("", obj["metadata"]["labels"][label])]
+        return completed(argv, "".join(f"{obj['metadata']['name']}\n" for obj in found) if "name" in argv else {"items": found})
+
+    def change(self, argv: list[str], input: str | None) -> CompletedProcess[str]:
+        manager = next((arg.partition("=")[2] for arg in argv if arg.startswith("--field-manager=")), f"kubectl-{argv[0]}")
+        if argv[0] in ("create", "replace", "apply"):
+            return self.write(argv, yaml.safe_load(input or "") if argv[0] == "apply" else json.loads(input or ""))
+        kind, name, namespace = argv[1], argv[2], argv[argv.index("-n") + 1]
+        key = (kind, namespace, name)
+        obj = self.objects.get(key)
+        if obj is None:
+            return completed(argv) if "--ignore-not-found=true" in argv else _absent(argv)
+        if argv[0] == "scale":
+            if obj["spec"]["replicas"] and argv[-1] == "--replicas=0":
+                self.leaving |= {(namespace, volume["persistentVolumeClaim"]["claimName"]): 2 for volume in _pod_spec(kind, obj)["volumes"]}
+            obj["spec"]["replicas"] = int(argv[-1].partition("=")[2])
+            self.pending.discard(name)
+        elif argv[0] == "patch":
+            obj["spec"] |= json.loads(argv[argv.index("-p") + 1])["spec"]
+            self.managers[key] = manager
+            if key == ("kustomization", "flux-system", "platform"):
+                self.bad.append("suspended a Kustomization that doesn't apply the app")
+            if key in self.git:
+                self.reconcile(key)
+            if kind == "replicationdestination":
+                self.volsync(namespace, name)
+        elif argv[0] == "annotate":
+            annotations = obj["metadata"].setdefault("annotations", {})
+            for arg in argv[5:]:
+                if arg.endswith("-"):
+                    annotations.pop(arg[:-1], None)
+                elif not arg.startswith("--"):
+                    annotations.update([arg.split("=", 1)])
+                    self.managers[key] = manager
+            self.kyverno(namespace, name)
+        elif argv[0] == "delete":
+            self.delete(key)
+        else:
+            raise AssertionError(argv)
+        return completed(argv, "done\n")
+
+    def delete(self, key: tuple[str, str, str]) -> None:
+        kind, namespace, name = key
+        obj = self.objects.pop(key)
+        if kind == "replicationdestination":
+            for mover in self.movers:
+                if mover.destination == obj["metadata"]["uid"]:
+                    mover.killed, mover.left = True, 2
+                    if not self.given_up and self.as_of in (None, obj["spec"]["restic"]["restoreAsOf"]):
+                        self.bad.append(f"killed {name}'s mover, which it could have gone on with")
+        elif kind == "replicationsource":
+            self.held.pop(obj["metadata"]["uid"], None)
+            self.kyverno(namespace, name)
+        elif kind == "pvc":
+            if self.data[namespace, name] != "lost":
+                self.bad.append(f"deleted {name} with its data ({self.data[namespace, name]})")
+            self.data[namespace, name] = "none"
+            self.stale |= dict.fromkeys(((made, namespace, f"{prefix}{name}") for made, prefix in (("secret", "restic-"), ("replicationsource", ""))
+                                         if (made, namespace, f"{prefix}{name}") in self.objects), 1)  # fmt: skip
+
+    def write(self, argv: list[str], doc: dict) -> CompletedProcess[str]:
+        kind = "pvc" if doc["kind"] == "PersistentVolumeClaim" else str(doc["kind"]).lower()
+        meta = doc["metadata"]
+        key = (kind, meta["namespace"], meta["name"])
+        if self.on_change:
+            self.wrote = copy.deepcopy(doc)
+        body = {field: value for field, value in doc.items() if field not in ("kind", "apiVersion", "metadata")}
+        old = self.objects.get(key)
+        if argv[0] == "create" and old is not None:
+            return completed(argv, returncode=1, stderr=f'Error from server (AlreadyExists): {kind} "{meta["name"]}" already exists')
+        if argv[0] == "replace" and (old is None or old["metadata"]["resourceVersion"] != meta["resourceVersion"]):
+            return _absent(argv) if old is None else completed(argv, returncode=1, stderr="Error from server (Conflict): the object has been modified")
+        if old is None:
+            obj = self.add(kind, meta["namespace"], meta["name"], metadata={field: meta[field] for field in ("labels", "annotations", "ownerReferences") if field in meta}, **body)
+        else:
+            self.version += 1
+            old.update(body)
+            old["metadata"]["resourceVersion"] = str(self.version)
+            obj = old
+        if kind == "replicationdestination":
+            obj.setdefault("status", {})
+            self.volsync(*key[1:])
+        elif kind == "pvc":
+            obj["spec"].setdefault("volumeName", "")
+            self.data[key[1:]] = "none"
+            self.managers[key] = "jarvis-restore"
+            self.lagging.add(key[1:])
+        elif kind == "configmap" and argv[0] != "apply":
+            self.recorded = self.took = True
+        elif kind == "pod":
+            repositories = obj["spec"]["containers"][0]["command"][4:]
+            taken = {name: [{"time": stamp, "paths": ["/data"]} for stamp in self.snapshots.get(name, ["2026-10-28T01:00:00.5Z"])] for name in repositories}
+            obj["log"] = "".join(f"{name} {json.dumps(found)}\n" for name, found in taken.items())
+            obj["status"] = {"phase": "Succeeded"}
+        return completed(argv, obj)
+
+    # A run, and what a stop leaves.
+
+    def sleep(self, seconds: float) -> None:
+        self.time += int(seconds) or 1
+        self.tick()
+
+    def run(self, **flags: object) -> int | str:
+        self.dead, out = False, io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                return restore_tool.run(self.kubectl, **{  # type: ignore[arg-type]
+                    "env": "env-00", "in_namespace": "demo", "all_pvcs": False, "kubeconfig": _KUBECONFIG, "monotonic": lambda: self.time,
+                    "sleep": self.sleep, "now": lambda: _START.timestamp() + self.time, "pause_budget_s": 60, "restore_budget_s": 60, **flags})  # fmt: skip
+            except (KeyboardInterrupt, _Killed):
+                return "stopped"
+            finally:
+                self.out = out.getvalue().splitlines()
+
+    def between(self, polls: int) -> None:
+        """The time from one command to the next, with every parent's interval in it."""
+        if self.arrivals:
+            self.arrivals.pop(0)(self)
+        for _ in range(polls):
+            self.tick()
+
+    def left(self) -> list[str]:
+        """What the last command left wrong."""
+        bad = list(self.bad)
+        for namespace, name in sorted(self.want):
+            if not self.given_up and self.data[namespace, name] not in _FRESH:
+                bad.append(f"{name} is {self.data[namespace, name]}")
+            elif self.as_of and self.last[namespace, name] != self.as_of:
+                bad.append(f"{name} is back as of {self.last[namespace, name]}")
+            elif not self.given_up and self.backups.get((namespace, name)) not in _FRESH:
+                bad.append(f"the newest backup of {name} holds {self.backups.get((namespace, name))} data")
+        for (kind, namespace, name), obj in self.objects.items():
+            meta, spec = obj["metadata"], obj.get("spec", {})
+            if kind == "pvc" and (namespace, name) in self.healthy and (namespace, name) in self.last:
+                bad.append(f"restored {name}, which needed nothing")
+            if spec.get("suspend") or kind in _FLUX_KINDS and "suspend" in spec:
+                bad.append(f"{kind} {name} left suspended, or its suspend where Flux won't clear it")
+            if kind in ("deployment", "statefulset") and spec["replicas"] != 2:
+                bad.append(f"{name} left at {spec['replicas']}")
+            if meta.get("annotations", {}).get("backup") == "paused" or kind == "replicationsource" and (
+                    spec["paused"] or meta["labels"]["generate.kyverno.io/trigger-uid"] != self.objects["pvc", namespace, name]["metadata"]["uid"]):
+                bad.append(f"backups of {name} left paused")
+            if kind == "replicationdestination" or kind == "configmap" and namespace == "kube-system":
+                bad.append(f"{kind} {name} left")
+        return sorted({*bad, *(f"a mover still writes {mover.claim[1]}" for mover in self.movers)})
+
+
+_FLUX_KINDS = ("kustomization", "helmrelease")
+_KINDS = {"deployment": "Deployment", "statefulset": "StatefulSet", "cronjob": "CronJob"}
+_RESTORED_LOG = "restoring snapshot 3727b648 of [/data] at 2026-10-28 01:00:00 by root@volsync to .\nRestic completed in 2s"
+
+
+def _owned(flux: str | None, name: str) -> dict:
+    prefix = {"kustomization": "kustomize", "helmrelease": "helm"}.get(flux or "")
+    return {f"{prefix}.toolkit.fluxcd.io/name": name, f"{prefix}.toolkit.fluxcd.io/namespace": "flux-system"} if prefix else {}
+
+
+def _pod_spec(kind: str, obj: dict) -> dict:
+    spec = obj["spec"]["jobTemplate"]["spec"] if kind == "cronjob" else obj["spec"]
+    return spec["template"]["spec"]
+
+
+def _said(argv: list[str], input: str | None) -> str:
+    """A change as a test reads it: its words, or the object it wrote."""
+    if argv[-1] != "-":
+        return " ".join(argv)
+    doc = json.loads(input or "") if argv[0] != "apply" else yaml.safe_load(input or "")
+    return f"{argv[0]} {doc['kind']} {doc['metadata']['namespace']}/{doc['metadata']['name']}"
+
+
+def _absent(argv: list[str]) -> CompletedProcess[str]:
+    return completed(argv, returncode=1, stderr=f'Error from server (NotFound): {argv[1]} "{argv[2]}" not found')
+
+
+def _two(cluster: _Model, *, namespace: str = "demo", flux: str = "kustomization", want: bool = True) -> _Model:
+    for name in ("a-one", "b-two"):
+        cluster.claim(name, namespace=namespace, flux=flux, want=want)
+    cluster.app("deployment", "writer", "a-one", "b-two", namespace=namespace, flux=flux)
+    return cluster
+
+
+def _held(cluster: _Model, *more: str) -> _Model:
+    cluster.hold(*(f"ns-{namespace}/pvc-{name}" for namespace, name in sorted(cluster.want)), *more)
+    return cluster
+
+
+def _needing_a_node(cluster: _Model) -> _Model:
+    cluster.claim("a-kept", want=False)
+    cluster.claim("drill", "lost")
+    cluster.claim("z-new", "none")
+    cluster.app("deployment", "writer", "a-kept", "drill", "z-new")
+    return cluster
+
+
+def _two_unbound(cluster: _Model) -> _Model:
+    cluster.claim("a-new", "none")
+    cluster.claim("b-new", "none")
+    cluster.app("deployment", "writer", "a-new", "b-new")
+    cluster.pending.add("writer")
+    return cluster
+
+
+def _three_kinds(cluster: _Model) -> _Model:
+    for name in ("a-one", "b-two", "c-three"):
+        cluster.claim(name)
+    cluster.app("deployment", "writer", "a-one")
+    cluster.app("statefulset", "store", "b-two")
+    cluster.app("cronjob", "tidy", "c-three")
+    return cluster
+
+
+def _forged(cluster: _Model) -> _Model:
+    cluster.claim("a-one", flux="helmrelease")
+    cluster.app("deployment", "writer", "a-one", flux="helmrelease", forged=True)
+    return cluster
+
+
+def _late(cluster: _Model, *, held: bool) -> _Model:
+    """Between the first command and the next, Git gains a claim for Flux to make, or another app comes."""
+    def arrives(cluster: _Model) -> None:
+        if held:
+            cluster.want.add(("demo", "c-late"))
+            cluster.owner("kustomization", "demo")["claims"].append("c-late")
+            cluster.data["demo", "c-late"] = "none"
+            cluster.app("deployment", "reader", "c-late", flux=None)
+        else:
+            cluster.claim("c-late", "none", namespace="late", want=False)
+            cluster.app("deployment", "reader", "c-late", namespace="late")
+
+    cluster.arrivals.append(arrives)
+    return _held(cluster, "ns-demo/pvc-c-late") if held else cluster
+
+
+def _stopped_in_the_second(cluster: _Model, **flags: object) -> _Model:
+    """A restore killed once its second claim's mover runs, and given up from here on."""
+    cluster.stop_when = ("replicationdestination", "demo", "restore-b-two")
+    assert cluster.run(**flags) == "stopped"
+    cluster.between(1)
+    cluster.stop_when, cluster.given_up = None, True
+    return cluster
+
+
+def _another_as_of(cluster: _Model) -> _Model:
+    """A restore killed in its second claim, and run again as of another time."""
+    cluster.as_of = _AS_OF
+    cluster.stop_when = ("replicationdestination", "demo", "restore-b-two")
+    assert cluster.run(as_of=_AS_OF) == "stopped"
+    cluster.between(1)
+    cluster.stop_when, cluster.as_of = None, "2026-10-28T12:00:00Z"
+    return cluster
+
+
+def _left_before(cluster: _Model) -> _Model:
+    """A finished destination of an older restore, for the as-of this one takes."""
+    status = {"as_of": _AS_OF, "lastManualSync": "old", "latestMoverStatus": {"result": "Successful", "logs": _RESTORED_LOG}}
+    cluster.time = -60
+    cluster.add("replicationdestination", "demo", "restore-a-one", status=status, spec={
+        "trigger": {"manual": "old"}, "restic": {"destinationPVC": "a-one", "restoreAsOf": _AS_OF}})  # fmt: skip
+    cluster.time = 0
+    return cluster
+
+
+_NODE = {"node": "node-a"}
+_GIVE_UP = {"give_up": True}
+_CASES = [
+    pytest.param(_needing_a_node, [_NODE], id="a-lost-an-unbound-and-a-healthy-claim"),
+    pytest.param(_two_unbound, [_NODE], id="two-unbound-claims"),
+    pytest.param(_two, [{}], id="two-claims"),
+    pytest.param(_two, [_ALL], id="all"),
+    pytest.param(lambda cluster: _held(_two(cluster)), [_ALL], id="all-under-a-hold"),
+    pytest.param(lambda cluster: _two(_two(cluster), namespace="other"), [_ALL], id="all-over-two-namespaces"),
+    pytest.param(lambda cluster: _held(_two(_two(cluster), namespace="other")), [_ALL], id="all-over-two-namespaces-under-a-hold"),
+    pytest.param(lambda cluster: _held(_two(_two(cluster), namespace="other")), [{}, _ALL], id="namespace-then-all-under-a-hold"),
+    pytest.param(lambda cluster: _late(_two(cluster), held=False), [_ALL], id="a-claim-that-appears-between-runs"),
+    pytest.param(lambda cluster: _late(_two(cluster), held=True), [_ALL], id="a-held-claim-made-after-the-first-run"),
+    pytest.param(_three_kinds, [{}], id="a-deployment-a-statefulset-and-a-cronjob"),
+    pytest.param(lambda cluster: _two(cluster, flux="helmrelease"), [{}], id="a-chart-app"),
+    pytest.param(_forged, [{}], id="a-forged-label"),
+    pytest.param(lambda cluster: _another_as_of(_two(cluster)), [{"as_of": "2026-10-28T12:00:00Z"}], id="another-as-of-on-the-re-run"),
+    pytest.param(lambda cluster: _left_before(_two(cluster)), [{}], id="a-destination-from-before"),
+    pytest.param(lambda cluster: _lifting(_held(_two(_two(cluster), namespace="other"))), [_ALL], id="the-holds-lift"),
+    pytest.param(lambda cluster: _stopped_in_the_second(_two(cluster)), [_GIVE_UP], id="give-up"),
+    pytest.param(lambda cluster: _stopped_in_the_second(_held(_two(cluster))), [_GIVE_UP, _ALL], id="give-up-under-a-hold"),
+]
+
+
+def _lifting(cluster: _Model) -> _Model:
+    """Every claim restored a namespace at a time, so all that restore --all has left is the lift."""
+    for namespace in ("demo", "other"):
+        assert cluster.run(in_namespace=namespace) == 0
+        cluster.between(1)
+    return cluster
+
+
+def _follow(cluster: _Model, commands: list[dict], runs: int, polls: int = 2) -> int:
+    """Run each command, again until it exits 0, in at most this many runs; how many it took."""
+    taken = 0
+    for flags in commands:
+        cluster.took = False
+        while True:
+            taken += 1
+            ended = cluster.run(**flags)
+            if cluster.took:  # a re-run needs no flags but which restore it is
+                flags = {key: value for key, value in flags.items() if key in ("in_namespace", "all_pvcs", "give_up")}
+            cluster.left_writing |= bool(cluster.movers)
+            cluster.between(polls if taken == 1 else 2)
+            # verify names a restore to run again; one whose record is gone again has ended.
+            if ended == 0 or cluster.recorded and not any(kind == "configmap" and namespace == "kube-system" for kind, namespace, _ in cluster.objects):
+                break
+            if taken == runs:
+                cluster.bad.append(f"the last run ended with {ended}")
+                return taken
+    return taken
+
+
+def _made_by(make: Callable[[_Model], _Model], stop: tuple[int, bool, str] | None = None) -> _Model:
+    cluster = make(_Model())
+    cluster.calls, cluster.stop = 0, stop
+    cluster.log.clear()
+    return cluster
+
+
+def _stops(make: Callable[[_Model], _Model], commands: list[dict]) -> tuple[int, dict[str, list[str]]]:
+    """These commands stopped at every place (an error, Ctrl-C or a kill, before and after each change), and what each that ends wrong leaves."""
+    whole = _made_by(make)
+    runs = _follow(whole, commands, 3)
+    total, wrong = 1, defaultdict(list, {problem: ["with no stop"] for problem in whole.left()})
+    for number, verb in enumerate(whole.log, start=1):
+        for after, how in [(False, "error")] if verb in ("get", "logs") else itertools.product((False, True), ("error", "ctrl-c", "kill")):
+            for polls in (1, 6):  # the next run finds the stopped one's mover still writing, or done
+                total += 1
+                cluster = _made_by(make, (number, after, how))
+                _follow(cluster, commands, runs + 1, polls)
+                for problem in cluster.left():
+                    wrong[problem].append(f"{how} {'after' if after else 'before'} call {number} ({verb}), then {polls} polls")
+                if not cluster.left_writing:
+                    break
+    return total, wrong
+
+
+@pytest.mark.parametrize(("make", "commands"), _CASES)
+def test_the_same_command_finishes_a_restore_stopped_anywhere(make: Callable[[_Model], _Model], commands: list[dict]) -> None:
+    """A stop leaves an app on half its data or beside a mover, a finished claim restored again, backups of data not back, or a state the same command doesn't finish."""
+    total, wrong = _stops(make, commands)
+    assert {problem: (len(places), places[:3]) for problem, places in wrong.items()} == {}, f"of {total} stops"
