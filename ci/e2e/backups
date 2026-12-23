@@ -176,7 +176,6 @@ spec:
   interval: 10m
   path: ./ci/e2e/two-volumes/wiring
   prune: true
-  wait: true
   serviceAccountName: flux-platform
   sourceRef:
     kind: GitRepository
@@ -185,7 +184,8 @@ spec:
     substitute:
       image: ${image}
 EOF
-kubectl -n flux-system wait kustomization/e2e-two-volumes-wiring --for=condition=Ready --timeout=5m
+kubectl -n flux-system wait --for=create kustomization/e2e-two-volumes --timeout=5m
+kubectl -n flux-system wait --for=condition=Ready kustomization/e2e-two-volumes --timeout=5m
 app() { kubectl -n e2e-two-volumes exec deployment/app -- "$@"; }
 running() { kubectl -n e2e-two-volumes rollout status deployment/app --timeout=5m; }
 synced() {
