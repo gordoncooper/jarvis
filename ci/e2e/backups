@@ -181,10 +181,7 @@ echo "notes: ${url} backed up, then restored deleted, and with its node gone ont
 }
 
 step_two_volumes() {
-image="$(.venv/bin/python -c 'import sys, yaml
-docs = yaml.safe_load_all(open(sys.argv[1]))
-print(next(doc for doc in docs if doc["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]["image"])' \
-  core/platform/testapp/testapp.yaml)"
+image="$(kubectl -n platform-testapp get deployment testapp -o jsonpath='{.spec.template.spec.containers[0].image}')"
 # The volume made by hand, which the app's user writes to.
 docker exec "k3d-${E2E_ENV}-server-0" mkdir -p -m 0777 /var/lib/e2e-by-hand
 # The parent every app's Kustomization has: it applies e2e-two-volumes, which applies the app.
@@ -240,7 +237,7 @@ out="$(.venv/bin/jarvis --env "${E2E_ENV}" verify 2>&1)" && fail "verify passes 
 ! grep '^restore e2e-two-volumes/first ' "${RUNNER_TEMP}/finished.log" || fail "the first volume was restored again"
 [[ -z "$(records)" ]] || fail "the finished restore left $(records)"
 running
-[[ "$(kubectl -n flux-system get kustomization e2e-two-volumes -o jsonpath='{.spec.suspend}')" != true ]]
+[[ "$(kubectl -n flux-system get kustomization e2e-two-volumes -o jsonpath='{.spec.suspend}')" != true ]] || fail "the restore left the app's Kustomization suspended"
 for volume in first second; do
   [[ "$(app cat "/${volume}/marker")" == "${E2E_MARKER} ${volume}" ]] || { echo "::error::volume ${volume} did not come back"; exit 1; }
 done

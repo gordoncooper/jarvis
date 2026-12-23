@@ -15,8 +15,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 ### Changed
 
 - **A `jarvis restore` that stopped partway is finished by running it again,** with no flags: what is back isn't restored
-  again, and the app starts once every volume is. A record in the cluster holds the plan, and the last run to take it over
-  goes on.
+  again, and the app starts once every volume is. A record in the cluster holds the plan.
 - **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (one that still holds its
   data needs `--as-of`), an unfinished Job mounts one, or a StatefulSet would delete one as it scales down.
   `--accept-empty` works with `--namespace` too.
@@ -27,8 +26,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 ### Fixed
 
 - **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway, a chart app's release
-  is suspended too, and the first backup after it holds the restored data.
+  is suspended too, and the next backup holds the restored data.
 - **`--node`** finds a lost volume by its own node rule, whatever the storage driver.
+- A volume on a node kept for GPU apps can be restored.
 
 ### Upgrading
 
