@@ -9,8 +9,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Added
 
-- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default; elsewhere, local-path
-  included, they stay a live copy. `jarvis describe` says which (`--json`: `backup`, in place of `backed_up`).
+- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default, and stay a live copy
+  elsewhere. `jarvis describe` says which (`--json`: `backup`, in place of `backed_up`).
 - **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore, and says what each volume holds.
 
 ### Changed
@@ -36,8 +36,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
   earlier one left, `restore.jarvis.io/remade` included.
-- If your storage driver's chart installs the snapshot CRDs (`volumesnapshots`, `volumesnapshotclasses`,
-  `volumesnapshotcontents`), turn that off before the move: core now owns them.
+- Core now owns the snapshot CRDs (`volumesnapshots`, `volumesnapshotclasses`, `volumesnapshotcontents`). If a chart of
+  yours installs them, before the move annotate all three `helm.sh/resource-policy: keep`, then turn them off in the
+  chart: without the annotation, that deletes them and every snapshot.
 
 ## v0.13.0
 

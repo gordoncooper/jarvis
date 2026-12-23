@@ -136,8 +136,7 @@ def test_rebuild_hold_pauses_every_source(tmp_path: Path) -> None:
 
 
 def test_a_backup_reads_a_snapshot_where_the_volumes_driver_has_a_default_snapshot_class(tmp_path: Path) -> None:
-    """A volume whose CSI driver has no VolumeSnapshotClass marked default gets a snapshot backup, which never runs, or one that has gets a live copy, or its mover may land off the volume's node or never land on a dedicated one;
-    or a volume made by hand gets a snapshot backup, whose claim of the snapshot no class may provision."""
+    """A backup waits for ever, on a snapshot where the driver has no VolumeSnapshotClass marked default or the volume was made by hand, or on a mover its volume's node refuses; or a volume that could be read by snapshot gets a live copy."""
     on_its_node = {"moverAffinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": _NODE_RULE}},
                    "moverTolerations": [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}]}
     cases: dict[str, tuple[dict, dict]] = {
