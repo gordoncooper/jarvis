@@ -339,6 +339,24 @@ def test_with_examples_turns_on_the_example_apps_and_passes_the_env_checks(tmp_p
     assert _validate(dest, "home", charts=False) == 0, capsys.readouterr().out
 
 
+def test_examples_that_do_not_render_stop_init_and_env_add_before_any_change(tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                             capsys) -> None:
+    """With the examples' repository out of reach, init or env add makes a key, prints one or writes a file before it fails."""
+    code, dest = _init(tmp_path)
+    assert code == 0
+    before = _files(dest, controller)
+    capsys.readouterr()
+    empty = tmp_path / "apps"
+    empty.mkdir()
+    git(empty, "init", "-q")
+    monkeypatch.setenv("APPS_REPO", str(empty))
+    for run in (lambda: _lab(dest, "--with-examples"), lambda: _init(tmp_path / "second", "--with-examples")):
+        with pytest.raises(SystemExit) as stopped:
+            run()
+        assert "no tag hello-web/" in str(stopped.value)
+    assert (_files(dest, controller), (tmp_path / "second").exists(), capsys.readouterr().out) == (before, False, "")
+
+
 def test_the_agent_kit_is_opt_in(tmp_path: Path, controller: Path) -> None:
     """--with-agents writes the kit without core's deny lists, or ignores an age key already on the controller."""
     working = age.create_key(controller / ".config" / "sops" / "age" / "keys.txt")

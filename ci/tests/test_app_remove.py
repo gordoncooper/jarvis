@@ -139,6 +139,19 @@ def test_a_dropped_app_goes_with_its_namespace_account_sources_and_credential(tm
     assert _changes(cluster) == _REMOVES
 
 
+def test_the_credential_the_env_still_seals_stays_with_the_backups(tmp_path: Path) -> None:
+    """remove deletes the credential that opens the app's backups while the env still seals it, or doesn't name its file."""
+    sealed = tmp_path / "envs/lab/secrets/app-notes/backups-restic-app-notes.sops.yaml"
+    sealed.parent.mkdir(parents=True)
+    sealed.write_text("sops: {}\n", encoding="utf-8")
+    cluster = Cluster()
+    credential = ("secret", "backups-restic-app-notes")
+    assert _run(tmp_path, cluster) == [
+        *(line for line in _SAID[:-1] if "/secret/" not in line),
+        "PASS notes removed; its backups stay, and envs/lab/secrets/app-notes/backups-restic-app-notes.sops.yaml opens them"]
+    assert (_changes(cluster), cluster.objects) == ([call for call in _REMOVES if call[1] != "secret"], {credential})
+
+
 @pytest.mark.parametrize(
     ("cluster", "apps", "message"),
     [

@@ -40,13 +40,10 @@ def sealed_rel(env: str, namespace: str) -> str:
 
 
 def registered(env_dir: Path, data: dict[str, Any]) -> list[str]:
-    """The namespaces of the apps with backups on whose credential is sealed, in list order."""
-    secrets = env_dir / "secrets"
-    return [
-        f"app-{app}"
-        for app in _apps.app_names(data)
-        if _apps.backups_on(data, app) and (secrets / f"app-{app}" / f"{secret_name(f'app-{app}')}.sops.yaml").is_file()
-    ]
+    """The namespaces whose app credential is sealed: each listed app's with backups on, then each app's the env has dropped, so its backups still open."""
+    secrets, listed = env_dir / "secrets", _apps.app_names(data)
+    sealed = {path.parent.name for path in secrets.glob("app-*/*.sops.yaml") if path.name == f"{secret_name(path.parent.name)}.sops.yaml"}
+    return [f"app-{app}" for app in listed if _apps.backups_on(data, app) and f"app-{app}" in sealed] + sorted(sealed - {f"app-{app}" for app in listed})
 
 
 # VolSync's label on its movers' pods; app-file refuses it on an app's own (core/feature/app-hosting/policies/admission.yaml).
