@@ -4,6 +4,26 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT}"
+fail() { echo "::error::$*"; exit 1; }
+
+# stopped <log> <kubectl wait's arguments> -- <restore's arguments>: jarvis restore, ended by Ctrl-C once the wait is over.
+# set -m gives it a process group of its own, as a terminal does: a script's background job ignores SIGINT.
+stopped() {
+  local log="$1" until=() run code=0
+  shift
+  while [[ "$1" != -- ]]; do until+=("$1"); shift; done
+  shift
+  set -m
+  .venv/bin/jarvis --env "${E2E_ENV}" restore "$@" > "${log}" 2>&1 &
+  run=$!
+  set +m
+  kubectl wait "${until[@]}" --timeout=20m || { cat "${log}"; fail "restore never got to where it is stopped"; }
+  kill -INT -- "-${run}"
+  wait "${run}" || code=$?
+  cat "${log}"
+  [[ "${code}" == 130 ]] || fail "the stopped restore exited ${code}, not 130"
+}
+records() { kubectl -n kube-system get configmap -l restore.jarvis.io/namespace -o name; }
 
 step_offsite_target() {
 target="$(kubectl -n platform-backups get secret backups-offsite -o jsonpath='{.data.RESTIC_REPOSITORY}' | base64 -d)"
@@ -139,14 +159,14 @@ kubectl -n app-notes wait --for=jsonpath='{.status.phase}'=Bound pvc/data --time
 kubectl -n flux-system patch kustomization app-notes --type merge -p '{"spec":{"suspend":false}}'
 kubectl -n app-notes scale deployment notes --replicas=1
 out="$(.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes 2>&1)" && { echo "::error::restore went on without --node"; exit 1; }
-[[ "${out}" == *"app-notes/data: its volume's node e2e-gone is gone; pass --node <node>"* ]] || { echo "::error::${out}"; exit 1; }
+[[ "${out}" == *"app-notes/data: no node matches this volume's rule: kubernetes.io/hostname In e2e-gone; pass --node <node>"* ]] || { echo "::error::${out}"; exit 1; }
 node="${WORKERS##* }"
 .venv/bin/jarvis --env "${E2E_ENV}" restore --namespace app-notes --node "${node}"
 kubectl wait --for=delete pv/e2e-gone-data --timeout=2m
 [[ "$(kubectl -n flux-system get kustomization app-notes -o jsonpath='{.spec.suspend}')" != true ]]
 kubectl -n app-notes wait --for=condition=Available deployment/notes --timeout=5m
 back "node gone"
-[[ -z "$(kubectl -n app-notes get pvc data -o jsonpath='{.metadata.annotations.restore\.jarvis\.io/remade}')" ]]
+[[ -z "$(records)" ]]
 # Flux applies its own claim over the one made again, which keeps the class Flux's lacks.
 asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 kubectl -n flux-system annotate kustomization app-notes --overwrite "reconcile.fluxcd.io/requestedAt=${asked}"
@@ -203,13 +223,26 @@ for volume in first second; do
   synced "${volume}"
   app rm "/${volume}/marker"
 done
-.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace e2e-two-volumes --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Stopped once its second volume's mover is there. The app's parent then drops from its Kustomization whatever kubectl set.
+stopped "${RUNNER_TEMP}/stopped.log" -n e2e-two-volumes --for=create replicationdestination/restore-second \
+  -- --namespace e2e-two-volumes --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+grep -q '^PASS restore e2e-two-volumes/first: ' "${RUNNER_TEMP}/stopped.log" || fail "the first volume was not restored before the stop"
+asked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+kubectl -n flux-system annotate kustomization e2e-two-volumes-wiring --overwrite "reconcile.fluxcd.io/requestedAt=${asked}"
+kubectl -n flux-system wait kustomization/e2e-two-volumes-wiring --timeout=5m --for=jsonpath='{.status.lastHandledReconcileAt}'="${asked}"
+state="$(kubectl -n flux-system get kustomization e2e-two-volumes -o jsonpath='{.spec.suspend}')/$(kubectl -n e2e-two-volumes get deployment app -o jsonpath='{.spec.replicas}')"
+[[ "${state}" == true/0 ]] || fail "after a stop and its parent's reconcile, the app reads suspend/replicas ${state}, not true/0"
+out="$(.venv/bin/jarvis --env "${E2E_ENV}" verify 2>&1)" && fail "verify passes with a restore stopped partway"
+[[ "${out}" == *"if none runs, jarvis restore --namespace e2e-two-volumes --env ${E2E_ENV} finishes it"* ]] || fail "verify: ${out}"
+.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace e2e-two-volumes | tee "${RUNNER_TEMP}/finished.log"
+! grep '^restore e2e-two-volumes/first ' "${RUNNER_TEMP}/finished.log" || fail "the first volume was restored again"
+[[ -z "$(records)" ]] || fail "the finished restore left $(records)"
 running
 [[ "$(kubectl -n flux-system get kustomization e2e-two-volumes -o jsonpath='{.spec.suspend}')" != true ]]
 for volume in first second; do
   [[ "$(app cat "/${volume}/marker")" == "${E2E_MARKER} ${volume}" ]] || { echo "::error::volume ${volume} did not come back"; exit 1; }
 done
-echo "one app's two volumes: backed up, then restored deleted" | tee -a "${GITHUB_STEP_SUMMARY}"
+echo "one app's two volumes: backed up, then restored deleted, by a restore stopped at the second and run again" | tee -a "${GITHUB_STEP_SUMMARY}"
 kubectl -n flux-system delete kustomization e2e-two-volumes-wiring --wait --timeout=5m
 kubectl wait --for=delete namespace/e2e-two-volumes --timeout=5m
 }
@@ -332,7 +365,11 @@ kubectl -n app-notes wait --for=create replicationsource/data --timeout=5m
 state="$(kubectl -n app-notes get replicationsource data -o jsonpath='{.spec.paused}/{.status.lastSyncTime}')"
 [[ "${state}" == "true/" ]] \
   || { echo "::error::under the rebuild hold, notes' source reads paused/lastSyncTime '${state}', not 'true/'"; exit 1; }
+# Stopped in the middle of the lift, with the hold gone and every source still paused: the same command finishes it.
+stopped "${RUNNER_TEMP}/stopped.log" -n kube-system --for=delete configmap/backup-rebuild-hold -- --all
+[[ -n "$(records)" ]] || fail "the stopped lift left no record"
 .venv/bin/jarvis --env "${E2E_ENV}" restore --all
+[[ -z "$(records)" ]] || fail "the finished lift left $(records)"
 url="https://notes.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")/e2e-restore.txt"
 for attempt in $(seq 1 30); do
   [[ "$(curl -sS --cacert "${env_dir}/ca.crt" --max-time 20 "${url}" || true)" == "${E2E_MARKER}" ]] && break
