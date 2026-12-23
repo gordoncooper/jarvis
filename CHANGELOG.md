@@ -9,36 +9,31 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Added
 
-- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default, and stay a live copy
-  elsewhere. `jarvis describe` says which (`--json`: `backup`, in place of `backed_up`).
+- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default, else a live copy.
+  `jarvis describe` says which (`--json`: `backup`, in place of `backed_up`).
 - **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore, and says what each volume holds.
 
 ### Changed
 
-- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags: what is back isn't restored
-  again, and the app starts once every volume is.
-- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (pass `--as-of` if it
-  still holds its data), an unfinished Job mounts it, or scaling down would delete it. `--accept-empty` works with
-  `--namespace`.
-- **`jarvis verify`** fails on a restore that runs or stopped partway, warns of a backup running for over an hour, and
-  notes an empty volume.
-- **A backup's mover** may use a whole CPU, and no longer counts against the app's `resources`.
+- **A `jarvis restore` that stopped partway** is finished by running it again, with no flags.
+- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time, an unfinished Job
+  mounts it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
+- **`jarvis verify`** fails on an unfinished restore, warns of a backup running for over an hour, and notes an empty volume.
+- **A backup's or restore's mover** may use a whole CPU, and no longer counts against the app's `resources`.
 - The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
 
 ### Fixed
 
-- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway, and the first backup
-  after it holds the restored data.
-- **`--node`** finds a lost volume by its own node rule, whatever the storage driver.
+- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway.
+- **`jarvis restore`** finds a lost volume by its own node rule, and can restore one on a node kept for GPU apps.
 - **A hosted app's StatefulSet** can start: admission refused the claims it makes.
 
 ### Upgrading
 
-- Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
-  earlier one left, `restore.jarvis.io/remade` included.
-- Core now owns the snapshot CRDs (`volumesnapshots`, `volumesnapshotclasses`, `volumesnapshotcontents`). If a chart of
-  yours installs them, before the move annotate all three `helm.sh/resource-policy: keep`, then turn them off in the
-  chart: without the annotation, that deletes them and every snapshot.
+- Finish any stopped `jarvis restore` before the move, as its last line says: this release can't.
+- Core now owns the three `snapshot.storage.k8s.io` CRDs. If a chart of yours installs them, before the move annotate
+  each `helm.sh/resource-policy: keep`, then turn them off in the chart: without the annotation, that deletes them and
+  every snapshot.
 
 ## v0.13.0
 
