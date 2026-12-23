@@ -38,6 +38,7 @@ create() {
     --k3s-arg "--service-cidr=$(read_var service_cidr)@server:0" \
     --k3s-arg "--cluster-init@server:0" \
     --k3s-arg "--etcd-snapshot-dir=${backup_path}/etcd-snapshots@server:0" \
+    --k3s-arg "--etcd-snapshot-schedule-cron=0 0 29 2 *@server:0" \
     --kubeconfig-update-default=false --kubeconfig-switch-context=false
   k3d kubeconfig get "${E2E_ENV}" > "${KUBECONFIG}"
   chmod 600 "${KUBECONFIG}"
