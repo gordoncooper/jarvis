@@ -43,6 +43,8 @@ SELECTED_NODE = "volume.kubernetes.io/selected-node"
 PROTECTION, HOLD = "kubernetes.io/pvc-protection", "example.test/hold"
 VOLSYNC_OWNER = {"apiVersion": "volsync.backube/v1alpha1", "kind": "ReplicationSource", "name": "data",
                  "uid": "a1111111-1111-1111-1111-111111111111"}
+# What VolSync's claim of a snapshot is made from; its cache is made from nothing.
+SNAPSHOT = {"dataSource": {"apiGroup": "snapshot.storage.k8s.io", "kind": "VolumeSnapshot", "name": "volsync-data-src"}}
 
 APPS = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "apps"
 CRD = REPO_ROOT / "core" / "feature" / "app-hosting" / "crd" / "app-crd.yaml"
@@ -307,9 +309,11 @@ def test_old_per_app_bindings_a_live_env_keeps_change_nothing(api: Api) -> None:
     assert api.refusal(_deployment("upgraded")) == ""
 
 
-def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True) -> dict:
-    """An undeclared claim in app-notes as VolSync made it; deleted, it stays Terminating, as no controller runs here."""
-    claim = api.create(_pvc(owner=owner, finalizers=list(finalizers)), as_user=VOLSYNC)
+def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True, source: dict | None = None) -> dict:
+    """An undeclared claim in app-notes as VolSync made it, its spec with source's keys; deleted, it stays Terminating, as no controller runs here."""
+    made = _pvc(owner=owner, finalizers=list(finalizers))
+    made["spec"].update(source or {})
+    claim = api.create(made, as_user=VOLSYNC)
     if deleted:
         api.delete(claim)
         claim = api.get(claim)
@@ -317,6 +321,10 @@ def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True)
     return claim
 
 
+_EACH_VOLSYNC_CLAIM = pytest.mark.parametrize("source", [pytest.param({}, id="cache"), pytest.param(SNAPSHOT, id="snapshot")])
+
+
+@_EACH_VOLSYNC_CLAIM
 @pytest.mark.parametrize(("user", "owner", "metadata", "spec", "refusal"), [
     pytest.param(SCHEDULER, VOLSYNC_OWNER, {"annotations": {SELECTED_NODE: "worker-1"}}, {}, "", id="scheduler-on-a-volsync-claim"),
     pytest.param(SCHEDULER, {**VOLSYNC_OWNER, "kind": "ReplicationDestination"}, {"annotations": {SELECTED_NODE: "worker-1"}}, {},
@@ -326,20 +334,21 @@ def _claim(api: Api, owner: dict | None, *finalizers: str, deleted: bool = True)
     pytest.param(BINDER, None, {}, {"volumeName": "pv-other-1"}, UNDECLARED, id="binder-on-another-claim"),
     pytest.param(TENANT_NOTES, None, {"ownerReferences": [VOLSYNC_OWNER]}, {}, UNDECLARED, id="tenant-forging-a-volsync-owner"),
 ])
-def test_scheduler_prebind_update_on_volsync_cache_pvc(api: Api, user: str, owner: dict | None, metadata: dict, spec: dict,
-                                                       refusal: str) -> None:
-    """The scheduler's or binder's prebind UPDATE on an undeclared VolSync claim (kubernetes v1.36.5 binder.go:450→565) is refused, or passes on another claim, as the tenant or as a CREATE."""
-    live, made = _claim(api, owner, deleted=False), _pvc(owner=owner)
+def test_scheduler_prebind_update_on_a_volsync_claim(api: Api, user: str, owner: dict | None, metadata: dict, spec: dict,
+                                                     refusal: str, source: dict) -> None:
+    """The scheduler's or binder's prebind UPDATE on an undeclared VolSync claim (kubernetes v1.36.5 binder.go:450→565) is refused, so no backup runs, or passes on another claim, as the tenant or as a CREATE."""
+    live, made = _claim(api, owner, deleted=False, source=source), _pvc(owner=owner)
     for claim in (live, made):
         claim["metadata"].update(metadata)
-        claim["spec"].update(spec)
+        claim["spec"].update({**source, **spec})
     assert api.refusal(live, as_user=user, method="PUT") == refusal
     assert api.refusal(made, as_user=user) == UNDECLARED
 
 
-def test_a_terminating_volsync_cache_pvc_can_finish_deleting(api: Api) -> None:
-    """A terminating VolSync claim cannot drop kubernetes.io/pvc-protection, so its delete never finishes."""
-    claim = _claim(api, VOLSYNC_OWNER)
+@_EACH_VOLSYNC_CLAIM
+def test_a_terminating_volsync_claim_can_finish_deleting(api: Api, source: dict) -> None:
+    """A terminating VolSync claim cannot drop kubernetes.io/pvc-protection, so its delete never finishes, and with a snapshot's no later backup runs."""
+    claim = _claim(api, VOLSYNC_OWNER, source=source)
     claim["metadata"]["finalizers"] = []
     assert api.refusal(claim, as_user=TENANT_NOTES, method="PUT") == ""
     api.update(claim, as_user=PVC_PROTECTION)
@@ -375,6 +384,20 @@ def test_only_the_finalizer_on_a_terminating_volsync_claim_is_released(api: Api,
     claim["metadata"].update(metadata)
     claim["spec"].update(spec)
     assert api.refusal(claim, as_user=TENANT_NOTES, method="PUT") == UNDECLARED
+
+
+def test_a_statefulsets_claim_is_written_by_any_account_but_the_tenant(api: Api) -> None:
+    """A StatefulSet's claim can't bind, or be made again by a restore; or a tenant writes one, or a claim of another shape passes as one."""
+    made = {name: _pvc(name=name, generateName=None, **metadata) for name, metadata in {
+        "data-db-0": {}, "data-db": {}, "other-db-0": {}, "data-db-1": {"annotations": {"backup": "none"}}}.items()}
+    assert {name: api.refusal(claim) for name, claim in made.items()} == {
+        "data-db-0": "", "data-db": UNDECLARED, "other-db-0": UNDECLARED, "data-db-1": UNDECLARED}
+    assert api.refusal(made["data-db-0"], as_user=TENANT_NOTES) == UNDECLARED
+    claim = api.create(made["data-db-0"])
+    placed = {**claim, "metadata": {**claim["metadata"], "annotations": {SELECTED_NODE: "worker-1"}}}
+    bound = {**claim, "spec": {**claim["spec"], "volumeName": "pv-db-0"}}
+    assert [api.refusal(placed, as_user=SCHEDULER, method="PUT"), api.refusal(bound, as_user=BINDER, method="PUT"),
+            api.refusal(placed, as_user=TENANT_NOTES, method="PUT")] == ["", "", UNDECLARED]
 
 
 def test_a_removed_apps_namespace_finishes_deleting_once_its_label_goes(api: Api) -> None:

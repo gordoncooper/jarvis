@@ -269,8 +269,9 @@ def _git_ignored(repo: Path, path: Path) -> bool:
     return proc.returncode == 0
 
 
-def kyverno_generated(work: Path, policies: list[dict], triggers: list[dict], cluster: list[dict] | None = None) -> list[dict]:
-    """Every object the GeneratingPolicies make for the triggers, by kyverno apply -o (kyverno test passes a generatedResource never made); cluster holds what resource.get and resource.list read."""
+def kyverno_generated(work: Path, policies: list[dict], triggers: list[dict], cluster: list[dict] | None = None,
+                      crds: Path | None = None) -> list[dict]:
+    """Every object the GeneratingPolicies make for the triggers, by kyverno apply -o (kyverno test passes a generatedResource never made); cluster holds what resource.get and resource.list read, its own kinds' CRDs in crds."""
     kyverno = shutil.which("kyverno")
     if kyverno is None:
         pytest.fail("kyverno CLI not found on PATH (run make deps)")
@@ -291,7 +292,8 @@ def kyverno_generated(work: Path, policies: list[dict], triggers: list[dict], cl
     out.mkdir()
     proc = subprocess.run(
         [kyverno, "apply", str(work / "policies.yaml"), "--resource", str(work / "triggers.yaml"),
-         "--context-file", str(work / "context.yaml"), "--values-file", str(work / "values.yaml"), "-o", str(out), "--remove-color"],
+         "--context-file", str(work / "context.yaml"), "--values-file", str(work / "values.yaml"), "-o", str(out), "--remove-color",
+         *(["--crd-paths", str(crds)] if crds else [])],
         capture_output=True, text=True, check=False,
     )
     report = proc.stdout + proc.stderr

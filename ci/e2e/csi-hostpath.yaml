@@ -1,0 +1,119 @@
+# kubernetes-csi's hostpath driver, on each node that takes app pods, with a class of its own and its snapshots' class
+# marked default (ci/e2e/snapshots). It snapshots by copying files, so it proves the wiring, not that a copy is consistent.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-csi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: csi
+  namespace: e2e-csi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-csi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: csi
+    namespace: e2e-csi
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: hostpath.csi.k8s.io
+spec:
+  attachRequired: false
+  podInfoOnMount: true
+  fsGroupPolicy: File
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: e2e-hostpath
+provisioner: hostpath.csi.k8s.io
+# Each volume is on the node its pod lands on, as local-path's is.
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: e2e-hostpath
+  annotations:
+    snapshot.storage.kubernetes.io/is-default-class: "true"
+driver: hostpath.csi.k8s.io
+deletionPolicy: Delete
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: snapshot-controller
+  namespace: e2e-csi
+spec:
+  selector:
+    matchLabels: {app: snapshot-controller}
+  template:
+    metadata:
+      labels: {app: snapshot-controller}
+    spec:
+      serviceAccountName: csi
+      containers:
+        - name: snapshot-controller
+          image: registry.k8s.io/sig-storage/snapshot-controller:v8.6.0
+          # Each snapshot is its volume's node's to take.
+          args: [--enable-distributed-snapshotting=true]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: hostpath
+  namespace: e2e-csi
+spec:
+  selector:
+    matchLabels: {app: hostpath}
+  template:
+    metadata:
+      labels: {app: hostpath}
+    spec:
+      serviceAccountName: csi
+      containers:
+        - name: hostpath
+          image: registry.k8s.io/sig-storage/hostpathplugin:v1.19.0
+          args: [--drivername=hostpath.csi.k8s.io, --endpoint=unix:///csi/csi.sock, --nodeid=$(NODE_NAME)]
+          env: &node
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: data, mountPath: /csi-data-dir}
+            - {name: kubelet, mountPath: /var/lib/kubelet, mountPropagation: Bidirectional}
+        - name: registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.16.0
+          args: [--csi-address=/csi/csi.sock, --kubelet-registration-path=/var/lib/kubelet/plugins/e2e-hostpath/csi.sock]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: registration, mountPath: /registration}
+        - name: provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v6.3.0
+          args: [--csi-address=/csi/csi.sock, --node-deployment=true, --strict-topology=true]
+          env: *node
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: snapshotter
+          image: registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0
+          args: [--csi-address=/csi/csi.sock, --node-deployment=true]
+          env: *node
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+      volumes:
+        - {name: socket, hostPath: {path: /var/lib/kubelet/plugins/e2e-hostpath, type: DirectoryOrCreate}}
+        - {name: data, hostPath: {path: /var/lib/e2e-hostpath, type: DirectoryOrCreate}}
+        - {name: kubelet, hostPath: {path: /var/lib/kubelet, type: Directory}}
+        - {name: registration, hostPath: {path: /var/lib/kubelet/plugins_registry, type: DirectoryOrCreate}}

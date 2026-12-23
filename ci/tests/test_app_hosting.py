@@ -481,8 +481,9 @@ def test_render_sizes_each_app_and_its_gpu(entry: dict, spec: dict, cap: tuple[s
     data = {"model": {"version": "v0.1.0", **entry}}
     quota, *template = _render.resources_documents(data, "model", spec)
     cpu, memory = cap
-    assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {"hard": {
-        "limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory, "services.nodeports": "0"}}}
+    assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {
+        "hard": {"limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory},
+        "scopeSelector": {"matchExpressions": [{"scopeName": "PriorityClass", "operator": "In", "values": ["hosted-app"]}]}}}
     expected = copy.deepcopy(_TEMPLATE)
     selector = expected["spec"]["spec"]["devices"]["requests"][0]["exactly"]
     selector["selectors"][0]["cel"]["expression"] = selector["selectors"][0]["cel"]["expression"].replace("16G", floor or "")

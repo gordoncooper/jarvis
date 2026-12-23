@@ -35,11 +35,11 @@
       "allowedVersions": "<0.18"
     },
     {
-      "description": "The VolumeSnapshot CRD is vendored and nothing updates it. Put the re-check where the reviewer of a VolSync chart bump sees it.",
+      "description": "The VolumeSnapshot CRDs are vendored and nothing updates them. Put the re-check where the reviewer of a VolSync chart bump sees it.",
       "groupName": "volsync",
       "matchDepNames": ["volsync"],
       "prBodyNotes": [
-        "Re-check `core/platform/backups/controller/volumesnapshot-crd.yaml` against the external-snapshotter client this VolSync release imports."
+        "Re-check `core/platform/backups/controller/volumesnapshot-crds.yaml` against the external-snapshotter client this VolSync release imports."
       ]
     },
     {

@@ -184,6 +184,11 @@ jobs:
         if: matrix.features == 'all' && !matrix.rebuild
         run: ci/e2e/backups app-restore
 
+      # Needs notes' own volume backed up: restore --namespace takes both.
+      - name: An app's StatefulSet on a snapshot class backs up twice from snapshots, and restores
+        if: matrix.features == 'all' && !matrix.rebuild
+        run: ci/e2e/snapshots
+
       - name: A new app pod that connects out at once waits in network-hold, and is refused
         if: matrix.features == 'all' && !matrix.rebuild
         run: ci/e2e/apps network-hold

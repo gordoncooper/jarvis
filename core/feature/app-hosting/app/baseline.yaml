@@ -51,7 +51,7 @@ spec:
 ---
 # Per-container defaults, small, for a container that sets no requests or limits. Memory's request is its limit, as
 # app-file requires: the app reserves all it may use. The namespace's quota (render's env-quota, 500m and 512Mi by
-# default) leaves room beside a default pod for a rollout surge or a backup mover.
+# default) leaves room beside a default pod for a rollout surge.
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -66,3 +66,13 @@ spec:
       defaultRequest:
         cpu: 50m
         memory: 128Mi
+---
+# No node port, whoever makes the Service. env-quota can't hold it: a quota scoped to a PriorityClass counts only pods.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: app-nodeports
+  namespace: app-${app_name}
+spec:
+  hard:
+    services.nodeports: "0"

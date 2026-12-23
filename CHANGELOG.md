@@ -7,6 +7,26 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- **Backups read a snapshot** where a volume's CSI driver has a VolumeSnapshotClass marked default, and stay a live copy
+  everywhere else, k3s's local-path included. `jarvis describe` says which each volume gets (`--json`: `backup`, in place
+  of `backed_up`).
+
+### Changed
+
+- **A backup's mover** may use a whole CPU (100m before, in an app's namespace), and no longer counts against the app's
+  `resources`.
+
+### Fixed
+
+- **A hosted app's StatefulSet** can start: admission refused the claims it makes.
+
+### Upgrading
+
+- **If your storage driver's chart installs the snapshot CRDs** (`volumesnapshots`, `volumesnapshotclasses`,
+  `volumesnapshotcontents`), turn that off before the move: core now owns them.
+
 ## v0.13.0
 
 ### Added

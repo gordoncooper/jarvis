@@ -10,7 +10,9 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | Service `restic`, port 8000 | rest-server on hostPath `backup_path/restic`, htpasswd auth, no `--append-only`, no `--private-repos`. Its only user is core's. No route. |
 | Secret `backups-restic` | `RESTIC_PASSWORD`, `RESTIC_REPOSITORY` (`rest:http://restic.platform-backups.svc.cluster.local:8000/`), `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`, bcrypt `htpasswd`. Minted once by `jarvis secrets`. |
 | Enrollment: GeneratingPolicy `pvc-backup` | For each PVC in a namespace labelled `jarvis.io/layer` `platform` or `feature`: Secret `restic-<pvc>` from `backups-restic`, and once the claim binds, ReplicationSource `<pvc>` in its namespace. Repository `ns-<namespace>/pvc-<pvc>`. A StatefulSet volume gets one source per ordinal PVC. |
-| ReplicationSource | As `enrollment.yaml` builds it: a restic mover on `backup_schedule`, keeping `backup_retention_*` and every snapshot of the last 7 days. |
+| ReplicationSource | As `enrollment.yaml` builds it: a restic mover on `backup_schedule`, with up to one CPU, keeping `backup_retention_*` and every restic snapshot of the last 7 days. |
+| What a backup reads | A snapshot where the claim's driver has a default VolumeSnapshotClass, otherwise a live copy: file by file, while the app writes. The source's `copyMethod` says which, `Snapshot` or `Direct`. |
+| CRDs `volumesnapshots`, `volumesnapshotclasses`, `volumesnapshotcontents` (`snapshot.storage.k8s.io`) | external-snapshotter's, at the release VolSync imports, for whichever driver the env brings. No snapshot controller, driver or class. |
 | PVC annotation `backup: none` | Never enrolled. |
 | PVC annotation `backup: paused`, ConfigMap `kube-system/backup-rebuild-hold` | Either one sets `spec.paused` on the source. `site.yml` creates the hold only on a new cluster (no `flux-system/flux-system` GitRepository) whose backup host already has `ns-*/pvc-*` repositories; `data.repos` lists them. |
 | CronJob `etcd-snapshots` | Hourly (`15 * * * *`, `time_zone`) on the control-plane node: `restic backup --skip-if-unchanged` of `backup_path/etcd-snapshots` (read-only) into `host-etcd-snapshots`, then `forget --prune` with `backup_retention_*`. Host name `etcd-snapshots`. |
@@ -24,7 +26,8 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | `backup_path`, `backup_schedule`, `backup_check_schedule`, `backup_retention_*`, `time_zone` | `values/cluster-vars.yaml` |
 | A node labelled `node-role.jarvis.io/backup=true` (rest-server, `restic-check`) and one `control_plane` (`etcd-snapshots`). Each tolerates `node-role.jarvis.io/dedicated=true:NoSchedule`. | inventory |
 | HelmRelease `flux-system/volsync` Ready before the policies apply | `platform-controllers`, which waits for what it applies |
-| Kyverno's admission and background controllers may manage Secrets and ReplicationSources, and read ConfigMaps (the hold), cluster-wide | [kyverno](../kyverno/CONTRACT.md) |
+| Kyverno's admission and background controllers may manage Secrets and ReplicationSources, and read ConfigMaps (the hold), PersistentVolumes and VolumeSnapshotClasses, cluster-wide | [kyverno](../kyverno/CONTRACT.md) |
+| A driver with a default VolumeSnapshotClass has a snapshot controller running, or its volumes' backups wait for ever | whoever installs the driver |
 | Namespaces with enrolled PVCs set `volsync.backube/privileged-movers: "true"` (local-path ignores `fsGroup`) | the namespace's own manifest |
 | `jarvis drill` runs the `restic/restic` image `etcd-snapshots.yaml` names in the env's pinned core, and finds CronJob `etcd-snapshots` | this component |
 
@@ -41,6 +44,8 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 ## Limits
 
 - On the backup node, volumes share a host with their backups (and a disk, unless `backup_path` has its own) unless a feature copies them off-host ([features](../../feature/CONTRACT.md)).
+- A live copy can mix a file's old and new content, so a database restored from one can be corrupt.
+- A VolumeSnapshotClass marked default reaches a claim that's already there at the claim's next update, or Kyverno's hourly pass.
 - No on-demand backup command ([Back up a volume now](../../../docs/backups.md#back-up-a-volume-now)).
 - A repository that none of `restic-check`'s passwords opens (one a retired feature or app left on disk) fails it until it is removed.
 - Kyverno's admission and background controllers can read and write every Secret.

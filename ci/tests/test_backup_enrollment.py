@@ -9,10 +9,14 @@ import sample
 import yaml
 
 from jarvis.env import scaffold
-from support import flux_built, kyverno_generated, sample_root
+from support import REPO_ROOT, flux_built, kyverno_generated, sample_root
 
 # The env's backup values, as jarvis init writes them.
 _ENV = {key: str(value) for key, value in yaml.safe_load(scaffold.cluster_vars(sample.spec())).items() if key.startswith("backup_")}
+
+_SNAPSHOT_CRDS = REPO_ROOT / "core/platform/backups/controller/volumesnapshot-crds.yaml"
+# A volume's own node rule, by a CSI driver's own label.
+_NODE_RULE = {"nodeSelectorTerms": [{"matchExpressions": [{"key": "topology.example/node", "operator": "In", "values": ["node1"]}]}]}
 
 
 def _claim(name: str, namespace: str, *, bound: bool = True, **annotations: str) -> dict:
@@ -20,8 +24,22 @@ def _claim(name: str, namespace: str, *, bound: bool = True, **annotations: str)
              "metadata": {"name": name, "namespace": namespace, "annotations": annotations},
              "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}}}
     if bound:
-        claim["spec"]["volumeName"] = f"pv-{namespace}-{name}"
+        claim["spec"].update(volumeName=f"pv-{namespace}-{name}", storageClassName="its-class")
     return claim
+
+
+def _volume(claim: dict, *, driver: str = "", by_hand: bool = False, anywhere: bool = False) -> dict:
+    """The volume claim is bound to: made by local-path, or by CSI driver, on node1."""
+    made_by = {} if by_hand else {"pv.kubernetes.io/provisioned-by": driver or "rancher.io/local-path"}
+    return {"apiVersion": "v1", "kind": "PersistentVolume",
+            "metadata": {"name": claim["spec"]["volumeName"], "annotations": made_by},
+            "spec": {**({"csi": {"driver": driver, "volumeHandle": "v"}} if driver else {"local": {"path": "/v"}}),
+                     **({} if anywhere else {"nodeAffinity": {"required": _NODE_RULE}})}}
+
+
+def _snapshot_class(driver: str, **annotations: str) -> dict:
+    return {"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshotClass", "driver": driver, "deletionPolicy": "Delete",
+            "metadata": {"name": f"class-{driver}", "annotations": {f"snapshot.storage.kubernetes.io/{key}": value for key, value in annotations.items()}}}
 
 
 def _values(repository: str, password: str) -> dict[str, str]:
@@ -46,6 +64,8 @@ def _cluster(*extra: dict) -> list[dict]:
             _credential("backups-restic-app-by-hand", "rest:http://restic-apps:8000/", "by-hand"),
             # Every cluster has this one; the CLI cannot list a kind its context holds none of.
             {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "kube-root-ca.crt", "namespace": "kube-system"}},
+            _snapshot_class("snap.example", **{"is-default-class": "true"}), _snapshot_class("unmarked.example"),
+            _snapshot_class("off.example", **{"is-default-class": "false"}),
             *extra]
 
 
@@ -53,7 +73,7 @@ def _generated(tmp_path: Path, claims: list[dict], cluster: list[dict]) -> dict[
     policies = [doc for stage in ("platform-configs", "features") for doc in flux_built(sample_root("app-hosting"), "env-00", stage)
                 if doc["kind"] == "GeneratingPolicy" and doc["metadata"]["name"] in ("pvc-backup", "pvc-backup-app")]
     assert len(policies) == 2
-    made = kyverno_generated(tmp_path, policies, claims, cluster)
+    made = kyverno_generated(tmp_path, policies, claims, cluster, _SNAPSHOT_CRDS)
     return {(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]): doc for doc in made}
 
 
@@ -65,11 +85,13 @@ def _decided(doc: dict) -> dict:
     return {**doc["spec"], "restic": {**restic, "retain": {key: value for key, value in restic["retain"].items() if key != "within"}}}
 
 
-def _source(name: str, *, paused: bool = False) -> dict:
-    """A claim's source: the env's schedule and retention, its own Secret, read in place (local-path has no snapshots)."""
+def _source(name: str, *, paused: bool = False, cache: str = "its-class", **snapshot: object) -> dict:
+    """A claim's source: the env's schedule and retention, its own Secret, its mover's CPU request below its limit, and a live copy unless snapshot says otherwise."""
     retain = {key: int(_ENV[f"backup_retention_{key}"]) for key in ("daily", "weekly", "monthly")}
+    mover = {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "256Mi"}}
     return {"paused": paused, "sourcePVC": name, "trigger": {"schedule": _ENV["backup_schedule"]},
-            "restic": {"repository": f"restic-{name}", "copyMethod": "Direct", "retain": retain}}
+            "restic": {"repository": f"restic-{name}", "copyMethod": "Direct", "moverResources": mover, "retain": retain,
+                       **({"cacheStorageClassName": cache} if cache else {}), **snapshot}}
 
 
 def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_path: Path) -> None:
@@ -89,7 +111,7 @@ def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_
     movers = [_claim("volsync-cache", namespace) for namespace in ("monitoring", "app-notes")]
     for mover in movers:
         mover["metadata"]["labels"] = {"app.kubernetes.io/created-by": "volsync"}
-    made = _generated(tmp_path, [*claims, *movers], _cluster())
+    made = _generated(tmp_path, [*claims, *movers], _cluster(*(_volume(claim) for claim in claims if "volumeName" in claim["spec"])))
     assert {key: _decided(doc) for key, doc in made.items()} == {
         ("Secret", "monitoring", "restic-data"): _values("rest:http://restic:8000/ns-monitoring/pvc-data", "core"),
         ("ReplicationSource", "monitoring", "data"): _source("data"),
@@ -107,6 +129,26 @@ def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_
 def test_rebuild_hold_pauses_every_source(tmp_path: Path) -> None:
     """While kube-system/backup-rebuild-hold exists, every generated source is paused, core's and an app's."""
     hold = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "backup-rebuild-hold", "namespace": "kube-system"}}
-    made = _generated(tmp_path, [_claim("data", "monitoring"), _claim("db", "app-notes")], _cluster(hold))
+    claims = [_claim("data", "monitoring"), _claim("db", "app-notes")]
+    made = _generated(tmp_path, claims, _cluster(hold, *map(_volume, claims)))
     assert {key: doc["spec"]["paused"] for key, doc in made.items() if key[0] == "ReplicationSource"} == {
         ("ReplicationSource", "monitoring", "data"): True, ("ReplicationSource", "app-notes", "db"): True}
+
+
+def test_a_backup_reads_a_snapshot_where_the_volumes_driver_has_a_default_snapshot_class(tmp_path: Path) -> None:
+    """A volume whose CSI driver has no VolumeSnapshotClass marked default gets a snapshot backup, which never runs, or one that has gets a live copy, or its mover may land off the volume's node."""
+    on_its_node = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": _NODE_RULE}}
+    cases: dict[str, tuple[dict, dict]] = {
+        "snapshots": ({"driver": "snap.example"}, {"copyMethod": "Snapshot", "moverAffinity": on_its_node}),
+        "snapshots-anywhere": ({"driver": "snap.example", "anywhere": True}, {"copyMethod": "Snapshot"}),
+        "unmarked": ({"driver": "unmarked.example"}, {}),
+        "off": ({"driver": "off.example"}, {}),
+        "no-snapshots": ({"driver": "other.example"}, {}),
+        "by-hand": ({"by_hand": True}, {"cache": ""}),
+    }
+    for namespace in ("monitoring", "app-notes"):
+        claims = {name: _claim(name, namespace) for name in cases}
+        made = _generated(tmp_path / namespace, list(claims.values()),
+                          _cluster(*(_volume(claims[name], **volume) for name, (volume, _) in cases.items())))
+        assert {name: _decided(doc) for (kind, _, name), doc in made.items() if kind == "ReplicationSource"} == {
+            name: _source(name, **source) for name, (_, source) in cases.items()}
