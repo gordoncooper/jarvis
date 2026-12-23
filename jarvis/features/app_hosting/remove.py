@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 
+from jarvis.backups.volsync import RECORD_NAMESPACE, record_name, unfinished
 from jarvis.cli.main import REFUSED
 from jarvis.env.runtime import (
     EnvError,
@@ -65,8 +66,11 @@ def _found(proc: CompletedProcess[str], what: str) -> bool:
     raise Failed(f"{what}: {reason(proc)}")
 
 
-def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str) -> list[str]:
-    """Each volume in namespace that backups cover and that has no fresh backup, with why."""
+def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str, env: str) -> list[str]:
+    """Each volume in namespace that backups cover and that has no fresh backup, with why; or the restore that holds them."""
+    record = kubectl_(["get", "configmap", record_name(namespace), "-n", RECORD_NAMESPACE, "-o", "json"])
+    if _found(record, f"read the restore record of {namespace}"):
+        return [unfinished(json.loads(record.stdout), env)]
     pvcs = backed_up(items(kubectl_(["get", "pvc", "-n", namespace, "-o", "json"]), f"list {namespace} PVCs"))
     sources = {(source.get("metadata") or {}).get("name"): source
                for source in items(kubectl_(["get", "replicationsource", "-n", namespace, "-o", "json"]),
@@ -102,7 +106,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         if (meta.get("labels") or {}).get(LABEL) != name:
             raise Refused(f"namespace {namespace} is not an app's: it has no label {LABEL}={name}. If nothing in it is needed,"
                           " delete it by hand, then run this again")
-        if not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line)):
+        if not force and (missing := unbacked(kubectl_, namespace, now, kubectl_line, env_dir.name)):
             raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again"
                           f" and back it up (docs/add-a-hosted-app.md, Retire an app), or add --force to remove it without one")
     removed = False

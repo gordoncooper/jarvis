@@ -1,0 +1,18 @@
+# The app's Kustomization, which its parent applies (ci/e2e/backups, two-volumes), as an app's wiring does a hosted app's.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: e2e-two-volumes
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  path: ./ci/e2e/two-volumes/app
+  prune: true
+  serviceAccountName: flux-platform
+  sourceRef:
+    kind: GitRepository
+    name: core
+  postBuild:
+    substitute:
+      image: ${image}

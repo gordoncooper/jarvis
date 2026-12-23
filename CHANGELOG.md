@@ -7,16 +7,37 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore without restoring the rest, and says what
+  each volume holds.
+
 ### Changed
 
-- **A removed app's backups still open.** Leave `backups-restic-app-<name>.sops.yaml` in `secrets/app-<name>/` when you
-  take the app out of `values/apps.yaml`: `restic-check` and the off-host copy go on reading its repositories,
-  `jarvis app remove` leaves the credential, and listing the app again opens them. To drop the backups, delete that file
-  and the app's folder in `<backup_path>/restic/`.
+- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags. It stops an app once and
+  starts it once every volume is back, and never restores a finished one again. A record in the cluster holds the plan;
+  the last run to take one over goes on.
+- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time: one that still holds
+  its data needs `--as-of`. So it does for an unfinished Job on it, or a StatefulSet that deletes its claims when scaled
+  down. `--accept-empty` works with `--namespace` too.
+- **`jarvis verify`** fails on a restore that is running or stopped partway, naming the command that finishes it, warns of a
+  backup running for over an hour, and notes an empty volume.
+- The `PASS restore` line ends with restic's own line, in place of `snapshot <id>`.
+- **A removed app's backups still open:** leave its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` when you take
+  it out of `values/apps.yaml`. `restic-check` and the off-host copy go on reading them, and listing the app again opens
+  them. To drop them, delete that file and `<backup_path>/restic/ns-app-<name>`.
 
 ### Fixed
 
+- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway, a chart app's release
+  is suspended too, and the first backup after it holds the restored data.
+- **`--node`** finds a lost volume by its own node rule, whatever the storage driver.
 - **`jarvis init --with-examples`** and `jarvis env add` write nothing when the examples can't be fetched or rendered.
+
+### Upgrading
+
+- Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
+  earlier one left, `restore.jarvis.io/remade` included.
 
 ## v0.13.0
 

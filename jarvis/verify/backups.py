@@ -9,7 +9,15 @@ from zoneinfo import ZoneInfo
 from cronsim import CronSim, CronSimError
 
 from jarvis import features as _features
-from jarvis.backups.volsync import HOLD_NAME, HOLD_NAMESPACE, eligible, mover_result, volsync_status
+from jarvis.backups.volsync import (
+    HOLD_NAME,
+    HOLD_NAMESPACE,
+    LIST_RECORDS,
+    eligible,
+    mover_result,
+    unfinished,
+    volsync_status,
+)
 from jarvis.env import switches as _switches
 from jarvis.env.runtime import Kubectl, json_object, kubeconfig_for, kubectl_command, not_found, reason
 from jarvis.verify.common import Check, CheckError, CheckWarning, Context, core_namespaces, items
@@ -20,6 +28,10 @@ SECRET_KEYS_TEMPLATE = "{{range $k, $_ := .data}}{{println $k}}{{end}}"
 # stuck: neither a mover Job whose pods are never admitted or placed nor a sync that never starts
 # fails. A day is the default schedule's interval.
 FIRST_SYNC_LIMIT = timedelta(days=1)
+# A sync that runs for longer may be stuck, though a large first backup can take it.
+SYNC_LIMIT = timedelta(hours=1)
+# VolSync's own line (its mover-restic/entry.sh), whose sync then says Successful.
+EMPTY = "Directory is empty skipping backup"
 # lastSyncDuration is a Go duration, as VolSync writes it (1h2m3.5s).
 _GO_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)")
 _SECONDS = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
@@ -67,9 +79,8 @@ def freshness(pvc: dict, source: dict | None, now: datetime, kubectl_line: str) 
     status = source.get("status") or {}
     if (source.get("spec") or {}).get("paused") is True:
         if (meta.get("annotations") or {}).get("backup") == "paused":
-            raise CheckError(f"{where}: backups paused by its claim's annotation backup: paused, which jarvis restore"
-                             f" sets while it runs; once no restore runs, {kubectl_line} annotate pvc {name} -n {namespace}"
-                             " backup-")
+            raise CheckError(f"{where}: backups paused by its claim's annotation backup: paused, and no restore's record lists it; to"
+                             f" resume them, {kubectl_line} annotate pvc {name} -n {namespace} backup-")
         raise CheckError(f"{where}: backups paused")
     last = status.get("lastSyncTime")
     if not last:
@@ -90,6 +101,32 @@ def freshness(pvc: dict, source: dict | None, now: datetime, kubectl_line: str) 
     if now > due + (due - synced + took):
         raise CheckError(f"{where}: last sync {last} is stale; {mover_result(status)}")
     return None
+
+
+def _stuck(kubectl: Kubectl, source: dict, now: datetime) -> str | None:
+    """Why a sync that has run for over an hour isn't done, as far as its snapshot and its mover's pod say; None for any other."""
+    meta, started = source["metadata"], (source.get("status") or {}).get("lastSyncStartTime")
+    where = f"{meta['namespace']}/{meta['name']}"
+    if not started or now - _when(started, where) <= SYNC_LIMIT:
+        return None
+
+    def owned(kind: str, owner: str, name: str) -> list[dict]:
+        return [item for item in items(kubectl(["get", kind, "-n", meta["namespace"], "-o", "json"]), f"list {kind}")
+                if any(ref.get("kind") == owner and ref.get("name") == name for ref in item["metadata"].get("ownerReferences") or [])]
+
+    reasons = []
+    if (source.get("spec") or {}).get("restic", {}).get("copyMethod") == "Snapshot":
+        for snapshot in owned("volumesnapshots", "ReplicationSource", meta["name"]):
+            status, name = snapshot.get("status"), snapshot["metadata"]["name"]
+            if not status:
+                reasons.append(f"VolumeSnapshot {name} has no status, so no snapshot controller runs")
+            elif status.get("error"):
+                reasons.append(f"VolumeSnapshot {name}: {status['error'].get('message')}")
+    for job in owned("jobs", "ReplicationSource", meta["name"]):
+        for pod in owned("pods", "Job", job["metadata"]["name"]):
+            reasons += [f"pod {pod['metadata']['name']} can't be scheduled: {item.get('message')}" for item in (pod.get("status") or {}).get("conditions") or []
+                        if item.get("type") == "PodScheduled" and item.get("status") == "False"]  # fmt: skip
+    return f"{where}: a sync has run since {started}: {'; '.join(reasons) or volsync_status(source)}"
 
 
 def _newest_job(kubectl: Kubectl, namespace: str, kind: str, name: str) -> dict | None:
@@ -155,11 +192,15 @@ def scheduled_job(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now
 def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:
     """Every backed-up volume's source and the etcd copy's CronJob, with no rebuild hold; outside core's and judged's namespaces a volume only warns."""
     kubectl_line = kubectl_command(kubeconfig_for(env))
+    # Before any volume's freshness: a claim of a stopped restore must not be told to resume its backups.
+    held = [unfinished(record, env) for record in items(kubectl(LIST_RECORDS), "list restore records")]
     hold = kubectl(["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"])
     if hold.returncode == 0:
-        raise CheckError(f"backup rebuild hold is present, so every source is paused: run jarvis restore --all --env {env}")
-    if not not_found(hold):
+        held.append(f"backup rebuild hold is present, so every source is paused: run jarvis restore --all --env {env}")
+    elif not not_found(hold):
         raise CheckError(f"read backup rebuild hold: {reason(hold)}")
+    if held:
+        raise CheckError("; ".join(held))
     pvcs = items(kubectl(["get", "pvc", "-A", "-o", "json"]), "list PVCs")
     sources = items(
         kubectl(["get", "replicationsource", "-A", "-o", "json"]),
@@ -191,6 +232,10 @@ def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]
             warnings.append(f"{exc}; core backs up only its own namespaces and listed apps: annotate the claim backup: none if"
                             f" that is meant, or run jarvis app remove <name> --env {env} if the env dropped the app")
             continue
+        if source and (stuck := _stuck(kubectl, source, now)):
+            warnings.append(stuck)
+        if source and EMPTY in str(((source.get("status") or {}).get("latestMoverStatus") or {}).get("logs")):
+            notes.append(f"{namespace}/{name} is empty, so its last backup stored nothing")
         # freshness only notes a first sync that isn't done.
         if note and (failed := _failed_attempts(kubectl, namespace, name, kubectl_line)):
             warnings.append(f"{note}, {failed}")

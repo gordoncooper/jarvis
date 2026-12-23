@@ -31,12 +31,18 @@ FRESH = {"lastSyncTime": "2026-12-11T02:00:00Z", "nextSyncTime": "2026-12-12T02:
 STALE = {"lastSyncTime": "2026-12-08T02:00:00Z", "nextSyncTime": "2026-12-09T02:00:00Z", "lastSyncDuration": "30s"}
 
 
+# A restore of app-notes that stopped partway, its claim paused.
+_RECORD = {"metadata": {"labels": {"restore.jarvis.io/namespace": "app-notes"}}, "data": {
+    "format": "1", "started": "2026-12-11T09:00:00Z", "host": "laptop", "command": "--namespace app-notes"}}  # fmt: skip
+
+
 class Cluster:
     """app-notes as Flux leaves it once the env drops notes, unless a case says otherwise."""
 
     def __init__(self, *, app: bool = False, namespace: bool | str = True, pvcs: list | None = None,
-                 sources: list[dict] | None = None, flux_system: set | None = None, secret: bool = True) -> None:
-        self.app, self.namespace = app, namespace
+                 sources: list[dict] | None = None, flux_system: set | None = None, secret: bool = True,
+                 record: bool = False) -> None:
+        self.app, self.namespace, self.record = app, namespace, record
         self.pvcs = [_pvc("data")] if pvcs is None else pvcs
         self.sources = [_source("data", **FRESH)] if sources is None else sources
         self.objects = {*(_FLUX_SYSTEM if flux_system is None else flux_system),
@@ -54,6 +60,8 @@ class Cluster:
             meta = {"terminating": {"deletionTimestamp": "2026-12-11T11:59:00Z"}, "unlabelled": {}}.get(
                 str(self.namespace), {"labels": {"hosting.jarvis.io/app": "notes"}})
             return completed(argv, {"metadata": {"name": "app-notes", **meta}}) if self.namespace else _missing(argv, "namespaces")
+        if argv == ["get", "configmap", "jarvis-restore-app-notes", "-n", "kube-system", "-o", "json"]:
+            return completed(argv, _RECORD) if self.record else _missing(argv, "configmaps")
         if verb == "get" and kind in ("pvc", "replicationsource"):
             return completed(argv, {"items": self.pvcs if kind == "pvc" else self.sources})
         if verb == "delete" and "--ignore-not-found" in argv:
@@ -119,6 +127,7 @@ _KEEP = "Its data goes with app-notes: to keep it, list notes again and back it 
         pytest.param(Cluster(pvcs=[]), False, id="no-volume"),
         pytest.param(Cluster(pvcs=[_pvc("cache", backup="none"), {**_pvc("new"), "spec": {}}], sources=[]), False, id="only-unbacked-volumes"),
         pytest.param(Cluster(sources=[]), True, id="forced-without-backup"),
+        pytest.param(Cluster(record=True), True, id="forced-over-a-stopped-restore"),
         pytest.param(Cluster(sources=[_source("data", **STALE)]), True, id="forced-stale"),
         pytest.param(Cluster(namespace="terminating", sources=[]), False, id="namespace-already-going"),
     ],
@@ -161,6 +170,9 @@ def test_the_credential_the_env_still_seals_stays_with_the_backups(tmp_path: Pat
                      " without one", id="no-source"),
         pytest.param(Cluster(sources=[_source("data", **STALE)]), None, "no fresh backup: app-notes/data: last sync"
                      f" 2026-12-08T02:00:00Z is stale; latest mover no mover result yet. {_KEEP} to remove it without one", id="stale"),
+        pytest.param(Cluster(record=True, pvcs=[_pvc("data", backup="paused")]), None, "no fresh backup: app-notes: a restore that began at"
+                     " 2026-12-11T09:00:00Z on laptop is running, or stopped partway: if none runs, jarvis restore --namespace app-notes"
+                     f" --env lab finishes it. {_KEEP} to remove it without one", id="stopped-restore"),
         pytest.param(Cluster(sources=[_source("data")]), None, f"no fresh backup: app-notes/data first sync pending. {_KEEP} to remove it without one", id="first-sync-pending"),
     ],
 )  # fmt: skip
@@ -200,7 +212,7 @@ def test_main_says_refused_and_removed_with_their_exit_codes(tmp_path: Path, mon
     monkeypatch.setattr(remove, "kubeconfig_for", lambda env: config)
     monkeypatch.setattr(remove, "_now", lambda: NOW)
     reply = completed([], {"data": {"jarvis_env": marker}})
-    monkeypatch.setattr(remove, "kubectl", lambda args, input=None, **kw: reply if args[:2] == ["get", "configmap"] else cluster.kubectl(args))
+    monkeypatch.setattr(remove, "kubectl", lambda args, input=None, **kw: reply if args[:3] == ["get", "configmap", "cluster-vars"] else cluster.kubectl(args))
     assert remove.main(["--env", "lab", "notes"]) == code
     assert capsys.readouterr().out == out
     assert (cluster.calls == []) == (marker != "lab")

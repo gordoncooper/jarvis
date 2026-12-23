@@ -187,6 +187,11 @@ class Cluster:
     source_created: str = "2026-10-30T11:59:00Z"
     source_paused: bool = False
     claim_annotations: dict[str, str] = field(default_factory=dict)
+    # The records of restores (_record), and what a sync of app/data has made so far: its VolumeSnapshots, and its mover's pod.
+    records: list[dict] = field(default_factory=list)
+    copy_method: str = "Direct"
+    snapshots: list[dict] = field(default_factory=list)
+    mover_pods: list[dict] = field(default_factory=list)
     # Each backup CronJob's status (_cronjob), and the Jobs they own.
     etcd: dict = field(default_factory=lambda: _cronjob("15 * * * *", "2026-10-31T11:16:00Z", "2026-10-31T11:15:00Z"))
     check: dict = field(default_factory=lambda: _cronjob("30 6 * * 3", "2026-10-28T06:40:00Z", "2026-10-28T06:30:00Z"))
@@ -343,7 +348,7 @@ class Cluster:
             if self.bad_sources_json:
                 return completed(argv, {"items": "unreadable"})
             source = {"metadata": {"namespace": self.source_of[0], "name": self.source_of[1], "creationTimestamp": self.source_created},
-                      "spec": {"paused": self.source_paused}, "status": self.source_status}  # fmt: skip
+                      "spec": {"paused": self.source_paused, "restic": {"copyMethod": self.copy_method}}, "status": self.source_status}  # fmt: skip
             return completed(argv, {"items": [source] if self.source else []})
         cronjobs = {"etcd-snapshots": self.etcd, "restic-check": self.check, "restic-offsite": self.offsite}
         if argv[:2] == ["get", "cronjob"] and read == f"get cronjob {argv[2]} -n platform-backups -o json":
@@ -353,11 +358,33 @@ class Cluster:
         jobs = {"platform-backups": self.jobs, "platform-app-hosting": self.jobs, "app": self.movers}
         if argv[:2] == ["get", "jobs"] and read == f"get jobs -n {argv[3]} -o json":
             return completed(argv, {"items": jobs[argv[3]]})
+        if read in ("get volumesnapshots -n app -o json", "get pods -n app -o json"):
+            return completed(argv, {"items": self.snapshots if argv[1] == "volumesnapshots" else self.mover_pods})
+        if read == "get configmap -n kube-system -l restore.jarvis.io/namespace -o json":
+            return completed(argv, {"items": self.records})
         if read == f"get configmap {HOLD_NAME} -n kube-system -o json":
             if self.hold:
                 return completed(argv, {"data": {"repos": "ns-app/pvc-data\n"}})
             return completed(argv, "", returncode=1, stderr=self.hold_error)
         return completed(argv, "", returncode=1, stderr=f"unexpected {argv}")
+
+
+def _child(name: str, kind: str, owner: str, **status: object) -> dict:
+    """An object in namespace app that owner controls."""
+    return {"metadata": {"name": name, "ownerReferences": [{"kind": kind, "name": owner, "controller": True}]}, "status": status}
+
+
+def _record(namespace: str, command: str | None, *, form: str = "1", core: str = "refs/tags/v0.2.0") -> dict:
+    """The record of a restore of namespace that began at 09:00 on laptop."""
+    return {"metadata": {"labels": {"restore.jarvis.io/namespace": namespace}},
+            "data": {"format": form, "core": core, "started": "2026-10-31T09:00:00Z", "host": "laptop", "command": command}}  # fmt: skip
+
+
+_STOPPED = "a restore that began at 2026-10-31T09:00:00Z on laptop is running, or stopped partway: if none runs"
+# app/data synced last night, and its next sync has run since 10:59.
+_RUNS_LONG = {"lastSyncTime": "2026-10-31T01:01:00Z", "nextSyncTime": "2026-11-01T01:00:00Z", "lastSyncStartTime": "2026-10-31T10:59:00Z",
+              "latestMoverStatus": {"result": "Successful", "logs": "Restic completed in 6s"}}  # fmt: skip
+_LONG_SYNC = "app/data: a sync has run since 2026-10-31T10:59:00Z"
 
 
 def _run(root: Path, cluster: Cluster, monkeypatch: pytest.MonkeyPatch, *, kubectl=None, fetch=None, issuer=None,
@@ -686,7 +713,7 @@ _STATES = {
                                  "started, source made at 2026-10-30T11:59:00Z; latest mover no mover result yet")),
     # Its first sync passes while it runs, for up to a day; it fails once its mover failed, VolSync reports an error,
     # or a day has passed, a mover that is never admitted or placed being one that never fails.
-    "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-30T12:01:00Z"}},
+    "first-sync-in-progress": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:01:00Z"}},
                                _out(freshness="PASS backup freshness (app/data first sync in progress)")),
     # A mover that can't write its first backup retries for a while before VolSync calls it failed: each attempt so far warns.
     "first-sync-attempts-failing": ({"source_status": {"lastSyncStartTime": "2026-10-31T11:55:00Z"}, "movers": [
@@ -708,11 +735,41 @@ _STATES = {
                           "message": 'Secret "restic-data" not found'}]}},
                          _out(freshness="FAIL backup freshness: app/data: first sync running since 2026-10-31T11:00:00Z; "
                               'Synchronizing False: Secret "restic-data" not found; latest mover no mover result yet')),
-    # A paused source fails at once, synced or not; one its claim's backup: paused annotation pauses names the undo.
+    # Any sync that has run for over an hour warns, with the reason its snapshot or its mover's pod gives, if one does.
+    "sync-over-an-hour": ({"source_status": _RUNS_LONG}, _out(freshness=(
+                          f"WARN backup freshness: {_LONG_SYNC}: latest mover Successful: Restic completed in 6s"))),
+    "sync-with-no-snapshot-controller": ({"source_status": _RUNS_LONG, "copy_method": "Snapshot", "snapshots": [_child(
+                                          "volsync-data-src", "ReplicationSource", "data")]}, _out(freshness=(
+                                         f"WARN backup freshness: {_LONG_SYNC}: VolumeSnapshot volsync-data-src has no status, so no snapshot"
+                                         " controller runs"))),
+    "sync-with-a-failed-snapshot": ({"source_status": _RUNS_LONG, "copy_method": "Snapshot", "snapshots": [_child(
+                                     "volsync-data-src", "ReplicationSource", "data", error={"message": "no class for this driver"}),
+                                     _child("volsync-other-src", "ReplicationSource", "other")]}, _out(freshness=(
+                                    f"WARN backup freshness: {_LONG_SYNC}: VolumeSnapshot volsync-data-src: no class for this driver"))),
+    "sync-with-an-unplaced-mover": ({"source_status": _RUNS_LONG, "movers": [
+                                     _job("data", "volsync-src-data", "2026-10-31T10:59:00Z", kind="ReplicationSource")],
+                                     "mover_pods": [_child("volsync-src-data-x", "Job", "volsync-src-data", conditions=[
+                                         {"type": "PodScheduled", "status": "False", "message": "0/1 nodes are available"}])]},
+                                    _out(freshness=(f"WARN backup freshness: {_LONG_SYNC}: pod volsync-src-data-x can't be scheduled: 0/1"
+                                                    " nodes are available"))),
+    # An empty volume's backup stores nothing and says Successful.
+    "empty-volume": ({"source_status": {"lastSyncTime": "2026-10-31T01:01:00Z", "nextSyncTime": "2026-11-01T01:00:00Z", "latestMoverStatus": {
+                      "result": "Successful", "logs": "== Directory is empty skipping backup ==="}}}, _out(freshness=(
+                     "PASS backup freshness (app/data is empty, so its last backup stored nothing)"))),
+    # A paused source fails at once, synced or not; one its claim's backup: paused annotation pauses, with no restore's record, names the undo.
     "paused-by-its-claim": ({"source_paused": True, "claim_annotations": {"backup": "paused"}}, _out(freshness=(
                             "FAIL backup freshness: app/data: backups paused by its claim's annotation backup: paused, "
-                            f"which jarvis restore sets while it runs; once no restore runs, {_KUBECTL} annotate pvc data "
-                            "-n app backup-"))),
+                            f"and no restore's record lists it; to resume them, {_KUBECTL} annotate pvc data -n app backup-"))),
+    # A restore's record comes first, so its paused claims are never told to resume.
+    "stopped-restore": ({"source_paused": True, "claim_annotations": {"backup": "paused"}, "records": [_record("app", "--namespace app")]},
+                        _out(freshness=f"FAIL backup freshness: app: {_STOPPED}, jarvis restore --namespace app --env env-test finishes it")),
+    "stopped-restore-under-a-hold": ({"source_paused": True, "hold": True, "records": [_record("app", "--all"), _record("b", "--all")]}, _out(
+                                     freshness=(f"FAIL backup freshness: app: {_STOPPED}, jarvis restore --all --env env-test finishes it; b:"
+                                                f" {_STOPPED}, jarvis restore --all --env env-test finishes it; backup rebuild hold is present,"
+                                                " so every source is paused: run jarvis restore --all --env env-test"))),
+    "stopped-restore-of-another-core": ({"records": [_record("app", None, form="2", core="refs/tags/v9.0.0")]}, _out(
+                                        freshness=(f"FAIL backup freshness: app: {_STOPPED}, finish it with core refs/tags/v9.0.0, which wrote its"
+                                                   " record"))),
     "paused": ({"source_paused": True, "source_status": {}}, _out(freshness="FAIL backup freshness: app/data: backups paused")),
     "sources-not-json": ({"bad_sources_json": True}, _out(freshness="FAIL backup freshness: list ReplicationSources: invalid items")),
     # The hold is read first: it pauses every source, and its line says what lifts it.
