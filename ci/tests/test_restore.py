@@ -173,8 +173,8 @@ class _Model:
     def held_back(self) -> bool:
         return ("configmap", "kube-system", restore_tool.HOLD_NAME) in self.objects
 
-    def kyverno(self, namespace: str, name: str) -> None:
-        """What Kyverno makes for a claim it saw written, once nothing it made from an older one has the name."""
+    def kyverno(self, namespace: str, name: str, *, as_was: bool = False) -> None:
+        """What Kyverno makes for a claim it saw written, once nothing it made from an older one has the name; or a source it brings back, paused as it was."""
         claim = self.objects.get(("pvc", namespace, name))
         if claim is None or claim["metadata"].get("annotations", {}).get("backup") == "none":
             return
@@ -183,7 +183,7 @@ class _Model:
             self.add("secret", namespace, f"restic-{name}", metadata=made)
         if not claim["spec"].get("volumeName"):
             return
-        paused = not self.never_paused and (self.held_back() or claim["metadata"].get("annotations", {}).get("backup") == "paused")
+        paused = as_was or not self.never_paused and (self.held_back() or claim["metadata"].get("annotations", {}).get("backup") == "paused")
         source = self.objects.get(("replicationsource", namespace, name))
         if source is None:
             source = self.add("replicationsource", namespace, name, metadata=made, spec={"paused": True})
@@ -410,13 +410,15 @@ class _Model:
                 self.volsync(namespace, name)
         elif argv[0] == "annotate":
             annotations = obj["metadata"].setdefault("annotations", {})
+            before = dict(annotations)
             for arg in argv[5:]:
                 if arg.endswith("-"):
                     annotations.pop(arg[:-1], None)
                 elif not arg.startswith("--"):
                     annotations.update([arg.split("=", 1)])
                     self.managers[key] = manager
-            self.kyverno(namespace, name)
+            if annotations != before:
+                self.kyverno(namespace, name)
         elif argv[0] == "delete":
             self.delete(key)
         else:
@@ -434,7 +436,7 @@ class _Model:
                         self.bad.append(f"killed {name}'s mover, which it could have gone on with")
         elif kind == "replicationsource":
             self.held.pop(obj["metadata"]["uid"], None)
-            self.kyverno(namespace, name)
+            self.kyverno(namespace, name, as_was=obj["spec"]["paused"])
         elif kind == "pvc":
             if self.data[namespace, name] != "lost":
                 self.bad.append(f"deleted {name} with its data ({self.data[namespace, name]})")
@@ -1079,6 +1081,7 @@ def test_a_claim_whose_node_is_gone_is_made_again_as_it_was(backup: str | None, 
     assert made == [{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {
         "name": "drill", "namespace": "demo", "labels": labels, "annotations": {"note": "kept", "backup": backup or "paused"}},
         "spec": {"storageClassName": "local-path", "accessModes": ["ReadWriteOnce"]}}]  # fmt: skip
+    assert cluster.managers["pvc", "demo", "drill"] == "jarvis-restore"
     if backup:
         assert _changes(cluster) == [_suspend(True), _scale(0), "delete pvc drill -n demo --wait=true", "create PersistentVolumeClaim demo/drill",
                                      _scale(2), _suspend(False)]  # fmt: skip
@@ -1391,6 +1394,16 @@ def _kept_hold() -> _Model:
     return cluster
 
 
+def test_a_held_claim_with_no_snapshot_still_stops_restore_all() -> None:
+    """restore --all, run again, passes by a claim with no snapshot that the hold waits for, and lifts the hold over it."""
+    cluster = _kept_hold()
+    cluster.snapshots["ns-late/pvc-c"] = []
+    before = cluster.changes.copy()
+    assert cluster.run(**_ALL) == 1
+    assert cluster.out[-1].startswith("FAIL no snapshot as of its time for late/c, so nothing was changed")
+    assert _changes(cluster) == [change for change in before if "jarvis-restore-" not in change]
+
+
 def test_a_new_as_of_under_all_leaves_an_app_that_has_run_since() -> None:
     """restore --all --as-of, after a stop, rolls back an app that has run since its restore, or leaves it without a word; or --namespace can't."""
     cluster = _kept_hold()
@@ -1457,7 +1470,7 @@ def test_backup_none_set_after_the_stop_leaves_the_claim() -> None:
     cluster.want.clear()
     cluster.stop_when = ("replicationdestination", "demo", "restore-drill")
     assert cluster.run() == "stopped"
-    cluster.stop_when = None
+    cluster.stop_when, cluster.never_done = None, True
     cluster.objects["pvc", "demo", "drill"]["metadata"]["annotations"] = {"backup": "none"}
     del cluster.objects["replicationsource", "demo", "drill"]
     cluster.bad.clear()
@@ -1532,6 +1545,18 @@ def test_a_destination_deleted_under_its_restore_ends_it_at_once() -> None:
     cluster.on_tick = lambda cluster: deleted(cluster) if cluster.movers else None
     assert cluster.run() == 1
     assert cluster.out[-2:] == ["FAIL demo/drill: something deleted its ReplicationDestination as its mover ran", _STOPPED]
+
+
+def test_a_mover_that_ends_as_the_re_run_waits_is_not_run_again() -> None:
+    """A re-run gives a new id to a destination whose mover has just finished, and VolSync restores the claim a second time."""
+    cluster = _drill()
+    cluster.stop_when = ("replicationdestination", "demo", "restore-drill")
+    assert cluster.run() == "stopped"
+    cluster.stop_when = None
+    cluster.leaving["demo", "drill"] = 6  # a pod that holds the claim for longer than the mover runs
+    cluster.bad.clear()
+    assert cluster.run() == 0
+    assert (cluster.left(), [change for change in cluster.changes if "patch" in change]) == ([], [])
 
 
 def test_restore_waits_for_kyverno_to_enroll_a_new_claim() -> None:
