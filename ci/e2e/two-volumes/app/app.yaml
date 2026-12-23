@@ -1,4 +1,5 @@
-# One app on two backed-up volumes, in a namespace with a core layer, so core's backups enroll both.
+# One app on two backed-up volumes, in a namespace with a core layer, so core's backups enroll both. The second volume is
+# made by hand, of a class that provisions nothing.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -25,10 +26,23 @@ metadata:
   name: second
   namespace: e2e-two-volumes
 spec:
+  storageClassName: by-hand
   accessModes: [ReadWriteOnce]
   resources:
     requests:
       storage: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: e2e-by-hand
+spec:
+  storageClassName: by-hand
+  accessModes: [ReadWriteOnce]
+  capacity:
+    storage: 64Mi
+  hostPath:
+    path: /var/lib/e2e-by-hand
 ---
 apiVersion: apps/v1
 kind: Deployment

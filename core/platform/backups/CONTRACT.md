@@ -27,13 +27,15 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | Kyverno's admission and background controllers may manage Secrets and ReplicationSources, and read ConfigMaps (the hold), cluster-wide | [kyverno](../kyverno/CONTRACT.md) |
 | Namespaces with enrolled PVCs set `volsync.backube/privileged-movers: "true"` (local-path ignores `fsGroup`) | the namespace's own manifest |
 | `jarvis drill` runs the `restic/restic` image `etcd-snapshots.yaml` names in the env's pinned core, and finds CronJob `etcd-snapshots` | this component |
+| `jarvis restore` lists snapshots in a pod shaped as CronJob `restic-check`'s | this component |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
 | Service `restic` | a ready endpoint |
-| `jarvis verify`'s `backup freshness`: each bound PVC not `backup: none`, but one with no source in a namespace a listed feature's own checks judge | has ReplicationSource `<pvc>`, not paused and not past one more schedule interval after its `nextSyncTime`; before its first sync, a pass with a note for up to a day, a `WARN` naming the mover's logs while its attempts fail, and a `FAIL` once VolSync reports an error or the mover's retries run out. A volume in a namespace that is neither core's nor a listed app's only warns |
+| `jarvis verify`'s `backup freshness`, before any volume's | no restore's record, ConfigMap `kube-system/jarvis-restore-<namespace>`: each says when a `jarvis restore` that runs, or that stopped partway, began and on which host, and names the command that finishes it |
+| `jarvis verify`'s `backup freshness`: each bound PVC not `backup: none`, but one with no source in a namespace a listed feature's own checks judge | has ReplicationSource `<pvc>`, not paused and not past one more schedule interval after its `nextSyncTime`; before its first sync, a pass with a note for up to a day, a `WARN` naming the mover's logs while its attempts fail, and a `FAIL` once VolSync reports an error or the mover's retries run out. A sync that has run for over an hour is a `WARN`, with the reason its VolumeSnapshot or mover pod gives, and an empty volume, whose backup stores nothing, a note. A volume in a namespace that is neither core's nor a listed app's only warns |
 | `jarvis verify`'s `repository integrity check` (`restic-check`) and `backup freshness` (`etcd-snapshots`) | not suspended, the latest scheduled run succeeded or is running, and fewer than two were due since the last success, or since the start of a run still going; before the first run, a pass with a note |
 | `etcd-snapshots` | the newest k3s snapshot is in the latest restic snapshot (`jarvis drill`) |
 | `jarvis drill` | a scratch volume restored with matching checksums, and the etcd copy matching the k3s file |
@@ -41,6 +43,7 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 ## Limits
 
 - On the backup node, volumes share a host with their backups (and a disk, unless `backup_path` has its own) unless a feature copies them off-host ([features](../../feature/CONTRACT.md)).
+- A restore's record is `jarvis restore`'s own: its contents may change in any release, a core finishes only the format it writes, and Kubernetes deletes it with the namespace it names.
 - No on-demand backup command ([Back up a volume now](../../../docs/backups.md#back-up-a-volume-now)).
 - A repository that none of `restic-check`'s passwords opens (one a retired feature or app left on disk) fails it until it is removed.
 - Kyverno's admission and background controllers can read and write every Secret.

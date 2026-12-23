@@ -7,6 +7,34 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore without restoring the rest, and says what
+  each volume holds.
+
+### Changed
+
+- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags: what is back isn't restored
+  again, and the app starts once every volume is. A record in the cluster holds the plan.
+- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (one that still holds its
+  data needs `--as-of`), an unfinished Job mounts one, or a StatefulSet would delete one as it scales down.
+  `--accept-empty` works with `--namespace` too.
+- **`jarvis verify`** fails on a restore that runs or stopped partway, naming the command that finishes it, warns of a backup
+  running for over an hour, and notes an empty volume.
+- The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
+
+### Fixed
+
+- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway, a chart app's release
+  is suspended too, and the next backup holds the restored data.
+- **`--node`** finds a lost volume by its own node rule, whatever the storage driver.
+- A volume on a node kept for GPU apps can be restored.
+
+### Upgrading
+
+- Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
+  earlier one left, `restore.jarvis.io/remade` included.
+
 ## v0.13.0
 
 ### Added
