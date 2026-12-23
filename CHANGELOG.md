@@ -9,35 +9,28 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Added
 
-- **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore without restoring the rest, and says what
-  each volume holds.
+- **`jarvis restore --namespace <namespace> --give-up`** ends a stopped restore, and says what each volume holds.
 
 ### Changed
 
-- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags: what is back isn't restored
-  again, and the app starts once every volume is. A record in the cluster holds the plan, and the last run to take it over
-  goes on.
-- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (one that still holds its
-  data needs `--as-of`), an unfinished Job mounts one, or a StatefulSet would delete one as it scales down.
-  `--accept-empty` works with `--namespace` too.
-- **`jarvis verify`** fails on a restore that runs or stopped partway, naming the command that finishes it, warns of a backup
-  running for over an hour, and notes an empty volume.
+- **A `jarvis restore` that stopped partway** is finished by running it again, with no flags.
+- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time, an unfinished Job
+  mounts it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
+- **`jarvis verify`** fails on an unfinished restore, warns of a backup running for over an hour, and notes an empty volume.
 - The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
 - **A removed app's backups still open:** leave its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` when you take
-  it out of `values/apps.yaml`, and `restic-check` and the off-host copy go on reading them. To drop them, delete that file
-  and `<backup_path>/restic/ns-app-<name>`; once that's pushed, `jarvis app remove <name>` again deletes the Secret.
+  it out of `values/apps.yaml`. To drop them, delete that file and `<backup_path>/restic/ns-app-<name>`; once that's
+  pushed, `jarvis app remove <name>` again deletes the Secret.
 
 ### Fixed
 
-- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway, a chart app's release
-  is suspended too, and the first backup after it holds the restored data.
-- **`--node`** finds a lost volume by its own node rule, whatever the storage driver.
+- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway.
+- **`jarvis restore`** finds a lost volume by its own node rule, and can restore one on a node kept for GPU apps.
 - **`jarvis init --with-examples`** and `jarvis env add` write nothing when the examples can't be fetched or rendered.
 
 ### Upgrading
 
-- Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
-  earlier one left, `restore.jarvis.io/remade` included.
+- Finish any stopped `jarvis restore` before the move, as its last line says: this release can't.
 - An app removed before this release still fails `restic-check`. Put its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`
   back from Git history and render, or delete `<backup_path>/restic/ns-app-<name>` on the backup node.
 

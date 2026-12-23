@@ -31,7 +31,7 @@ Commands:
   describe [<subject> [<name>]] [--json]
                          The env from its values and cluster, judging nothing: its brief, nodes, cluster or apps
   drill                  Scratch-volume and etcd restore drill
-  restore (--namespace <ns> | --all) [--as-of <time>]
+  restore (--namespace <ns> [--give-up] | --all) [--as-of <time>]
                          Restore backed-up volumes; run again, it finishes one that stopped
   app remove <name> [--force]
                          Delete what a hosted app the env no longer lists left in the cluster
