@@ -404,8 +404,8 @@ class _Model:
             return self.write(argv, manager, yaml.safe_load(input or "") if argv[0] == "apply" else json.loads(input or ""))
         if "--raw" in argv:
             namespace, _, name = argv[2].split("/")[4:]
-            claim, uid = self.objects.get(("pvc", namespace, name)), json.loads(input or "")["preconditions"]["uid"]
-            if claim is None or claim["metadata"]["uid"] != uid:
+            claim, uid = self.objects.get(("pvc", namespace, name)), json.loads(input or "").get("preconditions", {}).get("uid")
+            if claim is None or uid and claim["metadata"]["uid"] != uid:
                 return _missing(argv) if claim is None else completed(argv, returncode=1, stderr="Error from server (Conflict): Precondition failed: UID")
             self.delete(("pvc", namespace, name))
             return completed(argv, "{}")
@@ -1039,15 +1039,17 @@ def test_mover_placement_comes_from_the_workload_or_the_node(
     assert restore_tool.mover_placement(cluster.kubectl, "demo", "pending", node) == placement
 
 
-@pytest.mark.parametrize(("node", "placed"), [
-    pytest.param("node-a", _pinned("node-a"), id="node"), pytest.param(None, _MOVER_PLACED, id="its-workload"),
+@pytest.mark.parametrize(("template", "node", "placed"), [
+    pytest.param(_PLACED, "node-a", _pinned("node-a"), id="node"), pytest.param(_PLACED, None, _MOVER_PLACED, id="its-workload"),
+    # Its volume would be made on a dedicated node, where its workload can't run.
+    pytest.param({"affinity": _MOVER_PLACED["affinity"]}, None, {"affinity": _MOVER_PLACED["affinity"]}, id="its-workload-tolerates-nothing"),
 ])  # fmt: skip
-def test_only_an_unbound_pvcs_mover_is_placed(node: str | None, placed: dict) -> None:
+def test_only_an_unbound_pvcs_mover_is_placed(template: dict, node: str | None, placed: dict) -> None:
     """An unbound PVC's mover lands off --node, or away from the workload that mounts it, in any namespace of --all; or a bound one's is moved off its volume."""
     cluster = _drill()
     for namespace in ("demo", "other"):
         cluster.claim("pending", "none", namespace=namespace, flux=None)
-        cluster.add("deployment", namespace, "waiting", spec=_mounting("deployment", _PLACED)["spec"])
+        cluster.add("deployment", namespace, "waiting", spec=_mounting("deployment", template)["spec"])
     cluster.pending.add("waiting")
     movers: dict[str, dict] = {}
     cluster.on_tick = lambda cluster: movers.update({
@@ -1631,6 +1633,19 @@ def test_a_half_restored_claim_with_no_snapshot_is_never_taken_as_it_is(scope: d
     assert (cluster.run(**scope, as_of=cluster.as_of), cluster.left()) == (0, [])
 
 
+def test_a_half_restored_claim_whose_mover_finds_no_snapshot_is_not_accepted() -> None:
+    """--accept-empty starts the app on a half-written volume once its next mover finds the snapshot forgotten."""
+    cluster = _drill()
+    cluster.stop_when = ("replicationdestination", "demo", "restore-drill")
+    assert cluster.run(as_of="2026-10-29T03:00:00Z") == "stopped"
+    cluster.stop_when, cluster.stop_before = None, _write()
+    assert cluster.run(as_of="2026-10-29T02:00:00Z") == "stopped"
+    cluster.stop_before, cluster.mover_log = None, _NO_SNAPSHOT_LOG
+    assert cluster.run(accept_empty=["demo/drill"]) == 1
+    assert cluster.out[-1].startswith("FAIL demo/drill is half restored by a stopped run, and has no snapshot as of 2026-10-29T02:00:00Z: run it again")
+    assert cluster.objects["deployment", "demo", "writer"]["spec"]["replicas"] == 0
+
+
 def test_an_accepted_claims_mover_that_was_running_is_no_half_restore() -> None:
     """A re-run takes the mover it goes on with, which finds no snapshot, for one that wrote, and refuses what --accept-empty let past."""
     cluster = _drill()
@@ -1663,6 +1678,20 @@ def test_a_node_that_comes_back_keeps_its_volume(flags: dict, again: dict, left:
     cluster.between(1)
     assert ("demo/drill: its node is back, so it is left as it is" in cluster.out, cluster.data["demo", "drill"], cluster.left()) == (
         left, "live" if left else "used", [])  # fmt: skip
+
+
+def test_a_restored_volume_whose_node_went_and_came_back_is_not_restored_again() -> None:
+    """A node that goes once a claim is back, and returns before the app started, has that claim restored a second time."""
+    cluster = _drill()
+    cluster.stop_before = _scale(2)
+    assert cluster.run() == "stopped"
+    cluster.objects["pvc", "demo", "drill"]["spec"]["volumeName"], cluster.data["demo", "drill"] = "pv-old", "lost"
+    cluster.stop_before = _pause()
+    assert cluster.run(**_NODE) == "stopped"
+    cluster.stop_before = None
+    cluster.node_returns()
+    assert cluster.run() == 0
+    assert (cluster.out[0], cluster.changes.count(_write())) == ("demo/drill: its node is back, so it is left as it is", 1)
 
 
 def test_a_node_that_comes_back_as_restore_runs_keeps_its_volume() -> None:
