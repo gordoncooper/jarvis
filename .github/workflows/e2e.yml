@@ -184,6 +184,11 @@ jobs:
         if: matrix.features == 'all' && !matrix.rebuild
         run: ci/e2e/backups app-restore
 
+      # On core alone, the leg with time for it (ci/e2e/two-volumes).
+      - name: One app's two volumes back up, and restore together
+        if: matrix.features == 'none'
+        run: ci/e2e/backups two-volumes
+
       - name: A new app pod that connects out at once waits in network-hold, and is refused
         if: matrix.features == 'all' && !matrix.rebuild
         run: ci/e2e/apps network-hold
