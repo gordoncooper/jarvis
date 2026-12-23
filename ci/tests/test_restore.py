@@ -1547,6 +1547,18 @@ def test_a_destination_deleted_under_its_restore_ends_it_at_once() -> None:
     assert cluster.out[-2:] == ["FAIL demo/drill: something deleted its ReplicationDestination as its mover ran", _STOPPED]
 
 
+def test_a_mover_that_ends_as_the_re_run_waits_is_not_run_again() -> None:
+    """A re-run gives a new id to a destination whose mover has just finished, and VolSync restores the claim a second time."""
+    cluster = _drill()
+    cluster.stop_when = ("replicationdestination", "demo", "restore-drill")
+    assert cluster.run() == "stopped"
+    cluster.stop_when = None
+    cluster.leaving["demo", "drill"] = 6  # a pod that holds the claim for longer than the mover runs
+    cluster.bad.clear()
+    assert cluster.run() == 0
+    assert (cluster.left(), [change for change in cluster.changes if "patch" in change]) == ([], [])
+
+
 def test_restore_waits_for_kyverno_to_enroll_a_new_claim() -> None:
     """restore refuses a claim made a moment ago, which Kyverno is about to give its Secret and source: the drill's own is."""
     cluster = _drill()

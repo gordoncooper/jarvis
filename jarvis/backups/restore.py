@@ -878,6 +878,8 @@ class _Restore:
             self._save(record)
             _line(f"PASS {where}: backup: none, nothing to restore")
             return
+        # Read again: a new id on a destination whose mover has finished since would run another.
+        going = going and _get(self.kubectl, "replicationdestination", f"restore-{name}", namespace)
         logs = _result(going) or self._write(record, name, going)
         if _NO_SNAPSHOT in logs:
             entry["state"] = "untouched"
