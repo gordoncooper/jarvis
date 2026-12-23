@@ -247,7 +247,7 @@ kubectl wait --for=delete namespace/e2e-two-volumes --timeout=5m
 }
 
 step_etcd() {
-# k3s snapshots every 12 h; the drill needs a copy now.
+# This k3s takes no snapshot on a schedule (ci/e2e/cluster), as one made just before the drill would fail it.
 backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
 # The save subcommand does not read the server's flags; give it the same snapshot dir.
 node="k3d-${E2E_ENV}-server-0"
