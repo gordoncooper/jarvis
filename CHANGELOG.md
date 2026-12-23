@@ -38,6 +38,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - Finish any `jarvis restore` that stopped partway before the move, as its last line says. This release reads nothing an
   earlier one left, `restore.jarvis.io/remade` included.
+- An app removed before this release still fails `restic-check`. Put its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`
+  back from Git history and render, or delete `<backup_path>/restic/ns-app-<name>` on the backup node.
 
 ## v0.13.0
 
