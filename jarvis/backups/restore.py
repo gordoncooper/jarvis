@@ -71,8 +71,11 @@ _FLUX = {"kustomization": "kustomize.toolkit.fluxcd.io", "helmrelease": "helm.to
 _WORKLOADS = {"deployment": "apps_Deployment", "statefulset": "apps_StatefulSet", "cronjob": "batch_CronJob"}
 # No CPU limit: an app's namespace gives the mover its LimitRange's, which the app's quota has room for.
 MOVER_RESOURCES = {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"memory": "256Mi"}}
+# What a mover takes of a placement.
+_MOVER = {"affinity": "moverAffinity", "tolerations": "moverTolerations"}
 _SNAPSHOTS_POD = "jarvis-restore-snapshots"
 _BACKUP_NAMESPACE = "platform-backups"
+_MADE_AGAIN = "made again, empty"
 # Run in restic-check's pod, which can open every repository.
 _LIST_SNAPSHOTS = """
 set -eu
@@ -187,8 +190,7 @@ def destination_body(namespace: str, claim: dict, as_of: str, manual: str, place
                 "restoreAsOf": as_of,
                 "moverResources": MOVER_RESOURCES,
                 **({"cacheStorageClassName": storage_class} if storage_class else {}),
-                **{key: placed[field] for key, field in (("moverAffinity", "affinity"), ("moverTolerations", "tolerations"))
-                   if placed.get(field)},
+                **{key: placed[field] for field, key in _MOVER.items() if placed.get(field)},
             },
         },
     }  # fmt: skip
@@ -415,6 +417,7 @@ class _Record:
     node: str | None = None
     # What restore --all began, and the repositories it was told to retire.
     every: bool = False
+    given_up: bool = False
     retired: list[str] = field(default_factory=list)
     # "deployment/<name>" and "statefulset/<name>" with their replicas, CronJobs, and [kind, namespace, name] of each Flux object.
     replicas: dict[str, int] = field(default_factory=dict)
@@ -433,10 +436,14 @@ class _Record:
         return cls(namespace, meta=meta, origin=record_origin(body), **json.loads(data["plan"]))
 
     def plan(self) -> str:
-        return json.dumps({key: getattr(self, key) for key in ("claims", "node", "every", "retired", "replicas", "cronjobs", "flux")})
+        return json.dumps({key: getattr(self, key) for key in ("claims", "node", "every", "given_up", "retired", "replicas", "cronjobs", "flux")})
 
     def todo(self) -> list[str]:
         return [name for name, entry in sorted(self.claims.items()) if not entry["done"]]
+
+    def started(self) -> bool:
+        """Whether the app may have run on every claim since its restore."""
+        return all(entry["started"] for entry in self.claims.values())
 
     def as_of(self, name: str) -> str:
         """A claim whose node is gone has none of its own: every backup before the record is good."""
@@ -481,16 +488,15 @@ class _Restore:
                 return waiting
             self.sleep(min(_POLL_SECONDS, max(0.0, deadline - self.monotonic())))
 
-    def _find(self, namespace: str | None) -> dict[str, dict]:
+    def _find(self) -> dict[str, dict]:
         """The records there are, by namespace."""
         body = _load(self.kubectl(LIST_RECORDS), "list restore records")
-        found = {str(item["metadata"]["labels"][RECORD_LABEL]): item for item in body.get("items") or []}
-        return {name: item for name, item in found.items() if namespace in (None, name)}
+        return {str(item["metadata"]["labels"][RECORD_LABEL]): item for item in body.get("items") or []}
 
     def say_unfinished(self) -> None:
         """The one line of a stop, where a record of this run is still there for the same command to finish."""
         try:
-            left = bool(self.at) and any(item["data"].get("run") == self.id for item in self._find(None).values())
+            left = bool(self.at) and any(item["data"].get("run") == self.id for item in self._find().values())
         except Fail:
             left = True
         if left:
@@ -501,28 +507,35 @@ class _Restore:
 
     def _own(self) -> None:
         """Whoever took a record last owns it: a run that lost one of its records ends."""
-        found = self._find(None)
+        found = self._find()
         for namespace in self.records:
-            if (found.get(namespace) or {}).get("data", {}).get("run") != self.id:
+            if namespace not in found:
+                raise Fail(f"{namespace}: this restore's record is gone, with its namespace or as another run finished it, so this one"
+                           " changes nothing more")
+            if found[namespace]["data"].get("run") != self.id:
                 raise self._took_over(namespace)
 
-    def _change(self, args: list[str], what: str, *, input: str | None = None, gone: str = "") -> bool:
-        """One change to the cluster, made only while this run still owns each of its records; False once what gone names is no more."""
+    def _change(self, args: list[str], what: str, *, input: str | None = None, gone: str = "") -> CompletedProcess[str] | None:
+        """One change to the cluster, made only while this run still owns each of its records; None once what gone names is no more."""
         self._own()
         proc = self.kubectl(args, input=input)
         if gone and not_found(proc):
             _line(f"{gone} is gone since, so it is left out")
-            return False
+            return None
         _ok(proc, what)
-        return True
+        return proc
 
-    def _suspend(self, kind: str, namespace: str, name: str, state: bool) -> bool:
-        """Suspend or resume a CronJob, Kustomization or HelmRelease; False if it is gone."""
+    def _pause(self, namespace: str, name: str) -> None:
+        self._change(["annotate", "pvc", name, "-n", namespace, "backup=paused", "--overwrite", f"--field-manager={FIELD_MANAGER}"],
+                     f"pause {namespace}/{name}")
+
+    def _suspend(self, kind: str, namespace: str, name: str, state: bool) -> CompletedProcess[str] | None:
+        """Suspend or resume a CronJob, Kustomization or HelmRelease; None if it is gone."""
         manager = [f"--field-manager={FIELD_MANAGER}"] if state else []
         return self._change(["patch", kind, name, "-n", namespace, "--type", "merge", "-p", json.dumps({"spec": {"suspend": state}}), *manager],
                             f"{'suspend' if state else 'resume'} {kind} {namespace}/{name}", gone=f"{kind} {namespace}/{name}")
 
-    def _scale(self, namespace: str, workload: str, replicas: int) -> bool:
+    def _scale(self, namespace: str, workload: str, replicas: int) -> CompletedProcess[str] | None:
         kind, _, name = workload.partition("/")
         return self._change(["scale", kind, name, "-n", namespace, f"--replicas={replicas}"], f"scale {kind} {namespace}/{name}",
                             gone=f"{kind} {namespace}/{name}")
@@ -550,7 +563,9 @@ class _Restore:
     def _take(self, record: _Record) -> None:
         """Own a record from here on: the last run to take one does."""
         if record.meta:
-            _line(f"{record.namespace}: going on with the restore that {record.origin}")
+            rest = ("" if record.todo() else ": it was given up, so this run only ends it" if record.given_up
+                    else ": every claim is back, so this run only finishes it")  # fmt: skip
+            _line(f"{record.namespace}: going on with the restore that {record.origin}{rest}")
         self._save(record)
 
     def _delete_record(self, record: _Record) -> None:
@@ -649,19 +664,25 @@ class _Restore:
                 # As VolSync's mover picks: a snapshot of /data, to the second.
                 found[repository] = [datetime.fromisoformat(item["time"]).replace(microsecond=0)
                                      for item in json.loads(taken) if "/data" in item.get("paths", [])]  # fmt: skip
+        if unread := sorted(set(repositories) - set(found)):
+            raise Fail(f"list snapshots: no answer for {', '.join(unread)}")
         return found
 
-    def _check_snapshots(self, claims: list[tuple[_Record, str]], unclaimed: list[str]) -> None:
-        """Refuse before any app stops where a claim has no snapshot as of its time, naming under --all every one."""
-        repositories = {f"ns-{record.namespace}/pvc-{name}": (record, name) for record, name in claims if not record.claims[name]["acceptEmpty"]}
-        if not repositories:
-            return
-        taken = self._snapshots(list(repositories))
+    def _check_snapshots(self, records: dict[str, _Record], fresh: dict[tuple[str, str], bool], unclaimed: list[str]) -> None:
+        """Refuse before any app stops where a claim has no snapshot as of its time, naming under --all every one, or pass it by where fresh says so."""
+        asked = {f"ns-{namespace}/pvc-{name}": (namespace, name) for namespace, name in fresh
+                 if not records[namespace].claims[name]["acceptEmpty"]}  # fmt: skip
+        taken = self._snapshots(list(asked)) if asked else {}
         none = {}
-        for repository, (record, name) in repositories.items():
-            as_of = record.claims[name]["asOf"]
-            if not any(as_of is None or stamp <= datetime.fromisoformat(as_of) for stamp in taken.get(repository, [])):
-                none[f"{record.namespace}/{name}"] = _no_snapshot(record.namespace, name, as_of or self.started, taken.get(repository, []))
+        for repository, (namespace, name) in asked.items():
+            entry = records[namespace].claims[name]
+            if any(entry["asOf"] is None or stamp <= datetime.fromisoformat(entry["asOf"]) for stamp in taken[repository]):
+                continue
+            if fresh[namespace, name]:
+                entry["done"] = True
+                _line(f"{namespace}/{name} came since that restore began, and has no snapshot as of {entry['asOf'] or self.started}: left as it is")
+            else:
+                none[f"{namespace}/{name}"] = _no_snapshot(namespace, name, entry["asOf"] or self.started, taken[repository])
         if none and not self.every:
             raise Fail("; ".join(none.values()))
         if none:
@@ -679,12 +700,14 @@ class _Restore:
         record.replicas = {workload: replicas for workload, replicas in record.replicas.items() if self._scale(record.namespace, workload, 0)}
 
     def _start(self, record: _Record, *, flux: bool = True) -> None:
-        """Start what the record lists as it was; from then on it is no later run's to start."""
+        """Start what the record lists as it was; from then on it is no later run's to start, nor its claims' to restore."""
         for workload, replicas in record.replicas.items():
             self._scale(record.namespace, workload, replicas)
         for name in record.cronjobs:
             self._suspend("cronjob", record.namespace, name, False)
         record.replicas, record.cronjobs = {}, []
+        for entry in record.claims.values():
+            entry["started"] = True
         if flux:
             for kind, namespace, name in record.flux:
                 self._suspend(kind, namespace, name, False)
@@ -694,11 +717,16 @@ class _Restore:
     def _resume_backups(self, record: _Record) -> None:
         for name, entry in record.claims.items():
             claim = _get(self.kubectl, "pvc", name, record.namespace) if entry["backedUp"] else None
-            if claim and _annotation(claim) == "paused":
-                # A paused source has taken its snapshot already, of the volume as it was: Kyverno's next one takes its own.
-                self._change(["delete", "replicationsource", name, "-n", record.namespace, "--wait=true", "--ignore-not-found=true"],
-                             f"delete replicationsource {record.namespace}/{name}")
-                self._change(["annotate", "pvc", name, "-n", record.namespace, "backup-"], f"resume {record.namespace}/{name}")
+            source = _get(self.kubectl, "replicationsource", name, record.namespace) if claim else None
+            if claim is None or _annotation(claim) != "paused" and (source is None or source["spec"].get("paused") is not True):
+                continue
+            if _annotation(claim) != "paused":
+                # Paused by a hold that has gone: Kyverno looks again only once the claim changes.
+                self._pause(record.namespace, name)
+            # A paused source has taken its snapshot already, of the volume as it was: Kyverno's next one takes its own.
+            self._change(["delete", "replicationsource", name, "-n", record.namespace, "--wait=true", "--ignore-not-found=true"],
+                         f"delete replicationsource {record.namespace}/{name}")
+            self._change(["annotate", "pvc", name, "-n", record.namespace, "backup-"], f"resume {record.namespace}/{name}")
 
     def _finish(self, records: list[_Record], *, keep: bool = False) -> None:
         """Delete each record once its claims back up again; one that doesn't holds up no other."""
@@ -754,14 +782,26 @@ class _Restore:
         """What an app needs before it starts: no mover left on any of its claims, and every claim there."""
         for name in record.claims:
             self._clear(record.namespace, name)
-            if _get(self.kubectl, "pvc", name, record.namespace) is None:
+            if record.given_up and _get(self.kubectl, "pvc", name, record.namespace) is None:
                 self._make(record, name)
 
-    def _ours(self, record: _Record, name: str, destination: dict) -> bool:
-        """Whether a stopped run of this restore made a destination, for the same as-of: its mover still writes, or is done."""
-        meta = destination["metadata"]
-        return (not meta.get("deletionTimestamp") and meta["creationTimestamp"] >= record.meta["creationTimestamp"]
-                and destination["spec"]["restic"].get("restoreAsOf") == record.as_of(name))
+    def _ours(self, record: _Record, claim: dict, destination: dict) -> bool:
+        """Whether a stopped run of this restore made a destination, for this claim and the same as-of and node: its mover still writes,
+        or is done."""
+        name, meta, restic = claim["metadata"]["name"], destination["metadata"], destination["spec"]["restic"]
+        placed = self.placements.get((record.namespace, name))
+        return (not meta.get("deletionTimestamp")
+                and meta["creationTimestamp"] >= max(record.meta["creationTimestamp"], claim["metadata"]["creationTimestamp"])
+                and restic.get("restoreAsOf") == record.as_of(name)
+                and (placed is None or all(restic.get(key) == placed.get(field) for field, key in _MOVER.items())))
+
+    def _note_written(self, record: _Record, name: str, destination: dict) -> None:
+        """Say in the record what a claim holds by a destination about to go: a mover may have written, unless it said it wrote nothing."""
+        logs = _result(destination)
+        if not logs:
+            record.claims[name]["state"] = "half restored"
+        elif _NO_SNAPSHOT not in logs and destination["metadata"]["creationTimestamp"] >= record.meta["creationTimestamp"]:
+            record.claims[name]["state"] = "restored"
 
     def _in_use(self, record: _Record, name: str, going: bool) -> str:
         """What a claim waits on before its restore writes: its backups' pause, and every pod but the mover it goes on with."""
@@ -803,23 +843,27 @@ class _Restore:
         claim = copy.deepcopy(entry["claim"])
         if entry["backedUp"]:
             claim["metadata"].setdefault("annotations", {})["backup"] = "paused"
-        self._change(["create", f"--field-manager={FIELD_MANAGER}", "-f", "-"], f"create pvc {namespace}/{name}", input=json.dumps(claim))
+        what = f"create pvc {namespace}/{name}"
+        made = self._change(["create", f"--field-manager={FIELD_MANAGER}", "-o", "json", "-f", "-"], what, input=json.dumps(claim))
+        entry |= {"uid": _load(made, what)["metadata"]["uid"], "state": _MADE_AGAIN} if made else {}
 
     def _restore_claim(self, record: _Record, name: str) -> None:
         """Put one claim's data back, made again first when it is missing or its node is gone, and mark it done."""
         namespace, entry, where = record.namespace, record.claims[name], f"{record.namespace}/{name}"
         claim = _get(self.kubectl, "pvc", name, namespace)
-        lost = claim is not None and (namespace, name) in self.gone
-        going = _get(self.kubectl, "replicationdestination", f"restore-{name}", namespace) if entry["backedUp"] else None
-        if going and (claim is None or lost or not self._ours(record, name, going)):
-            entry["state"] = "half restored"
+        # Only the claim this run checked is deleted, not one made since.
+        lost = claim is not None and (namespace, name) in self.gone and claim["metadata"]["uid"] == entry["uid"]
+        if claim is not None:
+            entry["uid"] = claim["metadata"]["uid"]
+        going = _get(self.kubectl, "replicationdestination", f"restore-{name}", namespace)
+        if going and (claim is None or lost or not entry["backedUp"] or not self._ours(record, claim, going)):
+            self._note_written(record, name, going)
             self._save(record)
             self._clear(namespace, name)
             going = None
         if claim is not None and entry["backedUp"]:
             _line(f"pause {where}")
-            self._change(["annotate", "pvc", name, "-n", namespace, "backup=paused", "--overwrite", f"--field-manager={FIELD_MANAGER}"],
-                         f"pause {where}")
+            self._pause(namespace, name)
         if entry["backedUp"] and (claim is None or not claim["spec"].get("volumeName")) and (namespace, name) not in self.placements:
             raise Fail(f"{where}: was bound when selected and is unbound now")
         self._wait_unused(record, name, going=going is not None)
@@ -832,7 +876,7 @@ class _Restore:
         if not entry["backedUp"]:
             entry["done"] = True
             self._save(record)
-            _line(f"PASS remake {where}: backup: none, nothing to restore")
+            _line(f"PASS {where}: backup: none, nothing to restore")
             return
         logs = _result(going) or self._write(record, name, going)
         if _NO_SNAPSHOT in logs:
@@ -844,7 +888,8 @@ class _Restore:
             self.accepted += 1
         elif _COMPLETED in logs:
             entry["state"] = "restored"
-            said = f"PASS restore {where}: {[line.strip() for line in logs.split(_COMPLETED)[0].splitlines() if line.strip()][-1]}"
+            lines = [line.strip() for line in logs.split(_COMPLETED)[0].splitlines() if line.strip()]
+            said = f"PASS restore {where}: {lines[-1] if lines else 'done'}"
             self.restored += 1
         else:
             # An empty log is what VolSync stores when it cannot read the mover pod.
@@ -867,9 +912,10 @@ class _Restore:
         found: list[dict | None] = [None]
 
         def left() -> str:
+            self._own()
             found[0] = _get(self.kubectl, "replicationdestination", f"restore-{name}", namespace)
             if found[0] is None:
-                self._own()
+                raise Fail(f"{namespace}/{name}: something deleted its ReplicationDestination as its mover ran")
             return "" if _finished(found[0], manual) else volsync_status(found[0])
 
         if waiting := self._wait(left, self.restore_budget_s):
@@ -905,30 +951,61 @@ class _Restore:
         self._change(["delete", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "--wait=true", "--ignore-not-found=true"], "delete rebuild hold")
         _line("HOLD lifted")
 
-    def _entry(self, claim: dict, as_of: str | None) -> dict:
-        return {"claim": _claim_again(claim), "uid": claim["metadata"]["uid"], "asOf": as_of, "backedUp": eligible(claim),
-                "acceptEmpty": False, "done": False, "state": "untouched"}  # fmt: skip
+    @staticmethod
+    def _seen(claim: dict) -> dict:
+        """What a record keeps of a claim as it is."""
+        return {"claim": _claim_again(claim), "uid": claim["metadata"]["uid"], "backedUp": eligible(claim)}
+
+    def _update(self, record: _Record, claims: list[dict], lost: dict[tuple[str, str], str], as_of: str | None) -> set[str]:
+        """Bring a stopped restore's record to the claims as they are now, and to a new --as-of; return each it takes that for."""
+        live, fresh = {_key(claim): claim for claim in claims}, set()
+        for name, entry in list(record.claims.items()):
+            where, claim = f"{record.namespace}/{name}", live.get((record.namespace, name))
+            other = claim is None or claim["metadata"]["uid"] != entry["uid"]
+            if entry["done"] and not record.given_up and (other or (record.namespace, name) in lost):
+                if entry["started"]:
+                    # Its app has run on it since: whatever it is now, this restore has done its part.
+                    del record.claims[name]
+                    if claim is None:
+                        _line(f"{where} is gone since its restore, so it is left out")
+                    continue
+                # What was restored went with it.
+                entry |= {"done": False, "state": "untouched"}
+            if claim is not None:
+                entry |= self._seen(claim) | ({"state": _MADE_AGAIN} if other else {})
+            if as_of and not record.given_up and entry["backedUp"] and entry["asOf"] != as_of:
+                if entry["started"] and self.every:
+                    _line(f"{where}: its app has run since its restore, so --all leaves it: jarvis restore --namespace {record.namespace} --as-of"
+                          f" {as_of} restores it anew")  # fmt: skip
+                    continue
+                entry |= {"asOf": as_of, "done": False, "started": False}
+                fresh.add(name)
+        return fresh
 
     def _plan(
         self, found: dict[str, _Record], claims: list[dict], *, namespace: str | None, node: str | None, as_of: str | None
-    ) -> list[tuple[_Record, str]]:
-        """Add to the records every claim this run restores that none lists yet; return each whose snapshots are still to check."""
-        fresh: list[tuple[_Record, str]] = []
-        for record in found.values():
-            # A new --as-of can right a wrong one while the app is stopped, so it takes the done claims too.
-            if as_of and record.todo() and any(entry["asOf"] != as_of for entry in record.claims.values() if entry["backedUp"]):
-                for name, entry in record.claims.items():
-                    if entry["backedUp"]:
-                        entry |= {"asOf": as_of, "done": False}
-                        fresh.append((record, name))
+    ) -> dict[tuple[str, str], bool]:
+        """Bring the records up to date, and add every claim this run restores that none lists yet. Returns each claim whose snapshots are
+        still to check, and whether it is passed by where it has none: it came since a stopped restore began, and no hold waits for it."""
         lost = stranded(self.kubectl, claims)
+        resumed, listed = bool(found), {(where, name) for where, record in found.items() for name in record.claims}
+        # With every claim done and no hold, a stopped --all was ending: whatever no record lists, it had finished.
+        ending = self.every and self.hold is None and any(record.every for record in found.values()) and not any(record.todo() for record in found.values())
+        finished = [record for record in found.values() if record.started()]
+        fresh: dict[tuple[str, str], bool] = {}
+        for where, record in found.items():
+            fresh |= dict.fromkeys(((where, name) for name in self._update(record, claims, lost, as_of)), False)
         kept = []
         for claim in sorted(claims, key=_key):
             key = where, name = _key(claim)
             record = found.get(where)
             if record is None or name not in record.claims:
-                # A stopped --namespace run is finished as it began, and --node leaves a claim that needs no node.
-                if namespace and record and record.meta or not eligible(claim) and key not in lost:
+                # A stopped --namespace run is finished as it began, but for a lost claim --node is for.
+                begun = namespace and record and record.meta and not (node and key in lost)
+                if ending or begun or not eligible(claim) and key not in lost:
+                    if key in listed:
+                        _line(f"{where}/{name}: its app has run since its restore, so this run leaves it as it is now"
+                              + (f", with no node for its volume: {lost[key]}" if key in lost else ""))  # fmt: skip
                     continue
                 if namespace and node and key not in lost and claim["spec"].get("volumeName"):
                     kept.append(f"{where}/{name}")
@@ -936,16 +1013,20 @@ class _Restore:
                 record = found.setdefault(where, _Record(where))
                 # A lost claim was made before every backup: its time is the record's own, or now in a record already there.
                 own = (self.started if record.meta else None) if key in lost else restore_as_of(claim["metadata"]["creationTimestamp"])
-                record.claims[name] = self._entry(claim, as_of or own)
+                record.claims[name] = {**self._seen(claim), "asOf": as_of or own, "acceptEmpty": False, "done": False, "started": False,
+                                       "state": "untouched"}  # fmt: skip
                 if eligible(claim):
-                    fresh.append((record, name))
-            if key in lost and not record.claims[name]["done"] and record.claims[name]["uid"] == claim["metadata"]["uid"]:
+                    fresh[key] = resumed and f"ns-{where}/pvc-{name}" not in (self.hold or [])
+            if key in lost and not record.claims[name]["done"]:
                 self.gone[key] = lost[key]
+        for record in finished:
+            # Restored anew by itself, it is no longer part of the --all that finished it.
+            record.every = record.every and not record.todo()
         if kept:
             _line(f"left as they are, on a node still there: {', '.join(kept)}")
         return fresh
 
-    def _check(self, records: dict[str, _Record], claims: list[dict], fresh: list[tuple[_Record, str]], unclaimed: list[str]) -> None:
+    def _check(self, records: dict[str, _Record], claims: list[dict], fresh: dict[tuple[str, str], bool], unclaimed: list[str]) -> None:
         """Refuse whatever would stop this restore partway, before it changes anything."""
         live = {_key(claim): claim for claim in claims}
         for (namespace, name), rule in sorted(self.gone.items()):
@@ -953,6 +1034,7 @@ class _Restore:
                 then = ("and restore it there" if records[namespace].claims[name]["backedUp"]
                         else "(backup: none, so it binds where its pod next runs)")  # fmt: skip
                 raise Fail(f"{namespace}/{name}: no node matches this volume's rule: {rule}; pass --node <node> to make the claim again {then}")
+        self._check_snapshots(records, fresh, unclaimed)
         for namespace, record in sorted(records.items()):
             if not (todo := record.todo()):
                 continue
@@ -965,10 +1047,9 @@ class _Restore:
                     self.placements[key] = mover_placement(self.kubectl, namespace, name, record.node)
             if waiting := self._wait(lambda record=record: self._unenrolled(record), self.pause_budget_s):
                 raise Fail(waiting)
-        self._check_snapshots(fresh, unclaimed)
 
     def run(self, *, namespace: str | None, as_of: str | None, retire: set[str], accept_empty: set[str], node: str | None) -> None:
-        everywhere = self._find(None)
+        everywhere = self._find()
         found = {name: _Record.read(body) for name, body in everywhere.items() if namespace in (None, name)}
         claims = [claim for claim in _items(self.kubectl, "pvc", namespace) if not movers_own(claim)]
         self.hold = hold = _hold_repos(self.kubectl)
@@ -980,8 +1061,7 @@ class _Restore:
         for repository in sorted(retire) if hold is not None or not found else ():
             if repository not in (hold or []) or parse_repo(repository) is None or parse_repo(repository) in present:
                 raise Fail(f"retired repository is not missing from the hold: {repository}")
-        finishing = bool(found) and hold is None and not any(record.todo() for record in found.values())
-        fresh = self._plan(found, [] if finishing else claims, namespace=namespace, node=node, as_of=as_of)
+        fresh = self._plan(found, claims, namespace=namespace, node=node, as_of=as_of)
         if not found and (hold is None or namespace):
             if namespace:
                 raise Fail("no PVC to restore" + (": --node takes only an unbound one or one whose node is gone" if claims and node else ""))
@@ -989,7 +1069,8 @@ class _Restore:
             _line("nothing to restore: no rebuild hold and no PVC")
             return
         for where, record in found.items():
-            record.node = node or record.node
+            # The node a stopped run was given can be gone too.
+            record.node = node or (None if record.node and not_found(self.kubectl(["get", "node", record.node, "-o", "name"])) else record.node)
             record.every = self.every or record.every
             record.retired = sorted({*record.retired, *retire})
             for name, entry in record.claims.items():
@@ -997,59 +1078,57 @@ class _Restore:
         self._check(found, claims, fresh, [repository for repository in hold or [] if parse_repo(repository) not in present])
         if node and not self.placements and not self.gone:
             _line(f"node {node}: no PVC needed it")
+        self._go([record for _, record in sorted(found.items())], keep=self._waited_for(everywhere, namespace), retire=retire)
+
+    def _waited_for(self, everywhere: dict[str, dict], namespace: str | None) -> bool:
+        """Whether a stopped --all has other namespaces to finish: this one's record then keeps it from restoring here again."""
+        others = [_Record.read(body) for where, body in everywhere.items() if namespace not in (None, where) and not other_format(body)]
+        return any(record.every and not record.started() for record in others)
+
+    def _go(self, records: list[_Record], *, keep: bool, retire: set[str]) -> None:
+        """Restore what each record has left to restore, and end it."""
         # Every record before the first change: a stopped --all then knows what it finished and what it never reached.
-        records = [record for _, record in sorted(found.items())]
         for record in records:
             self._take(record)
-        # An --all still has other namespaces to do: this one's record keeps it from restoring here again.
-        keep = namespace is not None and records[0].every and len(everywhere) > 1
         for record in records:
-            where = self.at = record.namespace
+            self.at = record.namespace
             if todo := record.todo():
                 self._stop(record)
                 for name in todo:
                     self._restore_claim(record, name)
-            else:
-                _line(f"{where}: every claim was back already"
-                      + ("" if keep or hold is not None else ": this run only finishes, and the next restores anew"))
             self._settle(record)
-            if hold is None:
+            if self.hold is None:
                 self._resume_backups(record)
             # A resumed Kustomization applies its claims again, and Kyverno would pause their sources by a hold about to go.
-            self._start(record, flux=not (hold is not None and self.every))
-        if hold is not None and not self.every:
+            self._start(record, flux=not (self.hold is not None and self.every))
+            for name, entry in sorted(record.claims.items()) if record.given_up else ():
+                _line(f"LEFT {record.namespace}/{name}: {entry['state']}")
+        if self.hold is not None and not self.every:
             _line("HOLD still set; backup=paused remains until jarvis restore --all lifts it")
             return
-        if hold is not None:
-            self._lift(hold, {name for record in records for name in record.retired} | retire)
+        if self.hold is not None:
+            self._lift(self.hold, {name for record in records for name in record.retired} | retire)
             for record in records:
                 self._resume_backups(record)
                 self._start(record)
         self._finish(records, keep=keep)
+        if keep:
+            _line(f"{records[0].namespace}: its record stays until jarvis restore --all has finished the other namespaces")
 
     def give_up(self, namespace: str) -> None:
         """End a stopped restore without restoring the rest: no mover left, every claim there, the app started."""
-        everywhere = self._find(None)
+        everywhere = self._find()
         if namespace not in everywhere:
             raise Fail(f"{namespace}: no stopped restore to give up")
         record = _Record.read(everywhere[namespace])
         self.hold = _hold_repos(self.kubectl)
+        record.given_up = True
+        self._update(record, _items(self.kubectl, "pvc", namespace), {}, None)
         for name in record.todo():
             if going := _get(self.kubectl, "replicationdestination", f"restore-{name}", namespace):
-                logs = _result(going) if self._ours(record, name, going) else ""
-                record.claims[name]["state"] = "untouched" if _NO_SNAPSHOT in logs else "restored" if logs else "half restored"
+                self._note_written(record, name, going)
             record.claims[name]["done"] = True
-        self._take(record)
-        self._settle(record)
-        if self.hold is None:
-            self._resume_backups(record)
-        self._start(record)
-        for name, entry in sorted(record.claims.items()):
-            claim = _get(self.kubectl, "pvc", name, namespace) or {"metadata": {}}
-            made = entry["state"] == "untouched" and claim["metadata"].get("uid") != entry["uid"]
-            _line(f"LEFT {namespace}/{name}: {'made again, empty' if made else entry['state']}")
-        if self.hold is None:
-            self._finish([record], keep=record.every and len(everywhere) > 1)
+        self._go([record], keep=self._waited_for(everywhere, namespace), retire=set())
 
 
 def run(

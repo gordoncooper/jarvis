@@ -15,14 +15,15 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags. The app
-  stops once, and starts once every volume is back; no finished volume is restored again.
+- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags: what is back isn't restored
+  again, and the app starts once every volume is.
 - **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (pass `--as-of` if it
   still holds its data), an unfinished Job mounts it, or scaling down would delete it. `--accept-empty` works with
   `--namespace`.
-- **`jarvis verify`** fails on an unfinished restore, warns of a backup running for over an hour, and notes an empty volume.
+- **`jarvis verify`** fails on a restore that runs or stopped partway, warns of a backup running for over an hour, and
+  notes an empty volume.
 - **A backup's mover** may use a whole CPU, and no longer counts against the app's `resources`.
-- The `PASS restore` line ends with restic's own line, in place of `snapshot <id>`.
+- The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
 
 ### Fixed
 
