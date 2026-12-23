@@ -66,4 +66,5 @@ What neither the grants nor admission hold: [GRANTS.md](GRANTS.md#limits).
 ## Turn it off
 
 1. [Turn off](../../../docs/add-a-hosted-app.md#turn-it-off) each app.
-2. Take `app-hosting` out of `features`, render, commit and push. Its objects prune but the App CRD, whose deletion deletes every App. Once `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get apps.hosting.jarvis.io -A` lists none, `delete crd apps.hosting.jarvis.io` the same way.
+2. Delete each removed app's kept credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` (Git history keeps it), render, commit and push. Then run `jarvis app remove <name>` again, which deletes its Secret.
+3. Take `app-hosting` out of `features`, render, commit and push. Its objects prune but the App CRD, whose deletion deletes every App. Once `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get apps.hosting.jarvis.io -A` lists none, `delete crd apps.hosting.jarvis.io` the same way.

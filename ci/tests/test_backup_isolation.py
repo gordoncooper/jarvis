@@ -72,7 +72,9 @@ def test_registration_needs_backups_on_and_a_sealed_credential(tmp_path: Path, b
     if not backups:
         values.write_text(values.read_text(encoding="utf-8").replace("  notes:\n", "  notes:\n    backups: false\n"), encoding="utf-8")
     if not sealed:
-        shutil.rmtree(env_dir / "secrets" / APP)
+        # Another secret of the app's is still sealed there.
+        credential = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+        credential.rename(credential.with_name("api-key.sops.yaml"))
     render_switches(env_dir, tmp_path)
     docs = _built(tmp_path)
     assert _naming(docs, CREDENTIAL) == set()

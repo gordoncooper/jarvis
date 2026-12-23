@@ -24,8 +24,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   running for over an hour, and notes an empty volume.
 - The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
 - **A removed app's backups still open:** leave its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` when you take
-  it out of `values/apps.yaml`. `restic-check` and the off-host copy go on reading them, and listing the app again opens
-  them. To drop them, delete that file and `<backup_path>/restic/ns-app-<name>`.
+  it out of `values/apps.yaml`, and `restic-check` and the off-host copy go on reading them. To drop them, delete that file
+  and `<backup_path>/restic/ns-app-<name>`; once that's pushed, `jarvis app remove <name>` again deletes the Secret.
 
 ### Fixed
 
