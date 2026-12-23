@@ -25,6 +25,7 @@ import os
 import shlex
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -228,6 +229,14 @@ def _refuse_missing_tools(command: str, spec: scaffold.EnvSpec) -> bool:
     return bool(missing)
 
 
+def _render_first(spec: scaffold.EnvSpec) -> None:
+    """Render the env once in a scratch folder: what stops a render (the examples' repository or a chart out of reach) stops here, before the first write."""
+    from jarvis.render import env as _render
+
+    with tempfile.TemporaryDirectory(prefix="jarvis-init-") as scratch:
+        _render.render_env(scaffold.write_env(Path(scratch), spec), Path(scratch))
+
+
 def run_init(argv: list[str], core: tuple[str, str]) -> int:
     args = parser("init").parse_args(argv)
     instance = Path(args.dir).expanduser().resolve()
@@ -242,6 +251,7 @@ def run_init(argv: list[str], core: tuple[str, str]) -> int:
     if _refuse_missing_tools("init", spec):
         return 4
     _refuse_shared_keys(instance, spec, args.recovery_recipient)
+    _render_first(spec)
     instance.mkdir(parents=True, exist_ok=True)
     scaffold.git_init(instance, spec.branch)
     working = _working_key(spec)
@@ -277,6 +287,7 @@ def run_env_add(instance: Path, argv: list[str], core: tuple[str, str]) -> int:
     os.environ["INSTANCE"] = str(instance)
     if not args.new_restic_password:
         mint.refuse_recorded(f"envs/{spec.name}/secrets/backups-restic.sops.yaml", "this again with --new-restic-password")
+    _render_first(spec)
     working = _working_key(spec)
     recovery = _recovery_key(args.recovery_recipient)
     scaffold.write_env(instance, spec)

@@ -128,8 +128,8 @@ case "$3" in cat) [ -e "$2/config" ] || exit 10 ;; init) mkdir -p "$2"; touch "$
 def test_app_repository_opens_only_with_its_own_password(
     tmp_path: Path, name: str, env: dict[str, str], code: int, missing: str
 ) -> None:
-    """An app repository opens with core's password or a core one with an app's, or one no credential opens (a removed app's)
-    fails the others, or fails the off-host copy every night."""
+    """An app repository opens with core's password or a core one with an app's, or one no credential opens (a removed
+    app's once its sealed file is deleted) fails the others, or fails the off-host copy every night."""
     key = tmp_path / "credentials" / "app-shop" / "RESTIC_PASSWORD"
     key.parent.mkdir(parents=True)
     key.write_text("throwaway", encoding="utf-8")

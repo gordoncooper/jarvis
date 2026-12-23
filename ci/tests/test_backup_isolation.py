@@ -72,12 +72,30 @@ def test_registration_needs_backups_on_and_a_sealed_credential(tmp_path: Path, b
     if not backups:
         values.write_text(values.read_text(encoding="utf-8").replace("  notes:\n", "  notes:\n    backups: false\n"), encoding="utf-8")
     if not sealed:
-        shutil.rmtree(env_dir / "secrets" / APP)
+        # Another secret of the app's is still sealed there.
+        credential = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
+        credential.rename(credential.with_name("api-key.sops.yaml"))
     render_switches(env_dir, tmp_path)
     docs = _built(tmp_path)
     assert _naming(docs, CREDENTIAL) == set()
     assert {("Deployment", "restic-apps"), ("CronJob", "restic-check"), ("CronJob", "restic-offsite")} <= {
         (doc["kind"], doc["metadata"]["name"]) for doc in docs}
+
+
+def test_a_dropped_apps_sealed_credential_stays_registered(tmp_path: Path) -> None:
+    """Once the env drops an app, the weekly check and the off-host copy lose the credential that opens its backups, or validate asks to delete it."""
+    env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
+    values = env_dir / "values" / "apps.yaml"
+    data = yaml.safe_load(values.read_text(encoding="utf-8"))
+    before = _built(tmp_path)
+    data["apps"] = {}
+    values.write_text(yaml.safe_dump(data), encoding="utf-8")
+    render_switches(env_dir, tmp_path)
+    docs = _built(tmp_path)
+    reads = [("Secret", CREDENTIAL), ("Deployment", "restic-apps"), ("CronJob", "restic-check"), ("CronJob", "restic-offsite")]
+    assert _naming(docs, CREDENTIAL) == set(reads)
+    assert [_find(docs, *each) for each in reads] == [_find(before, *each) for each in reads]
+    validate_one_env(tmp_path, "env-00")
 
 
 def test_registration_builds_with_the_off_host_copy_off(tmp_path: Path) -> None:
