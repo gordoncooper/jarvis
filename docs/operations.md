@@ -50,13 +50,13 @@ Until step 4, `describe` and `verify` name the branch, and merges to `flux_git_r
 
 ## Nodes
 
-Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis site` prints `REBOOT PENDING on <host>` where a reboot is due. `jarvis node update` installs each node's pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do. On a `gpu` node it is the one thing that moves the NVIDIA driver and the kernel, held between runs; `jarvis site` names their updates waiting.
+Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis site` prints `REBOOT PENDING on <host>` where a reboot is due, as after each k3s move (its AppArmor profile loads at boot). `jarvis node update` installs pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do. On a `gpu` node it alone moves the NVIDIA driver and the kernel, held between runs; `jarvis site` names their updates waiting.
 
 ### While a node reboots
 
 A reboot by hand neither drains the node nor waits for `jarvis verify`.
 
-- **A workers or edge node:** its pods stop, and an app whose volume is on it waits for it, since a volume stays on its node. The other edge nodes go on serving the LAN, but Traefik and App DNS run one replica each: with the node that holds one down, HTTPS or App DNS stops for the whole env until it's back, or about six minutes, when the pod starts elsewhere. `jarvis node update` drains the node first.
+- **A workers or edge node:** its pods stop, and an app whose volume is on it waits, since a volume stays on its node. The other edge nodes go on serving the LAN, but Traefik and App DNS run one replica each: with the node that holds one down, HTTPS or App DNS stops env-wide until it's back, or about six minutes, when the pod starts elsewhere. `jarvis node update` drains the node first.
 - **The control plane:** the API is out until it's back, so `kubectl` and the `jarvis` commands that read the cluster fail; running pods go on serving.
 
 ## Start over

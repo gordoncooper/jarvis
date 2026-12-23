@@ -4,6 +4,8 @@
 k3s_config_path: /etc/rancher/k3s/config.yaml
 k3s_unit_dir: /etc/systemd/system
 jarvis_marker_path: /etc/jarvis/env
+# The profiles the kernel has loaded, one "<name> (<mode>)" a line.
+k3s_apparmor_profiles_path: /sys/kernel/security/apparmor/profiles
 # The sealed server and agent tokens, decrypted on the controller.
 k3s_token_file: "{{ jarvis_env_dir }}/secrets/k3s-token.sops.yaml"
 # k3s's built-in defaults; the snapshot dir comes from backup_path.

@@ -422,34 +422,39 @@ def test_server_refuses_a_sealed_token_that_differs_from_the_node(
     assert not [value for value in (_NODE_PASSPHRASE, _SERVER_TOKEN, _AGENT_TOKEN, "K10abc123") if value in run.output], run.output
 
 
-def _server_role(tmp_path: Path, *, running: bool, node: str | None = None, installed: str = "v0.0.0+k3s1",
-                 pinned: str = "v0.0.0+k3s1") -> tuple[Run, Path]:
-    """Run the opening play's guard (refuse.yml) and the whole role as a check-mode server on tmp paths; return the run and systemctl's log."""
+# The kernel's list of loaded profiles once a container has run.
+_LOADED = "docker-default (enforce)\ncri-containerd.apparmor.d (enforce)\n"
+
+
+def _check_role(tmp_path: Path, *, running: bool, mode: str = "server", node: str | None = None, pinned: str = "v0.0.0+k3s1") -> tuple[Run, Path]:
+    """Run the opening play's guard (refuse.yml) and the whole role in mode, --check, on tmp paths, with k3s v0.0.0+k3s1 installed; return the run and systemctl's log."""
     require_cli("ansible-playbook")
     log = fake_systemctl(tmp_path / "bin", running=running)
     binary = tmp_path / "k3s-binary"
-    binary.write_text(f"#!/bin/sh\necho 'k3s version {installed} (fixture)'\n", encoding="utf-8")
+    binary.write_text("#!/bin/sh\necho 'k3s version v0.0.0+k3s1 (fixture)'\n", encoding="utf-8")
     binary.chmod(0o755)
     (tmp_path / "env").write_text("fixture\n", encoding="utf-8")
     (tmp_path / "systemd" / "k3s.service.d").mkdir(parents=True)
     if running:
         (tmp_path / "config.yaml").write_text("# an older config\n", encoding="utf-8")
+    (tmp_path / "profiles").write_text(_LOADED, encoding="utf-8")
     inventory = tmp_path / "hosts.yml"
     inventory.write_text(json.dumps({"all": {"children": {"control_plane": {"hosts": {"localhost": {"ansible_connection": "local"}}}}}}),
                          encoding="utf-8")
     extra = {**_tokens(tmp_path, node=node), "jarvis_env": "fixture", "jarvis_marker_path": str(tmp_path / "env"),
              "k3s_config_path": str(tmp_path / "config.yaml"), "k3s_unit_dir": str(tmp_path / "systemd"),
              "k3s_binary_path": str(binary), "k3s_version": pinned, "k3s_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-             "local_path_data": str(tmp_path / "local"), "backup_path": str(tmp_path / "backup"), "k3s_node_memtotal_mb": 16384}
+             "local_path_data": str(tmp_path / "local"), "backup_path": str(tmp_path / "backup"), "k3s_node_memtotal_mb": 16384,
+             "k3s_apparmor_profiles_path": str(tmp_path / "profiles"), "reboot_required_path": str(tmp_path / "reboot-required")}
     tasks = role_tasks("k3s", "refuse.yml") + role_tasks("k3s")
-    play = local_play(tmp_path, tasks, bin_dir=tmp_path / "bin", vars={"k3s_mode": "server"})
+    play = local_play(tmp_path, tasks, bin_dir=tmp_path / "bin", vars={"k3s_mode": mode})
     site = site_vars_file(tmp_path / "vars.json")
     return playbook(play, "-i", inventory, "-e", f"@{site}", "-e", json.dumps(extra), "--check", json=True), log
 
 
 def test_a_token_mismatch_stops_the_role_before_its_config(tmp_path: Path) -> None:
     """A token mismatch on a running server reaches the config task or the env marker, or prints a token."""
-    run, _log = _server_role(tmp_path, running=True, node=f"K10ab::server:{_NODE_PASSPHRASE}")
+    run, _log = _check_role(tmp_path, running=True, node=f"K10ab::server:{_NODE_PASSPHRASE}")
     assert run.returncode != 0 and _refused(run, *_DIFFERS), run.output
     assert ran(run, "Install k3s server config") == ran(run, "Write jarvis env marker") == {}
     assert not [value for value in (_NODE_PASSPHRASE, _SERVER_TOKEN, _AGENT_TOKEN) if value in run.output], run.output
@@ -464,32 +469,63 @@ def _would_run(run: Run, task: str) -> list[str] | None:
 
 _PRE_UPGRADE = "Take an etcd snapshot before k3s moves to another release"
 _FIRST = "Take the first etcd snapshot of a cluster this run started"
+_MARK = "Mark this node for a reboot"
 
 
 @pytest.mark.parametrize(
-    ("running", "pinned", "restart", "snapshots"),
+    ("mode", "running", "pinned", "restart", "reboot", "snapshots"),
     [
-        pytest.param(False, "v0.0.0+k3s1", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="first-install"),
-        pytest.param(True, "v0.0.0+k3s1", "changed", {}, id="config-change"),
-        pytest.param(True, "v0.0.1+k3s1", "changed", {_PRE_UPGRADE: ["etcd-snapshot", "save", "--name", "pre-v0.0.1-k3s1"]},
-                     id="another-release"),
+        pytest.param("server", False, "v0.0.0+k3s1", "skipped", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="first-install"),
+        pytest.param("server", True, "v0.0.0+k3s1", "changed", "skipped", {}, id="config-change"),
+        pytest.param("server", True, "v0.0.1+k3s1", "changed", "changed",
+                     {_PRE_UPGRADE: ["etcd-snapshot", "save", "--name", "pre-v0.0.1-k3s1"]}, id="another-release"),
+        pytest.param("agent", True, "v0.0.1+k3s1", "changed", "changed", {}, id="another-release-agent"),
         # k3s stopped: no snapshot can be taken before the move, and the run that starts it takes the first.
-        pytest.param(False, "v0.0.1+k3s1", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="another-release-stopped"),
+        pytest.param("server", False, "v0.0.1+k3s1", "skipped", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="another-release-stopped"),
     ],
 )
-def test_restarts_and_snapshots_follow_what_this_run_changes(tmp_path: Path, running: bool, pinned: str, restart: str,
-                                                            snapshots: dict[str, list[str]]) -> None:
-    """k3s restarts though it wasn't running, a server skips its etcd snapshot before a release move, or check mode changes a unit."""
-    run, log = _server_role(tmp_path, running=running, pinned=pinned)
+def test_restarts_reboots_and_snapshots_follow_what_this_run_changes(
+    tmp_path: Path, mode: str, running: bool, pinned: str, restart: str, reboot: str, snapshots: dict[str, list[str]]
+) -> None:
+    """k3s restarts though it wasn't running, a release move under a running k3s asks for no reboot or another run does, a server skips its etcd snapshot before a move, or check mode changes a unit."""
+    run, log = _check_role(tmp_path, running=running, mode=mode, pinned=pinned)
     assert run.returncode == 0, run.output
-    assert (ran(run, "Install k3s server config"), ran(run, "Restart k3s")) == ({"localhost": "changed"}, {"localhost": restart})
+    ends = {f"Install k3s {mode} config": "changed", "Restart k3s": restart, _MARK: reboot}
+    assert {task: ran(run, task) for task in ends} == {task: {"localhost": end} for task, end in ends.items()}
     # The marker is reached after the token refusals. As root its file already matches; otherwise its owner would change.
     assert ran(run, "Write jarvis env marker") == {"localhost": "ok" if os.geteuid() == 0 else "changed"}
     where = ["--etcd-snapshot-dir", f"{tmp_path / 'backup'}/etcd-snapshots"]
     assert {task: _would_run(run, task) for task in (_PRE_UPGRADE, _FIRST)} == {
         task: [str(tmp_path / "k3s-binary"), *snapshots[task], *where] if task in snapshots else None for task in (_PRE_UPGRADE, _FIRST)
     }  # fmt: skip
-    assert _calls(log) == ["is-active k3s", "is-active k3s"]
+    assert _calls(log) == ["is-active k3s", f"is-active {_SERVICE[mode]}"]
+
+
+def test_a_node_whose_apparmor_profile_is_loaded_is_marked_for_a_reboot(tmp_path: Path) -> None:
+    """A k3s move leaves no mark jarvis node update reads, doesn't name k3s, says nothing, drops another package's mark, or marks a host with no profile loaded."""
+    require_cli("ansible-playbook")
+    before = {"moved": {"profiles": _LOADED},
+              "pending": {"profiles": _LOADED, "reboot-required": "a kernel's\n", "reboot-required.pkgs": "linux-base\n"},
+              "not-loaded": {"profiles": "docker-default (enforce)\n"}, "no-apparmor": {}}
+    for host, files in before.items():
+        (tmp_path / host).mkdir()
+        for name, text in files.items():
+            (tmp_path / host / name).write_text(text, encoding="utf-8")
+    at = f"{tmp_path}/{{{{ inventory_hostname }}}}"
+    play = local_play(tmp_path, role_tasks("k3s", "reboot.yml"), hosts="all", vars={
+        "k3s_apparmor_profiles_path": f"{at}/profiles", "reboot_required_path": f"{at}/reboot-required",
+        "k3s_version": "v0.0.1+k3s1", "jarvis_env": "env-00"})
+
+    run = playbook(play, "-i", ",".join(before), "-e", "ansible_connection=local", json=True)
+    assert run.returncode == 0, run.output
+    after = {host: {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / host).iterdir()} for host in before}
+    assert after == {**before,
+                     "moved": {**before["moved"], "reboot-required": "*** System restart required ***\n", "reboot-required.pkgs": "k3s\n"},
+                     "pending": {**before["pending"], "reboot-required.pkgs": "linux-base\nk3s\n"}}
+    told = ("REBOOT PENDING on {}: k3s moved to v0.0.1+k3s1, and containers get its AppArmor profile only after a reboot."
+            " Run jarvis node update --env env-00.")
+    assert said(run, "Say k3s's move needs a reboot") == {
+        "moved": told.format("moved"), "pending": told.format("pending"), "not-loaded": "skipped", "no-apparmor": "skipped"}
 
 
 _RESERVES = "k3s_kubelet_kube_reserved: cpu=100m,memory=128Mi\nk3s_kubelet_system_reserved: 'cpu=100m,memory=128Mi'\n"

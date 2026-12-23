@@ -1,0 +1,33 @@
+---
+# containerd loads its AppArmor profile only where the kernel has none of that name, and keeps no file of it, so a
+# node keeps the old release's until it boots. This marks the node as Ubuntu's packages do, for jarvis node update.
+- name: Read the loaded AppArmor profiles
+  ansible.builtin.slurp:
+    src: "{{ k3s_apparmor_profiles_path }}"
+  register: k3s_apparmor_profiles
+  # A host without AppArmor has no such file.
+  failed_when: false
+
+- name: Mark the node, and say so
+  when: k3s_apparmor_profiles.content | default('') | b64decode is search('^cri-containerd\.apparmor\.d ', multiline=True)
+  block:
+    - name: Mark this node for a reboot
+      ansible.builtin.copy:
+        dest: "{{ reboot_required_path }}"
+        content: "*** System restart required ***\n"
+        force: false
+        mode: "0644"
+
+    - name: Name k3s among the packages that asked for it
+      ansible.builtin.lineinfile:
+        path: "{{ reboot_required_path }}.pkgs"
+        line: k3s
+        create: true
+        mode: "0644"
+
+    - name: Say k3s's move needs a reboot
+      ansible.builtin.debug:
+        msg: >-
+          REBOOT PENDING on {{ inventory_hostname }}: k3s moved to {{ k3s_version }}, and containers get its AppArmor
+          profile only after a reboot. Run jarvis node update --env {{ jarvis_env }}.
+      when: not ansible_check_mode

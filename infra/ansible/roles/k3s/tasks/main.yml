@@ -26,6 +26,11 @@
   check_mode: false
   failed_when: k3s_was_active.rc not in [0, 3, 4]
 
+# The opening play's refuse.yml recorded the installed release.
+- name: Record whether this run moves a running k3s to another release
+  ansible.builtin.set_fact:
+    k3s_moves: "{{ k3s_was_active.stdout == 'active' and (k3s_installed_version | default(k3s_version)) != k3s_version }}"
+
 - name: Ensure jarvis state directories exist
   ansible.builtin.file:
     path: "{{ item }}"
@@ -62,11 +67,9 @@
   notify: Restart k3s
 
 # k3s's way back from a release (docs/backups.md, Roll back k3s) restores a snapshot taken on the
-# release it leaves. The opening play's refuse.yml recorded the installed release.
+# release it leaves.
 - name: Take an etcd snapshot before k3s moves to another release
-  when: >-
-    k3s_mode == 'server' and k3s_was_active.stdout == 'active'
-    and (k3s_installed_version | default(k3s_version)) != k3s_version
+  when: k3s_mode == 'server' and k3s_moves
   ansible.builtin.command:
     argv:
       - "{{ k3s_binary_path }}"
@@ -87,6 +90,11 @@
     group: root
     checksum: "sha256:{{ k3s_sha256 }}"
   notify: Restart k3s
+
+# Before anything else can stop this run: once the new binary is in place, a second run sees no move.
+- name: Ask for a reboot after a move of a running k3s
+  ansible.builtin.import_tasks: reboot.yml
+  when: k3s_moves
 
 - name: Install k3s systemd unit
   ansible.builtin.template:

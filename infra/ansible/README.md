@@ -9,7 +9,7 @@ The playbooks behind `jarvis site`, `jarvis node prep` and `jarvis node update`,
 3. The k3s server on `control_plane`, then each other host as an agent, one at a time; then the role labels and the dedicated taint.
 4. `kubeconfig` and `flux-operator` on `control_plane`. A new cluster's Flux Operator chart is rendered by the controller's Helm, by the digest core pins, and applied as Flux applies it.
 
-A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts `secrets/k3s-token.sops.yaml`, so it needs the age key; `--tags labels` doesn't. The k3s role creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700`, with a `RequiresMountsFor=` drop-in on its unit, and restarts k3s only when it was running and its config, binary or unit changed. A server whose token differs from the sealed one stops before its config changes.
+A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts `secrets/k3s-token.sops.yaml`, so it needs the age key; `--tags labels` doesn't. The k3s role creates `local_path_data`, `backup_path` and `backup_path/etcd-snapshots` at mode `0700`, with a `RequiresMountsFor=` drop-in on its unit, and restarts k3s only when it was running and its config, binary or unit changed. A move of a running k3s to another release also marks the node for a reboot, since containerd keeps the AppArmor profile the kernel has loaded. A server whose token differs from the sealed one stops before its config changes.
 
 ## Tags
 

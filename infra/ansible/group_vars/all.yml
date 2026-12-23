@@ -3,6 +3,8 @@
 k3s_binary_path: /usr/local/bin/k3s
 k3s_kubeconfig_path: /etc/rancher/k3s/k3s.yaml
 k3s_data_dir: /var/lib/rancher/k3s
+# Ubuntu's packages create this file when an installed update needs a reboot, and the k3s role when a move of k3s does.
+reboot_required_path: /var/run/reboot-required
 # How long each apt task waits for the dpkg lock (base-os, k3s). A new Ubuntu node often runs
 # unattended-upgrades for minutes after boot; the apt module's own default is 60 seconds.
 apt_lock_timeout: 600
