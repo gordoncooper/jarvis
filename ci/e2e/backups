@@ -185,6 +185,8 @@ image="$(.venv/bin/python -c 'import sys, yaml
 docs = yaml.safe_load_all(open(sys.argv[1]))
 print(next(doc for doc in docs if doc["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]["image"])' \
   core/platform/testapp/testapp.yaml)"
+# The volume made by hand, which the app's user writes to.
+docker exec "k3d-${E2E_ENV}-server-0" mkdir -p -m 0777 /var/lib/e2e-by-hand
 # The parent every app's Kustomization has: it applies e2e-two-volumes, which applies the app.
 kubectl apply -f - <<EOF
 apiVersion: kustomize.toolkit.fluxcd.io/v1

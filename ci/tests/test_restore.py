@@ -36,6 +36,7 @@ def _mounting(kind: str, placement: dict, *, name: str | None = None, claim="pen
 
 _START = datetime(2026, 10, 29, 6, tzinfo=UTC)
 _FRESH = ("restored", "used")
+_PROVISIONED = {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path"}
 
 
 class _Killed(BaseException):
@@ -805,6 +806,7 @@ def test_restore_stops_the_app_once_restores_each_claim_and_starts_it_last(as_of
     """restore starts an app between two of its claims, suspends what doesn't apply it, writes a claim other than in place from the right snapshot, resumes a source that holds a snapshot of the volume as it was, or leaves a workload, a destination or its record behind."""
     cluster = _drill(flux="kustomization")
     cluster.objects["pvc", "demo", "drill"]["spec"]["storageClassName"] = "local-path"
+    cluster.add("pv", "", "pv-drill", metadata={"annotations": _PROVISIONED}, spec={})
     cluster.claim("extra")
     cluster.app("cronjob", "tidy", "extra")
     cluster.claim("scratch", backup="none")
@@ -826,6 +828,28 @@ def test_restore_stops_the_app_once_restores_each_claim_and_starts_it_last(as_of
                    "moverResources": {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"memory": "256Mi"}}},
     }  # fmt: skip
     assert cluster.out == [*_lines("demo/drill", "demo/extra", as_of=restored_as_of), "SUMMARY restored=2 accepted=0 retired=0"]
+
+
+@pytest.mark.parametrize(("data", "objects", "cache"), [
+    pytest.param("live", {"pv/pv-drill": {"metadata": {"annotations": _PROVISIONED}}}, "fast", id="provisioned"),
+    # Its class may provision elsewhere, but its backups' cache took the default class too.
+    pytest.param("live", {"pv/pv-drill": {}, "storageclass/fast": {"provisioner": "example.com/disk"}}, None, id="made-by-hand"),
+    pytest.param("none", {"storageclass/fast": {"provisioner": "example.com/disk"}}, "fast", id="unbound"),
+    pytest.param("none", {"storageclass/fast": {"provisioner": "kubernetes.io/no-provisioner"}}, None, id="unbound-for-one-made-by-hand"),
+    pytest.param("none", {}, None, id="unbound-its-class-gone"),
+])  # fmt: skip
+def test_a_movers_cache_takes_a_class_that_provisions(data: str, objects: dict, cache: str | None) -> None:
+    """The mover of a volume made by hand waits for a cache its class never makes, with the app down; or a provisioned one's cache takes the default class, which its node may lack."""
+    cluster = _drill(data)
+    cluster.objects["pvc", "demo", "drill"]["spec"]["storageClassName"] = "fast"
+    for key, body in objects.items():
+        kind, name = key.split("/")
+        cluster.add(kind, "", name, **body)
+    cluster.pending.add("writer")
+    written: list[dict] = []
+    cluster.on_change = {_write(): lambda cluster: written.append(cluster.wrote["spec"]["restic"])}
+    assert cluster.run() == 0
+    assert [restic.get("cacheStorageClassName") for restic in written] == [cache]
 
 
 @pytest.mark.parametrize(

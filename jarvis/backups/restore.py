@@ -141,9 +141,9 @@ def _load(proc: CompletedProcess[str], what: str) -> dict:
     return body
 
 
-def _get(kubectl: Kubectl, kind: str, name: str, namespace: str) -> dict | None:
-    proc = kubectl(["get", kind, name, "-n", namespace, "-o", "json"])
-    return None if not_found(proc) else _load(proc, f"get {kind} {namespace}/{name}")
+def _get(kubectl: Kubectl, kind: str, name: str, namespace: str = "") -> dict | None:
+    proc = kubectl(["get", kind, name, *(["-n", namespace] if namespace else []), "-o", "json"])
+    return None if not_found(proc) else _load(proc, f"get {kind} {namespace}/{name}" if namespace else f"get {kind} {name}")
 
 
 def _items(kubectl: Kubectl, kind: str, namespace: str | None) -> list[dict]:
@@ -171,11 +171,22 @@ def normalize_as_of(value: str) -> str:
     return stamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def destination_body(namespace: str, claim: dict, as_of: str, manual: str, placement: dict | None = None) -> dict:
+def cache_class(kubectl: Kubectl, claim: dict) -> str | None:
+    """The class for a mover's cache: the claim's, as the default one may not reach its node, unless its volume was made by hand."""
+    name, volume = claim["spec"].get("storageClassName"), claim["spec"].get("volumeName")
+    if not name:
+        return None
+    # A class that made no volume for this claim may make none for its cache, and the mover would wait for it.
+    if volume:
+        annotations = ((_get(kubectl, "pv", volume) or {}).get("metadata") or {}).get("annotations") or {}
+        return name if "pv.kubernetes.io/provisioned-by" in annotations else None
+    provisioner = (_get(kubectl, "storageclass", name) or {}).get("provisioner")
+    return name if provisioner and provisioner != "kubernetes.io/no-provisioner" else None
+
+
+def destination_body(namespace: str, pvc: str, as_of: str, manual: str, *, cache: str | None = None, placement: dict | None = None) -> dict:
     """The one-shot restore of a claim; for an unbound one, placement puts its mover where the volume belongs."""
-    pvc, placed = claim["metadata"]["name"], placement or {}
-    # Named, or the mover's cache takes the default class, which the claim's node may lack.
-    storage_class = claim["spec"].get("storageClassName")
+    placed = placement or {}
     return {
         "apiVersion": "volsync.backube/v1alpha1",
         "kind": "ReplicationDestination",
@@ -189,7 +200,7 @@ def destination_body(namespace: str, claim: dict, as_of: str, manual: str, place
                 "enableFileDeletion": True,
                 "restoreAsOf": as_of,
                 "moverResources": MOVER_RESOURCES,
-                **({"cacheStorageClassName": storage_class} if storage_class else {}),
+                **({"cacheStorageClassName": cache} if cache else {}),
                 **{key: placed[field] for field, key in _MOVER.items() if placed.get(field)},
             },
         },
@@ -902,14 +913,16 @@ class _Restore:
 
     def _write(self, record: _Record, name: str, going: dict | None) -> str:
         """Run the claim's mover, or go on with the one that runs, and return its log."""
-        namespace, entry, manual = record.namespace, record.claims[name], f"restore-{self.id}"
+        namespace, manual = record.namespace, f"restore-{self.id}"
         _line(f"restore {namespace}/{name} as-of {record.as_of(name)}" + (", going on with its mover" if going else ""))
         if going:
             # The same as-of keeps the running mover, which VolSync then marks done under the new id.
             self._change(["patch", "replicationdestination", f"restore-{name}", "-n", namespace, "--type", "merge", "-p",
                           json.dumps({"spec": {"trigger": {"manual": manual}}})], f"patch {namespace}/restore-{name}")  # fmt: skip
         else:
-            body = destination_body(namespace, entry["claim"], record.as_of(name), manual, self.placements.get((namespace, name)))
+            claim = _get(self.kubectl, "pvc", name, namespace) or record.claims[name]["claim"]
+            body = destination_body(namespace, name, record.as_of(name), manual, cache=cache_class(self.kubectl, claim),
+                                    placement=self.placements.get((namespace, name)))  # fmt: skip
             self._change(["create", "-f", "-"], f"create {namespace}/restore-{name}", input=json.dumps(body))
         found: list[dict | None] = [None]
 
