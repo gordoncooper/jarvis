@@ -2109,6 +2109,7 @@ def _stops(make: Callable[[_Model], _Model], commands: list[dict]) -> tuple[int,
     return total, wrong
 
 
+@pytest.mark.restore_stops
 @pytest.mark.parametrize(("make", "commands"), _CASES)
 def test_the_same_command_finishes_a_restore_stopped_anywhere(make: Callable[[_Model], _Model], commands: list[dict]) -> None:
     """A stop leaves an app on half its data or beside a mover, a finished claim restored again, backups of data not back, or a state the same command doesn't finish."""

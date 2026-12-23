@@ -10,14 +10,14 @@ on:
       - main
 
 jobs:
-  # Three groups side by side (ci/README.md); the ci job below is the one check a merge waits on.
+  # Four groups side by side (ci/README.md); the ci job below is the one check a merge waits on.
   suite:
     name: suite (${{ matrix.group }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        group: [checks, roles_k3s, roles_others]
+        group: [checks, restore_stops, roles_k3s, roles_others]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,7 +96,7 @@ jobs:
         if: steps.select.outputs.tests != 'none'
         env:
           TESTS: ${{ steps.select.outputs.tests }}
-          MARK: ${{ matrix.group == 'checks' && 'not roles' || matrix.group == 'roles_k3s' && 'roles_k3s' || 'roles and not roles_k3s' }}
+          MARK: ${{ matrix.group == 'checks' && 'not roles and not restore_stops' || matrix.group }}
         run: |
           set +e
           if [[ "${TESTS}" == all ]]; then
