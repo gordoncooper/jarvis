@@ -50,6 +50,6 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 - A VolumeSnapshotClass marked default reaches a claim that's already there at the claim's next update, or Kyverno's hourly pass.
 - A restore's record is `jarvis restore`'s own: its contents may change in any release, a core finishes only the format it writes, and Kubernetes deletes it with the namespace it names.
 - No on-demand backup command ([Back up a volume now](../../../docs/backups.md#back-up-a-volume-now)).
-- A repository that none of `restic-check`'s passwords opens (one a retired feature or app left on disk) fails it until it is removed.
+- A repository that none of `restic-check`'s passwords opens (one a retired feature left on disk, or an app whose credential the env no longer seals) fails it until it is removed.
 - Kyverno's admission and background controllers can read and write every Secret.
 - Two `etcd-snapshots` copies at once on a repository that doesn't exist yet can leave it unreadable (each runs `restic init`): before the hourly job's first run, start one by hand only while none runs or is due.
