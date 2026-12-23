@@ -14,7 +14,7 @@ from support import REPO_ROOT, flux_built, kyverno_generated, sample_root
 # The env's backup values, as jarvis init writes them.
 _ENV = {key: str(value) for key, value in yaml.safe_load(scaffold.cluster_vars(sample.spec())).items() if key.startswith("backup_")}
 
-_SNAPSHOT_CRDS = REPO_ROOT / "core/platform/backups/controller/volumesnapshot-crds.yaml"
+_SNAPSHOT_CRDS = REPO_ROOT / "core/platform/backups/controller/volumesnapshot-crd.yaml"
 # A volume's own node rule, by a CSI driver's own label.
 _NODE_RULE = {"nodeSelectorTerms": [{"matchExpressions": [{"key": "topology.example/node", "operator": "In", "values": ["node1"]}]}]}
 

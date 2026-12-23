@@ -54,11 +54,11 @@ spec:
               + "ns-" + object.metadata.namespace + "/pvc-" + object.metadata.name))
           })
         }
-    # A live copy, unless the volume's CSI driver has a VolumeSnapshotClass marked default, which the snapshot controller uses.
     - name: volumes
       expression: >-
         dyn(resource.list("v1", "persistentvolumes", "").items)
         .filter(v, v.metadata.name == object.spec.?volumeName.orValue(""))
+    # Whether the volume's CSI driver has a VolumeSnapshotClass marked default, the one the snapshot controller uses.
     - name: snapshot
       expression: >-
         variables.volumes.exists(v, has(v.spec.csi) &&
