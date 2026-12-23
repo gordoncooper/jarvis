@@ -1,0 +1,79 @@
+# One app on two backed-up volumes, in a namespace with a core layer, so core's backups enroll both.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-two-volumes
+  labels:
+    jarvis.io/layer: feature
+  annotations:
+    volsync.backube/privileged-movers: "true"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: first
+  namespace: e2e-two-volumes
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: second
+  namespace: e2e-two-volumes
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: e2e-two-volumes
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: app
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: ${image}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: first
+              mountPath: /first
+            - name: second
+              mountPath: /second
+      volumes:
+        - name: first
+          persistentVolumeClaim:
+            claimName: first
+        - name: second
+          persistentVolumeClaim:
+            claimName: second

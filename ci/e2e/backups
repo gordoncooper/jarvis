@@ -160,6 +160,60 @@ echo "notes: ${url} backed up, then restored deleted, and with its node gone ont
   | tee -a "${GITHUB_STEP_SUMMARY}"
 }
 
+step_two_volumes() {
+image="$(.venv/bin/python -c 'import sys, yaml
+docs = yaml.safe_load_all(open(sys.argv[1]))
+print(next(doc for doc in docs if doc["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]["image"])' \
+  core/platform/testapp/testapp.yaml)"
+# The parent every app's Kustomization has: it applies e2e-two-volumes, which applies the app.
+kubectl apply -f - <<EOF
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: e2e-two-volumes-wiring
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./ci/e2e/two-volumes/wiring
+  prune: true
+  wait: true
+  serviceAccountName: flux-platform
+  sourceRef:
+    kind: GitRepository
+    name: core
+  postBuild:
+    substitute:
+      image: ${image}
+EOF
+kubectl -n flux-system wait kustomization/e2e-two-volumes-wiring --for=condition=Ready --timeout=5m
+app() { kubectl -n e2e-two-volumes exec deployment/app -- "$@"; }
+running() { kubectl -n e2e-two-volumes rollout status deployment/app --timeout=5m; }
+synced() {
+  kubectl -n e2e-two-volumes wait --for=create "replicationsource/$1" --timeout=5m
+  kubectl -n e2e-two-volumes wait --for=jsonpath='{.status.lastSyncTime}' "replicationsource/$1" --timeout=10m
+}
+running
+# A new source syncs at once: once its first sync is over, write the marker, delete it, and Kyverno makes it again.
+for volume in first second; do
+  synced "${volume}"
+  app sh -c 'printf %s "$1" > "$2"' sh "${E2E_MARKER} ${volume}" "/${volume}/marker"
+  kubectl -n e2e-two-volumes delete replicationsource "${volume}" --wait
+done
+for volume in first second; do
+  synced "${volume}"
+  app rm "/${volume}/marker"
+done
+.venv/bin/jarvis --env "${E2E_ENV}" restore --namespace e2e-two-volumes --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+running
+[[ "$(kubectl -n flux-system get kustomization e2e-two-volumes -o jsonpath='{.spec.suspend}')" != true ]]
+for volume in first second; do
+  [[ "$(app cat "/${volume}/marker")" == "${E2E_MARKER} ${volume}" ]] || { echo "::error::volume ${volume} did not come back"; exit 1; }
+done
+echo "one app's two volumes: backed up, then restored deleted" | tee -a "${GITHUB_STEP_SUMMARY}"
+kubectl -n flux-system delete kustomization e2e-two-volumes-wiring --wait --timeout=5m
+kubectl wait --for=delete namespace/e2e-two-volumes --timeout=5m
+}
+
 step_etcd() {
 # k3s snapshots every 12 h; the drill needs a copy now.
 backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
@@ -298,8 +352,9 @@ case "${1:-}" in
   offsite-target) step_offsite_target ;;
   app-backup) step_app_backup ;;
   app-restore) step_app_restore ;;
+  two-volumes) step_two_volumes ;;
   etcd) step_etcd ;;
   offsite-copy) step_offsite_copy ;;
   rebuild) step_rebuild ;;
-  *) echo "usage: ci/e2e/backups offsite-target|app-backup|app-restore|etcd|offsite-copy|rebuild" >&2; exit 2 ;;
+  *) echo "usage: ci/e2e/backups offsite-target|app-backup|app-restore|two-volumes|etcd|offsite-copy|rebuild" >&2; exit 2 ;;
 esac
