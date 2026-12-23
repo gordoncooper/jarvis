@@ -90,9 +90,11 @@ def sealed_files(env_dir: Path, app: str) -> list[str]:
 def resources_documents(data: dict[str, Any], app: str, spec: dict[str, Any]) -> list[dict[str, Any]]:
     """The app's quota at its size, and with a granted GPU ask its claim template at the grant's floor, else the file's."""
     cap, gpu, namespace = size(data, app, spec), gpu_grant(grants_for(data, app)), f"app-{app}"
+    # It counts the app's own pods, all at this class (app-file); a backup's mover carries none, so neither can crowd out the other.
+    own = {"matchExpressions": [{"scopeName": "PriorityClass", "operator": "In", "values": ["hosted-app"]}]}
     docs = [{"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": QUOTA, "namespace": namespace},
              "spec": {"hard": {"limits.cpu": cap["cpu"], "limits.memory": cap["memory"], "requests.cpu": cap["cpu"],
-                               "requests.memory": cap["memory"], "services.nodeports": "0"}}}]
+                               "requests.memory": cap["memory"]}, "scopeSelector": own}}]
     if gpu is not None and "gpu" in spec:
         floor = gpu[0] or str((spec["gpu"] or {}).get("memory") or "")
         memory = f"device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('{floor}')) >= 0"

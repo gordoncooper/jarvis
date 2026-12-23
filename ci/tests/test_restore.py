@@ -855,7 +855,7 @@ def test_restore_stops_the_app_once_restores_each_claim_and_starts_it_last(as_of
         "trigger": destinations[0]["spec"]["trigger"],
         "restic": {"destinationPVC": "drill", "repository": "restic-drill", "copyMethod": "Direct", "enableFileDeletion": True,
                    "restoreAsOf": restored_as_of, "cacheStorageClassName": "local-path",
-                   "moverTolerations": _DEDICATED, "moverResources": {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"memory": "256Mi"}}},
+                   "moverTolerations": _DEDICATED, "moverResources": {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "256Mi"}}},
     }  # fmt: skip
     assert cluster.out == [*_lines("demo/drill", "demo/extra", as_of=restored_as_of), "SUMMARY restored=2 accepted=0 retired=0"]
 

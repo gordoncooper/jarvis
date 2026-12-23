@@ -12,7 +12,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 | `network.ports[]` | Named ports: `name`, `service` (with a selector), `port`, `protocol` |
 | `network.needs[]` | What the app must reach, by names it picks |
 | `network.egress` | `internet`, `lan`; default false |
-| `volumes[]` (required) | Every PVC or claim template: `name`, `backup` |
+| `volumes[]` (required) | Every PVC or claim template: `name`, `backup`. Neither the file nor `deploy/` names a StorageClass; the env may, in a chart app's `values` |
 | `resources` | `cpu`, `memory`: the namespace's cap the app asks; default 500m, 512Mi, and above that the env's entry sets it |
 | `gpu` | One GPU; `memory` (`<n>G`, in 10⁹ bytes) is the least it has, and `{}` takes any. Each container's `nvidia.com/gpu: 1` becomes core's claim |
 | `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
@@ -36,7 +36,7 @@ What each grant opens, what admission holds every app to, and what neither holds
 
 | What | Detail |
 | --- | --- |
-| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at the commit its tag named when render read it; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `env-quota` at the entry's `resources` (else the App's); ResourceQuota `app-gpu` (one `gpu.nvidia.com` device with the grant `gpu`, none without); with a granted `gpu` ask, ResourceClaimTemplate `env-gpu` at the grant's floor (else the App's), and the grant's node as the namespace's annotation `hosting.jarvis.io/gpu-node` |
+| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at the commit its tag named when render read it; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets limits 100m and 128Mi, requests 50m and 128Mi, so a larger CPU request needs its own limit); ResourceQuota `env-quota` at the entry's `resources` (else the App's), over the pods at PriorityClass `hosted-app`: every one of the app's, no backup mover; ResourceQuota `app-nodeports` (none); ResourceQuota `app-gpu` (one `gpu.nvidia.com` device with the grant `gpu`, none without); with a granted `gpu` ask, ResourceClaimTemplate `env-gpu` at the grant's floor (else the App's), and the grant's node as the namespace's annotation `hosting.jarvis.io/gpu-node` |
 | A copy | An entry with `app: <folder>` and the key `<folder>-<suffix>` runs that folder at its tag, its App renamed by Flux's `nameSuffix`: its sources read the folder, its Helm release name and Renovate's dependency are the folder's, and everything else is the copy's |
 | Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, minted by `jarvis secrets`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder, and which only the app's backup movers reach (NetworkPolicy `env-backups`) |
 | An app's own Secrets | Each `secrets/app-<name>/*.sops.yaml` but its backup credential, sealed with `jarvis encrypt --folder app-<name>` in namespace `app-<name>`, which its wiring decrypts and applies; its pods name it |

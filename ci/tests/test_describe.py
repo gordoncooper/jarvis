@@ -95,9 +95,9 @@ class Cluster:
             _claim("platform-backups", "cache", annotations={"backup": "none"}), _claim("platform-backups", "store"),
             # Bound, and with no ReplicationSource: one in an area, one in a namespace an operator made.
             _claim("platform-backups", "scratch"), _claim("platform-mine", "files"),
-            _obj("ReplicationSource", "store", "app-notes", spec={"sourcePVC": "store"}, status={"lastSyncTime": "2026-12-20T01:00:00Z"}),
-            _obj("ReplicationSource", "data", "app-notes", spec={"sourcePVC": "data"}, status={"lastSyncTime": "2026-12-21T01:02:00Z"}),
-            _obj("ReplicationSource", "store", "platform-backups", spec={"sourcePVC": "store"}, status={"lastSyncTime": "2026-12-21T01:00:00Z"}),
+            _obj("ReplicationSource", "store", "app-notes", spec={"sourcePVC": "store", "restic": {"copyMethod": "Direct"}}, status={"lastSyncTime": "2026-12-20T01:00:00Z"}),
+            _obj("ReplicationSource", "data", "app-notes", spec={"sourcePVC": "data", "restic": {"copyMethod": "Snapshot"}}, status={"lastSyncTime": "2026-12-21T01:02:00Z"}),
+            _obj("ReplicationSource", "store", "platform-backups", spec={"sourcePVC": "store", "restic": {"copyMethod": "Direct"}}, status={"lastSyncTime": "2026-12-21T01:00:00Z"}),
             _obj("Service", "traefik", "kube-system", spec={"type": "LoadBalancer", "ports": [{"port": 80}, {"port": 443, "protocol": "TCP"}]},
                  status={"loadBalancer": {"ingress": [{"ip": "192.0.2.22"}, {"ip": "192.0.2.23"}]}}),
             _obj("Service", "lan-http", "app-notes", spec={"type": "LoadBalancer", "ports": [{"port": 8080, "protocol": "TCP"}]},
@@ -173,8 +173,8 @@ BRIEF = {
               {"name": "apps", "hostname": "*.apps.home.lan", "protocol": "HTTPS"}],
     "load_balancers": [{"name": "kube-system/traefik", "ports": ["80/TCP", "443/TCP"], "addresses": ["192.0.2.22", "192.0.2.23"]},
                        {"name": "app-notes/lan-http", "ports": ["8080/TCP"], "addresses": []}],
-    "volumes": [{"name": "app-notes/data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"},
-                {"name": "platform-backups/store", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:00:00Z"}],
+    "volumes": [{"name": "app-notes/data", "size": "1Gi", "backup": "snapshot", "last_sync": "2026-12-21T01:02:00Z"},
+                {"name": "platform-backups/store", "size": "1Gi", "backup": "live copy", "last_sync": "2026-12-21T01:00:00Z"}],
     "snapshots": {"count": 2, "nodes": ["node1"], "newest": "2026-12-21T18:00:05Z"},
     "jobs": [{"name": "platform-backups/etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
              {"name": "platform-backups/restic-check", "schedule": "30 6 * * 3", "last_success": None}],
@@ -199,8 +199,8 @@ Doors           core · hostname *.home.lan · protocol HTTPS
                 apps · hostname *.apps.home.lan · protocol HTTPS
 Load balancers  kube-system/traefik · ports 80/TCP, 443/TCP · addresses 192.0.2.22, 192.0.2.23
                 app-notes/lan-http · ports 8080/TCP · addresses none
-Volumes         app-notes/data · size 1Gi · backed up True · last sync 2026-12-21T01:02:00Z
-                platform-backups/store · size 1Gi · backed up True · last sync 2026-12-21T01:00:00Z
+Volumes         app-notes/data · size 1Gi · backup snapshot · last sync 2026-12-21T01:02:00Z
+                platform-backups/store · size 1Gi · backup live copy · last sync 2026-12-21T01:00:00Z
 Snapshots       count 2
                 nodes node1
                 newest 2026-12-21T18:00:05Z
@@ -243,9 +243,9 @@ platform-backups      platform  1          2     3        none
 BACKUPS = {"layer": "platform", "workloads": [{"name": "rest-server", "ready": "0/1", "images": ["rest-server:0.15.0"]}],
            "jobs": [{"name": "etcd-snapshots", "schedule": "15 * * * *", "last_success": "2026-12-21T18:15:03Z"},
                     {"name": "restic-check", "schedule": "30 6 * * 3", "last_success": None}],
-           "volumes": [{"name": "cache", "size": "1Gi", "backed_up": False, "last_sync": None},
-                       {"name": "store", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:00:00Z"},
-                       {"name": "scratch", "size": "1Gi", "backed_up": False, "last_sync": None}],
+           "volumes": [{"name": "cache", "size": "1Gi", "backup": None, "last_sync": None},
+                       {"name": "store", "size": "1Gi", "backup": "live copy", "last_sync": "2026-12-21T01:00:00Z"},
+                       {"name": "scratch", "size": "1Gi", "backup": None, "last_sync": None}],
            "load_balancers": []}
 BACKUPS_TEXT = """\
 platform-backups · env-test · read 2026-12-21T18:41:07Z
@@ -253,9 +253,9 @@ Layer           platform
 Workloads       rest-server · ready 0/1 · images rest-server:0.15.0
 Jobs            etcd-snapshots · schedule 15 * * * * · last success 2026-12-21T18:15:03Z
                 restic-check · schedule 30 6 * * 3 · last success -
-Volumes         cache · size 1Gi · backed up False · last sync -
-                store · size 1Gi · backed up True · last sync 2026-12-21T01:00:00Z
-                scratch · size 1Gi · backed up False · last sync -
+Volumes         cache · size 1Gi · backup - · last sync -
+                store · size 1Gi · backup live copy · last sync 2026-12-21T01:00:00Z
+                scratch · size 1Gi · backup - · last sync -
 Load balancers  none
 """ + SOURCES.format(pad=" " * 9)
 
@@ -364,7 +364,7 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
         "ports": ["http notes:80/TCP"], "needs": ["model"], "gpu": "16G",
         "workloads": [{"name": "notes", "ready": "0/1"}],
         "jobs": [{"name": "report", "schedule": "0 * * * *", "last_success": None}],
-        "volumes": [{"name": "data", "size": "1Gi", "backed_up": True, "last_sync": "2026-12-21T01:02:00Z"}],
+        "volumes": [{"name": "data", "size": "1Gi", "backup": "snapshot", "last_sync": "2026-12-21T01:02:00Z"}],
         "load_balancers": [{"name": "lan-http", "ports": ["8080/TCP"], "addresses": []}],
     }
     expected["lan-demo"]["gpu"] = "any"
@@ -389,7 +389,7 @@ Needs           model
 Gpu             16G
 Workloads       notes · ready 0/1
 Jobs            report · schedule 0 * * * * · last success -
-Volumes         data · size 1Gi · backed up True · last sync 2026-12-21T01:02:00Z
+Volumes         data · size 1Gi · backup snapshot · last sync 2026-12-21T01:02:00Z
 Load balancers  lan-http · ports 8080/TCP · addresses none
 {sources.format(pad=" " * 9)}""")
     assert {call[0] for call in cluster.calls} == {"get"}

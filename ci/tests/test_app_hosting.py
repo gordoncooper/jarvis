@@ -481,8 +481,9 @@ def test_render_sizes_each_app_and_its_gpu(entry: dict, spec: dict, cap: tuple[s
     data = {"model": {"version": "v0.1.0", **entry}}
     quota, *template = _render.resources_documents(data, "model", spec)
     cpu, memory = cap
-    assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {"hard": {
-        "limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory, "services.nodeports": "0"}}}
+    assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {
+        "hard": {"limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory},
+        "scopeSelector": {"matchExpressions": [{"scopeName": "PriorityClass", "operator": "In", "values": ["hosted-app"]}]}}}
     expected = copy.deepcopy(_TEMPLATE)
     selector = expected["spec"]["spec"]["devices"]["requests"][0]["exactly"]
     selector["selectors"][0]["cel"]["expression"] = selector["selectors"][0]["cel"]["expression"].replace("16G", floor or "")
@@ -551,6 +552,12 @@ def test_the_gpu_grant_is_one_claim_in_the_namespaces_quota(grants: list[str], d
     [quota] = flux_envsubst(yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/gpu-quota.yaml"), substitutes)
     assert (quota["metadata"], quota["spec"]) == (
         {"name": "app-gpu", "namespace": "app-model"}, {"hard": {"gpu.nvidia.com.deviceclass.resource.k8s.io/devices": devices}})
+
+
+def test_no_service_in_an_apps_namespace_takes_a_node_port() -> None:
+    """A Service in an app's namespace may take a node port, or the quota that refuses it counts only pods (a scoped one can't hold it)."""
+    [quota] = [doc for doc in yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/baseline.yaml") if doc["kind"] == "ResourceQuota"]
+    assert quota["spec"] == {"hard": {"services.nodeports": "0"}}
 
 
 def test_no_role_core_defines_updates_a_namespace() -> None:
