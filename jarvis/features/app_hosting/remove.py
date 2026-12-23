@@ -2,9 +2,9 @@
 
 Git decides that an app is gone: take its entry out of values/apps.yaml, render and push, and Flux
 stops the app and keeps its namespace and volumes. This deletes the rest, as the cluster admin:
-namespace app-<name> with its volumes, tenant account flux-system/app-<name>, the app's Git and chart
-sources, and its backup credential platform-backups/backups-restic-app-<name>. Its backups, local and
-off-host, stay: they are the way back.
+namespace app-<name> with its volumes, tenant account flux-system/app-<name>, and the app's Git and chart
+sources. Its backups, local and off-host, stay, and so does the credential that opens them while the env
+seals it (secrets/app-<name>/backups-restic-app-<name>.sops.yaml): they are the way back.
 
 It refuses while values/apps.yaml lists the app or provides another app's need from it, while its App
 exists, while namespace app-<name> lacks the label hosting.jarvis.io/app=<name>, and while a volume
@@ -106,6 +106,9 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
             raise Refused(f"no fresh backup: {'; '.join(missing)}. Its data goes with {namespace}: to keep it, list {name} again"
                           f" and back it up (docs/add-a-hosted-app.md, Retire an app), or add --force to remove it without one")
     removed = False
+    # Flux applies the credential for as long as the env seals it; once it doesn't, the Secret is a leftover too.
+    credential = _backups.sealed_rel(env_dir.name, namespace)
+    sealed = (env_dir.parents[1] / credential).is_file()
     if exists:
         _step(kubectl_(["delete", "namespace", namespace, "--wait=false"]), f"delete namespace {namespace}")
         # With the App gone, app-file refuses every write in a labelled namespace, the volumes' last ones
@@ -117,7 +120,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         ("serviceaccount", "flux-system", [namespace]),
         ("gitrepositories.source.toolkit.fluxcd.io", "flux-system", [namespace, f"{namespace}-file"]),
         ("ocirepositories.source.toolkit.fluxcd.io", "flux-system", [namespace]),
-        ("secret", _backups.SECRET_NAMESPACE, [_backups.secret_name(namespace)]),
+        *(() if sealed else (("secret", _backups.SECRET_NAMESPACE, [_backups.secret_name(namespace)]),)),
     ):
         proc = kubectl_(["delete", kind, "-n", where, *names, "--ignore-not-found", "-o", "name"])
         _step(proc, f"delete {kind} {', '.join(names)} in {where}")
@@ -128,7 +131,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
         _step(kubectl_(["wait", "--for=delete", f"namespace/{namespace}", f"--timeout={NAMESPACE_TIMEOUT}"]),
               f"namespace {namespace} is still deleting after {NAMESPACE_TIMEOUT}; {kubectl_line} get namespace {namespace} -o yaml"
               " says what holds it")
-    say(f"PASS {name} removed; its backups stay" if removed else f"PASS {name}: nothing left to remove")
+    say(f"PASS {name} removed; its backups stay" + (f", and {credential} opens them" if sealed else "") if removed else f"PASS {name}: nothing left to remove")
 
 
 def _step(proc: CompletedProcess[str], what: str) -> None:

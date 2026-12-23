@@ -130,6 +130,12 @@
       "enabled": false
     },
     {
+      "description": "The flux manager also reads sources whose URL is a Flux variable (${apps_git_repo_url}), which only an env fills in, so there is nothing to look up.",
+      "matchManagers": ["flux"],
+      "matchPackageNames": ["/^\\$\\{/"],
+      "enabled": false
+    },
+    {
       "description": "Patches, digests, pins and minors merge on their own once every check on the PR is green. Renovate merges them itself (GitHub's auto-merge stays off), so the quickstart checks count too. It touches these PRs only overnight Pacific, so main doesn't move under a daytime batch: it opens, rebases (main requires branches up to date) and merges them then. It merges one per run. Each waits until its release is three days old, where the datasource gives a release time (PyPI, GitHub, Docker Hub; ghcr.io, quay.io and codeberg.org give none, so charts and images there don't wait). Majors stay manual, and so do k3s, which waits for approval in the dependency dashboard, and the Helm CLI (mise.toml), which installs a new cluster's Flux Operator.",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
       "matchPackageNames": ["!k3s-io/k3s", "!helm/helm"],

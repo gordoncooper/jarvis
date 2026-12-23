@@ -7,6 +7,17 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Changed
+
+- **A removed app's backups still open.** Leave `backups-restic-app-<name>.sops.yaml` in `secrets/app-<name>/` when you
+  take the app out of `values/apps.yaml`: `restic-check` and the off-host copy go on reading its repositories,
+  `jarvis app remove` leaves the credential, and listing the app again opens them. To drop the backups, delete that file
+  and the app's folder in `<backup_path>/restic/`.
+
+### Fixed
+
+- **`jarvis init --with-examples`** and `jarvis env add` write nothing when the examples can't be fetched or rendered.
+
 ## v0.13.0
 
 ### Added

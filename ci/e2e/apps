@@ -478,7 +478,8 @@ for entry in values["apps"].values():
     entry["grants"] = [g for g in entry.get("grants") or [] if not (g.startswith("provide ") and g.split()[2].split(":")[0] in gone)]
 open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
 ' "${env_dir}/values/apps.yaml" "${gone[@]}"
-rm -r "${env_dir}/secrets/app-notes"
+# notes' own Secret goes with it; its backup credential stays, and opens its backups.
+rm "${env_dir}/secrets/app-notes/notes-e2e.sops.yaml"
 .venv/bin/jarvis --env "${E2E_ENV}" render
 ci/e2e/env-repo push "e2e: turn off ${gone[*]}" >/dev/null
 kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
@@ -499,9 +500,13 @@ for app in "${gone[@]}"; do
     exit 1
   }
 done
-[[ -z "$(kubectl -n platform-backups get secret backups-restic-app-notes --ignore-not-found -o name)" ]] \
-  || { echo "::error::notes' backup credential outlived jarvis app remove"; exit 1; }
-echo "turned off ${gone[*]}: notes' volume stayed until jarvis app remove took each namespace" | tee -a "${GITHUB_STEP_SUMMARY}"
+kubectl -n platform-backups create job restic-check-e2e --from=cronjob/restic-check
+kubectl -n platform-backups wait --for=condition=complete job/restic-check-e2e --timeout=10m || true
+log="$(kubectl -n platform-backups logs job/restic-check-e2e)"
+echo "${log}"
+grep -qx "PASS ns-app-notes/pvc-data" <<<"${log}" && ! grep -q "^FAIL" <<<"${log}" \
+  || { echo "::error::the weekly check doesn't open every repository once notes is removed"; exit 1; }
+echo "turned off ${gone[*]}: notes' volume stayed until jarvis app remove took each namespace, and its backups still open" | tee -a "${GITHUB_STEP_SUMMARY}"
 }
 
 case "${1:-}" in

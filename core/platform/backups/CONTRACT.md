@@ -42,6 +42,6 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 
 - On the backup node, volumes share a host with their backups (and a disk, unless `backup_path` has its own) unless a feature copies them off-host ([features](../../feature/CONTRACT.md)).
 - No on-demand backup command ([Back up a volume now](../../../docs/backups.md#back-up-a-volume-now)).
-- A repository that none of `restic-check`'s passwords opens (one a retired feature or app left on disk) fails it until it is removed.
+- A repository that none of `restic-check`'s passwords opens (one a retired feature left on disk, or an app whose credential the env no longer seals) fails it until it is removed.
 - Kyverno's admission and background controllers can read and write every Secret.
 - Two `etcd-snapshots` copies at once on a repository that doesn't exist yet can leave it unreadable (each runs `restic init`): before the hourly job's first run, start one by hand only while none runs or is due.
