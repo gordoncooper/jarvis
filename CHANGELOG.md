@@ -14,15 +14,15 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags. It stops an app once and
-  starts it once every volume is back, and never restores a finished one again. A record in the cluster holds the plan;
-  the last run to take one over goes on.
-- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time: one that still holds
-  its data needs `--as-of`. So it does for an unfinished Job on it, or a StatefulSet that deletes its claims when scaled
-  down. `--accept-empty` works with `--namespace` too.
-- **`jarvis verify`** fails on a restore that is running or stopped partway, naming the command that finishes it, warns of a
-  backup running for over an hour, and notes an empty volume.
-- The `PASS restore` line ends with restic's own line, in place of `snapshot <id>`.
+- **A `jarvis restore` that stopped partway is finished by running it again,** with no flags: what is back isn't restored
+  again, and the app starts once every volume is. A record in the cluster holds the plan, and the last run to take it over
+  goes on.
+- **`jarvis restore` refuses before it stops an app** where a volume has no snapshot as of its time (one that still holds its
+  data needs `--as-of`), an unfinished Job mounts one, or a StatefulSet would delete one as it scales down.
+  `--accept-empty` works with `--namespace` too.
+- **`jarvis verify`** fails on a restore that runs or stopped partway, naming the command that finishes it, warns of a backup
+  running for over an hour, and notes an empty volume.
+- The `PASS restore` line ends with VolSync's own line, in place of `snapshot <id>`.
 - **A removed app's backups still open:** leave its `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` when you take
   it out of `values/apps.yaml`. `restic-check` and the off-host copy go on reading them, and listing the app again opens
   them. To drop them, delete that file and `<backup_path>/restic/ns-app-<name>`.
