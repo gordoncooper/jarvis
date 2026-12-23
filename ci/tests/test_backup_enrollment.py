@@ -136,15 +136,18 @@ def test_rebuild_hold_pauses_every_source(tmp_path: Path) -> None:
 
 
 def test_a_backup_reads_a_snapshot_where_the_volumes_driver_has_a_default_snapshot_class(tmp_path: Path) -> None:
-    """A volume whose CSI driver has no VolumeSnapshotClass marked default gets a snapshot backup, which never runs, or one that has gets a live copy, or its mover may land off the volume's node."""
-    on_its_node = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": _NODE_RULE}}
+    """A volume whose CSI driver has no VolumeSnapshotClass marked default gets a snapshot backup, which never runs, or one that has gets a live copy, or its mover may land off the volume's node or never land on a dedicated one;
+    or a volume made by hand gets a snapshot backup, whose claim of the snapshot no class may provision."""
+    on_its_node = {"moverAffinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": _NODE_RULE}},
+                   "moverTolerations": [{"key": "node-role.jarvis.io/dedicated", "operator": "Exists", "effect": "NoSchedule"}]}
     cases: dict[str, tuple[dict, dict]] = {
-        "snapshots": ({"driver": "snap.example"}, {"copyMethod": "Snapshot", "moverAffinity": on_its_node}),
+        "snapshots": ({"driver": "snap.example"}, {"copyMethod": "Snapshot", **on_its_node}),
         "snapshots-anywhere": ({"driver": "snap.example", "anywhere": True}, {"copyMethod": "Snapshot"}),
         "unmarked": ({"driver": "unmarked.example"}, {}),
         "off": ({"driver": "off.example"}, {}),
         "no-snapshots": ({"driver": "other.example"}, {}),
         "by-hand": ({"by_hand": True}, {"cache": ""}),
+        "by-hand-snapshots": ({"driver": "snap.example", "by_hand": True}, {"cache": ""}),
     }
     for namespace in ("monitoring", "app-notes"):
         claims = {name: _claim(name, namespace) for name in cases}
