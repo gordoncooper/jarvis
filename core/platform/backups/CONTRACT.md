@@ -27,6 +27,7 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | Kyverno's admission and background controllers may manage Secrets and ReplicationSources, and read ConfigMaps (the hold), cluster-wide | [kyverno](../kyverno/CONTRACT.md) |
 | Namespaces with enrolled PVCs set `volsync.backube/privileged-movers: "true"` (local-path ignores `fsGroup`) | the namespace's own manifest |
 | `jarvis drill` runs the `restic/restic` image `etcd-snapshots.yaml` names in the env's pinned core, and finds CronJob `etcd-snapshots` | this component |
+| `jarvis restore` lists snapshots in a pod shaped as CronJob `restic-check`'s | this component |
 
 ## Health
 
