@@ -225,6 +225,8 @@ class _Model:
             mover.killed, mover.left = True, 2
         status["as_of"] = spec["restic"]["restoreAsOf"]
         body = self.objects["pvc", *claim]
+        if any(mover.claim == claim and mover.destination != uid for mover in self.movers):
+            self.bad.append(f"a mover wrote {claim[1]} beside a killed one")
         if claim in self.leaving:
             self.bad.append(f"a mover wrote {claim[1]} beside the app's last pod")
         if (*claim, spec["restic"]["restoreAsOf"]) in self.written:
@@ -342,7 +344,8 @@ class _Model:
         return found + [{"metadata": {"name": mover.job, "ownerReferences": [
                             {"kind": "ReplicationDestination", "name": f"restore-{mover.claim[1]}", "controller": True}]},
                          "spec": {"parallelism": 1, "template": {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": mover.claim[1]}}]}}}}
-                        for mover in self.movers if mover.claim[0] == namespace and not mover.killed]  # fmt: skip
+                        # Kubernetes collects a killed mover's Job a moment after its destination, and its pod later.
+                        for mover in self.movers if mover.claim[0] == namespace and (not mover.killed or mover.left > 1)]  # fmt: skip
 
     # The API server.
 
@@ -1659,6 +1662,7 @@ def test_an_accepted_claims_mover_that_was_running_is_no_half_restore() -> None:
 @pytest.mark.parametrize(("flags", "again", "left"), [
     pytest.param(_NODE, {}, True, id="namespace"), pytest.param({**_ALL, **_NODE}, _ALL, True, id="all"),
     pytest.param({**_NODE, "as_of": "2026-10-28T12:00:00Z"}, {}, True, id="as-of"),
+    pytest.param({**_ALL, **_NODE}, {**_ALL, "as_of": "2026-10-28T12:00:00Z"}, True, id="all-as-of"),
     pytest.param({**_NODE, "as_of": "2026-10-28T12:00:00Z"}, {**_NODE, "as_of": "2026-10-28T12:00:00Z"}, True, id="the-same-flags"),
     pytest.param(_NODE, {"as_of": "2026-10-28T12:00:00Z"}, False, id="asked-for-by-time"),
 ])  # fmt: skip
@@ -1678,6 +1682,55 @@ def test_a_node_that_comes_back_keeps_its_volume(flags: dict, again: dict, left:
     cluster.between(1)
     assert ("demo/drill: its node is back, so it is left as it is" in cluster.out, cluster.data["demo", "drill"], cluster.left()) == (
         left, "live" if left else "used", [])  # fmt: skip
+
+
+_AT = "2026-10-28T12:00:00Z"
+
+
+@pytest.mark.parametrize(("again", "restored"), [
+    pytest.param({}, False, id="bare"), pytest.param({**_NODE, "as_of": _AT}, False, id="the-same-command"),
+    pytest.param({**_ALL, **_NODE, "as_of": _AT}, False, id="all"), pytest.param({**_ALL, "as_of": _AT}, False, id="all-as-of"),
+    pytest.param({"as_of": _AT}, True, id="asked-for-by-time"),
+])  # fmt: skip
+@pytest.mark.parametrize("first", [pytest.param(_NODE, id="as-of-later"), pytest.param({**_NODE, "as_of": _AT}, id="as-of-first")])
+def test_a_volume_kept_once_is_kept_by_every_later_run(first: dict, again: dict, restored: bool) -> None:
+    """A run after the one that kept a volume, for its node was back, writes the backup over it; or skips it where it is asked for by time."""
+    cluster = _drill("lost")
+    cluster.stop_before = _pause()
+    assert cluster.run(**first) == "stopped"
+    cluster.node_returns()
+    cluster.stop_before = _scale(2)
+    assert cluster.run(**_NODE, as_of=_AT) == "stopped"
+    assert (cluster.out[0], cluster.data["demo", "drill"]) == ("demo/drill: its node is back, so it is left as it is", "live")
+    cluster.stop_before = None
+    if restored:  # and killed as its mover writes, it is finished, not kept half written
+        cluster.stop_when = ("replicationdestination", "demo", "restore-drill")
+        assert cluster.run(**again) == "stopped"
+        cluster.stop_when = None
+        cluster.healthy.clear()
+        again = {}
+    assert cluster.run(**again) == 0
+    cluster.between(1)
+    assert (cluster.data["demo", "drill"], cluster.last.get(("demo", "drill"))) == (("used", _AT) if restored else ("live", None))
+    assert cluster.left() == []
+
+
+def test_a_new_mover_waits_for_a_killed_one_whose_job_is_still_listed() -> None:
+    """A run killed just after it deleted a destination leaves a mover writing, and the next starts another beside it."""
+    cluster = _drill()
+    cluster.stop_when = ("replicationdestination", "demo", "restore-drill")
+    assert cluster.run(as_of="2026-10-29T03:00:00Z") == "stopped"
+    cluster.stop_when = None
+
+    def killed(cluster: _Model) -> None:
+        cluster.dead = True
+        raise _Killed
+
+    cluster.on_change = {_delete("replicationdestination", "restore-drill"): killed}
+    assert cluster.run(as_of=_AT) == "stopped"
+    cluster.as_of = _AT
+    cluster.bad.clear()
+    assert (cluster.run(), cluster.left()) == (0, [])
 
 
 def test_a_restored_volume_whose_node_went_and_came_back_is_not_restored_again() -> None:

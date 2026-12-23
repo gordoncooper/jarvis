@@ -831,7 +831,7 @@ class _Restore:
         elif _NO_SNAPSHOT not in logs and destination["metadata"]["creationTimestamp"] >= record.meta["creationTimestamp"]:
             record.claims[name]["state"] = "restored"
 
-    def _in_use(self, record: _Record, name: str) -> str:
+    def _in_use(self, record: _Record, name: str, going: bool) -> str:
         """What a claim waits on before its restore writes: its backups' pause, and every pod but the mover it goes on with."""
         namespace, jobs = record.namespace, _items(self.kubectl, "jobs", record.namespace)
         claim = _get(self.kubectl, "pvc", name, namespace) if record.claims[name]["backedUp"] else None
@@ -847,12 +847,13 @@ class _Restore:
                 return "its ReplicationSource's mover Job still runs"
             if _get(self.kubectl, "secret", f"restic-{name}", namespace) is None:
                 return f"no Secret restic-{name}"
-        ours = [job["metadata"]["name"] for job in jobs if _controlled_by(job, "ReplicationDestination", f"restore-{name}")]
+        # A killed mover's Job can outlive its destination, and its pod writes on: only the one this run goes on with is left out.
+        ours = [job["metadata"]["name"] for job in jobs if going and _controlled_by(job, "ReplicationDestination", f"restore-{name}")]
         holders = volume_holders(self.kubectl, namespace, name, but=ours)
         return f"pods still mounted ({', '.join(holders)})" if holders else ""
 
-    def _wait_unused(self, record: _Record, name: str) -> None:
-        if waiting := self._wait(lambda: self._in_use(record, name), self.pause_budget_s):
+    def _wait_unused(self, record: _Record, name: str, *, going: bool = False) -> None:
+        if waiting := self._wait(lambda: self._in_use(record, name, going), self.pause_budget_s):
             raise Fail(f"{record.namespace}/{name}: not ready to restore: {waiting}")
 
     def _delete_claim(self, namespace: str, name: str, uid: str) -> None:
@@ -902,7 +903,7 @@ class _Restore:
             self._pause(namespace, name)
         if entry["backedUp"] and (claim is None or not claim["spec"].get("volumeName")) and (namespace, name) not in self.placements:
             raise Fail(f"{where}: was bound when selected and is unbound now")
-        self._wait_unused(record, name)
+        self._wait_unused(record, name, going=going is not None)
         if claim is None or lost:
             if claim is not None:
                 if not stranded(self.kubectl, [claim]):
@@ -1014,14 +1015,15 @@ class _Restore:
                 entry |= {"done": False, "state": "untouched", "lost": (record.namespace, name) in lost}
             if claim is not None:
                 entry |= self._seen(claim) | ({"state": _MADE_AGAIN} if other else {})
-            if (entry["lost"] and not entry["done"] and not record.given_up and claim is not None and entry["state"] == "untouched"
+            # Still so once it is done: it was kept, and every later run keeps it too.
+            if (entry["lost"] and not record.given_up and claim is not None and entry["state"] == "untouched"
                     and (record.namespace, name) not in lost):
                 if self.every or node or not as_of:
                     # Everything written since its last backup is there.
                     entry["done"] = True
                     _line(f"{where}: its node is back, so it is left as it is")
                     continue
-                entry["lost"] = False
+                entry |= {"lost": False, "done": False, "started": False}
             if as_of and not record.given_up and entry["backedUp"] and entry["asOf"] != as_of:
                 if entry["started"] and self.every:
                     _line(f"{where}: its app has run since its restore, so --all leaves it: jarvis restore --namespace {record.namespace} --as-of"
