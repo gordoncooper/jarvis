@@ -554,6 +554,12 @@ def test_the_gpu_grant_is_one_claim_in_the_namespaces_quota(grants: list[str], d
         {"name": "app-gpu", "namespace": "app-model"}, {"hard": {"gpu.nvidia.com.deviceclass.resource.k8s.io/devices": devices}})
 
 
+def test_no_service_in_an_apps_namespace_takes_a_node_port() -> None:
+    """A Service in an app's namespace may take a node port, or the quota that refuses it counts only pods (a scoped one can't hold it)."""
+    [quota] = [doc for doc in yaml_docs(REPO_ROOT / "core/feature/app-hosting/app/baseline.yaml") if doc["kind"] == "ResourceQuota"]
+    assert quota["spec"] == {"hard": {"services.nodeports": "0"}}
+
+
 def test_no_role_core_defines_updates_a_namespace() -> None:
     """A role core defines lets its holder update a Namespace, where an app's grants live, mint a service account's token or grant itself more, or a binding names a role core doesn't define but flux-platform's own."""
     tree = env_tree(sample_root(*sample.ALL_FEATURES), "envs/env-00/flux")

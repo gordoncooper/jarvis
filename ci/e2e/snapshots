@@ -19,7 +19,6 @@ for node in ${WORKERS}; do docker exec "${node}" mount --make-rshared /; done
 kubectl apply -f ci/e2e/csi-hostpath.yaml
 kubectl -n e2e-csi rollout status deployment/snapshot-controller --timeout=5m
 kubectl -n e2e-csi rollout status daemonset/hostpath --timeout=5m
-kubectl -n e2e-csi get pods -o json | jq -r '.items[].status.containerStatuses[] | "\(.image) \(.imageID)"' | sort -u
 
 image="$(kubectl -n platform-testapp get deployment testapp -o jsonpath='{.spec.template.spec.containers[0].image}')"
 # As the app's tenant: core sets its class and its first init container, and the claim is <volume>-<set>-<n>.

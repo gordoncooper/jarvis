@@ -65,7 +65,7 @@ spec:
       serviceAccountName: csi
       containers:
         - name: snapshot-controller
-          image: registry.k8s.io/sig-storage/snapshot-controller:v8.6.0
+          image: registry.k8s.io/sig-storage/snapshot-controller:v8.6.0@sha256:81e79f205083f105e573ba2ebfe5964ede7f69a154e8627f53ebbbccd3ed9f70
           # Each snapshot is its volume's node's to take.
           args: [--enable-distributed-snapshotting=true]
 ---
@@ -84,7 +84,7 @@ spec:
       serviceAccountName: csi
       containers:
         - name: hostpath
-          image: registry.k8s.io/sig-storage/hostpathplugin:v1.19.0
+          image: registry.k8s.io/sig-storage/hostpathplugin:v1.19.0@sha256:3af7d1b51d7af6e1858fcb0f08d87c89b4cc64cc709adfa9d75320da8f2f175c
           args: [--drivername=hostpath.csi.k8s.io, --endpoint=unix:///csi/csi.sock, --nodeid=$(NODE_NAME)]
           env: &node
             - name: NODE_NAME
@@ -95,19 +95,19 @@ spec:
             - {name: data, mountPath: /csi-data-dir}
             - {name: kubelet, mountPath: /var/lib/kubelet, mountPropagation: Bidirectional}
         - name: registrar
-          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.16.0
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.16.0@sha256:ab482308a4921e28a6df09a16ab99a457e9af9641ff44fb1be1a690d07ce8b70
           args: [--csi-address=/csi/csi.sock, --kubelet-registration-path=/var/lib/kubelet/plugins/e2e-hostpath/csi.sock]
           volumeMounts:
             - {name: socket, mountPath: /csi}
             - {name: registration, mountPath: /registration}
         - name: provisioner
-          image: registry.k8s.io/sig-storage/csi-provisioner:v6.3.0
+          image: registry.k8s.io/sig-storage/csi-provisioner:v6.3.0@sha256:a4b0b1a37605b7b04a293e136edf7006ec1786a8eb3f4e5a945f81d667dcc371
           args: [--csi-address=/csi/csi.sock, --node-deployment=true, --strict-topology=true]
           env: *node
           volumeMounts:
             - {name: socket, mountPath: /csi}
         - name: snapshotter
-          image: registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0
+          image: registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0@sha256:42af0929bcd60a43499825c078a60ff0534e08af8fbeb283aa391be40feb9f3e
           args: [--csi-address=/csi/csi.sock, --node-deployment=true]
           env: *node
           volumeMounts:
