@@ -23,6 +23,7 @@ from ansible_role_proof import (
     changed,
     failed_task,
     fake_systemctl,
+    load_ansible,
     load_role_defaults,
     local_play,
     playbook,
@@ -480,14 +481,14 @@ _MARK = "Mark this node for a reboot"
         pytest.param("server", True, "v0.0.1+k3s1", "changed", "changed",
                      {_PRE_UPGRADE: ["etcd-snapshot", "save", "--name", "pre-v0.0.1-k3s1"]}, id="another-release"),
         pytest.param("agent", True, "v0.0.1+k3s1", "changed", "changed", {}, id="another-release-agent"),
-        # k3s stopped: no snapshot can be taken before the move, and the run that starts it takes the first.
-        pytest.param("server", False, "v0.0.1+k3s1", "skipped", "skipped", {_FIRST: ["etcd-snapshot", "save"]}, id="another-release-stopped"),
+        # k3s stopped: no snapshot can be taken before the move, and the run that starts it takes the first. The profile stays loaded.
+        pytest.param("server", False, "v0.0.1+k3s1", "skipped", "changed", {_FIRST: ["etcd-snapshot", "save"]}, id="another-release-stopped"),
     ],
 )
 def test_restarts_reboots_and_snapshots_follow_what_this_run_changes(
     tmp_path: Path, mode: str, running: bool, pinned: str, restart: str, reboot: str, snapshots: dict[str, list[str]]
 ) -> None:
-    """k3s restarts though it wasn't running, a release move under a running k3s asks for no reboot or another run does, a server skips its etcd snapshot before a move, or check mode changes a unit."""
+    """k3s restarts though it wasn't running, a release move asks for no reboot or another run does, a server skips its etcd snapshot before a move, or check mode changes a unit."""
     run, log = _check_role(tmp_path, running=running, mode=mode, pinned=pinned)
     assert run.returncode == 0, run.output
     ends = {f"Install k3s {mode} config": "changed", "Restart k3s": restart, _MARK: reboot}
@@ -501,31 +502,43 @@ def test_restarts_reboots_and_snapshots_follow_what_this_run_changes(
     assert _calls(log) == ["is-active k3s", f"is-active {_SERVICE[mode]}"]
 
 
-def test_a_node_whose_apparmor_profile_is_loaded_is_marked_for_a_reboot(tmp_path: Path) -> None:
-    """A k3s move leaves no mark jarvis node update reads, doesn't name k3s, says nothing, drops another package's mark, or marks a host with no profile loaded."""
+def test_a_node_whose_loaded_apparmor_profile_is_another_releases_is_marked_for_a_reboot(tmp_path: Path) -> None:
+    """A k3s move or a reinstall in the same boot leaves no mark jarvis node update reads, doesn't name k3s, says nothing, drops another package's mark, or marks a host with no profile loaded or no move."""
     require_cli("ansible-playbook")
     before = {"moved": {"profiles": _LOADED},
               "pending": {"profiles": _LOADED, "reboot-required": "a kernel's\n", "reboot-required.pkgs": "linux-base\n"},
-              "not-loaded": {"profiles": "docker-default (enforce)\n"}, "no-apparmor": {}}
+              "reinstalled": {"profiles": _LOADED}, "unchanged": {"profiles": _LOADED},
+              "first-install": {"profiles": "docker-default (enforce)\n"}, "no-apparmor": {}}
     for host, files in before.items():
         (tmp_path / host).mkdir()
         for name, text in files.items():
             (tmp_path / host / name).write_text(text, encoding="utf-8")
+    # What refuse.yml records, and nothing on a host with no k3s binary.
+    installed = {"moved": "v0.0.0+k3s1", "pending": "v0.0.0+k3s1", "unchanged": "v0.0.1+k3s1", "no-apparmor": "v0.0.0+k3s1"}
+    hosts = {host: {"ansible_connection": "local", **({"k3s_installed_version": installed[host]} if host in installed else {})}
+             for host in before}
+    (tmp_path / "hosts.yml").write_text(json.dumps({"all": {"hosts": hosts}}), encoding="utf-8")
+    # main.yml's own import, with its condition, then node update's read of the mark.
+    [ask] = [task for task in load_ansible("roles/k3s/tasks/main.yml") if task.get("ansible.builtin.import_tasks") == "reboot.yml"]
+    ask = {**ask, "ansible.builtin.import_tasks": str(K3S_ROLE_DIR / "tasks" / "reboot.yml")}
+    [read] = [task for task in load_ansible("tasks/update-node.yml") if task["name"] == "Read whether a reboot is pending"]
+    show = {"name": "Say what node update reads", "ansible.builtin.debug": {"msg": "{{ update_reboot_required.stat.exists }}"}}
     at = f"{tmp_path}/{{{{ inventory_hostname }}}}"
-    play = local_play(tmp_path, role_tasks("k3s", "reboot.yml"), hosts="all", vars={
+    play = local_play(tmp_path, "".join(f"    - {json.dumps(task)}\n" for task in (ask, read, show)), hosts="all", vars={
         "k3s_apparmor_profiles_path": f"{at}/profiles", "reboot_required_path": f"{at}/reboot-required",
         "k3s_version": "v0.0.1+k3s1", "jarvis_env": "env-00"})
 
-    run = playbook(play, "-i", ",".join(before), "-e", "ansible_connection=local", json=True)
+    run = playbook(play, "-i", tmp_path / "hosts.yml", json=True)
     assert run.returncode == 0, run.output
     after = {host: {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / host).iterdir()} for host in before}
-    assert after == {**before,
-                     "moved": {**before["moved"], "reboot-required": "*** System restart required ***\n", "reboot-required.pkgs": "k3s\n"},
+    mark = {"reboot-required": "*** System restart required ***\n", "reboot-required.pkgs": "k3s\n"}
+    assert after == {**before, "moved": {**before["moved"], **mark}, "reinstalled": {**before["reinstalled"], **mark},
                      "pending": {**before["pending"], "reboot-required.pkgs": "linux-base\nk3s\n"}}
-    told = ("REBOOT PENDING on {}: k3s moved to v0.0.1+k3s1, and containers get its AppArmor profile only after a reboot."
-            " Run jarvis node update --env env-00.")
-    assert said(run, "Say k3s's move needs a reboot") == {
-        "moved": told.format("moved"), "pending": told.format("pending"), "not-loaded": "skipped", "no-apparmor": "skipped"}
+    marked = {"moved", "pending", "reinstalled"}
+    assert said(run, "Say what node update reads") == {host: host in marked for host in before}
+    assert said(run, "Say k3s's profile needs a reboot") == {host: (
+        f"REBOOT PENDING on {host}: k3s v0.0.1+k3s1 is installed, and containers get its AppArmor profile only after a reboot."
+        " Run jarvis node update --env env-00.") if host in marked else "skipped" for host in before}
 
 
 _RESERVES = "k3s_kubelet_kube_reserved: cpu=100m,memory=128Mi\nk3s_kubelet_system_reserved: 'cpu=100m,memory=128Mi'\n"

@@ -14,7 +14,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **A stopped `jarvis restore`** is finished by running it again, or ended with `--give-up`.
+- **A stopped `jarvis restore`** is finished by running it again, or ended with `--namespace <namespace> --give-up`.
 - **`jarvis restore`** refuses before it stops an app if a volume has no snapshot as of its time, an unfinished Job
   mounts it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
 - **`jarvis verify`** fails on an unfinished restore, warns of a backup over an hour long, and notes an empty volume.
@@ -38,8 +38,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   `helm.sh/resource-policy: keep`, then turn them off in the chart; without the annotation, that deletes every snapshot.
 - An app removed before this release still fails `restic-check`: restore its credential file from Git history and render,
   or delete `<backup_path>/restic/ns-app-<name>` on the backup node.
-- A node where `find /usr/local/bin/k3s -newermt "$(uptime -s)"` prints the path still has the old AppArmor profile: run
-  `sudo touch /var/run/reboot-required` on it, then `jarvis node update --env <env>`.
+- A node whose k3s moved since its last boot keeps the old AppArmor profile. Where
+  `find /usr/local/bin/k3s -newermt "$(uptime -s)"` prints the path, run `sudo touch /var/run/reboot-required`, then
+  `jarvis node update --env <env>`. A node installed since its last boot prints it too, and needs nothing.
 
 ## v0.13.0
 

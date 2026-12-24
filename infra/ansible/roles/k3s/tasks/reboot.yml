@@ -25,9 +25,9 @@
         create: true
         mode: "0644"
 
-    - name: Say k3s's move needs a reboot
+    - name: Say k3s's profile needs a reboot
       ansible.builtin.debug:
         msg: >-
-          REBOOT PENDING on {{ inventory_hostname }}: k3s moved to {{ k3s_version }}, and containers get its AppArmor
+          REBOOT PENDING on {{ inventory_hostname }}: k3s {{ k3s_version }} is installed, and containers get its AppArmor
           profile only after a reboot. Run jarvis node update --env {{ jarvis_env }}.
       when: not ansible_check_mode

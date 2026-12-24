@@ -26,11 +26,6 @@
   check_mode: false
   failed_when: k3s_was_active.rc not in [0, 3, 4]
 
-# The opening play's refuse.yml recorded the installed release.
-- name: Record whether this run moves a running k3s to another release
-  ansible.builtin.set_fact:
-    k3s_moves: "{{ k3s_was_active.stdout == 'active' and (k3s_installed_version | default(k3s_version)) != k3s_version }}"
-
 - name: Ensure jarvis state directories exist
   ansible.builtin.file:
     path: "{{ item }}"
@@ -67,9 +62,11 @@
   notify: Restart k3s
 
 # k3s's way back from a release (docs/backups.md, Roll back k3s) restores a snapshot taken on the
-# release it leaves.
+# release it leaves. The opening play's refuse.yml recorded the installed release.
 - name: Take an etcd snapshot before k3s moves to another release
-  when: k3s_mode == 'server' and k3s_moves
+  when: >-
+    k3s_mode == 'server' and k3s_was_active.stdout == 'active'
+    and (k3s_installed_version | default(k3s_version)) != k3s_version
   ansible.builtin.command:
     argv:
       - "{{ k3s_binary_path }}"
@@ -91,10 +88,11 @@
     checksum: "sha256:{{ k3s_sha256 }}"
   notify: Restart k3s
 
-# Before anything else can stop this run: once the new binary is in place, a second run sees no move.
-- name: Ask for a reboot after a move of a running k3s
+# Before anything else can stop this run: once the new binary is in place, a second run sees no move. k3s needn't have
+# been running: its profile stays loaded once it is stopped or uninstalled.
+- name: Ask for a reboot where another release's AppArmor profile is loaded
   ansible.builtin.import_tasks: reboot.yml
-  when: k3s_moves
+  when: (k3s_installed_version | default('')) != k3s_version
 
 - name: Install k3s systemd unit
   ansible.builtin.template:
@@ -123,10 +121,9 @@
   ansible.builtin.import_tasks: ready.yml
   when: not ansible_check_mode
 
-# A cluster this run started (a new one, or one rebuilt over old snapshots) has no snapshot of its
-# own until k3s's first scheduled one (k3s_etcd_snapshot_schedule_cron, 00:00 and 12:00 by
-# default), so a drill or restore right after setup would have nothing of it. Take one now; the
-# etcd-snapshots CronJob copies it on its next run.
+# A cluster this run started (a new one, or one rebuilt over old snapshots) has no snapshot of its own until k3s's
+# first scheduled one (k3s_etcd_snapshot_schedule_cron), so a drill or restore right after setup would have nothing
+# of it. Take one now; the etcd-snapshots CronJob copies it on its next run.
 - name: Take the first etcd snapshot of a cluster this run started
   when: k3s_mode == 'server' and k3s_was_active.stdout != 'active'
   ansible.builtin.command:
