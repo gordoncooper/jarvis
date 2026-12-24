@@ -768,6 +768,18 @@ def _old_sources(*names: str) -> Callable[[_Model], None]:
     return change
 
 
+def _made_again(cluster: _Model) -> None:
+    """A live claim with a backup from before it was made and two since, as a rebuild, --node or a move leaves one."""
+    cluster.snapshots["ns-demo/pvc-drill"] = ["2026-10-28T01:00:00.5Z", "2026-10-29T01:00:00Z", "2026-10-29T03:00:00.25+01:00"]
+
+
+def _made_again_beside_a_new_one(cluster: _Model) -> None:
+    """The same, beside a claim backed up only since it was made."""
+    _made_again(cluster)
+    cluster.claim("other", flux=None)
+    cluster.snapshots["ns-demo/pvc-other"] = ["2026-10-29T01:00:00Z"]
+
+
 def _of_another_core(cluster: _Model) -> None:
     cluster.add("configmap", "kube-system", "jarvis-restore-demo", metadata={"labels": {"restore.jarvis.io/namespace": "demo"}},
                 data={"format": "2", "core": "refs/tags/v9.0.0", "run": "theirs"})  # fmt: skip
@@ -780,6 +792,8 @@ def _hold_drill(cluster: _Model) -> None:
 _ENROLL = (f": Kyverno makes it once the claim changes: run {_KUBECTL} annotate pvc drill -n demo touched=$(date +%s) --overwrite, then this again;"
            " or set backup=none on a claim core doesn't back up")
 _NEWEST = " (its newest is of 2026-10-29T02:00:00Z)"
+_ROLLS_BACK = ("demo/drill has a backup of 2026-10-28T01:00:00Z from before the claim was made and one of 2026-10-29T02:00:00Z since: the older"
+               " would go over newer data, so nothing was changed: run it again with --as-of <time>")
 
 
 def _renew(*names: str) -> str:
@@ -826,6 +840,14 @@ def _renew(*names: str) -> str:
                      "no snapshot as of its time for demo/drill, demo/other, so nothing was changed: run it again with --as-of <time>, or with"
                      " --accept-empty demo/drill,demo/other to go on with each as it is; no claim for ns-x/pvc-gone, which the rebuild hold"
                      " holds: --retire ns-x/pvc-gone if none will come", id="no-snapshot-under-all"),
+        pytest.param(_made_again, {}, _ROLLS_BACK, id="newer-data"),
+        pytest.param(_made_again, {"accept_empty": ["demo/drill"]}, _ROLLS_BACK, id="newer-data-accepted-empty"),
+        pytest.param(_made_again, _ALL, _ROLLS_BACK, id="newer-data-under-all"),
+        pytest.param(_made_again_beside_a_new_one, {}, f"{_ROLLS_BACK}; " + _NOTHING_WRITTEN.replace("drill", "other").replace(
+            ",", " (its newest is of 2026-10-29T01:00:00Z),", 1), id="newer-data-beside-no-snapshot"),
+        pytest.param(_made_again_beside_a_new_one, _ALL, f"{_ROLLS_BACK}; no snapshot as of its time for demo/other, so nothing was changed: run it"
+                     " again with --as-of <time>, or with --accept-empty demo/other to go on with each as it is", id="newer-data-beside-no-snapshot-under-all"),
+        pytest.param(_made_again_beside_a_new_one, {"accept_empty": ["demo/other"]}, _ROLLS_BACK, id="newer-data-beside-one-accepted-empty"),
         pytest.param(_job, {}, "demo/drill: Job migrate mounts it and hasn't finished: wait for it, or delete it", id="a-job-mounts-it"),
         pytest.param(_set_that_deletes, {}, "demo/data-db-0: StatefulSet db would delete it as restore scales the set down: set its"
                      " persistentVolumeClaimRetentionPolicy.whenScaled to Retain first", id="a-set-that-deletes-its-claims"),
@@ -995,6 +1017,59 @@ def test_a_claim_with_no_snapshot_goes_on_as_it_is_once_accepted(scope: dict) ->
     assert cluster.out == ["pause demo/drill", f"restore demo/drill as-of {_AS_OF}", "ACCEPT empty demo/drill", *(["HOLD lifted"] if scope else []),
                            "SUMMARY restored=0 accepted=1 retired=0"]  # fmt: skip
     assert (cluster.data["demo", "drill"], cluster.left()) == ("live", [])
+
+
+@pytest.mark.parametrize("scope", [pytest.param({}, id="namespace"), pytest.param(_ALL, id="all")])
+@pytest.mark.parametrize("as_of", ["2026-10-28T12:00:00Z", "2026-10-29T02:30:00Z"])
+def test_as_of_says_which_backup_goes_over_newer_data(scope: dict, as_of: str) -> None:
+    """restore refuses a claim with backups from before it was made and since even with --as-of, whichever it names."""
+    cluster = _drill()
+    _made_again(cluster)
+    assert cluster.run(**scope, as_of=as_of) == 0
+    assert (cluster.last, cluster.left()) == ({("demo", "drill"): as_of}, [])
+
+
+@pytest.mark.parametrize("scope", [pytest.param({}, id="namespace"), pytest.param(_ALL, id="all")])
+def test_as_of_leaves_an_accepted_claim_as_it_is(scope: dict) -> None:
+    """--as-of, which a claim made again needs, puts an older backup over the claim beside it that --accept-empty names."""
+    cluster = _drill()
+    _made_again(cluster)
+    cluster.claim("other", flux=None, want=False)
+    assert cluster.run(**scope, as_of="2026-10-28T12:00:00Z", accept_empty=["demo/other"]) == 0
+    assert (cluster.last, cluster.data["demo", "other"], cluster.left()) == ({("demo", "drill"): "2026-10-28T12:00:00Z"}, "live", [])
+    assert (cluster.out[0], cluster.out[-1]) == ("ACCEPT demo/other as it is", "SUMMARY restored=1 accepted=1 retired=0")
+
+
+def test_an_accepted_claim_whose_node_is_gone_is_restored_as_of_its_time() -> None:
+    """--accept-empty with --as-of leaves a claim on a node that is gone, where its app can't start."""
+    cluster = _drill()
+    cluster.claim("lost", "lost", flux=None)
+    assert cluster.run(**_NODE, as_of=_AS_OF, accept_empty=["demo/lost"]) == 0
+    assert cluster.last == {("demo", "lost"): _AS_OF}
+
+
+def test_a_backup_since_the_stop_does_not_refuse_the_re_run() -> None:
+    """A stopped restore can't be finished by running it again once a backup its claim's schedule had begun ends."""
+    cluster = _drill()
+    cluster.stop_before = _write()
+    assert cluster.run() == "stopped"
+    cluster.stop_before = None
+    _made_again(cluster)
+    assert cluster.run() == 0
+    assert cluster.left() == []
+
+
+def test_a_claim_that_came_since_a_stopped_all_keeps_its_newer_data() -> None:
+    """restore --all, run again, puts an older backup over the newer data of a claim made again since it stopped, or can't finish for it."""
+    cluster = _drill()
+    cluster.stop_before = _write()
+    assert cluster.run(**_ALL) == "stopped"
+    cluster.stop_before = None
+    cluster.claim("late", namespace="other", flux=None, want=False)
+    cluster.snapshots["ns-other/pvc-late"] = ["2026-10-28T01:00:00Z", "2027-01-01T01:00:00Z"]
+    assert cluster.run(**_ALL) == 0
+    assert "other/late came since that restore began, and has newer backups than the claim: left as it is" in cluster.out
+    assert (set(cluster.last), cluster.data["other", "late"], cluster.left()) == ({("demo", "drill")}, "live", [])
 
 
 def test_restore_all_on_an_empty_env_is_a_clean_no_op() -> None:
@@ -2027,6 +2102,14 @@ def _returning(cluster: _Model) -> _Model:
     return cluster
 
 
+def _beside_a_kept_one(cluster: _Model) -> _Model:
+    """One app's two claims, of which --accept-empty is to leave b-kept as it is."""
+    cluster.claim("a-one")
+    cluster.claim("b-kept", want=False)
+    cluster.app("deployment", "writer", "a-one", "b-kept")
+    return cluster
+
+
 def _stopped_in(cluster: _Model, claim: str, **flags: object) -> _Model:
     """A restore killed once this claim's mover runs, and given up from here on."""
     cluster.stop_when = ("replicationdestination", "demo", f"restore-{claim}")
@@ -2074,6 +2157,7 @@ _CASES = [
     pytest.param(lambda cluster: _two(cluster, flux="helmrelease"), [{}], id="a-chart-app"),
     pytest.param(_forged, [{}], id="a-forged-label"),
     pytest.param(lambda cluster: _another_as_of(_two(cluster)), [{"as_of": "2026-10-28T12:00:00Z"}], id="another-as-of-on-the-re-run"),
+    pytest.param(_beside_a_kept_one, [{"as_of": "2026-10-28T12:00:00Z", "accept_empty": ["demo/b-kept"]}], id="as-of-beside-an-accepted-claim"),
     pytest.param(lambda cluster: _left_before(_two(cluster)), [{}], id="a-destination-from-before"),
     pytest.param(lambda cluster: _lifting(_held(_two(_two(cluster), namespace="other"))), [_ALL], id="the-holds-lift"),
     pytest.param(lambda cluster: _stopped_in(_two(cluster), "b-two"), [_GIVE_UP], id="give-up"),

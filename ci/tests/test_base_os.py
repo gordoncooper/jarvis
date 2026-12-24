@@ -95,7 +95,7 @@ def test_pending_reboot_warns_only_the_host_that_needs_one(tmp_path: Path, flags
     """REBOOT PENDING goes missing for a host with the reboot-required file, or shows for one without."""
     require_cli("ansible-playbook")
     (tmp_path / "stale-node").touch()
-    reboot_required = {"base_os_reboot_required_path": str(tmp_path / "{{ inventory_hostname }}"), "jarvis_env": "env-00"}
+    reboot_required = {"reboot_required_path": str(tmp_path / "{{ inventory_hostname }}"), "jarvis_env": "env-00"}
     play = local_play(tmp_path, role_tasks("base-os", "reboot-required.yml"), hosts="all", vars=reboot_required)
 
     run = playbook(play, "-i", "stale-node,fresh-node,", "-e", "ansible_connection=local", *flags, json=True)

@@ -10,11 +10,11 @@ On the controller, core's own `sops`, `restic`, `kubectl` or `flux` is `"$(mise 
 jarvis restore --env <env> --namespace <namespace> [--as-of <RFC3339>] [--node <node>]
 ```
 
-`--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored; the namespace's other claims then stay as they are.
+`--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored; the namespace's other claims stay as they are.
 
-Without `--as-of <time>`, each claim goes back to its newest backup from before it was made, even over newer data where a rebuild, `--node` or a move made it again. With it, every claim goes back to that time. One with no backup that old is refused before anything stops; `--accept-empty <namespace>/<pvc>` then leaves it as it is.
+Each claim goes back to its newest backup from before it was made, or as of `--as-of <time>`. Restore refuses before anything stops where a claim has none that old, or where one made again (by a rebuild, `--node` or a move) has newer ones too, which needs `--as-of`. `--accept-empty <namespace>/<pvc>` leaves the first kind as it is, and with `--as-of` any claim.
 
-A restore that stopped partway leaves the app down and its Flux objects suspended, which `jarvis up` waits on after a push. While `jarvis verify` names it, run the command it gives to finish it; `--namespace <namespace> --give-up` instead starts the app on its volumes as they are.
+A restore that stopped partway leaves the app down and its Flux objects suspended, which `jarvis up` waits on after a push. Run the command `jarvis verify` gives to finish it; `--namespace <namespace> --give-up` instead starts the app on its volumes as they are.
 
 Done: `PASS restore <namespace>/<pvc>: …`, exit 0.
 

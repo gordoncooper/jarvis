@@ -96,5 +96,5 @@ Done: [a backup](backups.md#back-up-a-volume-now) prints a time.
 
 [Back up](backups.md#back-up-a-volume-now) each volume, then turn the app off as above. Then choose:
 
-- **Keep its backups:** keep that credential. `restic-check` and the off-host copy go on reading them, and once the env lists the app again, `jarvis restore --env <env> --namespace app-myapp` puts its data back.
+- **Keep its backups:** keep that credential. `restic-check` and the off-host copy go on reading them, and once the env lists the app again, `jarvis restore --env <env> --namespace app-myapp --as-of <time>`, with a time from before it came back, restores its data.
 - **Drop them:** delete the credential's file, render, commit and push, then run `jarvis app remove myapp --env <env>` again, which deletes its Secret. As root on the backup node, remove `<backup_path>/restic/ns-app-myapp`, and `ns-app-myapp` on the off-host target. With only the credential deleted, `restic-check` fails on the folder.
