@@ -12,7 +12,8 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | Settings the env passes in | A chart app: the env's entry sets its `values` |
 | Web pages over HTTPS | A web entry: `https://myapp.apps.<dns suffix>`, under the env's DNS suffix, or `myapp-<entry>.apps.<dns suffix>` for one named `<entry>` |
 | Routing one Service and port can't express | `ownRoute: true` on the entry, and the app's own HTTPRoute |
-| Data that's kept | A volume, backed up or declared `backup: false`: a PVC named exactly as declared (a chart's `fullnameOverride`, app-template's `forceRename`), annotated `backup: none` when it isn't backed up. k3s's local-path makes its root mode `0777` and ignores `fsGroup`, so a private home goes in a subdirectory (`subPath`) |
+| Data that's kept | A volume, backed up or declared `backup: false`: a PVC named exactly as declared (a chart's `fullnameOverride`, app-template's `forceRename`), annotated `backup: none` when it isn't backed up. k3s's local-path makes its root mode `0777` and ignores `fsGroup`, so a private home goes in a subdirectory (`subPath`). Set `fsGroup` all the same: an env's own storage class may need it |
+| A database | Its own dump, written into its volume by a sidecar or CronJob, keeping a few: unless the env's storage takes snapshots, a backup copies files while the app writes, and a live database can restore corrupt |
 | A password or token | A Secret the env seals for it ([its credentials](add-a-hosted-app.md#its-credentials)), named in its pods with `optional:` as they need |
 | A TCP or UDP port on the LAN | A named port, and the env's `lan-port` grant |
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
@@ -71,5 +72,5 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
 
 - Web names answer on the LAN only. Traefik reaches the app over plain HTTP, passing WebSockets and `X-Forwarded-Proto: https`, from a pod address that changes; only the app's namespace, Traefik and callers the env grants reach it, so an app may trust the env's `pod_cidr` for forwarded headers.
 - Pods don't get the env's CA: reach another app through a need, not its web name.
-- No NAS share as a volume: reach a NAS's API as a LAN device.
+- No NAS share as a volume of its own: reach a NAS's API as a LAN device. An env's storage class may still be a network share, where SQLite's WAL mode doesn't work.
 - What the network policies can't hold: [app hosting's limits](../core/feature/app-hosting/GRANTS.md#limits).

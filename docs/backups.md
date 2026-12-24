@@ -1,8 +1,8 @@
 # Backups: runbooks
 
-What backs up: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, and `<backup_path>` its `backup_path` on the backup node. Merge no core release during a restore.
+What backs up: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, `<backup_path>` its `backup_path` on the backup node. Merge no core release until a restore has finished.
 
-On the controller, core's own `sops`, `restic` or `kubectl` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's `commit` in `flux/sync.yaml`. A backup node that isn't the controller needs restic at that version: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
+On the controller, core's own `sops`, `restic`, `kubectl` or `flux` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's in `flux/sync.yaml`. A backup node that isn't the controller needs that restic too: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
 
 ## Restore one namespace
 
@@ -10,9 +10,13 @@ On the controller, core's own `sops`, `restic` or `kubectl` is `"$(mise -C ~/.ca
 jarvis restore --env <env> --namespace <namespace> [--as-of <RFC3339>] [--node <node>]
 ```
 
-`--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored; with it, the namespace's other claims stay as they are. On failure, restore leaves the writers stopped and prints each undo command.
+`--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored; the namespace's other claims then stay as they are.
 
-Done: `PASS restore <namespace>/<pvc> snapshot <id>`, exit 0.
+Without `--as-of <time>`, each claim goes back to its newest backup from before it was made, even over newer data where a rebuild, `--node` or a move made it again. With it, every claim goes back to that time. One with no backup that old is refused before anything stops; `--accept-empty <namespace>/<pvc>` then leaves it as it is.
+
+A restore that stopped partway leaves the app down and its Flux objects suspended, which `jarvis up` waits on after a push. While `jarvis verify` names it, run the command it gives to finish it; `--namespace <namespace> --give-up` instead starts the app on its volumes as they are.
+
+Done: `PASS restore <namespace>/<pvc>: …`, exit 0.
 
 ## Restore every enrolled PVC
 
@@ -30,7 +34,7 @@ Done: `HOLD lifted` (when there was one), exit 0.
 jarvis drill --env <env>
 ```
 
-It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. On a new cluster, and after a k3s move, the etcd check fails until that copy is made, naming the command for one. Done: `PASS drill cleanup complete`; a failure names its next step.
+It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. Done: `PASS drill cleanup complete`; a failure names its next step.
 
 ## Back up a volume now
 
@@ -44,33 +48,42 @@ kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get replicationsou
 
 Repeat the last until it prints a time.
 
+## A backup that fails on a lock
+
+A mover killed as it ran leaves a lock: each later backup fails with `repository is already locked`, saved or not. Once the lock is 30 minutes old, print the password on the controller, and give it to `unlock` as root on the backup node:
+
+```bash
+kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get secret restic-<pvc> -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d
+restic -r <backup_path>/restic/ns-<namespace>/pvc-<pvc> unlock
+```
+
 ## etcd cluster reset
 
-As root on the server node.
+As root on the server:
 
-1. Choose a file in `ls -l <backup_path>/etcd-snapshots`. k3s writes one every 12 hours and keeps 5.
+1. Choose a file in `<backup_path>/etcd-snapshots`.
 2. `systemctl stop k3s`, then once `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<file>`, then `systemctl start k3s`.
-3. From the controller, `jarvis up --env <env>`: Flux applies what Git holds now.
+3. From the controller, `jarvis up --env <env>`.
 
-Done: `jarvis up` exits 0. Then delete the replaced datastore, `/var/lib/rancher/k3s/server/db/etcd-old-<time>`. Step 2 without the restore path fixes a server whose address changed.
+Done: `jarvis up` exits 0. Delete the replaced datastore, `/var/lib/rancher/k3s/server/db/etcd-old-<time>`. Step 2 without the restore path fixes a server whose address changed.
 
 ## Roll back k3s
 
 Before `jarvis site` moves a server to another k3s release, it takes the snapshot `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`. To go back:
 
 1. In the instance repository, revert the move (the core release, or the env's own `k3s_version` and `k3s_sha256`), and push.
-2. As root on every node, stop k3s (`k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.
+2. As root on every node, stop k3s (`k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`; the env's own `k3s_version`, or the one in the old core's `infra/ansible/group_vars/all.yml`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.
 3. `jarvis up --env <env>` starts k3s on every node.
 
 What the cluster wrote since is lost; volumes keep their newer data.
 
 ## Repair Flux
 
-A bad commit: revert it and push; the root Kustomization still applies. A broken FluxInstance: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml apply -f` the pinned core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. An unusable Flux Operator: delete its Deployment and run `jarvis site --env <env> --tags flux-operator`.
+A bad commit: revert it and push. A broken FluxInstance: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml apply -f` the pinned core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. An unusable Flux Operator: delete its Deployment and run `jarvis site --env <env> --tags flux-operator`.
 
 ## Rebuild a dead node
 
-A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secrets/k3s-token.sops.yaml`, which encrypts the datastore and its snapshots. To seal a running cluster's own: a mode `0600` Secret manifest with `stringData.server_token` (the passphrase after `::server:` in `/var/lib/rancher/k3s/server/token`, not the full `K10…` form) and `stringData.agent_token`, then `jarvis encrypt --env <env> --name k3s-token <manifest>`.
+A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secrets/k3s-token.sops.yaml`, which encrypts the datastore and its snapshots. To seal a running cluster's: a mode `0600` Secret manifest with `stringData.server_token` (the passphrase after `::server:` in `/var/lib/rancher/k3s/server/token`, not the full `K10…` form) and `stringData.agent_token`, then `jarvis encrypt --env <env> --name k3s-token <manifest>`.
 
 **Server.**
 
@@ -80,13 +93,13 @@ A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secr
 
 **Data disk lost:** before `jarvis site`, which holds only the repositories already in `<backup_path>/restic`, restore them all from the off-host copy ([its contract](../core/feature/offsite-backup-copy/CONTRACT.md#restore-every-repository-onto-a-new-disk)).
 
-**Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>` first, then `jarvis site --env <env> --limit <control plane>,<host>`. Volumes it held come back empty under the same claims: `jarvis restore --namespace <namespace> --as-of <time before the loss>` for each.
+**Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>` first, then `jarvis site --env <env> --limit <control plane>,<host>`. Volumes it held come back empty under the same claims: `jarvis restore --env <env> --namespace <namespace> --as-of <time before the loss>` for each.
 
 Done: `jarvis verify --env <env>` passes.
 
 ## Rotate the restic password
 
-Core repositories only, not the drill's or [an app's](#replace-an-apps-backup-credential). `kubectl` and `sops` run on the controller, `restic` and `find` as root on the backup node; copy the password files between them, mode `0600`.
+Core repositories only, not the drill's or [an app's](add-a-hosted-app.md#replace-its-backup-credential). `kubectl` and `sops` run on the controller, `restic` and `find` as root on the backup node; copy the password files between them, mode `0600`.
 
 1. Save both passwords, list core's repositories, and add the new key to each, recording the old key's id:
 
@@ -103,48 +116,20 @@ Core repositories only, not the drill's or [an app's](#replace-an-apps-backup-cr
 2. Seal it with the env's working key, then commit and push:
 
    ```bash
-   python3 -c 'import json, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(json.dumps(pathlib.Path(sys.argv[1]).read_text()))' new-password new-password.json
+   python3 -c 'import json; json.dump(open("new-password").read(), open("new-password.json", "w"))'
    SOPS_AGE_KEY_FILE=<age_key_file> sops set --value-file envs/<env>/secrets/backups-restic.sops.yaml '["stringData"]["RESTIC_PASSWORD"]' new-password.json
    ```
 
-3. Check that `backups-restic` and every core `restic-<pvc>` Secret hold it, by hash:
+3. Check that every core Secret holds it, by hash:
 
    ```bash
    sha256sum new-password
-   KUBECONFIG=~/.kube/jarvis-<env>.yaml python3 -c 'import base64, hashlib, json, subprocess
-   def get(*args):
-       return json.loads(subprocess.check_output(["kubectl", *args]))
-   def emit(ns, name):
-       raw = (get("get", "secret", "-n", ns, name, "-o", "json").get("data") or {}).get("RESTIC_PASSWORD")
-       print(f"{ns}/{name} MISSING" if raw is None else f"{ns}/{name} {hashlib.sha256(base64.b64decode(raw)).hexdigest()}")
-   emit("platform-backups", "backups-restic")
-   for pvc in get("get", "pvc", "-A", "-o", "json")["items"]:
-       meta = pvc["metadata"]
-       if meta["namespace"].startswith("app-") or (meta.get("annotations") or {}).get("backup") == "none":
-           continue
-       if (meta.get("labels") or {}).get("app.kubernetes.io/created-by") == "volsync":
-           continue
-       emit(meta["namespace"], "restic-" + meta["name"])'
+   kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get secret -A -o jsonpath='{range .items[?(@.data.RESTIC_PASSWORD)]}{.metadata.namespace}/{.metadata.name} {.data.RESTIC_PASSWORD}{"\n"}{end}' | grep -E '/(backups-restic|restic-[^ ]*) ' | grep -v '^app-' |
+     while read -r name value; do echo "$(printf %s "$value" | base64 -d | sha256sum) $name"; done
    ```
 
    A hash still old: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n <namespace> <name> restic-password-generation=<token> --overwrite` on each enrolled PVC (`<token>` any new value), and check again.
 
-4. Prove it: run `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots restic-password-rotation` to completion, and wait for one ReplicationSource's `status.lastSyncTime` to pass the hash check.
+4. Prove it: run `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/etcd-snapshots restic-password-rotation` to completion, and [back up a volume](#back-up-a-volume-now).
 
-5. List core's repositories again and open each with the new password (`RESTIC_PASSWORD_FILE=new-password restic -r <repo> cat config`); where one fails, add the key there. Then `restic key remove <old-id>` on each repository step 1 listed, and delete the password files.
-
-## Replace an app's backup credential
-
-The new one opens none of the app's old backups.
-
-1. Delete `envs/<env>/secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, run `jarvis secrets --env <env> --new-restic-password`, commit, push, and `jarvis up --env <env>`.
-2. Restart the rest-server and touch each backed-up claim, since neither follows the credential alone:
-
-   ```bash
-   kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups rollout restart deployment restic-apps
-   kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n app-<name> annotate pvc <pvc> backup-credential=<any new value> --overwrite
-   ```
-
-3. As root on the backup node, move `<backup_path>/restic/ns-app-<name>` out of `restic/`. On the off-host target, move `ns-app-<name>` aside too.
-
-Done: [a backup](#back-up-a-volume-now) prints a time.
+5. List core's repositories again and open each with the new password (`RESTIC_PASSWORD_FILE=new-password restic -r <repo> cat config`); where one fails, add the key there. Then `restic key remove <old-id>` on each step 1 listed, and delete the password files.
