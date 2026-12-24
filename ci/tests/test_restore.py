@@ -1286,7 +1286,8 @@ def test_a_source_that_does_not_come_back_fails_with_the_way_out() -> None:
     assert cluster.run(**_ALL) == 1
     assert cluster.out[-1] == (
         "FAIL demo/drill: its data is back, but its backups aren't: its ReplicationSource is an old claim's. Run"
-        f" {_KUBECTL} delete replicationsource drill -n demo; {_KUBECTL} rollout restart deployment kyverno-background-controller -n kyverno;"
+        f" {_KUBECTL} delete pod -n kyverno -l app.kubernetes.io/component=background-controller;"
+        f" {_KUBECTL} delete replicationsource/drill secret/restic-drill -n demo;"
         f" {_KUBECTL} annotate pvc drill -n demo touched=$(date +%s) --overwrite; then this restore again")
     assert (_record(cluster) is None, _record(cluster, "other")) == (False, None)
     source = cluster.objects["replicationsource", "demo", "drill"]
@@ -1302,6 +1303,29 @@ def test_a_source_that_does_not_come_back_fails_with_the_way_out() -> None:
     assert cluster.run() == 0
     assert (cluster.out, _record(cluster)) == ([
         f"demo: going on with the restore that began at {began} on laptop: every claim is back, so this run only finishes it", _NONE_RESTORED], None)
+
+
+def test_the_way_out_gives_a_claim_its_own_source_and_secret() -> None:
+    """The steps restore prints leave a claim made again with an older one's source or Secret, as Kyverno's controller puts both back until its pod has gone."""
+    cluster = _drill()
+    made = [("secret", "demo", "restic-drill"), ("replicationsource", "demo", "drill")]
+    cluster.on_change = {_resume()[1]: lambda cluster: [
+        cluster.objects[key]["metadata"]["labels"].update({"generate.kyverno.io/trigger-uid": "old"}) for key in made]}  # fmt: skip
+    assert cluster.run(**_ALL) == 1
+    kept = {key: cluster.objects[key] for key in made}
+    for step in cluster.out[-1].partition(". Run ")[2].split("; ")[:-1]:
+        verb, *args = step.removeprefix(_KUBECTL).split()
+        if (verb, args[0]) == ("delete", "pod"):
+            kept = {}
+        elif verb == "delete":
+            for kind, _, name in (target.partition("/") for target in args[:args.index("-n")]):
+                del cluster.objects[kind, "demo", name]
+                cluster.objects |= {key: obj for key, obj in kept.items() if key == (kind, "demo", name)}
+        elif verb == "annotate":
+            cluster.kyverno("demo", "drill")
+    uid = cluster.objects["pvc", "demo", "drill"]["metadata"]["uid"]
+    assert [cluster.objects[key]["metadata"]["labels"]["generate.kyverno.io/trigger-uid"] for key in made] == [uid, uid]
+    assert cluster.run(**_ALL) == 0
 
 
 def test_restore_stops_the_statefulset_whose_claim_template_made_the_pvc() -> None:

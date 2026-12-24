@@ -783,11 +783,13 @@ class _Restore:
             return "its ReplicationSource is still paused" if source["spec"].get("paused") is True else ""
 
         waiting, command = self._wait(left, self.pause_budget_s), kubectl_command(self.kubeconfig)
+        # Kyverno's background controller puts back what it made for an old claim, and makes nothing over it for a new one: its
+        # pod goes first, and kubectl waits until it has.
         return waiting and (
             f"{namespace}/{name}: its data is back, but its backups aren't: {waiting}. Run"
-            f" {command} delete replicationsource {name} -n {namespace}; {command} rollout restart deployment"
-            f" kyverno-background-controller -n kyverno; {command} annotate pvc {name} -n {namespace} touched=$(date +%s) --overwrite;"
-            " then this restore again")
+            f" {command} delete pod -n kyverno -l app.kubernetes.io/component=background-controller;"
+            f" {command} delete replicationsource/{name} secret/restic-{name} -n {namespace};"
+            f" {command} annotate pvc {name} -n {namespace} touched=$(date +%s) --overwrite; then this restore again")
 
     def _clear(self, namespace: str, name: str) -> None:
         """Delete a claim's destination, if there is one, and wait for its mover, which outlives it and writes on."""

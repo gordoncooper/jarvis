@@ -28,6 +28,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway.
 - **`jarvis restore`** finds a lost volume by its own node rule, on a node kept for GPU apps too.
 - **A hosted app's StatefulSet** can start.
+- **A claim deleted and made again** gets its own backups: Kyverno could keep the old claim's. Where it has, `jarvis restore`
+  prints steps that mend it.
 - **`jarvis init --with-examples`** and `jarvis env add` write nothing when an example can't be fetched or rendered.
 
 ### Upgrading
