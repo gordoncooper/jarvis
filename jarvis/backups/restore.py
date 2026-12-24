@@ -737,6 +737,13 @@ class _Restore:
             refused.append(f"no snapshot as of its time for {', '.join(none)}, so nothing was changed: run it again with --as-of <time>{accept}{stopped}{missing}")
         if refused:
             raise Fail("; ".join(refused))
+        for where, name in sorted(accepted) if chosen else ():
+            entry = records[where].claims[name]
+            # A chosen time finds a snapshot for most claims, and this one holds data to keep, unless its node is gone.
+            if entry["state"] == "untouched" and not entry["lost"]:
+                entry["done"] = True
+                self.accepted += 1
+                _line(f"ACCEPT {where}/{name} as it is")
 
     # A namespace's restore.
 
@@ -1290,7 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
         "--accept-empty",
         action="append",
         default=[],
-        help="PVC namespace/name with no snapshot, to go on with as it is (repeat, or comma-separate)",
+        help="PVC namespace/name to go on with as it is: one with no snapshot, or any with --as-of (repeat, or comma-separate)",
     )
     parser.add_argument(
         "--node",

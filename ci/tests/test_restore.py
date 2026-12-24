@@ -823,6 +823,8 @@ _ROLLS_BACK = ("demo/drill has a backup of 2026-10-28T01:00:00Z from before the 
         pytest.param(_made_again, _ALL, _ROLLS_BACK, id="newer-data-under-all"),
         pytest.param(_made_again_beside_a_new_one, {}, f"{_ROLLS_BACK}; " + _NOTHING_WRITTEN.replace("drill", "other").replace(
             ",", " (its newest is of 2026-10-29T01:00:00Z),", 1), id="newer-data-beside-no-snapshot"),
+        pytest.param(_made_again_beside_a_new_one, _ALL, f"{_ROLLS_BACK}; no snapshot as of its time for demo/other, so nothing was changed: run it"
+                     " again with --as-of <time>, or with --accept-empty demo/other to go on with each as it is", id="newer-data-beside-no-snapshot-under-all"),
         pytest.param(_made_again_beside_a_new_one, {"accept_empty": ["demo/other"]}, _ROLLS_BACK, id="newer-data-beside-one-accepted-empty"),
         pytest.param(_job, {}, "demo/drill: Job migrate mounts it and hasn't finished: wait for it, or delete it", id="a-job-mounts-it"),
         pytest.param(_set_that_deletes, {}, "demo/data-db-0: StatefulSet db would delete it as restore scales the set down: set its"
@@ -1003,6 +1005,25 @@ def test_as_of_says_which_backup_goes_over_newer_data(scope: dict, as_of: str) -
     _made_again(cluster)
     assert cluster.run(**scope, as_of=as_of) == 0
     assert (cluster.last, cluster.left()) == ({("demo", "drill"): as_of}, [])
+
+
+@pytest.mark.parametrize("scope", [pytest.param({}, id="namespace"), pytest.param(_ALL, id="all")])
+def test_as_of_leaves_an_accepted_claim_as_it_is(scope: dict) -> None:
+    """--as-of, which a claim made again needs, puts an older backup over the claim beside it that --accept-empty names."""
+    cluster = _drill()
+    _made_again(cluster)
+    cluster.claim("other", flux=None, want=False)
+    assert cluster.run(**scope, as_of="2026-10-28T12:00:00Z", accept_empty=["demo/other"]) == 0
+    assert (cluster.last, cluster.data["demo", "other"], cluster.left()) == ({("demo", "drill"): "2026-10-28T12:00:00Z"}, "live", [])
+    assert (cluster.out[0], cluster.out[-1]) == ("ACCEPT demo/other as it is", "SUMMARY restored=1 accepted=1 retired=0")
+
+
+def test_an_accepted_claim_whose_node_is_gone_is_restored_as_of_its_time() -> None:
+    """--accept-empty with --as-of leaves a claim on a node that is gone, where its app can't start."""
+    cluster = _drill()
+    cluster.claim("lost", "lost", flux=None)
+    assert cluster.run(**_NODE, as_of=_AS_OF, accept_empty=["demo/lost"]) == 0
+    assert cluster.last == {("demo", "lost"): _AS_OF}
 
 
 def test_a_backup_since_the_stop_does_not_refuse_the_re_run() -> None:
@@ -2053,6 +2074,14 @@ def _returning(cluster: _Model) -> _Model:
     return cluster
 
 
+def _beside_a_kept_one(cluster: _Model) -> _Model:
+    """One app's two claims, of which --accept-empty is to leave b-kept as it is."""
+    cluster.claim("a-one")
+    cluster.claim("b-kept", want=False)
+    cluster.app("deployment", "writer", "a-one", "b-kept")
+    return cluster
+
+
 def _stopped_in(cluster: _Model, claim: str, **flags: object) -> _Model:
     """A restore killed once this claim's mover runs, and given up from here on."""
     cluster.stop_when = ("replicationdestination", "demo", f"restore-{claim}")
@@ -2100,6 +2129,7 @@ _CASES = [
     pytest.param(lambda cluster: _two(cluster, flux="helmrelease"), [{}], id="a-chart-app"),
     pytest.param(_forged, [{}], id="a-forged-label"),
     pytest.param(lambda cluster: _another_as_of(_two(cluster)), [{"as_of": "2026-10-28T12:00:00Z"}], id="another-as-of-on-the-re-run"),
+    pytest.param(_beside_a_kept_one, [{"as_of": "2026-10-28T12:00:00Z", "accept_empty": ["demo/b-kept"]}], id="as-of-beside-an-accepted-claim"),
     pytest.param(lambda cluster: _left_before(_two(cluster)), [{}], id="a-destination-from-before"),
     pytest.param(lambda cluster: _lifting(_held(_two(_two(cluster), namespace="other"))), [_ALL], id="the-holds-lift"),
     pytest.param(lambda cluster: _stopped_in(_two(cluster), "b-two"), [_GIVE_UP], id="give-up"),
