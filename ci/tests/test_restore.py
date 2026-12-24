@@ -758,6 +758,16 @@ def _later_snapshots(cluster: _Model) -> None:
     cluster.snapshots = {"ns-demo/pvc-drill": ["2026-10-29T01:00:00Z", "2026-10-29T03:00:00.25+01:00"], "ns-demo/pvc-other": []}
 
 
+def _old_sources(*names: str) -> Callable[[_Model], None]:
+    """Claims made again, whose sources Kyverno made for the ones before them."""
+    def change(cluster: _Model) -> None:
+        for name in names:
+            if name != "drill":
+                cluster.claim(name, flux=None)
+            cluster.objects["replicationsource", "demo", name]["metadata"]["labels"]["generate.kyverno.io/trigger-uid"] = "old"
+    return change
+
+
 def _of_another_core(cluster: _Model) -> None:
     cluster.add("configmap", "kube-system", "jarvis-restore-demo", metadata={"labels": {"restore.jarvis.io/namespace": "demo"}},
                 data={"format": "2", "core": "refs/tags/v9.0.0", "run": "theirs"})  # fmt: skip
@@ -770,6 +780,13 @@ def _hold_drill(cluster: _Model) -> None:
 _ENROLL = (f": Kyverno makes it once the claim changes: run {_KUBECTL} annotate pvc drill -n demo touched=$(date +%s) --overwrite, then this again;"
            " or set backup=none on a claim core doesn't back up")
 _NEWEST = " (its newest is of 2026-10-29T02:00:00Z)"
+
+
+def _renew(*names: str) -> str:
+    """The steps that give claims their own source and Secret, as restore prints them."""
+    return (f"Run {_KUBECTL} delete pod -n kyverno -l app.kubernetes.io/component=background-controller;"
+            f" {_KUBECTL} delete {' '.join(f'replicationsource/{name} secret/restic-{name}' for name in names)} -n demo;"
+            f" {_KUBECTL} annotate pvc {' '.join(names)} -n demo touched=$(date +%s) --overwrite; then this restore again")
 
 
 @pytest.mark.parametrize(
@@ -798,6 +815,11 @@ _NEWEST = " (its newest is of 2026-10-29T02:00:00Z)"
         # What would stop the restore with the app already down.
         pytest.param(_without("secret", "demo", "restic-drill"), {}, f"demo/drill: no Secret restic-drill{_ENROLL}", id="no-restic-secret"),
         pytest.param(_without("replicationsource", "demo", "drill"), {}, f"demo/drill: no ReplicationSource{_ENROLL}", id="bound-with-no-source"),
+        pytest.param(_old_sources("drill"), {}, f"demo/drill: its ReplicationSource is an old claim's. {_renew('drill')}", id="an-old-claims-source"),
+        pytest.param(_old_sources("drill", "other"), _ALL, f"demo/drill, demo/other: its ReplicationSource is an old claim's. {_renew('drill', 'other')}",
+                     id="two-old-claims-sources-under-all"),
+        pytest.param(lambda cluster: cluster.objects["pvc", "demo", "drill"]["metadata"].update(deletionTimestamp=_stamp(0)), {},
+                     "demo/drill is being deleted: run this again once it has gone", id="a-claim-being-deleted"),
         pytest.param(_later_snapshots, {}, f"{_NOTHING_WRITTEN.replace(',', _NEWEST + ',', 1)}; "
                      + _NOTHING_WRITTEN.replace("drill", "other"), id="no-snapshot"),
         pytest.param(lambda cluster: (_later_snapshots(cluster), cluster.hold("ns-demo/pvc-drill", "ns-demo/pvc-other", "ns-x/pvc-gone")), _ALL,
@@ -1285,10 +1307,7 @@ def test_a_source_that_does_not_come_back_fails_with_the_way_out() -> None:
         {"generate.kyverno.io/trigger-uid": "old"})}  # fmt: skip
     assert cluster.run(**_ALL) == 1
     assert cluster.out[-1] == (
-        "FAIL demo/drill: its data is back, but its backups aren't: its ReplicationSource is an old claim's. Run"
-        f" {_KUBECTL} delete pod -n kyverno -l app.kubernetes.io/component=background-controller;"
-        f" {_KUBECTL} delete replicationsource/drill secret/restic-drill -n demo;"
-        f" {_KUBECTL} annotate pvc drill -n demo touched=$(date +%s) --overwrite; then this restore again")
+        f"FAIL demo/drill: its data is back, but its backups aren't: its ReplicationSource is an old claim's. {_renew('drill')}")
     assert (_record(cluster) is None, _record(cluster, "other")) == (False, None)
     source = cluster.objects["replicationsource", "demo", "drill"]
     source["metadata"]["labels"]["generate.kyverno.io/trigger-uid"] = cluster.objects["pvc", "demo", "drill"]["metadata"]["uid"]
@@ -1303,29 +1322,6 @@ def test_a_source_that_does_not_come_back_fails_with_the_way_out() -> None:
     assert cluster.run() == 0
     assert (cluster.out, _record(cluster)) == ([
         f"demo: going on with the restore that began at {began} on laptop: every claim is back, so this run only finishes it", _NONE_RESTORED], None)
-
-
-def test_the_way_out_gives_a_claim_its_own_source_and_secret() -> None:
-    """The steps restore prints leave a claim made again with an older one's source or Secret, as Kyverno's controller puts both back until its pod has gone."""
-    cluster = _drill()
-    made = [("secret", "demo", "restic-drill"), ("replicationsource", "demo", "drill")]
-    cluster.on_change = {_resume()[1]: lambda cluster: [
-        cluster.objects[key]["metadata"]["labels"].update({"generate.kyverno.io/trigger-uid": "old"}) for key in made]}  # fmt: skip
-    assert cluster.run(**_ALL) == 1
-    kept = {key: cluster.objects[key] for key in made}
-    for step in cluster.out[-1].partition(". Run ")[2].split("; ")[:-1]:
-        verb, *args = step.removeprefix(_KUBECTL).split()
-        if (verb, args[0]) == ("delete", "pod"):
-            kept = {}
-        elif verb == "delete":
-            for kind, _, name in (target.partition("/") for target in args[:args.index("-n")]):
-                del cluster.objects[kind, "demo", name]
-                cluster.objects |= {key: obj for key, obj in kept.items() if key == (kind, "demo", name)}
-        elif verb == "annotate":
-            cluster.kyverno("demo", "drill")
-    uid = cluster.objects["pvc", "demo", "drill"]["metadata"]["uid"]
-    assert [cluster.objects[key]["metadata"]["labels"]["generate.kyverno.io/trigger-uid"] for key in made] == [uid, uid]
-    assert cluster.run(**_ALL) == 0
 
 
 def test_restore_stops_the_statefulset_whose_claim_template_made_the_pvc() -> None:
@@ -1580,10 +1576,18 @@ def test_a_namespace_restored_anew_is_no_longer_alls_to_finish(flags: dict) -> N
     assert _record(cluster)["data"]["command"] == "--namespace demo"  # type: ignore[index]
 
 
+def _another_drill(cluster: _Model) -> None:
+    """Claim demo/drill deleted, what Kyverno made for it gone too, and another made in its place."""
+    cluster.delete(("pvc", "demo", "drill"))
+    for key in list(cluster.stale):
+        del cluster.stale[key], cluster.objects[key]
+    cluster.claim("drill", flux=None)
+    cluster.objects["pvc", "demo", "drill"]["metadata"]["creationTimestamp"] = _stamp(cluster.time + 1)
+
+
 @pytest.mark.parametrize(("change", "left"), [
     pytest.param(lambda cluster: cluster.delete(("pvc", "demo", "drill")), "demo/drill is gone since its restore, so it is left out", id="gone"),
-    pytest.param(lambda cluster: (cluster.delete(("pvc", "demo", "drill")), cluster.claim("drill", flux=None), cluster.objects[
-                     "pvc", "demo", "drill"]["metadata"].update(creationTimestamp=_stamp(cluster.time + 1))),
+    pytest.param(_another_drill,
                  "demo/drill: its app has run since its restore, so this run leaves it as it is now", id="another-in-its-place"),
     pytest.param(lambda cluster: (cluster.objects["pvc", "demo", "drill"]["spec"].update(volumeName="pv-old"),
                                   cluster.data.update({("demo", "drill"): "lost"})),
