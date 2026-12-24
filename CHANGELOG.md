@@ -9,35 +9,38 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Added
 
-- **Backups read a snapshot** where the volume's CSI driver has a VolumeSnapshotClass marked default. `jarvis describe` says
+- **Backups read a snapshot** where the volume's CSI driver has a default VolumeSnapshotClass; `jarvis describe` says
   which do (`--json`: `backup`, replacing `backed_up`).
 
 ### Changed
 
 - **A stopped `jarvis restore`** is finished by running it again, or ended with `--namespace <namespace> --give-up`.
-- **`jarvis restore`** refuses before it stops an app if a volume has no snapshot as of its time, an unfinished Job mounts
-  it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
-- **`jarvis verify`** fails on an unfinished restore, warns of a backup running for over an hour, and notes an empty volume.
-- **Backup and restore movers** may use a whole CPU, and no longer count against an app's `resources`.
-- The `PASS restore` line ends with VolSync's own line.
+- **`jarvis restore`** refuses before it stops an app if a volume has no snapshot as of its time, an unfinished Job
+  mounts it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
+- **`jarvis verify`** fails on an unfinished restore, warns of a backup over an hour long, and notes an empty volume.
+- **Backup and restore movers** may use a whole CPU, outside an app's `resources`.
+- `PASS restore` ends with VolSync's own line.
+- **A k3s move prints `REBOOT PENDING`:** `jarvis node update` gives the reboot that loads its AppArmor profile.
 - **A removed app's backups still open** while the env keeps `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`
   ([Retire an app](docs/add-a-hosted-app.md#retire-an-app)).
 
 ### Fixed
 
-- **A restore stays in force until it is done:** Flux no longer starts the app or its backups midway.
-- **`jarvis restore`** finds a lost volume by its own node rule, on a node kept for GPU apps too.
+- **A restore stays in force until done:** Flux no longer starts the app or its backups midway.
+- **`jarvis restore`** finds a lost volume by its own node rule, on a GPU-only node too.
 - **A hosted app's StatefulSet** can start.
-- **`jarvis init --with-examples`** and `jarvis env add` write nothing when an example can't be fetched or rendered.
+- **`jarvis init --with-examples`** and `jarvis env add` write nothing if an example can't be fetched or rendered.
 
 ### Upgrading
 
 - Finish any stopped `jarvis restore` before the move: this release can't.
-- Core now owns the `snapshot.storage.k8s.io` CRDs. If a chart of yours installs them, before the move annotate each
-  `helm.sh/resource-policy: keep`, then turn them off in the chart. Without the annotation, that deletes them and every
-  snapshot.
-- An app removed before this release still fails `restic-check`: put its credential file back from Git history and render, or
-  delete `<backup_path>/restic/ns-app-<name>` on the backup node.
+- Core now owns the `snapshot.storage.k8s.io` CRDs. If your chart installs them, before the move annotate each
+  `helm.sh/resource-policy: keep`, then turn them off in the chart; without the annotation, that deletes every snapshot.
+- An app removed before this release still fails `restic-check`: restore its credential file from Git history and render,
+  or delete `<backup_path>/restic/ns-app-<name>` on the backup node.
+- A node whose k3s moved since its last boot keeps the old AppArmor profile. Where
+  `find /usr/local/bin/k3s -newermt "$(uptime -s)"` prints the path, run `sudo touch /var/run/reboot-required`, then
+  `jarvis node update --env <env>`. A node installed since its last boot prints it too, and needs nothing.
 
 ## v0.13.0
 
