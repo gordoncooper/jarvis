@@ -6,7 +6,7 @@ What a node needs, a cluster's shapes, a GPU node, adding and removing a node, a
 
 - **amd64.** `jarvis site` refuses any other architecture.
 - **Ubuntu Server** at a release in `ubuntu_releases` (`infra/ansible/group_vars/all.yml`; `jarvis site` warns of any other), with the OpenSSH server and a login that can `sudo`.
-- **Security updates on:** Ubuntu Server's `unattended-upgrades` installs them daily and doesn't reboot. Core leaves its settings to you; a node without it gets them only from `jarvis node update`.
+- **Security updates on:** Ubuntu Server's `unattended-upgrades` installs them daily and doesn't reboot; a node without it gets them only from `jarvis node update`.
 - **One network interface up:** k3s registers the default route's address and carries pod traffic between nodes on it.
 - **A fixed address,** by a DHCP reservation or a static one: k3s breaks when a node's address changes.
 - **A name that resolves,** its inventory host name: each node's on the controller, and the control plane's on every other node. A controller that is the only node may resolve its own to loopback.
@@ -99,6 +99,6 @@ k3s's `local-path` is a folder on the pod's node, backed up as a live copy. Your
 2. If it snapshots a whole volume at one moment, mark one VolumeSnapshotClass of its driver default (`snapshot.storage.kubernetes.io/is-default-class: "true"`), and its backups read snapshots, within the hour for claims already there.
 3. Last, and only if every node that runs apps has the driver, mark its StorageClass default: elsewhere a claim never binds. The newest default wins, so `local-path` keeps its mark.
 
-To move a namespace's backed-up claims onto it, [back up](backups.md#back-up-a-volume-now) every one, then delete them and their pods together: the restore takes them all. Flux makes each again, a chart app's once you run `flux --kubeconfig ~/.kube/jarvis-<env>.yaml reconcile helmrelease app-<name> -n flux-system --force`; then [restore the namespace](backups.md#restore-one-namespace). After a rebuild, install the driver and delete the claims so, with no backup first, before `jarvis restore --all`.
+To move a namespace's backed-up claims onto it, [back up](backups.md#back-up-a-volume-now) every one and note the time, then delete them and their pods together: the restore takes them all. Flux makes each again, a chart app's once you run `flux --kubeconfig ~/.kube/jarvis-<env>.yaml reconcile helmrelease app-<name> -n flux-system --force`; then [restore the namespace](backups.md#restore-one-namespace) with `--as-of` that time. After a rebuild, install the driver and delete the claims so, with no backup first, before `jarvis restore --all`.
 
-TopoLVM deletes a node's claims along with the node, unless its chart sets `controller.nodeFinalize.skipped: true`.
+TopoLVM deletes a node's claims with it, unless its chart sets `controller.nodeFinalize.skipped: true`.

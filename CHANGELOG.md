@@ -15,8 +15,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 ### Changed
 
 - **A stopped `jarvis restore`** is finished by running it again, or ended with `--namespace <namespace> --give-up`.
-- **`jarvis restore`** refuses before it stops an app if a volume has no snapshot as of its time, an unfinished Job
-  mounts it, or scaling down would delete it. `--accept-empty` works with `--namespace`.
+- **`jarvis restore`** refuses before it stops an app if a volume has no snapshot as of its time, an older one would go
+  over newer data (choose with `--as-of`), an unfinished Job mounts it, or scaling down would delete it.
+  `--accept-empty` works with `--namespace`.
 - **`jarvis verify`** fails on an unfinished restore, warns of a backup over an hour long, and notes an empty volume.
 - **Backup and restore movers** may use a whole CPU, outside an app's `resources`.
 - `PASS restore` ends with VolSync's own line.

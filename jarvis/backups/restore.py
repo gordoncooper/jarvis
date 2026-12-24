@@ -399,8 +399,12 @@ def _annotation(claim: dict) -> str | None:
     return ((claim.get("metadata") or {}).get("annotations") or {}).get("backup")
 
 
+def _newest(taken: Sequence[datetime]) -> str:
+    return f"{max(taken).astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
+
+
 def _no_snapshot(namespace: str, name: str, as_of: str, state: str, taken: Sequence[datetime] = ()) -> str:
-    newest = f" (its newest is of {max(taken).astimezone(UTC):%Y-%m-%dT%H:%M:%SZ})" if taken else ""
+    newest = f" (its newest is of {_newest(taken)})" if taken else ""
     again = f"run it again with --namespace {namespace} --as-of <time>, or with"
     if state in _UNWRITTEN:
         return (f"{namespace}/{name} has no snapshot as of {as_of}{newest}, so nothing was written to it: {again} --accept-empty {namespace}/{name}"
@@ -693,32 +697,53 @@ class _Restore:
             raise Fail(f"list snapshots: no answer for {', '.join(unread)}")
         return found
 
-    def _check_snapshots(self, records: dict[str, _Record], fresh: dict[tuple[str, str], bool], unclaimed: list[str]) -> None:
-        """Refuse before any app stops where a claim has no snapshot as of its time, naming under --all every one, or pass it by where fresh says so."""
-        asked = {f"ns-{namespace}/pvc-{name}": (namespace, name) for namespace, name in sorted(fresh)
-                 if not (entry := records[namespace].claims[name])["acceptEmpty"] or entry["state"] not in _UNWRITTEN}  # fmt: skip
+    def _check_snapshots(self, records: dict[str, _Record], fresh: dict[tuple[str, str], bool], unclaimed: list[str], *, chosen: bool) -> None:
+        """Refuse before any app stops where a claim has no snapshot as of its time, or has newer ones than a time not chosen; or pass it by where fresh says so."""
+        accepted = {(where, name) for where, name in fresh
+                    if (entry := records[where].claims[name])["acceptEmpty"] and entry["state"] in _UNWRITTEN}  # fmt: skip
+        asked = {f"ns-{where}/pvc-{name}": (where, name) for where, name in sorted(fresh) if not (chosen and (where, name) in accepted)}
         taken = self._snapshots(list(asked)) if asked else {}
-        none, written = {}, []
-        for repository, (namespace, name) in asked.items():
+        none, written, newer = {}, [], []
+        for repository, key in asked.items():
+            namespace, name = key
             entry = records[namespace].claims[name]
-            if any(entry["asOf"] is None or stamp <= datetime.fromisoformat(entry["asOf"]) for stamp in taken[repository]):
+            older = [stamp for stamp in taken[repository] if entry["asOf"] is None or stamp <= datetime.fromisoformat(entry["asOf"])]
+            since = [stamp for stamp in taken[repository] if stamp not in older]
+            if older and since and not chosen:
+                # A claim made again (by a rebuild, --node or a move) and backed up since: its data is newer than its default time.
+                if fresh[key]:
+                    entry["done"] = True
+                    _line(f"{namespace}/{name} came since that restore began, and has newer backups than the claim: left as it is")
+                else:
+                    newer.append(f"{namespace}/{name} has a backup of {_newest(older)} from before the claim was made and one of {_newest(since)} since")
+            elif older or key in accepted:
                 continue
-            if fresh[namespace, name]:
+            elif fresh[key]:
                 entry["done"] = True
                 _line(f"{namespace}/{name} came since that restore began, and has no snapshot as of {entry['asOf'] or self.started}: left as it is")
             else:
                 none[f"{namespace}/{name}"] = _no_snapshot(namespace, name, entry["asOf"] or self.started, entry["state"], taken[repository])
                 written += [f"{namespace}/{name}"] if entry["state"] not in _UNWRITTEN else []
+        refused = [f"{', '.join(newer)}: the older would go over newer data, so nothing was changed: run it again with --as-of <time>"] if newer else []
         if none and not self.every:
-            raise Fail("; ".join(none.values()))
-        if none:
+            refused += none.values()
+        elif none:
             missing = (f"; no claim for {', '.join(unclaimed)}, which the rebuild hold holds: --retire {','.join(unclaimed)} if none will come"
                        if unclaimed else "")
             empty = [where for where in none if where not in written]
             accept = f", or with --accept-empty {','.join(empty)} to go on with each as it is" if empty else ""
             stopped = (f"; a stopped run wrote to {', '.join(written)}: jarvis restore --namespace <its namespace> --give-up ends its restore as it is"
                        if written else "")
-            raise Fail(f"no snapshot as of its time for {', '.join(none)}, so nothing was changed: run it again with --as-of <time>{accept}{stopped}{missing}")
+            refused.append(f"no snapshot as of its time for {', '.join(none)}, so nothing was changed: run it again with --as-of <time>{accept}{stopped}{missing}")
+        if refused:
+            raise Fail("; ".join(refused))
+        for where, name in sorted(accepted) if chosen else ():
+            entry = records[where].claims[name]
+            # A chosen time finds a snapshot for most claims, and this one holds data to keep, unless its node is gone.
+            if entry["state"] == "untouched" and not entry["lost"]:
+                entry["done"] = True
+                self.accepted += 1
+                _line(f"ACCEPT {where}/{name} as it is")
 
     # A namespace's restore.
 
@@ -1076,7 +1101,7 @@ class _Restore:
             _line(f"left as they are, on a node still there: {', '.join(kept)}")
         return fresh
 
-    def _check(self, records: dict[str, _Record], claims: list[dict], fresh: dict[tuple[str, str], bool], unclaimed: list[str]) -> None:
+    def _check(self, records: dict[str, _Record], claims: list[dict], fresh: dict[tuple[str, str], bool], unclaimed: list[str], *, chosen: bool) -> None:
         """Refuse whatever would stop this restore partway, before it changes anything."""
         live = {_key(claim): claim for claim in claims}
         for (namespace, name), rule in sorted(self.gone.items()):
@@ -1093,7 +1118,7 @@ class _Restore:
                 if not entry["backedUp"] and entry["state"] == "half restored":
                     raise Fail(f"{namespace}/{name} is half restored by a stopped run, and backup: none now: take that off to finish its restore, or"
                                f" end it as it is with --namespace {namespace} --give-up")
-        self._check_snapshots(records, fresh, unclaimed)
+        self._check_snapshots(records, fresh, unclaimed, chosen=chosen)
         for namespace, record in sorted(records.items()):
             if not (todo := record.todo()):
                 continue
@@ -1138,7 +1163,7 @@ class _Restore:
             record.retired = sorted({*record.retired, *retire})
             for name, entry in record.claims.items():
                 entry["acceptEmpty"] |= f"{where}/{name}" in accept_empty
-        self._check(found, claims, fresh, [repository for repository in hold or [] if parse_repo(repository) not in present])
+        self._check(found, claims, fresh, [repository for repository in hold or [] if parse_repo(repository) not in present], chosen=as_of is not None)
         if node and not self.placements and not self.gone:
             _line(f"node {node}: no PVC needed it")
         self._go([record for _, record in sorted(found.items())], keep=self._waited_for(everywhere, namespace), retire=retire)
@@ -1260,7 +1285,7 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--all", action="store_true", help="Restore every enrolled PVC")
     parser.add_argument(
         "--as-of",
-        help="RFC3339 restoreAsOf for every selected PVC (default: creation time minus 1s)",
+        help="RFC3339 restoreAsOf for every selected PVC (default: creation time minus 1s); required where a PVC has backups from before and since",
     )
     parser.add_argument(
         "--retire",
@@ -1272,7 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
         "--accept-empty",
         action="append",
         default=[],
-        help="PVC namespace/name with no snapshot, to go on with as it is (repeat, or comma-separate)",
+        help="PVC namespace/name to go on with as it is: one with no snapshot, or any with --as-of (repeat, or comma-separate)",
     )
     parser.add_argument(
         "--node",
