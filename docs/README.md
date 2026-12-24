@@ -6,10 +6,10 @@
 | --- | --- |
 | [quickstart.md](quickstart.md) | One node to a verified cluster |
 | [concepts.md](concepts.md) | How it fits together |
-| [nodes.md](nodes.md) | What a node needs, shapes, a GPU node, adding and removing a node, a data disk |
+| [nodes.md](nodes.md) | What a node needs, shapes, a GPU node, adding and removing a node, a data disk, your own storage class |
 | [deploy.md](deploy.md) | Beyond the quickstart: more envs, Renovate and CI, address ranges |
 | [operations.md](operations.md) | Updates, the monthly and yearly routine, reboots, starting over, what ages |
-| [backups.md](backups.md) | Restore, drill, reset, roll back, rebuild, rotate |
+| [backups.md](backups.md) | Restore, back up now, drill, reset, roll back, rebuild, rotate |
 | [secrets.md](secrets.md) | The two keys, rotating, recovering |
 | [add-a-hosted-app.md](add-a-hosted-app.md) | Turn an app on in an env: grants, size, a GPU, copies, credentials, backups, turning it off |
 
