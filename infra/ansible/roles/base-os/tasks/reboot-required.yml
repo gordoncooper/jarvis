@@ -2,7 +2,7 @@
 # Read-only, so it also runs under --check. Never reboots and never fails the play.
 - name: Look for a pending reboot
   ansible.builtin.stat:
-    path: "{{ base_os_reboot_required_path }}"
+    path: "{{ reboot_required_path }}"
   register: base_os_reboot_required
   tags:
     - base-os

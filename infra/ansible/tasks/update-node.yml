@@ -47,7 +47,7 @@
 
 - name: Read whether a reboot is pending
   ansible.builtin.stat:
-    path: /var/run/reboot-required
+    path: "{{ reboot_required_path }}"
   register: update_reboot_required
 
 - name: Read k3s's certificates

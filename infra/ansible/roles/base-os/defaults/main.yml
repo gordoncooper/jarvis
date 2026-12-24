@@ -3,5 +3,3 @@
 chrony_config_dir: /etc/chrony
 chrony_config_owner: root
 chrony_config_group: root
-# Ubuntu creates this file when an installed update needs a reboot.
-base_os_reboot_required_path: /var/run/reboot-required
