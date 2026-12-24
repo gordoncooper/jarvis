@@ -95,7 +95,7 @@ def _source(name: str, *, paused: bool = False, cache: str = "its-class", **snap
 
 
 def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_path: Path) -> None:
-    """A claim misses its restic-<pvc> Secret or, once bound, its source on the env's schedule, or a claim outside a core layer or a credentialed app gets either."""
+    """A claim misses its restic-<pvc> Secret or, once bound, its source on the env's schedule, or a claim outside a core layer or a credentialed app, or one being deleted, gets either."""
     claims = [
         _claim("data", "monitoring"),
         _claim("held", "monitoring", backup="paused"),
@@ -107,7 +107,11 @@ def test_enrollment_generates_a_secret_per_claim_and_a_source_once_it_binds(tmp_
         _claim("scratch", "monitoring", backup="none"),
         _claim("scratch", "app-notes", backup="none"),
         _claim("data", "app-by-hand"),
+        _claim("going", "monitoring"),
+        _claim("going", "app-notes"),
     ]
+    for claim in claims[-2:]:
+        claim["metadata"] |= {"deletionTimestamp": "2026-10-29T00:00:00Z", "finalizers": ["kubernetes.io/pvc-protection"]}
     movers = [_claim("volsync-cache", namespace) for namespace in ("monitoring", "app-notes")]
     for mover in movers:
         mover["metadata"]["labels"] = {"app.kubernetes.io/created-by": "volsync"}

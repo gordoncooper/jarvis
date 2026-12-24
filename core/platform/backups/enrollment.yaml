@@ -26,8 +26,11 @@ spec:
           operator: In
           values: [platform, feature]
   matchConditions:
+    # A claim being deleted is updated once more, as its finalizer goes. What Kyverno made for it then would outlive it, and
+    # keep a new claim of its name from having its own.
     - name: enrolled
-      expression: object.metadata.?annotations["backup"].orValue("") != "none"
+      expression: >-
+        object.metadata.?annotations["backup"].orValue("") != "none" && !has(object.metadata.deletionTimestamp)
     - name: not-a-mover
       expression: object.metadata.?labels["app.kubernetes.io/created-by"].orValue("") != "volsync"
   variables:

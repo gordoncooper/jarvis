@@ -395,6 +395,11 @@ def _names(values: Sequence[str] | None) -> set[str]:
     return found
 
 
+def _made_for(source: dict, claim: dict) -> bool:
+    """Whether Kyverno made a source for this claim, not for one before it of the same name."""
+    return (source["metadata"].get("labels") or {}).get(_TRIGGER_UID) == claim["metadata"]["uid"]
+
+
 def _annotation(claim: dict) -> str | None:
     return ((claim.get("metadata") or {}).get("annotations") or {}).get("backup")
 
@@ -646,19 +651,37 @@ class _Restore:
                                " set its persistentVolumeClaimRetentionPolicy.whenScaled to Retain first")
 
     def _unenrolled(self, record: _Record) -> str:
-        """The first claim Kyverno hasn't made its Secret for, or once bound its source."""
+        """Why a claim's own backups can't be paused and resumed: it is being deleted, or Kyverno hasn't made its Secret or, once bound, its source."""
+        namespace, older = record.namespace, []
         for name in record.todo():
-            claim = _get(self.kubectl, "pvc", name, record.namespace) if record.claims[name]["backedUp"] else None
+            claim = _get(self.kubectl, "pvc", name, namespace) if record.claims[name]["backedUp"] else None
+            if claim is None:
+                continue
+            if claim["metadata"].get("deletionTimestamp"):
+                return f"{namespace}/{name} is being deleted: run this again once it has gone"
+            source = _get(self.kubectl, "replicationsource", name, namespace) if claim["spec"].get("volumeName") else None
             lacks = ""
-            if claim and _get(self.kubectl, "secret", f"restic-{name}", record.namespace) is None:
+            if _get(self.kubectl, "secret", f"restic-{name}", namespace) is None:
                 lacks = f"Secret restic-{name}"
-            elif claim and claim["spec"].get("volumeName") and _get(self.kubectl, "replicationsource", name, record.namespace) is None:
+            elif claim["spec"].get("volumeName") and source is None:
                 lacks = "ReplicationSource"
             if lacks:
-                return (f"{record.namespace}/{name}: no {lacks}: Kyverno makes it once the claim changes: run {kubectl_command(self.kubeconfig)}"
-                        f" annotate pvc {name} -n {record.namespace} touched=$(date +%s) --overwrite, then this again; or set backup=none on a claim"
+                return (f"{namespace}/{name}: no {lacks}: Kyverno makes it once the claim changes: run {kubectl_command(self.kubeconfig)}"
+                        f" annotate pvc {name} -n {namespace} touched=$(date +%s) --overwrite, then this again; or set backup=none on a claim"
                         " core doesn't back up")
-        return ""
+            if source and not _made_for(source, claim):
+                older.append(name)
+        # No pause reaches it.
+        return f"{', '.join(f'{namespace}/{name}' for name in older)}: its ReplicationSource is an old claim's. {self._renew(namespace, older)}" if older else ""
+
+    def _renew(self, namespace: str, names: list[str]) -> str:
+        """The steps that give claims their own source and Secret in place of an old claim's."""
+        # Kyverno's background controller puts back what it made for an old claim, and makes nothing over it for a new one: its
+        # pod goes first, and kubectl waits until it has.
+        command = kubectl_command(self.kubeconfig)
+        return (f"Run {command} delete pod -n kyverno -l app.kubernetes.io/component=background-controller;"
+                f" {command} delete {' '.join(f'replicationsource/{name} secret/restic-{name}' for name in names)} -n {namespace};"
+                f" {command} annotate pvc {' '.join(names)} -n {namespace} touched=$(date +%s) --overwrite; then this restore again")
 
     def _snapshots(self, repositories: list[str]) -> dict[str, list[datetime]]:
         """When each repository's snapshots were taken, read in one short pod shaped as restic-check's."""
@@ -803,16 +826,12 @@ class _Restore:
             source = _get(self.kubectl, "replicationsource", name, namespace)
             if source is None:
                 return "Kyverno has not made its ReplicationSource"
-            if (source["metadata"].get("labels") or {}).get(_TRIGGER_UID) != claim["metadata"]["uid"]:
+            if not _made_for(source, claim):
                 return "its ReplicationSource is an old claim's"
             return "its ReplicationSource is still paused" if source["spec"].get("paused") is True else ""
 
-        waiting, command = self._wait(left, self.pause_budget_s), kubectl_command(self.kubeconfig)
-        return waiting and (
-            f"{namespace}/{name}: its data is back, but its backups aren't: {waiting}. Run"
-            f" {command} delete replicationsource {name} -n {namespace}; {command} rollout restart deployment"
-            f" kyverno-background-controller -n kyverno; {command} annotate pvc {name} -n {namespace} touched=$(date +%s) --overwrite;"
-            " then this restore again")
+        waiting = self._wait(left, self.pause_budget_s)
+        return waiting and f"{namespace}/{name}: its data is back, but its backups aren't: {waiting}. {self._renew(namespace, [name])}"
 
     def _clear(self, namespace: str, name: str) -> None:
         """Delete a claim's destination, if there is one, and wait for its mover, which outlives it and writes on."""
