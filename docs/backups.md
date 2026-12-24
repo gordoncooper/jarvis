@@ -2,7 +2,7 @@
 
 What backs up: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, `<backup_path>` its `backup_path` on the backup node. Merge no core release until a restore has finished.
 
-On the controller, core's own `sops`, `restic` or `kubectl` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's in `flux/sync.yaml`. A backup node that isn't the controller needs that restic too: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
+On the controller, core's own `sops`, `restic`, `kubectl` or `flux` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's in `flux/sync.yaml`. A backup node that isn't the controller needs that restic too: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
 
 ## Restore one namespace
 
@@ -12,7 +12,7 @@ jarvis restore --env <env> --namespace <namespace> [--as-of <RFC3339>] [--node <
 
 `--node` is where an unbound claim's volume is made, and where one whose node was deleted is made again and restored; the namespace's other claims then stay as they are.
 
-Each claim goes back to its newest backup from before it was made. One that still holds its data needs `--as-of <time>`, or `--accept-empty <namespace>/<pvc>` to stay as it is: restore names it and refuses before it stops anything.
+Without `--as-of <time>`, each claim goes back to its newest backup from before it was made, even over newer data where a rebuild, `--node` or a move made it again. With it, every claim goes back to that time. One with no backup that old is refused before anything stops; `--accept-empty <namespace>/<pvc>` then leaves it as it is.
 
 A restore that stopped partway leaves the app down and its Flux objects suspended, which `jarvis up` waits on after a push. While `jarvis verify` names it, run the command it gives to finish it; `--namespace <namespace> --give-up` instead starts the app on its volumes as they are.
 
@@ -34,7 +34,7 @@ Done: `HOLD lifted` (when there was one), exit 0.
 jarvis drill --env <env>
 ```
 
-It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. On a new cluster, or after a k3s move, the etcd check fails until that copy is made. Done: `PASS drill cleanup complete`; a failure names its next step.
+It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. Done: `PASS drill cleanup complete`; a failure names its next step.
 
 ## Back up a volume now
 
@@ -50,7 +50,7 @@ Repeat the last until it prints a time.
 
 ## A backup that fails on a lock
 
-A mover killed as it ran leaves a lock: each later backup is saved, then fails with `repository is already locked`. Once the lock is 30 minutes old, print the password on the controller, and give it to `unlock` as root on the backup node:
+A mover killed as it ran leaves a lock: each later backup fails with `repository is already locked`, saved or not. Once the lock is 30 minutes old, print the password on the controller, and give it to `unlock` as root on the backup node:
 
 ```bash
 kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get secret restic-<pvc> -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d
@@ -59,11 +59,11 @@ restic -r <backup_path>/restic/ns-<namespace>/pvc-<pvc> unlock
 
 ## etcd cluster reset
 
-As root on the server node:
+As root on the server:
 
-1. Choose a file in `<backup_path>/etcd-snapshots`. k3s writes one every 12 hours, keeping 5.
+1. Choose a file in `<backup_path>/etcd-snapshots`.
 2. `systemctl stop k3s`, then once `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<file>`, then `systemctl start k3s`.
-3. From the controller, `jarvis up --env <env>`: Flux applies what Git holds.
+3. From the controller, `jarvis up --env <env>`.
 
 Done: `jarvis up` exits 0. Delete the replaced datastore, `/var/lib/rancher/k3s/server/db/etcd-old-<time>`. Step 2 without the restore path fixes a server whose address changed.
 
@@ -72,7 +72,7 @@ Done: `jarvis up` exits 0. Delete the replaced datastore, `/var/lib/rancher/k3s/
 Before `jarvis site` moves a server to another k3s release, it takes the snapshot `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`. To go back:
 
 1. In the instance repository, revert the move (the core release, or the env's own `k3s_version` and `k3s_sha256`), and push.
-2. As root on every node, stop k3s (`k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.
+2. As root on every node, stop k3s (`k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`; the env's own `k3s_version`, or the one in the old core's `infra/ansible/group_vars/all.yml`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.
 3. `jarvis up --env <env>` starts k3s on every node.
 
 What the cluster wrote since is lost; volumes keep their newer data.
