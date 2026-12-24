@@ -7,6 +7,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.14.0
+
 ### Added
 
 - **Backups read a snapshot** where the volume's CSI driver has a default VolumeSnapshotClass; `jarvis describe` says
