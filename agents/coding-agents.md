@@ -29,6 +29,8 @@ The deny lists, `jarvis validate`, and the checks in `ci/rule-checks.txt`, each 
 - **Upstream first.** Flux, kustomize, Helm, Kyverno, Renovate, JSON Schema and Ansible modules do their own jobs, even where a custom check would be stricter; don't model them in Python. Where core keeps its own code, or adds a script, wrapper, cache or check, the PR says what it replaces or why the tool can't.
 - **One home per fact.** Derive a value. Never keep two copies equal with a check, a test or a regex, or an old message alive so old tests pass.
 - **Build for what exists, and prefer deleting.** Nothing for a consumer that isn't here yet, unless the brief plans it; hardening ideas and edge cases go in the PR body as notes. The PR says what you deleted and what else you looked at deleting.
+- **Leave each file you open smaller where you can.** What nothing in it needs any more goes in the same PR, or the body names it. Code already there earns its place again each time it's opened.
+- **A new surface is kept for good.** An env key, a flag, a command, an app-file field, a grant or a contract's Offer names who needs it now: after v1.0.0, removing one takes a major version.
 - **Tests meet [ci/tests/README.md](../ci/tests/README.md).** A health check proves the effect (it ran recently, it answers, it's enforced), not that a setting or an object exists.
 
 ## Docs, comments and contracts

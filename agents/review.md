@@ -9,9 +9,9 @@ For a session that did not build the PR. Read the brief or charter you were give
 5. **Tests' bar.** Does a new or changed test fall short of [ci/tests/README.md](../ci/tests/README.md)? Name the rule.
 6. **Vacuous tests.** For each new or changed test, undo what it covers: does it still pass? Name the breaks you seeded and what failed. CI has run the whole suite at the head: when it is green there, run the tests the PR touches and your seeded breaks, not the whole suite again.
 7. **Gate moved.** Does it change a required check, the CI job layout, a time limit, a phase gate, or what a check covers?
-8. **Speculative.** Does it build for a consumer, adopter or feature that does not exist yet and isn't planned?
+8. **Speculative.** Does it build for a consumer, adopter or feature that does not exist yet and isn't planned? Does it add a surface (an env key, flag, command, app-file field, grant or contract Offer) without naming who needs it now?
 9. **Deviation.** Does it depart from the brief or charter? If so, does the body say what was given up?
-10. **Deletion.** Could the same result come from deleting something? Name it.
+10. **Deletion.** Could the same result come from deleting something? In the files it opens, is anything left that nothing needs? Name it.
 11. **Operator steps.** After this PR, does a new env, a node, or a Renovate merge take more steps than before?
 12. **Leftovers.** Plan or rule codes, env-specific literals, dead code, commented-out experiments, and docstrings or comments the PR adds or changes that restate the code or a contract. Judge comments and docs in every file the PR touches, not only its own lines. An env, person, agent or private repo named in the diff, a commit message, the title, the body or a comment, or a test env's results outside its instance repo. A line of `docs/concepts.md` the change makes false, unless a docs PR in its batch fixes it.
 
