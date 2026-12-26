@@ -77,6 +77,49 @@ def test_rbac_is_strictly_read_only_and_never_reads_secrets() -> None:
                 assert set(rule.get("resourceNames") or []) == {"coredns", "coredns-custom"}
 
 
+def test_its_role_lists_every_kind_it_asks_for_and_no_other() -> None:
+    """A path without its right is a 403 that fails every poll; a right without its path is one nobody uses."""
+    srv = _load_server_module()
+    docs = [doc for doc in yaml.safe_load_all(MANIFEST_PATH.read_text(encoding="utf-8")) if isinstance(doc, dict)]
+    [role] = [doc for doc in docs if doc["kind"] == "ClusterRole"]
+    listed = {(group, kind) for rule in role["rules"] if "list" in rule["verbs"] for group in rule["apiGroups"] for kind in rule["resources"]}
+    asked = {("" if path.startswith("/api/") else path.split("/")[2], path.rsplit("/", 1)[1]) for path in srv.RESOURCE_PATHS}
+    assert listed == asked
+
+
+def test_sanitize_leaves_out_what_a_manifest_sets_and_keeps_what_it_names() -> None:
+    srv = _load_server_module()
+
+    def pod(**settings: Any) -> dict[str, Any]:
+        named = [{"name": "TOKEN", "valueFrom": {"secretKeyRef": {"name": "app", "key": "token"}}}]
+        env = [{"name": "MODE", **({"value": "typed"} if settings else {})}, *named]
+        container = {"name": "web", "image": "web:1", "ports": [{"containerPort": 80}], "env": env, "envFrom": [{"secretRef": {"name": "app"}}]}
+        return {"nodeName": "node1", **{group: [{**container, **settings}] for group in ("containers", "initContainers", "ephemeralContainers")}}
+
+    probe = {"exec": {"command": ["check", "typed"]}}
+    typed = pod(command=["run"], args=["--password=typed"], lifecycle={"preStop": probe}, livenessProbe=probe, readinessProbe=probe, startupProbe=probe)
+    specs: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+        "Pod": (typed, pod()),
+        **{
+            kind: ({"replicas": 0, "template": {"metadata": {"labels": {"app": "web"}}, "spec": typed}},
+                   {"replicas": 0, "template": {"metadata": {"labels": {"app": "web"}}, "spec": pod()}})
+            for kind in ("Deployment", "StatefulSet", "DaemonSet")
+        },
+        "CronJob": ({"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"spec": typed}}}},
+                    {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"spec": pod()}}}}),
+        "HelmRelease": ({"interval": "1h", "values": {"password": "typed"}, "postRenderers": [{"kustomize": {}}]}, {"interval": "1h"}),
+        "App": ({"chart": {"url": "oci://charts/web", "values": {"password": "typed"}}, "network": {}}, {"chart": {"url": "oci://charts/web"}, "network": {}}),
+        # What an env's render fills in stays: it names the app, its folder and its grants.
+        "Kustomization": ({"patches": [{"patch": "typed"}], "postBuild": {"substitute": {"app_name": "web"}}}, {"postBuild": {"substitute": {"app_name": "web"}}}),
+        "NetworkPolicy": ({"podSelector": {}, "patches": "its own"}, {"podSelector": {}, "patches": "its own"}),
+    }
+    for kind, (spec, kept) in specs.items():
+        item = {"kind": kind, "metadata": {"name": "web"}, "spec": spec}
+        before = json.dumps(item)
+        assert srv.sanitize_item(item) == {"kind": kind, "metadata": {"name": "web"}, "spec": kept}, kind
+        assert json.dumps(item) == before, kind
+
+
 def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
     srv = _load_server_module()
     assert srv.sanitize_item({"kind": "Secret", "metadata": {"name": "s"}}) is None
@@ -277,6 +320,17 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_few_failed_polls_keep_it_ready_and_a_quarter_of_an_hour_of_them_does_not() -> None:
+    srv = _load_server_module()
+    now = [0.0]
+    state = srv.ClusterState(_FakeClient([], {}), clock=lambda: now[0])
+    state.poll_cluster()
+    now[0] = 14 * 60.0
+    assert state.health()[0]
+    now[0] = 16 * 60.0
+    assert not state.health()[0]
 
 
 def test_kube_client_ignores_only_404_and_failed_list_keeps_snapshot() -> None:

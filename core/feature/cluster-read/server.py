@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Any
 
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-POLL_INTERVAL_SECONDS = 300
+POLL_INTERVAL_SECONDS = 60
+STALE_AFTER_SECONDS = 900.0
 STATS_INTERVAL_SECONDS = 15
 STATS_HISTORY_SECONDS = 300
 REFRESH_COOLDOWN_SECONDS = 30.0
@@ -37,6 +38,13 @@ RESOURCE_PATHS: tuple[str, ...] = (
     "/api/v1/pods",
     "/api/v1/services",
     "/api/v1/events",
+    "/api/v1/persistentvolumes",
+    "/api/v1/persistentvolumeclaims",
+    "/api/v1/resourcequotas",
+    "/apis/apps/v1/deployments",
+    "/apis/apps/v1/statefulsets",
+    "/apis/apps/v1/daemonsets",
+    "/apis/batch/v1/cronjobs",
     "/apis/discovery.k8s.io/v1/endpointslices",
     "/apis/networking.k8s.io/v1/networkpolicies",
     "/apis/networking.k8s.io/v1/ingresses",
@@ -75,6 +83,29 @@ COREDNS_PATHS: tuple[str, ...] = (
     "/api/v1/namespaces/kube-system/configmaps/coredns-custom",
 )
 
+# What a manifest sets rather than names, left out: no app reads it, and one may pass the feed on to a page without a login.
+_POD_SPECS = {
+    "Pod": "spec",
+    "Deployment": "spec.template.spec",
+    "StatefulSet": "spec.template.spec",
+    "DaemonSet": "spec.template.spec",
+    "CronJob": "spec.jobTemplate.spec.template.spec",
+}
+_CONTAINER_SETTINGS = ("env.value", "command", "args", "lifecycle", "livenessProbe", "readinessProbe", "startupProbe")
+_SETTINGS: dict[str, tuple[str, ...]] = {
+    "HelmRelease": ("spec.values", "spec.postRenderers"),
+    "App": ("spec.chart.values",),
+    "Kustomization": ("spec.patches",),
+    **{
+        kind: tuple(
+            f"{spec}.{group}.{setting}"
+            for group in ("containers", "initContainers", "ephemeralContainers")
+            for setting in _CONTAINER_SETTINGS
+        )
+        for kind, spec in _POD_SPECS.items()
+    },
+}
+
 _QTY_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)?$")
 _BIN_MULT = {"Ki": 1024, "Mi": 1024**2, "Gi": 1024**3, "Ti": 1024**4, "Pi": 1024**5, "Ei": 1024**6}
 _DEC_MULT = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18}
@@ -95,6 +126,17 @@ def parse_quantity(raw: Any) -> float:
     return value * _DEC_MULT.get(suffix, 1.0)
 
 
+def _without(value: Any, path: list[str]) -> Any:
+    """A copy of value without the key at path, looked for in each item of a list on the way."""
+    if isinstance(value, list):
+        return [_without(item, path) for item in value]
+    if not isinstance(value, dict) or path[0] not in value:
+        return value
+    if len(path) == 1:
+        return {key: kept for key, kept in value.items() if key != path[0]}
+    return {**value, path[0]: _without(value[path[0]], path[1:])}
+
+
 def sanitize_item(item: dict[str, Any], api_version: str = "", kind: str = "") -> dict[str, Any] | None:
     resolved_kind = str(item.get("kind") or kind)
     if resolved_kind == "Secret":
@@ -110,6 +152,8 @@ def sanitize_item(item: dict[str, Any], api_version: str = "", kind: str = "") -
         if isinstance(ann, dict) and "kubectl.kubernetes.io/last-applied-configuration" in ann:
             clean_ann = {k: v for k, v in ann.items() if k != "kubectl.kubernetes.io/last-applied-configuration"}
             out["metadata"] = {**meta, "annotations": clean_ann}
+    for setting in _SETTINGS.get(resolved_kind, ()):
+        out = _without(out, setting.split("."))
     return out
 
 
@@ -208,14 +252,14 @@ class ClusterState:
         poll_interval: int = POLL_INTERVAL_SECONDS,
         stats_interval: int = STATS_INTERVAL_SECONDS,
         refresh_cooldown: float = REFRESH_COOLDOWN_SECONDS,
-        stale_after: float | None = None,
+        stale_after: float = STALE_AFTER_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.client = client
         self.poll_interval = max(30, poll_interval)
         self.stats_interval = max(5, stats_interval)
         self.refresh_cooldown = max(0.0, refresh_cooldown)
-        self.stale_after = stale_after if stale_after is not None else float(self.poll_interval * 3)
+        self.stale_after = stale_after
         self._clock = clock
 
         self._lock = threading.Lock()
