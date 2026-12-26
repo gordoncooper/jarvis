@@ -46,8 +46,8 @@ def test_base_os_warns_of_an_unsynced_clock_and_a_pending_reboot_and_goes_on(tmp
 
     run = playbook(play, "-i", "fine,adrift,unread,stale,", "-e", "ansible_connection=local", *flags, json=True)
     assert run.returncode == 0 and set(changed(run).values()) == {0}, run.output
-    clock = ("WARN {}'s clock isn't synced, and certificates, tokens and backups go by it: timedatectl on the node names its time"
-             " service, whose log says why. Going on.")
+    clock = ("WARN {}'s clock isn't synced, and certificates, tokens and backups go by it: timedatectl on the node says whether"
+             " a time service runs there. Going on.")
     assert said(run, "Warn of a clock that isn't synced") == {
         "fine": "skipped", "adrift": clock.format("adrift"), "unread": clock.format("unread"), "stale": "skipped"}
     assert said(run, "Warn that this host needs a reboot") == {

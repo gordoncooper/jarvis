@@ -14,7 +14,7 @@
   ansible.builtin.debug:
     msg: >-
       WARN {{ inventory_hostname }}'s clock isn't synced, and certificates, tokens and backups go by it:
-      timedatectl on the node names its time service, whose log says why. Going on.
+      timedatectl on the node says whether a time service runs there. Going on.
   when: base_os_clock.stdout != 'yes'
   tags:
     - base-os

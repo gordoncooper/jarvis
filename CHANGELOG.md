@@ -33,11 +33,11 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 In the commit that moves the pin, in `values/cluster-vars.yaml`:
 
-1. If `time_zone` isn't UTC, rewrite `backup_schedule` and `backup_check_schedule` in UTC. `backup_check_schedule` left
-   out is 06:30 UTC on Wednesdays.
+1. If `time_zone` isn't UTC, rewrite `backup_schedule` and `backup_check_schedule` in UTC.
 2. Delete `time_zone`, `ntp_pools` and `chrony_nts`: `jarvis validate` refuses them.
 
-A node keeps its time zone and the `chrony.conf` core wrote; both are now yours.
+For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
+the `chrony.conf` core wrote; both are now yours.
 
 ## v0.14.1
 

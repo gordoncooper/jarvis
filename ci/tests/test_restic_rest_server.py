@@ -67,6 +67,13 @@ def test_restic_check_and_offsite_read_repositories_without_a_lock(name: str, co
         (f"{values['backup_path']}/restic", True)]
 
 
+def test_core_schedules_its_backup_jobs_in_utc() -> None:
+    """A backup CronJob runs in another zone than UTC, in which verify and an env read its schedule, or in the node's own."""
+    root = sample_root(*_APPS_AND_OFFSITE)
+    assert {name: _cronjob(root, name)["spec"].get("timeZone") for name in ("etcd-snapshots", "restic-check", "restic-offsite")} == dict.fromkeys(
+        ("etcd-snapshots", "restic-check", "restic-offsite"), "Etc/UTC")
+
+
 # Exits 10 for a missing repository, 1 for a broken one and 12 (a wrong password) for one another credential wrote;
 # prints a file name it must not leak, on stdout and stderr.
 _FAKE_CHECK = """#!/bin/sh
