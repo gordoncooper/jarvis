@@ -38,14 +38,11 @@ def _input(text: str) -> str:
         raise PrepError(f"needs a terminal to ask: {text.strip()}") from exc
 
 
-def prompt(label: str, default: str | None = None) -> str:
-    if default is None:
-        value = _input(f"{label}: ").strip()
-        if not value:
-            raise PrepError(f"{label} is required")
-        return value
-    value = _input(f"{label} [{default}]: ").strip()
-    return value or default
+def prompt(label: str) -> str:
+    value = _input(f"{label}: ").strip()
+    if not value:
+        raise PrepError(f"{label} is required")
+    return value
 
 
 def confirm(question: str, *, default_yes: bool = False) -> bool:
@@ -79,11 +76,6 @@ def require_tools() -> None:
     missing = [name for name in _TOOLS if shutil.which(name) is None]
     if missing:
         raise PrepError("missing required tools: " + ", ".join(missing))
-
-
-def require_env_dir(repo: Path, env: str) -> None:
-    if not (repo / "envs" / env).is_dir():
-        raise PrepError(f"env directory does not exist: envs/{env}")
 
 
 def ssh_dir() -> Path:
@@ -309,15 +301,11 @@ def proof(user: str, host: str, server: str | None) -> None:
         raise PrepError("proof failed")
 
 
-def clock_synced(value: str) -> bool:
-    return value.strip() == "yes"
-
-
 def check_clock(user: str, host: str) -> None:
     result = batch_ssh(user, host, "timedatectl show -p NTPSynchronized --value")
     if result.returncode != 0:
         raise PrepError(result.stderr.strip() or "could not read whether the clock is synced")
-    if clock_synced(result.stdout):
+    if result.stdout.strip() == "yes":
         return
     print("Warning: the clock is not synced. k3s and SOPS need a correct clock.")
     if not confirm("Continue with the clock unsynced?"):
@@ -380,7 +368,6 @@ def run(argv: list[str] | None = None) -> None:
 
     require_tools()
     repo = instance_root(REPO_ROOT)
-    require_env_dir(repo, env)
     run_env_schema(repo, env)
     ansible_user = settle_ansible_user(repo, env, host)
     # The key site needs, checked before any host is touched.

@@ -162,13 +162,6 @@ def test_the_proof_wants_the_control_planes_name_on_an_agent_alone(node: Path, c
     assert named == ([] if server is None else [f"{'PASS' if passes else 'FAIL'}  cp-1.example resolves on the node, and not to itself"])
 
 
-def test_clock_synced_is_yes_only() -> None:
-    module = _load()
-    assert module.clock_synced("yes\n")
-    assert not module.clock_synced("no\n")
-    assert not module.clock_synced("")
-
-
 def test_unsynced_clock_prompt_defaults_to_no(monkeypatch: pytest.MonkeyPatch) -> None:
     module = _load()
     prompts: list[tuple[str, bool]] = []

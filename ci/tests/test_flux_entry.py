@@ -17,12 +17,11 @@ from support import ExampleCopy, git, sample_root
 
 
 def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
-    """The live ConfigMap is the allow-list, a list value JSON-encoded. Host-only keys stay in the values file."""
+    """The live ConfigMap is the allow-list, each value a string. Host-only keys stay in the values file."""
     raw = load_cluster_vars(sample_root())
     data = cluster_vars_configmap(raw)["data"]
-    listed = cluster_vars_configmap({**raw, "dns_suffix": ["a.example", "b.example"]})["data"]["dns_suffix"]
     assert set(data) == set(CLUSTER_VARS_PUBLISHED) and {"ssh_user", "pod_cidr"} <= set(raw) - set(data)
-    assert (data["jarvis_env"], listed) == (raw["jarvis_env"], '["a.example","b.example"]')
+    assert (data["jarvis_env"], data["backup_retention_daily"]) == (raw["jarvis_env"], str(raw["backup_retention_daily"]))
 
 
 def test_sops_secret_leaves_stay_encrypted(example_copy: ExampleCopy) -> None:
