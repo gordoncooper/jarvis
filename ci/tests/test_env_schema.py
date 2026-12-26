@@ -38,8 +38,10 @@ OPTIONAL_KEYS = ("k3s_version", "k3s_sha256")
 LAN_ROOT = "ssh://git@git.example.lan/o/r"
 NO_LAN_KEY = "flux_known_hosts holds no key for git.example.lan, the host of flux_git_repo_url"
 RULE = age.creation_rule("env-test", [FIXTURE_RECIPIENT])
-GHOST = age.creation_rule("env-ghost", [FIXTURE_RECIPIENT])
-NOT_JARVIS = "is not the rule jarvis writes for an env folder under envs/; remove it"
+# Rules of an operator's own: one that matches every file, as one with no path_regex does, and one for files outside envs/.
+EVERY_FILE, NO_REGEX = {"path_regex": ".*", "age": FIXTURE_RECIPIENT}, {"age": FIXTURE_RECIPIENT}
+ELSEWHERE = {"path_regex": "^laptop/", "pgp": "0123456789ABCDEF"}
+TAKES = "comes before the one for envs/env-test/secrets/ and takes its files, since sops seals by the first that matches; move it below"
 
 
 def _problems(root: Path, env: str | None = None) -> list[str]:
@@ -195,6 +197,26 @@ def test_host_roles_are_held_across_hosts(tmp_path: Path, hosts: str, problem: s
     assert _problems(tmp_path) == [f"envs/env-test/inventory/hosts.yml: {problem}"]
 
 
+_HOST_KEYS = "A host takes core's keys, and Ansible's own ansible_* settings but a password, which would be pushed in the clear."
+
+
+@pytest.mark.parametrize(
+    ("settings", "refused"),
+    [
+        pytest.param({"ansible_port": 2222, "ansible_ssh_private_key_file": "~/.ssh/lab"}, None, id="ansibles-own"),
+        pytest.param({"k3s_kubelet_kube_reservd": "cpu=1"}, "k3s_kubelet_kube_reservd", id="a-core-key-mistyped"),
+        pytest.param({"ansible_become_password": "hunter2"}, "ansible_become_password", id="a-password"),
+        pytest.param({"ansible_ssh_pass": "hunter2"}, "ansible_ssh_pass", id="a-login-password"),
+    ],
+)
+def test_a_host_takes_ansibles_own_settings_and_no_other_key(tmp_path: Path, settings: dict, refused: str | None) -> None:
+    """The inventory refuses ansible_port, takes a mistyped key of core's or a password in the clear, or prints that password."""
+    hosts = {"all": {"hosts": {"node.example": {"node_roles": ["control_plane", "backup", "edge"], **settings}}}}
+    _write_env(tmp_path, hosts_yml=yaml.safe_dump(hosts))
+    assert _problems(tmp_path) == ([] if refused is None else [
+        f"envs/env-test/inventory/hosts.yml: all.hosts.node.example: '{refused}' does not match any of the regexes: '^ansible_(?!.*pass)'. {_HOST_KEYS}"])
+
+
 def test_a_hosts_own_eviction_hard_is_held_to_the_envs_rule(tmp_path: Path) -> None:
     """A host's eviction-hard passes validate in a form the env's may not have, and stops jarvis site."""
     host = "{node_roles: [control_plane, backup, edge], k3s_kubelet_eviction_hard: 'memory.available<100MB'}"
@@ -235,14 +257,16 @@ def test_an_env_holds_each_file_something_reads(tmp_path: Path, change: dict, fe
 
 
 @pytest.mark.parametrize("rel", ["secrets/grafana-admin.sops.yaml", "secrets/hermes/token.sops.yaml"], ids=["top-level", "in-a-folder"])
-def test_a_sealed_file_nothing_reads_fails(tmp_path: Path, rel: str) -> None:
-    """A sealed file under an env's secrets/ that nothing reads passes."""
+def test_a_sealed_file_nothing_reads_warns(tmp_path: Path, capsys: pytest.CaptureFixture[str], rel: str) -> None:
+    """A sealed file under an env's secrets/ that nothing reads fails the env or goes unsaid, or one that something reads warns."""
     env = _write_env(tmp_path)
-    assert _problems(tmp_path) == []
     (env / rel).parent.mkdir(exist_ok=True)
     (env / rel).write_text(SEALED_PLACEHOLDER, encoding="utf-8")
-    assert _problems(tmp_path) == [f"env-test: envs/env-test/{rel} is sealed but nothing reads it: no rendered Kustomization lists it;"
-                                   " run jarvis render --env env-test, then delete it if it is still unread, or enable what uses it"]
+    runtime.warn.cache_clear()
+    capsys.readouterr()
+    assert _problems(tmp_path) == []
+    assert capsys.readouterr().err == (f"WARN env-schema: envs/env-test/{rel}: nothing reads it, as no rendered Kustomization lists it; delete it,"
+                                       " or turn on what uses it\n")
 
 
 @pytest.mark.parametrize("rel", ["alerts-notify.yaml", "app-notes/token.yml", ".k3s-token.sops.yaml.swp"], ids=["unsealed", "in-a-folder", "an-editors"])
@@ -302,19 +326,32 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
         pytest.param({"creation_rules": []}, "expected exactly one creation rule for envs/env-test/secrets/, found 0", id="no-rule"),
         pytest.param({"creation_rules": [RULE, RULE]}, "expected exactly one creation rule for envs/env-test/secrets/, found 2",
                      id="two-rules"),
-        pytest.param({"creation_rules": [RULE, GHOST]}, f"creation rule {GHOST['path_regex']!r} {NOT_JARVIS}",
-                     id="rule-for-a-missing-env"),
-        pytest.param({"creation_rules": [RULE, {**RULE, "path_regex": "^envs/(env-test|env-x)/secrets/"}]},
-                     f"creation rule '^envs/(env-test|env-x)/secrets/' {NOT_JARVIS}", id="rule-edited-by-hand"),
+        pytest.param({"creation_rules": [{**RULE, "path_regex": "^envs/(env-test|env-x)/secrets/"}]},
+                     "expected exactly one creation rule for envs/env-test/secrets/, found 0", id="rule-edited-by-hand"),
+        pytest.param({"creation_rules": [EVERY_FILE, RULE]}, f"creation rule '.*' {TAKES}", id="every-files-rule-first"),
+        pytest.param({"creation_rules": [NO_REGEX, RULE]}, f"creation rule '' {TAKES}", id="a-rule-with-no-regex-first"),
         pytest.param("{\n", "invalid YAML: " + yaml_error("{\n"), id="invalid-yaml"),
     ],
 )  # fmt: skip
-def test_sops_yaml_holds_one_rule_per_env_and_no_other(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:
-    """A .sops.yaml with an edited, extra or missing env rule passes validate_env_tree or validate_one_env (#167); SOPS would apply an edited one too."""
+def test_sops_yaml_seals_each_envs_files_by_its_one_rule(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:
+    """A .sops.yaml with an env's rule missing, edited or twice, or another's above it that sops takes its files by, passes validate_env_tree or validate_one_env."""
     _write_env(tmp_path)
     text = sops_yaml if isinstance(sops_yaml, str) else yaml.safe_dump(sops_yaml, sort_keys=False)
     (tmp_path / ".sops.yaml").write_text(text, encoding="utf-8")
     assert _problems(tmp_path) == _problems(tmp_path, "env-test") == [f".sops.yaml: {message}"]
+
+
+@pytest.mark.parametrize("rules", [
+    pytest.param([RULE, EVERY_FILE], id="every-files-rule-last"),
+    pytest.param([ELSEWHERE, RULE, age.creation_rule("env-gone", [FIXTURE_RECIPIENT])], id="rules-for-other-files"),
+    # Go's own syntax, which Python's re refuses.
+    pytest.param([{"path_regex": "^\\pL+$", "age": FIXTURE_RECIPIENT}, RULE], id="a-regex-python-cannot-read"),
+])
+def test_an_operators_own_creation_rules_pass(tmp_path: Path, rules: list[dict]) -> None:
+    """validate refuses a rule in .sops.yaml that takes no env's files, or stops on one it can't read."""
+    _write_env(tmp_path)
+    (tmp_path / ".sops.yaml").write_text(yaml.safe_dump({"creation_rules": rules}, sort_keys=False), encoding="utf-8")
+    assert _problems(tmp_path) == _problems(tmp_path, "env-test") == []
 
 
 def test_an_envs_rule_encrypts_only_to_cores_kind_of_key(tmp_path: Path) -> None:

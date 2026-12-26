@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/gordoncooper/jarvis/schema/hosts.schema.json",
   "title": "inventory/hosts.yml",
-  "description": "An env's hosts and their roles. jarvis validate also checks one control_plane and one backup host, and at least one edge host.",
+  "description": "An env's hosts and their roles. jarvis validate also checks one control_plane and one backup host, and at least one edge host. A host also takes Ansible's own ansible_* settings, such as ansible_port, but no password. jarvis node prep logs in as ~/.ssh/config says, whatever they are.",
   "type": "object",
   "required": [
     "all"
@@ -20,10 +20,14 @@
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
+            "description": "A host takes core's keys, and Ansible's own ansible_* settings but a password, which would be pushed in the clear.",
             "type": "object",
             "required": [
               "node_roles"
             ],
+            "patternProperties": {
+              "^ansible_(?!.*pass)": {}
+            },
             "additionalProperties": false,
             "properties": {
               "node_roles": {

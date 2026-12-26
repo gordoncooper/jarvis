@@ -116,7 +116,7 @@ def validate_one_env(repo_root: Path | str, name: str) -> dict[str, Any]:
 
 
 def _sops_problems(root: Path, checked: list[str]) -> list[str]:
-    """One age creation rule per checked env, to core's kind of age key, and no rule but the ones jarvis writes."""
+    """One age creation rule per checked env, to core's kind of age key, and the one sops seals its files by."""
     path = root / ".sops.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -136,11 +136,10 @@ def _sops_problems(root: Path, checked: list[str]) -> list[str]:
         errors.extend(f".sops.yaml: the rule for envs/{name}/secrets/ encrypts to {key[:16]}..., not an X25519 age public"
                       f" key (age1...), the kind core reads; {_age.KIND}"
                       for key in _age.recipients(path, name) if not _age.PUBLIC_KEY.fullmatch(key))
-    existing = [p.name for p in (root / "envs").iterdir() if p.is_dir()]
-    for rule in rules:
-        if not any(_age.is_rule_for(rule, name) for name in existing):
-            where = rule.get("path_regex") if isinstance(rule, dict) else rule
-            errors.append(f".sops.yaml: creation rule {where!r} is not the rule jarvis writes for an env folder under envs/; remove it")
+        first = _age.sealing_rule(rules, f"envs/{name}/secrets/{_BOOTSTRAP_SEALED[0]}.sops.yaml")
+        if first and not _age.is_rule_for(first, name):
+            errors.append(f".sops.yaml: creation rule {first.get('path_regex', '')!r} comes before the one for envs/{name}/secrets/ and takes"
+                          " its files, since sops seals by the first that matches; move it below")
     return errors
 
 
@@ -327,7 +326,7 @@ def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:
 
 
 def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list[str]:
-    """Each listed feature's sealed files and what its secrets hook says it lacks; a file that isn't sealed, or that nothing reads, fails."""
+    """Each listed feature's sealed files and what its secrets hook says it lacks; a file that isn't sealed fails, and one nothing reads gets a WARN."""
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [
@@ -347,10 +346,9 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
             errors.extend(lacks(env_dir))
     if errors or not secrets.is_dir():
         return errors
+    # A file only a stale flux/ leaves unread fails the render check.
     read = {path.resolve() for path in sealed_readers(env_dir, cluster_path)}
-    return [
-        f"{name}: {_rel(path, repo_root)} is sealed but nothing reads it: no rendered Kustomization lists it; run jarvis render"
-        f" --env {name}, then delete it if it is still unread, or enable what uses it"
-        for path in sorted(secrets.rglob("*.sops.yaml"))
-        if path.resolve() not in read
-    ]
+    for path in sorted(secrets.rglob("*.sops.yaml")):
+        if path.resolve() not in read:
+            warn(f"{_rel(path, repo_root)}: nothing reads it, as no rendered Kustomization lists it; delete it, or turn on what uses it", "env-schema")
+    return []

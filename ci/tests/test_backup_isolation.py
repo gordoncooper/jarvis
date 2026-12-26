@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from jarvis.env import runtime, validate
 from jarvis.features.app_hosting import backups
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import mint
@@ -121,21 +122,22 @@ def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> N
 
 _ELSEWHERE = (f"envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: an app credential's Secret is in namespace platform-backups;"
               " delete the file and seal it again from a manifest that names platform-backups")
-_UNREAD = (f"env-00: envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml is sealed but nothing reads it: no rendered Kustomization"
-           " lists it; run jarvis render --env env-00, then delete it if it is still unread, or enable what uses it")
+_UNREAD = (f"WARN env-schema: envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: nothing reads it, as no rendered Kustomization lists it;"
+           " delete it, or turn on what uses it\n")
 
 
 @pytest.mark.parametrize(
     ("namespace", "hosting", "message"),
     [
-        pytest.param(APP, True, _ELSEWHERE, id="the-apps"),
-        pytest.param(None, True, _ELSEWHERE, id="none"),
+        pytest.param(APP, True, [_ELSEWHERE], id="the-apps"),
+        pytest.param(None, True, [_ELSEWHERE], id="none"),
+        # Nothing applies it, so it only warns.
         pytest.param(APP, False, _UNREAD, id="hosting-off"),
     ],
 )
-def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, namespace: str | None, hosting: bool,
-                                                                  message: str) -> None:
-    """An app credential sealed outside platform-backups passes env-schema while app hosting is listed."""
+def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path, capsys, namespace: str | None, hosting: bool,
+                                                                  message: list[str] | str) -> None:
+    """An app credential sealed outside platform-backups passes env-schema while app hosting is listed, or goes unsaid while it is off."""
     env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
     sealed = env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     sealed.write_text(sealed.read_text(encoding="utf-8").replace(
@@ -144,9 +146,27 @@ def test_env_schema_rejects_a_credential_outside_platform_backups(tmp_path: Path
         set_switches(env_dir, features=[feature for feature in FEATURES if feature != "app-hosting"])
         (env_dir / "values" / "apps.yaml").write_text("", encoding="utf-8")
         render_switches(env_dir, tmp_path)
-    with pytest.raises(ValidationError) as caught:
+    runtime.warn.cache_clear()
+    capsys.readouterr()
+    if hosting:
+        with pytest.raises(ValidationError) as caught:
+            validate_one_env(tmp_path, "env-00")
+        assert caught.value.messages == message
+    else:
         validate_one_env(tmp_path, "env-00")
-    assert caught.value.messages == [message]
+        assert capsys.readouterr().err == message
+
+
+def test_an_apps_sealed_secret_the_render_does_not_list_yet_fails_validate(tmp_path: Path) -> None:
+    """validate passes a stale flux/ that leaves an app's new sealed Secret unread, so Flux never applies it."""
+    env_dir = copy_sample(tmp_path, *FEATURES) / "envs" / "env-00"
+    sealed = (env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml").read_text(encoding="utf-8")
+    (env_dir / "secrets" / APP / "keys.sops.yaml").write_text(sealed.replace("namespace: platform-backups", f"namespace: {APP}"), encoding="utf-8")
+    assert validate.CHECKS["render"](tmp_path) == [
+        "envs/env-00/flux/apps/notes/kustomization.yaml: differs from the render",
+        "envs/env-00/flux/generated/apps.yaml: differs from the render", "re-render with jarvis render --env env-00"]
+    render_switches(env_dir, tmp_path)
+    assert validate.CHECKS["render"](tmp_path) == []
 
 
 @pytest.mark.parametrize(("namespace", "lines"), [

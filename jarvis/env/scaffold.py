@@ -253,7 +253,8 @@ def refuse_taken(instance: Path, env: str) -> None:
 def write_sops_rule(instance: Path, env: str, public_keys: list[str]) -> None:
     _refuse_rule(instance, env)
     path = instance / ".sops.yaml"
-    _age.write_creation_rules(path, [*_age.creation_rules(path), _age.creation_rule(env, public_keys)])
+    # First, since sops seals by the first rule that matches, and one of the operator's own may match every file.
+    _age.write_creation_rules(path, [_age.creation_rule(env, public_keys), *_age.creation_rules(path)])
 
 
 def write_env(instance: Path, spec: EnvSpec) -> Path:

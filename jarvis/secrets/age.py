@@ -84,6 +84,17 @@ def is_rule_for(rule: object, env: str) -> bool:
     return isinstance(rule, dict) and {key: value for key, value in rule.items() if key != "age"} == _rule_for(env)
 
 
+def sealing_rule(rules: list, path: str) -> dict | None:
+    """The creation rule sops seals path by: the first whose path_regex matches it, as one with none does."""
+    for rule in rules:
+        try:
+            if isinstance(rule, dict) and re.search(str(rule.get("path_regex") or ""), path):
+                return rule
+        except re.error:
+            continue  # Go's own syntax: recipients.problems still names a file it sealed
+    return None
+
+
 def creation_rules(sops_config: Path) -> list:
     """.sops.yaml's creation rules; empty when the file is missing or unreadable."""
     try:

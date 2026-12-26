@@ -27,10 +27,11 @@ What each env under `envs/<env>/` may set. Run from an instance repository, the 
 | Hosted apps: each app at its pinned tag, its grants, `lan_cidrs` and its backup credential are app hosting's rules, in its Expects ([app-hosting](../core/feature/app-hosting/CONTRACT.md#expects)) | env-schema, render |
 | `k3s-token`, `cert-manager-ca`, `backups-restic` (`jarvis init` seals them); `alerts-notify` while alerts is listed, `backups-offsite` while the off-host copy is; an app credential only in its own `secrets/app-<name>/` | env-schema |
 | An `ssh://` root has `secrets/flux-deploy-key.sops.yaml` | env-schema |
-| Every sealed file has a reader (Ansible's k3s token, the deploy key, a feature's, listed or not, or one a Kustomization of the rendered `flux/` lists), and opens for exactly the env's recipients | env-schema |
+| Every sealed file has a reader (Ansible's k3s token, the deploy key, a feature's, listed or not, or one a Kustomization of the rendered `flux/` lists) | env-schema, a `WARN`; render, where a stale `flux/` is why it has none |
+| Every sealed file opens for exactly the env's recipients | env-schema |
 | `secrets/` holds sealed `*.sops.yaml` files and nothing else | env-schema |
 | Each file under `values/` is core's or a feature's, listed or not | env-schema, a `WARN` |
-| `.sops.yaml` has exactly one age creation rule per env, as jarvis writes it, to X25519 age keys (`age1…`), and no other rule | env-schema |
+| `.sops.yaml` has exactly one age creation rule per env, as jarvis writes it, to X25519 age keys (`age1…`), above any other rule that matches the env's `secrets/` | env-schema |
 | Every `${…}` a manifest reads exists; Flux's strict substitution fails the reconcile otherwise | `jarvis validate` builds with `flux build kustomization … --strict-substitute` |
 | Core holds no env name, hostname, `dns_suffix`, `ssh_user` or owner handle | review |
 

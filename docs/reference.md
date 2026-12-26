@@ -45,7 +45,7 @@ What an env turns on, by name only. jarvis validate also checks each feature nam
 
 ## `inventory/hosts.yml: each host under all.hosts`
 
-An env's hosts and their roles. jarvis validate also checks one control_plane and one backup host, and at least one edge host.
+An env's hosts and their roles. jarvis validate also checks one control_plane and one backup host, and at least one edge host. A host also takes Ansible's own ansible_* settings, such as ansible_port, but no password. jarvis node prep logs in as ~/.ssh/config says, whatever they are.
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |

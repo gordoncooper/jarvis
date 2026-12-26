@@ -15,6 +15,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   Dropping an env's old line restarts k3s once.
 - **Time is Ubuntu's:** core writes no `chrony.conf` and sets no time zone, and `jarvis up` warns of a node whose clock
   isn't synced, whichever time service it runs. Core's schedules run in UTC.
+- **`jarvis validate`** takes your own rules in `.sops.yaml`, below the envs', and Ansible's `ansible_*` settings on a host
+  in `inventory/hosts.yml`, but no password. A sealed file nothing reads is a `WARN`.
 - **`jarvis node prep`** no longer offers to rename the node or turn off SSH password login, and writes nothing to the
   env. It gives the node your `id_ed25519` key before `id_rsa`.
 
