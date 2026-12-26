@@ -1,4 +1,4 @@
-"""Tests for core/feature/cluster-read: RBAC safety, raw /cluster and /stats endpoints, failure handling, and provide wiring."""
+"""Tests for core/feature/cluster-read: RBAC safety, /cluster and /stats endpoints, failure handling, and provide wiring."""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ _TYPED = _pod(command=["run"], args=["--password=typed"], lifecycle={"preStop": 
     ],
 )
 def test_sanitize_leaves_out_what_a_manifest_sets_and_keeps_what_it_names(kind: str, spec: dict[str, Any], kept: dict[str, Any]) -> None:
-    """A list's items name no kind of their own: it comes from the list."""
+    """Built-in kinds' items come from a list without their own `kind`, so it is passed in."""
     item = {"metadata": {"name": "web"}, "spec": spec}
     before = json.dumps(item)
     clean = _load_server_module().sanitize_item(item, "v1", kind)
