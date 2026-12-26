@@ -1,4 +1,4 @@
-"""Tests for core/feature/cluster-read: RBAC safety, raw /cluster and /stats endpoints, failure handling, and provide wiring."""
+"""Tests for core/feature/cluster-read: RBAC safety, /cluster and /stats endpoints, failure handling, and provide wiring."""
 
 from __future__ import annotations
 
@@ -77,7 +77,58 @@ def test_rbac_is_strictly_read_only_and_never_reads_secrets() -> None:
                 assert set(rule.get("resourceNames") or []) == {"coredns", "coredns-custom"}
 
 
-def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
+def test_its_role_lists_every_kind_it_asks_for_and_no_other() -> None:
+    """A path without its right is a 403 that fails every poll; a right without its path is one nobody uses."""
+    srv = _load_server_module()
+    docs = [doc for doc in yaml.safe_load_all(MANIFEST_PATH.read_text(encoding="utf-8")) if isinstance(doc, dict)]
+    [role] = [doc for doc in docs if doc["kind"] == "ClusterRole"]
+    listed = {(group, kind) for rule in role["rules"] if "list" in rule["verbs"] for group in rule["apiGroups"] for kind in rule["resources"]}
+    asked = {("" if path.startswith("/api/") else path.split("/")[2], path.rsplit("/", 1)[1]) for path in srv.RESOURCE_PATHS}
+    assert listed == asked
+
+
+def _pod(**settings: Any) -> dict[str, Any]:
+    named = [{"name": "TOKEN", "valueFrom": {"secretKeyRef": {"name": "app", "key": "token"}}}]
+    env = [{"name": "MODE", **({"value": "typed"} if settings else {})}, *named]
+    container = {"name": "web", "image": "web:1", "ports": [{"containerPort": 80}], "env": env, "envFrom": [{"secretRef": {"name": "app"}}]}
+    return {"nodeName": "node1", **{group: [{**container, **settings}] for group in ("containers", "initContainers", "ephemeralContainers")}}
+
+
+def _workload(pod: dict[str, Any]) -> dict[str, Any]:
+    return {"replicas": 0, "template": {"metadata": {"labels": {"app": "web"}}, "spec": pod}}
+
+
+def _cron(pod: dict[str, Any]) -> dict[str, Any]:
+    return {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"spec": pod}}}}
+
+
+_PROBE = {"exec": {"command": ["check", "typed"]}}
+_TYPED = _pod(command=["run"], args=["--password=typed"], lifecycle={"preStop": _PROBE}, livenessProbe=_PROBE, readinessProbe=_PROBE, startupProbe=_PROBE)
+
+
+@pytest.mark.parametrize(
+    ("kind", "spec", "kept"),
+    [
+        pytest.param("Pod", _TYPED, _pod(), id="Pod"),
+        *(pytest.param(kind, _workload(_TYPED), _workload(_pod()), id=kind) for kind in ("Deployment", "StatefulSet", "DaemonSet")),
+        pytest.param("CronJob", _cron(_TYPED), _cron(_pod()), id="CronJob"),
+        pytest.param("HelmRelease", {"interval": "1h", "values": {"password": "typed"}, "postRenderers": [{"kustomize": {}}]}, {"interval": "1h"}, id="HelmRelease"),
+        pytest.param("App", {"chart": {"url": "oci://charts/web", "values": {"password": "typed"}}, "network": {}}, {"chart": {"url": "oci://charts/web"}, "network": {}}, id="App"),
+        # What an env's render fills in stays: it names the app, its folder and its grants.
+        pytest.param("Kustomization", {"patches": [{"patch": "typed"}], "postBuild": {"substitute": {"app_name": "web"}}}, {"postBuild": {"substitute": {"app_name": "web"}}}, id="Kustomization"),
+        pytest.param("NetworkPolicy", {"podSelector": {}, "patches": "its own"}, {"podSelector": {}, "patches": "its own"}, id="another kind"),
+    ],
+)
+def test_sanitize_leaves_out_what_a_manifest_sets_and_keeps_what_it_names(kind: str, spec: dict[str, Any], kept: dict[str, Any]) -> None:
+    """Built-in kinds' items come from a list without their own `kind`, so it is passed in."""
+    item = {"metadata": {"name": "web"}, "spec": spec}
+    before = json.dumps(item)
+    clean = _load_server_module().sanitize_item(item, "v1", kind)
+    assert clean == {"apiVersion": "v1", "kind": kind, "metadata": {"name": "web"}, "spec": kept}
+    assert json.dumps(item) == before
+
+
+def test_sanitize_drops_secrets_stamps_kind_and_strips_applied_copies() -> None:
     srv = _load_server_module()
     assert srv.sanitize_item({"kind": "Secret", "metadata": {"name": "s"}}) is None
     assert srv.sanitize_item({"metadata": {"name": "s"}}, "v1", "Secret") is None
@@ -85,7 +136,12 @@ def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
         {
             "metadata": {
                 "name": "pod1",
-                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": '{"secret":"x"}', "keep": "yes"},
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": '{"secret":"x"}',
+                    "objectset.rio.cattle.io/applied": "H4sIAAAA",
+                    "objectset.rio.cattle.io/id": "keep",
+                    "keep": "yes",
+                },
             }
         },
         "v1",
@@ -94,7 +150,7 @@ def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
     assert clean == {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": "pod1", "annotations": {"keep": "yes"}},
+        "metadata": {"name": "pod1", "annotations": {"objectset.rio.cattle.io/id": "keep", "keep": "yes"}},
     }
 
 
@@ -204,7 +260,7 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
     srv = _load_server_module()
     now = [100.0]
     client = _FakeClient([{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default"}}], {})
-    state = srv.ClusterState(client, refresh_cooldown=30.0, stale_after=900.0, clock=lambda: now[0])
+    state = srv.ClusterState(client, refresh_cooldown=30.0, clock=lambda: now[0])
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), srv.make_handler(state))
     port = server.server_address[1]
@@ -277,6 +333,17 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_few_failed_polls_keep_it_ready_and_a_quarter_of_an_hour_of_them_does_not() -> None:
+    srv = _load_server_module()
+    now = [0.0]
+    state = srv.ClusterState(_FakeClient([], {}), clock=lambda: now[0])
+    state.poll_cluster()
+    now[0] = 14 * 60.0
+    assert state.health()[0]
+    now[0] = 16 * 60.0
+    assert not state.health()[0]
 
 
 def test_kube_client_ignores_only_404_and_failed_list_keeps_snapshot() -> None:
