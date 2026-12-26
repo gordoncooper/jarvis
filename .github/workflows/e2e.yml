@@ -231,7 +231,6 @@ jobs:
         if: matrix.features == 'none'
         run: ci/e2e/platform app-dns
 
-      # offsite-backup-copy's contract, Restore every repository onto a new disk; the runner is the backup node.
       - name: The cluster rebuilt from the off-host copy, its backup folder lost
         if: matrix.rebuild
         run: ci/e2e/backups rebuild

@@ -26,7 +26,8 @@ create() {
   local image backup_path suffix listing name where roles agents=0 edges=()
   image="rancher/k3s:$(.venv/bin/python -m jarvis.env.k3s "${vars}" | tr '+' '-')"
   backup_path="$(read_var backup_path)"
-  sudo mkdir -p "${backup_path}"
+  # As the k3s role makes it on a real node: without it, the hourly etcd copy's pod never starts.
+  sudo mkdir -p "${backup_path}/etcd-snapshots"
   mkdir -p "$(dirname "${KUBECONFIG:?}")"
   local volumes=()
   listing="$(hosts)"
