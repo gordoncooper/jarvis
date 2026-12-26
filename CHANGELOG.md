@@ -7,6 +7,17 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- **`cluster-read`:** `GET /cluster` holds volumes and their claims, Deployments, StatefulSets, DaemonSets, CronJobs and
+  ResourceQuotas.
+
+### Changed
+
+- **`cluster-read`:** `GET /cluster` is refreshed every minute (was 5), and leaves out what a manifest sets: environment
+  values, commands, arguments, probes, chart values and patches. An app that read them from the feed no longer gets them
+  ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
+
 ## v0.14.0
 
 ### Added
