@@ -42,7 +42,7 @@ NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
 
 def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, suspend: bool = False,
-             created: str = "2026-10-31T11:00:00Z", zone: str | None = "Etc/UTC") -> dict:
+             created: str = "2026-10-31T11:00:00Z") -> dict:
     """A CronJob as Kubernetes keeps its status: its last success, its latest scheduled run, a running Job."""
     status: dict = {}
     if last is not None:
@@ -52,7 +52,7 @@ def _cronjob(schedule: str, last, scheduled=None, active: str | None = None, sus
     if active:
         status["active"] = [{"kind": "Job", "name": f"{active}-1"}]
     return {"metadata": {"creationTimestamp": created},
-            "spec": {"schedule": schedule, **({"timeZone": zone} if zone else {}), "suspend": suspend}, "status": status}
+            "spec": {"schedule": schedule, "timeZone": "Etc/UTC", "suspend": suspend}, "status": status}
 
 
 def _job(owner: str, name: str, created: str, *, kind: str = "CronJob", failed: int = 0) -> dict:
@@ -198,7 +198,7 @@ class Cluster:
     offsite: dict = field(default_factory=lambda: _cronjob("0 4 * * *", "2026-10-31T04:20:00Z", "2026-10-31T04:00:00Z"))
     jobs: list[dict] = field(default_factory=list)
     # App hosting's job that acts on a removed grant, as its manifest schedules it, and VolSync's Jobs for app/data.
-    revoke: dict = field(default_factory=lambda: _cronjob("*/5 * * * *", "2026-10-31T11:55:04Z", "2026-10-31T11:55:00Z", zone=None))
+    revoke: dict = field(default_factory=lambda: _cronjob("*/5 * * * *", "2026-10-31T11:55:04Z", "2026-10-31T11:55:00Z"))
     movers: list[dict] = field(default_factory=list)
     hold: bool = False
     # How the hold's read fails when there is no hold.
@@ -799,12 +799,12 @@ _STATES = {
                             _out(freshness="FAIL backup freshness: app/data: no ReplicationSource")),
     # The job that stops what a removed grant no longer admits is judged as a backup job is: every 5 minutes, now 12:00.
     "revoke-job-failed": ({"switches": "features: [app-hosting]\n", "revoke": _cronjob("*/5 * * * *", "2026-10-31T11:50:04Z",
-                           "2026-10-31T11:55:00Z", zone=None), "jobs": [_job("app-grant-revoke", "app-grant-revoke-2", "2026-10-31T11:55:00Z")]},
+                           "2026-10-31T11:55:00Z"), "jobs": [_job("app-grant-revoke", "app-grant-revoke-2", "2026-10-31T11:55:00Z")]},
                           _out(**{**_HOSTING, "revoke": "FAIL hosted app revoked grants: app-grant-revoke: its latest run failed; read its "
                                   f"logs: {_KUBECTL} logs job/app-grant-revoke-2 -n platform-app-hosting"})),
-    "revoke-job-new": ({"switches": "features: [app-hosting]\n", "revoke": _cronjob("*/5 * * * *", None, zone=None,
+    "revoke-job-new": ({"switches": "features: [app-hosting]\n", "revoke": _cronjob("*/5 * * * *", None,
                         created="2026-10-31T11:58:00Z")}, _out(**{**_HOSTING, "revoke": "PASS hosted app revoked grants (app-grant-revoke "
-                       "first run due at */5 * * * * (Etc/UTC))"})),
+                       "first run due at */5 * * * * (UTC))"})),
     # App DNS's check asks App DNS itself at every edge address: one that answers with no address or another one, or is
     # silent beside one that answers, fails. Silence at each only warns: a network that keeps this machine from port 53
     # looks the same.
@@ -830,7 +830,7 @@ _STATES = {
     # Every note in the check's one line.
     "notes-together": ({"source_status": {}, "source_created": "2026-10-30T12:01:00Z", "etcd": _cronjob("15 * * * *", None)},
                        _out(freshness="PASS backup freshness "
-                       "(app/data first sync pending; etcd snapshot copy first run due at 15 * * * * (Etc/UTC))")),
+                       "(app/data first sync pending; etcd snapshot copy first run due at 15 * * * * (UTC))")),
     "offsite-fresh": ({"switches": "features: [offsite-backup-copy]\n"}, _out(offsite="PASS off-host copy")),
     "certificate-rejected": ({"canary": (1, "certificate rejected")}, _out(https="FAIL LAN HTTPS and certificate: "
                              "testapp.test.example at 192.0.2.10: certificate rejected; testapp.test.example at 192.0.2.11: "
@@ -930,7 +930,7 @@ _FAILED = f"{{what}}: its latest run failed; read its logs: {_KUBECTL} logs job/
         pytest.param(None, "2026-10-31T11:00:00Z", False, False, 2, _FAILED, id="first-run-failed"),
         pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", False, False, 0, "{what}: its latest run failed; no Job "
                      "of restic-check is left to read; its next run's logs will say", id="no-job-left"),
-        pytest.param(None, None, False, False, 0, "note: {what} first run due at 30 6 * * 3 (Etc/UTC)", id="first-run-due"),
+        pytest.param(None, None, False, False, 0, "note: {what} first run due at 30 6 * * 3 (UTC)", id="first-run-due"),
         pytest.param(None, "2026-10-31T11:00:00Z", True, False, 2, "note: {what} first run in progress",
                      id="first-run-in-progress"),
         pytest.param("2026-10-31T10:05:00Z", "2026-10-31T10:00:00Z", False, True, 2, "{what}: CronJob restic-check is "
@@ -956,37 +956,34 @@ def test_a_backup_job_is_judged_by_its_cronjob_status(monkeypatch, last, schedul
 
 
 @pytest.mark.parametrize(
-    ("schedule", "zone", "last", "scheduled", "active", "created", "since"),
+    ("schedule", "last", "scheduled", "active", "created", "since"),
     [
         # Hourly at :15, now 12:00. A success at 10:16 has one run due after it, and one at 09:16 two.
-        pytest.param("15 * * * *", "Etc/UTC", "2026-10-31T10:16:00Z", "2026-10-31T10:15:00Z", None, "2026-10-01T00:00:00Z", None,
+        pytest.param("15 * * * *", "2026-10-31T10:16:00Z", "2026-10-31T10:15:00Z", None, "2026-10-01T00:00:00Z", None,
                      id="one-run-due"),
-        pytest.param("15 * * * *", "Etc/UTC", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
+        pytest.param("15 * * * *", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
                      "2026-10-31T09:16:00Z", id="no-longer-scheduled"),
-        pytest.param("15 * * * *", "Etc/UTC", "2026-10-31T08:16:00Z", "2026-10-31T09:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
+        pytest.param("15 * * * *", "2026-10-31T08:16:00Z", "2026-10-31T09:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
                      "2026-10-31T08:16:00Z", id="a-run-that-hangs"),
         # A cluster that was off runs what it missed once it is back.
-        pytest.param("15 * * * *", "Etc/UTC", "2026-10-30T20:16:00Z", "2026-10-31T11:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
+        pytest.param("15 * * * *", "2026-10-30T20:16:00Z", "2026-10-31T11:15:00Z", "etcd-snapshots", "2026-10-01T00:00:00Z",
                      None, id="catching-up"),
         # Weekly until today: the daily schedule had runs due that Kubernetes never planned.
-        pytest.param("0 4 * * *", "Etc/UTC", "2026-10-28T04:10:00Z", "2026-10-28T04:00:00Z", None, "2026-10-01T00:00:00Z",
+        pytest.param("0 4 * * *", "2026-10-28T04:10:00Z", "2026-10-28T04:00:00Z", None, "2026-10-01T00:00:00Z",
                      "2026-10-28T04:10:00Z", id="schedule-made-more-frequent"),
-        pytest.param("15 * * * *", "Etc/UTC", None, None, None, "2026-10-31T10:14:00Z", "it was made at 2026-10-31T10:14:00Z",
+        pytest.param("15 * * * *", None, None, None, "2026-10-31T10:14:00Z", "it was made at 2026-10-31T10:14:00Z",
                      id="never-scheduled"),
-        # 04:00 in Tokyo is 19:00 UTC, so the second run after this success is due at 19:00 today.
-        pytest.param("0 4 * * *", "Asia/Tokyo", "2026-10-29T19:10:00Z", "2026-10-29T19:00:00Z", None, "2026-10-01T00:00:00Z", None,
-                     id="its-own-time-zone"),
         # Kubernetes reads ? as *, and names; 31 February never comes, so only its last run can be judged.
-        pytest.param("15 * ? * SUN-SAT", "Etc/UTC", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
+        pytest.param("15 * ? * SUN-SAT", "2026-10-31T09:16:00Z", "2026-10-31T09:15:00Z", None, "2026-10-01T00:00:00Z",
                      "2026-10-31T09:16:00Z", id="kubernetes-spelling"),
-        pytest.param("0 0 31 2 *", "Etc/UTC", "2026-01-01T00:00:00Z", None, None, "2025-10-01T00:00:00Z", None, id="never-due"),
+        pytest.param("0 0 31 2 *", "2026-01-01T00:00:00Z", None, None, "2025-10-01T00:00:00Z", None, id="never-due"),
     ],
 )  # fmt: skip
-def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(monkeypatch, schedule: str, zone: str, last, scheduled,
+def test_a_backup_job_goes_stale_once_two_runs_were_due_since_its_last_success(monkeypatch, schedule: str, last, scheduled,
                                                                               active, created: str, since: str | None) -> None:
     """A backup CronJob that stopped being scheduled, or whose run hangs, passes, or one a single run behind or catching up fails."""
     monkeypatch.setenv("HOME", "/home/op")
-    cluster = Cluster(etcd=_cronjob(schedule, last, scheduled, active, created=created, zone=zone))
+    cluster = Cluster(etcd=_cronjob(schedule, last, scheduled, active, created=created))
 
     def judged() -> str | None:
         return verify_backups.scheduled_job(cluster.kubectl, "etcd-snapshots", "etcd snapshot copy", _KUBECTL, NOW)
@@ -1015,7 +1012,7 @@ _BACKUP_JOBS = {
 @pytest.mark.parametrize(
     ("last", "scheduled", "line"),
     [
-        pytest.param(None, None, "PASS {label} ({what} first run due at {schedule} (Etc/UTC))", id="first-run-due"),
+        pytest.param(None, None, "PASS {label} ({what} first run due at {schedule} (UTC))", id="first-run-due"),
         pytest.param("2026-10-31T10:05:00Z", "2026-10-31T11:00:00Z", f"FAIL {{label}}: {{what}}: its latest run failed; "
                      f"read its logs: {_KUBECTL} logs job/{{name}}-1 -n platform-backups", id="latest-run-failed"),
     ],

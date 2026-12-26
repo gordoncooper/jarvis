@@ -248,7 +248,7 @@ kubectl wait --for=delete namespace/e2e-two-volumes --timeout=5m
 
 step_etcd() {
 # This k3s takes no snapshot on a schedule (ci/e2e/cluster), as one made just before the drill would fail it.
-backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+backup_path="$(ci/e2e/cluster read_var backup_path)"
 # The save subcommand does not read the server's flags; give it the same snapshot dir.
 node="k3d-${E2E_ENV}-server-0"
 # The k3s role makes this folder on a real node.
@@ -304,7 +304,7 @@ echo "off-host copy: notes' ${file} reads back from ${repository#rest:http://*/}
 
 step_rebuild() {
 env_dir="envs/${E2E_ENV}"
-backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
+backup_path="$(ci/e2e/cluster read_var backup_path)"
 # The repositories restore --all selects.
 repos="host-etcd-snapshots $(kubectl get pvc -A -o json | .venv/bin/python -c 'import json, sys
 from jarvis.backups.restore import eligible

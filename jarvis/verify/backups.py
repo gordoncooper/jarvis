@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from cronsim import CronSim, CronSimError
 
@@ -150,15 +149,10 @@ def _failed_attempts(kubectl: Kubectl, namespace: str, name: str, kubectl_line: 
     return f"{failed} failed {'attempt' if failed == 1 else 'attempts'} so far; {_logs(job, namespace, kubectl_line)}" if job and failed else None
 
 
-def _zone(spec: dict) -> str:
-    """A CronJob's time zone; one that names none runs on the control plane's, read here as UTC."""
-    return str(spec.get("timeZone") or "Etc/UTC")
-
-
 def _two_due(spec: dict, since: datetime, now: datetime) -> bool:
-    """Whether the schedule had two runs due between since and now, the deadline VolSync gives a volume's sync."""
+    """Whether the schedule, in UTC as each of core's CronJobs reads it, had two runs due between since and now, the deadline VolSync gives a volume's sync."""
     try:
-        runs = CronSim(str(spec.get("schedule")).replace("?", "*"), since.astimezone(ZoneInfo(_zone(spec))))
+        runs = CronSim(str(spec.get("schedule")).replace("?", "*"), since)
         next(runs)
         return next(runs) < now
     except (CronSimError, StopIteration):
@@ -186,7 +180,7 @@ def scheduled_job(kubectl: Kubectl, name: str, what: str, kubectl_line: str, now
                          f" {kubectl_line} -n {namespace} create job --from=cronjob/{name} {name}-$(date +%s)")
     if last:
         return None
-    return f"{what} first run in progress" if active else f"{what} first run due at {spec.get('schedule')} ({_zone(spec)})"
+    return f"{what} first run in progress" if active else f"{what} first run due at {spec.get('schedule')} (UTC)"
 
 
 def check_backups(kubectl: Kubectl, *, env: str, now: datetime, judged: set[str]) -> str | None:

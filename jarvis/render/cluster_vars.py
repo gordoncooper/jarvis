@@ -16,7 +16,6 @@ CLUSTER_VARS_PUBLISHED = frozenset(
     {
         "jarvis_env",
         "dns_suffix",
-        "time_zone",
         "backup_path",
         "backup_schedule",
         "backup_check_schedule",

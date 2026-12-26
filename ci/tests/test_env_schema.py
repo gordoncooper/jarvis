@@ -81,11 +81,9 @@ def _no_match(key: str, value: str) -> str:
                      _no_match("k3s_kubelet_eviction_hard", "nodefs.available<10%,memory.available<"), id="eviction-without-a-threshold"),
         pytest.param({"flux_git_repo_url": "git@github.com:me/lab.git"}, "flux_git_repo_url: 'git@github.com:me/lab.git' is not valid under any of"
                      f" the given schemas. {_values.schema(_values.CLUSTER_VARS)['properties']['flux_git_repo_url']['description']}", id="root-url-scp-form"),
-        pytest.param({"ntp_pools": ["time.example/24"]}, "ntp_pools.0: "
-                     + no_match("time.example/24", _values.schema(_values.CLUSTER_VARS)["properties"]["ntp_pools"]["items"]), id="pool-not-a-name"),
+        pytest.param({"time_zone": "Etc/UTC"}, "(top level): Additional properties are not allowed ('time_zone' was unexpected)", id="time-zone-gone"),
         pytest.param({"jarvis_env": "env-other"}, "jarvis_env must match the env directory name (env-test)",
                      id="jarvis-env-not-the-folder"),
-        pytest.param({"time_zone": "Not/AZone"}, "time_zone must be an IANA time zone", id="time-zone-unknown"),
         pytest.param({"pod_cidr": "not-a-pod-cidr"}, "pod_cidr must be a CIDR", id="pod-cidr-not-a-cidr"),
         pytest.param({"service_cidr": "not-a-service-cidr"}, "service_cidr must be a CIDR", id="service-cidr-not-a-cidr"),
         pytest.param({"flux_git_repo_url": LAN_ROOT, "flux_known_hosts": DEFAULTS["flux_known_hosts"]}, NO_LAN_KEY,

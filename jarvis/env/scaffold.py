@@ -75,7 +75,6 @@ class EnvSpec:
     nodes: list[Node]
     branch: str = "main"
     ssh_user: str = ""
-    time_zone: str = "Etc/UTC"
     features: list[str] = field(default_factory=list)
     age_key_file: str = DEFAULT_KEY_FILE
     # The example hosted apps (jarvis/kit/examples-apps.yaml) on, for a first-run tour.
@@ -112,47 +111,21 @@ class EnvSpec:
 
 
 def cluster_vars(spec: EnvSpec) -> str:
-    """values/cluster-vars.yaml: the schema's required keys, then the env's own choices."""
+    """values/cluster-vars.yaml: the env's own choices, which are the keys the schema requires, and ssh_user where one is given."""
     lines = [
-        "# The env's flat settings (schema/CONTRACT.md in core lists every key).",
+        "# The env's own choices. Every other key takes core's default (docs/reference.md in core lists them all).",
         f"jarvis_env: {spec.name}",
         f"dns_suffix: {spec.domain}",
-        f"time_zone: {spec.time_zone}",
-    ]
-    if spec.ssh_user:
-        lines.append(f"ssh_user: {spec.ssh_user}")
-    lines.append(f"age_key_file: {spec.age_key_file}")
-    lines += [
-        "",
-        "# Backups: local restic repositories on the backup node, and their retention.",
-        "backup_path: /var/lib/jarvis/backup",
-        "backup_retention_daily: 7",
-        "backup_retention_weekly: 4",
-        "backup_retention_monthly: 3",
-        "backup_schedule: 0 1 * * *",
-        "backup_check_schedule: 30 6 * * 3",
-        "",
-        "# k3s's own defaults.",
-        "pod_cidr: 10.42.0.0/16",
-        "service_cidr: 10.43.0.0/16",
-    ]
-    lines += [
-        "local_path_data: /var/lib/jarvis/local-path",
-        "",
-        "# What each node keeps back from pods (the k3s role).",
-        "k3s_kubelet_kube_reserved: cpu=250m,memory=512Mi",
-        "k3s_kubelet_system_reserved: cpu=250m,memory=512Mi",
-        "k3s_kubelet_eviction_hard: memory.available<500Mi,nodefs.available<10%",
-        "",
-        "# Ubuntu's pools that speak NTS, as chrony_nts (on by default) needs; ntp.ubuntu.com doesn't.",
-        "ntp_pools:",
-        *(f"  - {number}.ntp.ubuntu.com" for number in range(1, 5)),
+        *([f"ssh_user: {spec.ssh_user}"] if spec.ssh_user else []),
+        f"age_key_file: {spec.age_key_file}",
         "",
         "# Flux reads this repo (the root source) and core at the release it pins.",
         f"flux_git_repo_url: {spec.repo_url}",
         f"flux_git_ref: refs/heads/{spec.branch}",
+        f"core_git_repo_url: {spec.core_url}",
+        f"core_git_ref: {spec.core_ref or 'refs/tags/' + spec.core_tag}",
+        "",
     ]
-    lines += [f"core_git_repo_url: {spec.core_url}", f"core_git_ref: {spec.core_ref or 'refs/tags/' + spec.core_tag}", ""]
     return "\n".join(lines)
 
 

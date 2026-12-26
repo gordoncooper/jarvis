@@ -17,7 +17,7 @@ What each env under `envs/<env>/` may set. Run from an instance repository, the 
 | Rule | Checked by |
 | --- | --- |
 | `values/cluster-vars.yaml`, `inventory/hosts.yml` and `values/switches.yaml` exist | env-schema |
-| `jarvis_env` is the env's folder name; `time_zone` is an IANA zone | env-schema |
+| `jarvis_env` is the env's folder name | env-schema |
 | `pod_cidr` and `service_cidr` are CIDRs | env-schema |
 | An `ssh://` root's host is among `flux_known_hosts` (by default GitHub's key) | env-schema |
 | Across hosts: exactly one `control_plane` and one `backup` host, at least one `edge` host | env-schema, and `jarvis init` before it writes |

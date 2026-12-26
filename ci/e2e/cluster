@@ -7,7 +7,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT}"
 env_dir="envs/${E2E_ENV:?}"
 vars="${env_dir}/values/cluster-vars.yaml"
-read_var() { sed -n "s/^$1:[[:space:]]*//p" "${vars}" | tr -d "\"'"; }
+# A cluster-vars key as the env resolves it: its own value, or core's default.
+read_var() {
+  .venv/bin/python -c 'import sys
+from pathlib import Path
+from jarvis.schema.env import read_cluster_vars
+print(read_cluster_vars(Path(sys.argv[1]))[sys.argv[2]])' "${env_dir}" "$1"
+}
 
 hosts() {
   .venv/bin/python -c 'import sys, yaml
@@ -105,5 +111,6 @@ case "${1:-}" in
   create) create ;;
   bootstrap) bootstrap ;;
   wait) wait_ready ;;
-  *) echo "usage: ci/e2e/cluster create|bootstrap|wait" >&2; exit 2 ;;
+  read_var) read_var "$2" ;;
+  *) echo "usage: ci/e2e/cluster create|bootstrap|wait|read_var <key>" >&2; exit 2 ;;
 esac

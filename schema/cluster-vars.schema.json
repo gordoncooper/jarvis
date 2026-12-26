@@ -2,29 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/gordoncooper/jarvis/schema/cluster-vars.schema.json",
   "title": "values/cluster-vars.yaml",
-  "description": "An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, known hosts, the time zone, paths) are checked by jarvis validate.",
+  "description": "An env's cluster values: values/cluster-vars.yaml. A key the env leaves out takes its default. jarvis validate also checks what a pattern can't: the env's name, the CIDRs and the known hosts.",
   "type": "object",
   "required": [
     "age_key_file",
     "jarvis_env",
     "dns_suffix",
-    "time_zone",
-    "backup_path",
-    "backup_retention_daily",
-    "backup_retention_weekly",
-    "backup_retention_monthly",
-    "backup_schedule",
-    "pod_cidr",
-    "service_cidr",
-    "local_path_data",
     "flux_git_repo_url",
     "flux_git_ref",
     "core_git_repo_url",
-    "core_git_ref",
-    "ntp_pools",
-    "k3s_kubelet_kube_reserved",
-    "k3s_kubelet_system_reserved",
-    "k3s_kubelet_eviction_hard"
+    "core_git_ref"
   ],
   "additionalProperties": false,
   "dependentRequired": {
@@ -42,40 +29,40 @@
       "pattern": "\\S"
     },
     "backup_check_schedule": {
-      "description": "Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in time_zone. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries.",
+      "description": "Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in UTC. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries.",
       "default": "30 6 * * 3",
       "type": "string",
       "pattern": "^\\s*\\S+(\\s+\\S+){4}\\s*$"
     },
     "backup_path": {
-      "description": "Absolute path on the backup node: etcd snapshots under backup_path/etcd-snapshots, and one restic repository per PVC under backup_path/restic/ns-<namespace>/pvc-<pvc>.",
+      "description": "Absolute path of the backups: on the backup node, one restic repository per PVC under backup_path/restic/ns-<namespace>/pvc-<pvc>; on the control plane, k3s's etcd snapshots under backup_path/etcd-snapshots.",
+      "default": "/var/lib/jarvis/backup",
       "type": "string",
       "pattern": "^(/(?!\\.\\.?(/|$))[^/]+)+/?$"
     },
     "backup_retention_daily": {
       "description": "Daily snapshots restic keeps, per PVC.",
+      "default": 7,
       "type": "integer",
       "minimum": 1
     },
     "backup_retention_monthly": {
       "description": "Monthly snapshots restic keeps, per PVC.",
+      "default": 3,
       "type": "integer",
       "minimum": 1
     },
     "backup_retention_weekly": {
       "description": "Weekly snapshots restic keeps, per PVC.",
+      "default": 4,
       "type": "integer",
       "minimum": 1
     },
     "backup_schedule": {
-      "description": "Five-field cron for each PVC's backup (its VolSync ReplicationSource), in time_zone.",
+      "description": "Five-field cron for each PVC's backup (its VolSync ReplicationSource), in UTC.",
+      "default": "0 1 * * *",
       "type": "string",
       "pattern": "^\\s*\\S+(\\s+\\S+){4}\\s*$"
-    },
-    "chrony_nts": {
-      "description": "Whether chrony asks the pools for NTS, over 4460/tcp. false where that is blocked, or for a pool or LAN time source that does not speak it. Host-only (Ansible).",
-      "default": true,
-      "type": "boolean"
     },
     "core_git_ref": {
       "description": "The core release the env runs: refs/tags/<tag>. Every jarvis command runs that release; for a branch the env follows, its tip, with a warning.",
@@ -127,17 +114,20 @@
       "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
     },
     "k3s_kubelet_eviction_hard": {
-      "description": "kubelet eviction-hard: entries such as memory.available<500Mi, comma-separated, each threshold a Kubernetes quantity (500Mi) or a percent (10%). Its memory.available is raised to node_memory_reserve_percent when that is larger. A host may override it.",
+      "description": "kubelet eviction-hard: entries such as nodefs.available<10%, comma-separated, each threshold a Kubernetes quantity (500Mi) or a percent (10%). node_memory_reserve_percent sets memory.available; one given here counts only where it is larger. A host may override it.",
+      "default": "nodefs.available<10%",
       "type": "string",
       "pattern": "^(\\s*[a-zA-Z.]+\\s*<\\s*([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([KMGTPE]i|[kMGTPE]|[eE][+-]?[0-9]+|%)?\\s*(,|$))+$"
     },
     "k3s_kubelet_kube_reserved": {
       "description": "kubelet kube-reserved, without the kube-reserved= prefix. A host may override it.",
+      "default": "cpu=250m,memory=512Mi",
       "type": "string",
       "pattern": "\\S"
     },
     "k3s_kubelet_system_reserved": {
       "description": "kubelet system-reserved, without the system-reserved= prefix. A host may override it.",
+      "default": "cpu=250m,memory=512Mi",
       "type": "string",
       "pattern": "\\S"
     },
@@ -155,6 +145,7 @@
     },
     "local_path_data": {
       "description": "Where the k3s local-path provisioner keeps volumes: an absolute path.",
+      "default": "/var/lib/jarvis/local-path",
       "type": "string",
       "pattern": "^(/(?!\\.\\.?(/|$))[^/]+)+/?$"
     },
@@ -165,23 +156,15 @@
       "minimum": 0,
       "maximum": 50
     },
-    "ntp_pools": {
-      "description": "Chrony pool hostnames for the nodes, one pool line each. Each must speak NTS while chrony_nts is on: 1.ntp.ubuntu.com to 4.ntp.ubuntu.com do, ntp.ubuntu.com does not.",
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "description": "A pool is a host name: letters, digits, dots and dashes.",
-        "type": "string",
-        "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$"
-      }
-    },
     "pod_cidr": {
-      "description": "The pod network, set once per env.",
+      "description": "The pod network. Set it before the env's first jarvis up: a running cluster keeps its own.",
+      "default": "10.42.0.0/16",
       "type": "string",
       "pattern": "\\S"
     },
     "service_cidr": {
-      "description": "The service network, set once per env.",
+      "description": "The service network. Set it before the env's first jarvis up: a running cluster keeps its own.",
+      "default": "10.43.0.0/16",
       "type": "string",
       "pattern": "\\S"
     },
@@ -190,11 +173,6 @@
       "default": "ubuntu",
       "type": "string",
       "minLength": 1
-    },
-    "time_zone": {
-      "description": "IANA time zone for the nodes and for every schedule (VolSync, the restic check). Unknown names fail.",
-      "type": "string",
-      "pattern": "\\S"
     }
   }
 }

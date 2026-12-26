@@ -2,8 +2,6 @@
 - name: Install base OS packages
   ansible.builtin.apt:
     name:
-      - chrony
-      - tzdata
       # kubernetes.core's client. Only the control plane's tasks use it (labels, flux-operator,
       # backups); every node gets it so base-os keeps one package list.
       - python3-kubernetes
@@ -16,25 +14,8 @@
   tags:
     - base-os
 
-- name: Install chrony configuration
-  ansible.builtin.import_tasks: chrony.yml
-
-- name: Enable and start chrony
-  ansible.builtin.systemd:
-    name: chrony
-    state: started
-    enabled: true
-  tags:
-    - base-os
-    - time
-    - chrony-service
+- name: Check the clock
+  ansible.builtin.import_tasks: clock.yml
 
 - name: Report a pending reboot
   ansible.builtin.import_tasks: reboot-required.yml
-
-- name: Set node timezone from cluster-vars
-  community.general.timezone:
-    name: "{{ time_zone }}"
-  tags:
-    - base-os
-    - time

@@ -5,18 +5,17 @@ Rules that span keys or files are in [schema/CONTRACT.md](../schema/CONTRACT.md)
 
 ## `values/cluster-vars.yaml`
 
-An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the CIDRs, known hosts, the time zone, paths) are checked by jarvis validate.
+An env's cluster values: values/cluster-vars.yaml. A key the env leaves out takes its default. jarvis validate also checks what a pattern can't: the env's name, the CIDRs and the known hosts.
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `age_key_file` | yes | string |  | The working age key on the controller: Flux's sops-age is made from it, and the k3s tokens are read with it. Each env has its own: jarvis init and jarvis env add write the path they used. SOPS_AGE_KEY_FILE overrides it for every env, so unset it when you work on another env. |
-| `backup_check_schedule` | no | string | `30 6 * * 3` | Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in time_zone. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries. |
-| `backup_path` | yes | string |  | Absolute path on the backup node: etcd snapshots under backup_path/etcd-snapshots, and one restic repository per PVC under backup_path/restic/ns-&lt;namespace&gt;/pvc-&lt;pvc&gt;. |
-| `backup_retention_daily` | yes | integer |  | Daily snapshots restic keeps, per PVC. |
-| `backup_retention_monthly` | yes | integer |  | Monthly snapshots restic keeps, per PVC. |
-| `backup_retention_weekly` | yes | integer |  | Weekly snapshots restic keeps, per PVC. |
-| `backup_schedule` | yes | string |  | Five-field cron for each PVC's backup (its VolSync ReplicationSource), in time_zone. |
-| `chrony_nts` | no | boolean | `true` | Whether chrony asks the pools for NTS, over 4460/tcp. false where that is blocked, or for a pool or LAN time source that does not speak it. Host-only (Ansible). |
+| `backup_check_schedule` | no | string | `30 6 * * 3` | Five-field cron for the weekly restic repository check (CronJob platform-backups/restic-check), in UTC. The check takes no lock, so it never blocks a backup; a prune at the same time can fail one run, and the Job retries. |
+| `backup_path` | no | string | `/var/lib/jarvis/backup` | Absolute path of the backups: on the backup node, one restic repository per PVC under backup_path/restic/ns-&lt;namespace&gt;/pvc-&lt;pvc&gt;; on the control plane, k3s's etcd snapshots under backup_path/etcd-snapshots. |
+| `backup_retention_daily` | no | integer | `7` | Daily snapshots restic keeps, per PVC. |
+| `backup_retention_monthly` | no | integer | `3` | Monthly snapshots restic keeps, per PVC. |
+| `backup_retention_weekly` | no | integer | `4` | Weekly snapshots restic keeps, per PVC. |
+| `backup_schedule` | no | string | `0 1 * * *` | Five-field cron for each PVC's backup (its VolSync ReplicationSource), in UTC. |
 | `core_git_ref` | yes | string |  | The core release the env runs: refs/tags/&lt;tag&gt;. Every jarvis command runs that release; for a branch the env follows, its tip, with a warning. |
 | `core_git_repo_url` | yes | string |  | The public core repository, Flux's core source. https, read with no credential, with no trailing slash. |
 | `dns_suffix` | yes | string |  | The env's internal DNS zone: services are &lt;name&gt;.&lt;dns_suffix&gt;, hosted apps &lt;app&gt;.apps.&lt;dns_suffix&gt;. A lowercase DNS name of two or more labels (the env's CA is constrained to it, so it never covers a whole top-level name), and not under .local, which most clients resolve over mDNS without asking the LAN's DNS. |
@@ -25,18 +24,16 @@ An env's cluster values: values/cluster-vars.yaml. Rules that span fields (the C
 | `flux_git_try_ref` | no | string |  | A work branch's ref, refs/heads/&lt;branch&gt;, that the root source follows in place of flux_git_ref while it is set, to try changes on the env before merging them. jarvis up switches the env onto it and, once it is deleted, back; while the env follows it, describe names it and verify warns. Delete it before the branch is merged. |
 | `flux_known_hosts` | no | string | `github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl` | SSH known_hosts lines Flux trusts for an ssh:// root; the root's host must be among them. The default is GitHub's published key (api.github.com/meta), which serves only github.com. Host-only (Ansible). |
 | `jarvis_env` | yes | string |  | The env's name, a DNS label: its folder under envs/, the /etc/jarvis/env marker on its nodes, and the name its guards check. |
-| `k3s_kubelet_eviction_hard` | yes | string |  | kubelet eviction-hard: entries such as memory.available&lt;500Mi, comma-separated, each threshold a Kubernetes quantity (500Mi) or a percent (10%). Its memory.available is raised to node_memory_reserve_percent when that is larger. A host may override it. |
-| `k3s_kubelet_kube_reserved` | yes | string |  | kubelet kube-reserved, without the kube-reserved= prefix. A host may override it. |
-| `k3s_kubelet_system_reserved` | yes | string |  | kubelet system-reserved, without the system-reserved= prefix. A host may override it. |
+| `k3s_kubelet_eviction_hard` | no | string | `nodefs.available<10%` | kubelet eviction-hard: entries such as nodefs.available&lt;10%, comma-separated, each threshold a Kubernetes quantity (500Mi) or a percent (10%). node_memory_reserve_percent sets memory.available; one given here counts only where it is larger. A host may override it. |
+| `k3s_kubelet_kube_reserved` | no | string | `cpu=250m,memory=512Mi` | kubelet kube-reserved, without the kube-reserved= prefix. A host may override it. |
+| `k3s_kubelet_system_reserved` | no | string | `cpu=250m,memory=512Mi` | kubelet system-reserved, without the system-reserved= prefix. A host may override it. |
 | `k3s_sha256` | no; yes with k3s_version | string |  | SHA-256 of that release's amd64 k3s binary, checked on install. |
 | `k3s_version` | no; yes with k3s_sha256 | string |  | A k3s release in place of core's (v&lt;major&gt;.&lt;minor&gt;.&lt;patch&gt;+k3s&lt;n&gt;). Set with k3s_sha256, or neither. |
-| `local_path_data` | yes | string |  | Where the k3s local-path provisioner keeps volumes: an absolute path. |
+| `local_path_data` | no | string | `/var/lib/jarvis/local-path` | Where the k3s local-path provisioner keeps volumes: an absolute path. |
 | `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible). |
-| `ntp_pools` | yes | array |  | Chrony pool hostnames for the nodes, one pool line each. Each must speak NTS while chrony_nts is on: 1.ntp.ubuntu.com to 4.ntp.ubuntu.com do, ntp.ubuntu.com does not. |
-| `pod_cidr` | yes | string |  | The pod network, set once per env. |
-| `service_cidr` | yes | string |  | The service network, set once per env. |
+| `pod_cidr` | no | string | `10.42.0.0/16` | The pod network. Set it before the env's first jarvis up: a running cluster keeps its own. |
+| `service_cidr` | no | string | `10.43.0.0/16` | The service network. Set it before the env's first jarvis up: a running cluster keeps its own. |
 | `ssh_user` | no | string | `ubuntu` | The user Ansible logs in to the nodes as; tasks run as root through sudo. jarvis init writes the one it is given or asked for. A host's own ssh_user overrides it. |
-| `time_zone` | yes | string |  | IANA time zone for the nodes and for every schedule (VolSync, the restic check). Unknown names fail. |
 
 ## `values/switches.yaml`
 

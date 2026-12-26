@@ -7,6 +7,36 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Changed
+
+- **An env sets only what it alone can say:** `values/cluster-vars.yaml` needs seven keys, which `jarvis init` writes,
+  and every other takes core's default ([reference](docs/reference.md)). An existing env's lines stay valid.
+- **`k3s_kubelet_eviction_hard`** no longer names `memory.available` by default: `node_memory_reserve_percent` sets it.
+  Dropping an env's old line restarts k3s once.
+- **Time is Ubuntu's:** core writes no `chrony.conf` and sets no time zone, and `jarvis up` warns of a node whose clock
+  isn't synced, whichever time service it runs. Core's schedules run in UTC.
+- **`jarvis node prep`** no longer offers to rename the node or turn off SSH password login, and writes nothing to the
+  env. It gives the node your `id_ed25519` key before `id_rsa`.
+
+### Removed
+
+- `time_zone`, `ntp_pools` and `chrony_nts` in `values/cluster-vars.yaml`, `--time-zone` of `jarvis init` and
+  `jarvis env add`, and `jarvis site`'s tag `time`.
+
+### Fixed
+
+- **`restic-check`** passes on a new env before its first etcd copy, instead of failing until the next week's run.
+
+### Upgrading
+
+In the commit that moves the pin, in `values/cluster-vars.yaml`:
+
+1. If `time_zone` isn't UTC, rewrite `backup_schedule` and `backup_check_schedule` in UTC. `backup_check_schedule` left
+   out is 06:30 UTC on Wednesdays.
+2. Delete `time_zone`, `ntp_pools` and `chrony_nts`: `jarvis validate` refuses them.
+
+A node keeps its time zone and the `chrony.conf` core wrote; both are now yours.
+
 ## v0.14.1
 
 ### Added

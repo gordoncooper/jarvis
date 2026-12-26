@@ -5,14 +5,11 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
-import sample
-import yaml
-
-from jarvis.env import scaffold
+from jarvis.schema.env import read_cluster_vars
 from support import REPO_ROOT, flux_built, kyverno_generated, sample_root
 
-# The env's backup values, as jarvis init writes them.
-_ENV = {key: str(value) for key, value in yaml.safe_load(scaffold.cluster_vars(sample.spec())).items() if key.startswith("backup_")}
+# The sample env's backup values: core's defaults.
+_ENV = {key: str(value) for key, value in read_cluster_vars(sample_root() / "envs" / "env-00").items() if key.startswith("backup_")}
 
 _SNAPSHOT_CRDS = REPO_ROOT / "core/platform/backups/controller/volumesnapshot-crd.yaml"
 # A volume's own node rule, by a CSI driver's own label.

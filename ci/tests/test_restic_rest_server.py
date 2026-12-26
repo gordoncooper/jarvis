@@ -88,13 +88,13 @@ case "$2" in */pvc-bad) exit 1 ;; */pvc-other) exit 12 ;; esac
             " on the backup node: sudo rm -r '/backups/restic/ns-c/pvc-other'",
         ], id="broken-and-foreign"),
         pytest.param(["host-etcd-snapshots"], 0, ["PASS host-etcd-snapshots"], id="no-pvc-repository"),
-        pytest.param([], 1, ["FAIL host-etcd-snapshots: restic check exited 10"], id="no-etcd-repository"),
+        pytest.param(["ns-a/pvc-ok"], 0, ["PASS ns-a/pvc-ok"], id="before-the-first-etcd-copy"),
     ],
 )  # fmt: skip
 def test_restic_check_script_checks_every_repository_and_prints_only_results(
     tmp_path: Path, repos: list[str], code: int, lines: list[str]
 ) -> None:
-    """restic-check skips a repository or its week's slice, misjudges a missing etcd repository, an empty PVC glob or a wrong password, or shows restic output."""
+    """restic-check skips a repository or its week's slice, fails an env with no PVC or none of the hourly etcd copies yet, misjudges a wrong password, or shows restic output."""
     container = _container(yaml_docs(ROOT / "core/platform/backups/restic-check.yaml")[0])
     (tmp_path / "bin").mkdir()
     # A date in week 5 since the epoch, so the slice the week picks is known: 5 % READ_DATA_SLICES + 1.

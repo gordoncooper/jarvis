@@ -21,7 +21,7 @@ def test_cluster_vars_configmap_publishes_only_the_allow_list() -> None:
     raw = load_cluster_vars(sample_root())
     data = cluster_vars_configmap(raw)["data"]
     listed = cluster_vars_configmap({**raw, "dns_suffix": ["a.example", "b.example"]})["data"]["dns_suffix"]
-    assert set(data) == set(CLUSTER_VARS_PUBLISHED) and {"ssh_user", "ntp_pools"} <= set(raw) - set(data)
+    assert set(data) == set(CLUSTER_VARS_PUBLISHED) and {"ssh_user", "pod_cidr"} <= set(raw) - set(data)
     assert (data["jarvis_env"], listed) == (raw["jarvis_env"], '["a.example","b.example"]')
 
 

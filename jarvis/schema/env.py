@@ -5,7 +5,6 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import zoneinfo
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -73,6 +72,11 @@ def kubernetes_version_from_k3s(value: str) -> str | None:
 def resolve_cluster_vars(data: dict[str, Any]) -> dict[str, Any]:
     """cluster-vars with the schema's defaults for the keys it leaves out."""
     return {**_DEFAULTS, **data}
+
+
+def read_cluster_vars(env_dir: Path) -> dict[str, Any]:
+    """The env's cluster-vars as every reader needs them: its file, resolved."""
+    return resolve_cluster_vars(yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")) or {})
 
 
 def validate_env_tree(repo_root: Path | str) -> dict[str, dict[str, Any]]:
@@ -184,7 +188,7 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
         errors.extend(_values.problems(schema, docs[rel], _rel(path, repo_root)))
     if errors:
         return errors, None
-    cluster_vars = docs["values/cluster-vars.yaml"]
+    cluster_vars = resolve_cluster_vars(docs["values/cluster-vars.yaml"])
     cluster_rel = _rel(cluster_path, repo_root)
 
     errors.extend(f"{cluster_rel}: {problem}" for problem in _cluster_vars_problems(cluster_vars, name))
@@ -199,7 +203,7 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     errors.extend(_recipients.problems(repo_root, env_dir))
     if errors:
         return errors, None
-    return [], resolve_cluster_vars(cluster_vars)
+    return [], cluster_vars
 
 
 def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
@@ -207,17 +211,13 @@ def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
     errors = []
     if data["jarvis_env"] != env_name:
         errors.append(f"jarvis_env must match the env directory name ({env_name})")
-    try:
-        zoneinfo.ZoneInfo(data["time_zone"].strip())
-    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
-        errors.append("time_zone must be an IANA time zone")
     networks = {}
     for key in ("pod_cidr", "service_cidr"):
         try:
             networks[key] = ipaddress.ip_network(data[key].strip(), strict=True)
         except ValueError:
             errors.append(f"{key} must be a CIDR")
-    errors.extend(_known_hosts_problems(resolve_cluster_vars(data)["flux_known_hosts"], data["flux_git_repo_url"]))
+    errors.extend(_known_hosts_problems(data["flux_known_hosts"], data["flux_git_repo_url"]))
     return errors
 
 

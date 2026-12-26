@@ -54,9 +54,11 @@ def _validate(instance: Path, env: str, *, charts: bool = True) -> int:
 
 
 def test_init_writes_an_instance_that_passes_every_check(tmp_path: Path, controller: Path, capsys) -> None:
-    """An instance fresh from init fails jarvis validate, or the devcontainer or agent kit is written other than as asked."""
+    """An instance fresh from init fails jarvis validate, sets a key core has a default for, or the devcontainer or agent kit is written other than as asked."""
     code, dest = _init(tmp_path)
     out = capsys.readouterr().out
+    assert set(yaml.safe_load((dest / "envs" / "home" / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))) == {
+        "jarvis_env", "dns_suffix", "ssh_user", "age_key_file", "flux_git_repo_url", "flux_git_ref", "core_git_repo_url", "core_git_ref"}
     assert code == 0 and "jarvis node prep node1.home.lan" in out and "ssh-ed25519 " in out
     git(dest, "add", "-A")
     git(dest, "commit", "--no-verify", "-qm", "home")

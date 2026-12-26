@@ -21,7 +21,7 @@ Commands:
   encrypt --name <n>     Encrypt a Secret manifest (a file or stdin) into the env's secrets/
   age-key-check --key-file <file>
                          Prove an age key copy decrypts one of the env's secrets
-  node prep <host>       Prepare a new node: key login, passwordless sudo, its hostname
+  node prep <host>       Prepare a new node: the Ansible user, key login, passwordless sudo
   node update [--limit] [--check]
                          OS updates and reboots, one node at a time, each verified
   site [--tags] [--limit] [--check]

@@ -1,4 +1,4 @@
-"""Prepare a fresh Ubuntu Server node for site.yml, then record it in the env."""
+"""Prepare a fresh Ubuntu Server node for jarvis site: it changes the node only as far as site needs to log in."""
 
 from __future__ import annotations
 
@@ -16,17 +16,13 @@ from pathlib import Path
 import yaml
 
 from jarvis.env.runtime import instance_root
-from jarvis.paths import PRODUCT_ROOT, git_env
-from jarvis.schema.env import (
-    DEFAULT_SSH_USER,
-    ValidationError,
-    validate_one_env,
-)
+from jarvis.paths import PRODUCT_ROOT
+from jarvis.schema.env import ValidationError, read_cluster_vars, validate_one_env
 from jarvis.secrets import age as _age
 
 REPO_ROOT = PRODUCT_ROOT
 
-_TOOLS = ("ssh", "ssh-keygen", "ssh-keyscan", "ssh-copy-id", "ansible-playbook", "git", "age-keygen")
+_TOOLS = ("ssh", "ssh-keygen", "ssh-keyscan", "ssh-copy-id", "ansible-playbook", "age-keygen")
 _STRICT = ("-o", "StrictHostKeyChecking=yes")
 PREP_PLAY = PRODUCT_ROOT / "infra" / "ansible" / "prep.yml"
 
@@ -71,15 +67,12 @@ def require_token(value: str, label: str) -> None:
         raise PrepError(f"invalid {label}")
 
 
-def assert_host_resolves(host: str, *, unchanged: bool) -> None:
+def assert_host_resolves(host: str) -> None:
     """Fail if the controller cannot resolve host, as doctor asks. Does not write /etc/hosts."""
     try:
         socket.getaddrinfo(host, None)
     except OSError as exc:
-        message = f"{host} does not resolve on this machine, which reaches the node by that name."
-        if unchanged:
-            message += " Nothing was changed."
-        raise PrepError(message) from exc
+        raise PrepError(f"{host} does not resolve on this machine, which reaches the node by that name. Nothing was changed.") from exc
 
 
 def require_tools() -> None:
@@ -102,10 +95,11 @@ def known_hosts_path() -> Path:
 
 
 def ensure_public_key(user: str, host: str) -> Path:
-    """The first key ssh offers for user@host (ssh -G, as Ansible logs in) with its .pub, or a new ed25519 key."""
+    """A key ssh offers for user@host (ssh -G, as Ansible logs in) with its .pub, ed25519 first, or a new ed25519 key."""
     shown = subprocess.run(["ssh", "-G", f"{user}@{host}"], capture_output=True, text=True, check=False)
     offered = [Path(line.split(None, 1)[1]).expanduser() for line in shown.stdout.splitlines() if line.startswith("identityfile ")]
-    for private in offered:
+    # ssh's own order has id_rsa first.
+    for private in sorted(offered, key=lambda path: path.name != "id_ed25519"):
         public = private.with_name(private.name + ".pub")
         if private.is_file() and public.is_file():
             print(f"Using SSH public key {public}")
@@ -242,12 +236,12 @@ def ensure_host_key(host: str) -> None:
     print(f"Host key for {host} replaced.")
 
 
-def batch_ssh(user: str, host: str, remote: str, *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def batch_ssh(user: str, host: str, remote: str) -> subprocess.CompletedProcess[str]:
     """ssh as Ansible will log in: keys only, with whatever ssh offers (the agent, ~/.ssh/config)."""
     options = ("BatchMode=yes", "PreferredAuthentications=publickey", "PasswordAuthentication=no",
                "KbdInteractiveAuthentication=no", "PubkeyAuthentication=yes")  # fmt: skip
     command = ["ssh", *_STRICT, *(arg for option in options for arg in ("-o", option)), f"{user}@{host}", remote]
-    return subprocess.run(command, input=stdin, text=True, capture_output=True, check=False)
+    return subprocess.run(command, text=True, capture_output=True, check=False)
 
 
 def copy_login_key(login: str, host: str, public: Path) -> None:
@@ -257,109 +251,28 @@ def copy_login_key(login: str, host: str, public: Path) -> None:
         raise PrepError(f"ssh-copy-id could not give {login}@{host} the key {public}")
 
 
-def inventory_name(connected: str, new_short: str) -> str:
-    """Inventory key is <short>.<domain of the name we SSH to>."""
-    if "." not in connected:
-        raise PrepError(f"{connected} has no domain, so a new short hostname cannot be recorded")
-    return f"{new_short}.{connected.split('.', 1)[1]}"
+def _hosts(repo: Path, env: str) -> dict:
+    """The inventory's hosts; the env schema has passed them."""
+    return yaml.safe_load((repo / "envs" / env / "inventory" / "hosts.yml").read_text(encoding="utf-8"))["all"]["hosts"]
 
 
-def choose_hostname(login: str, connected: str) -> tuple[str, str | None]:
-    """The node's inventory name, and its new short hostname (None to keep it), asked of the operator."""
-    current = batch_ssh(login, connected, "hostnamectl --static").stdout.strip()
-    if not current:
-        raise PrepError("the node did not report a hostname")
-    print(f"Current hostname: {current}")
-    print(f"Inventory name: {connected}")
-    new_short = prompt("Short hostname", current)
-    require_token(new_short, "hostname")
-    if new_short == current:
-        print("Hostname unchanged.")
-        return connected, None
-    new_name = inventory_name(connected, new_short)
-    require_token(new_name, "host")
-    assert_host_resolves(new_name, unchanged=False)
-    if new_name != connected:
-        ensure_host_key(new_name)
-    return new_name, new_short
-
-
-def _cluster_vars(path: Path) -> dict:
-    try:
-        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        raise PrepError(f"invalid {path.name}") from exc
-    if loaded is None:
-        return {}
-    if not isinstance(loaded, dict):
-        raise PrepError(f"invalid {path.name}")
-    return loaded
-
-
-def _ssh_user_from_mapping(data: dict) -> str | None:
-    if "ssh_user" not in data:
-        return None
-    value = data["ssh_user"]
-    if value is None or value == "":
-        return None
-    if not isinstance(value, str):
-        raise PrepError("invalid ssh user")
-    return value
-
-
-def _ssh_user_locked(recorded: str, *, change: bool) -> PrepError:
-    verb = "change" if change else "set"
-    return PrepError(
-        f"ssh_user is already {recorded}; {verb} ssh_user on that host in inventory/hosts.yml"
-    )
-
-
-def recorded_ssh_user(repo: Path, env: str) -> str | None:
-    """Raw ssh_user from cluster-vars, or None when the key is missing or empty."""
-    cluster = repo / "envs" / env / "values" / "cluster-vars.yaml"
-    if not cluster.is_file():
-        raise PrepError(f"missing env file: {cluster.name}")
-    return _ssh_user_from_mapping(_cluster_vars(cluster))
-
-
-def host_ssh_user(repo: Path, env: str, hostname: str) -> str | None:
-    """Per-host ssh_user from inventory, or None when the key is missing."""
-    path = repo / "envs" / env / "inventory" / "hosts.yml"
-    if not path.is_file():
-        return None
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    hosts = data.get("all", {}).get("hosts", {}) if isinstance(data, dict) else {}
-    host_vars = hosts.get(hostname) if isinstance(hosts, dict) else None
-    return _ssh_user_from_mapping(host_vars) if isinstance(host_vars, dict) else None
-
-
-def effective_ssh_user(repo: Path, env: str) -> str:
-    """Recorded ssh_user, or the schema default when the key is missing."""
-    raw = recorded_ssh_user(repo, env)
-    return DEFAULT_SSH_USER if raw is None else raw
-
-
-def settle_ansible_user(repo: Path, env: str, login: str, host: str) -> str:
-    """Choose the Ansible user before any host step: a recorded value (or the schema default) is kept, another refused."""
-    require_token(login, "login user")
-    host_user = host_ssh_user(repo, env, host)
-    if host_user is not None:
-        recorded = host_user
-    else:
-        recorded = effective_ssh_user(repo, env)
+def settle_ansible_user(repo: Path, env: str, host: str) -> str:
+    """The Ansible user the env names for host, once the operator agrees; another is refused before any host step."""
+    own = (_hosts(repo, env).get(host) or {}).get("ssh_user")
+    recorded = own or read_cluster_vars(repo / "envs" / env)["ssh_user"]
     if confirm(f"Use {recorded} as the Ansible user?", default_yes=True):
         return recorded
     user = prompt("New user name")
     require_token(user, "user")
     if user != recorded:
-        raise _ssh_user_locked(recorded, change=host_user is not None)
+        raise PrepError(f"ssh_user is already {recorded}; {'change' if own else 'set'} ssh_user on that host in inventory/hosts.yml")
     return recorded
 
 
-def run_prep_play(login: str, host: str, *, user: str, pubkey: str, hostname: str | None, fqdn: str) -> None:
+def run_prep_play(login: str, host: str, *, user: str, pubkey: str) -> None:
     """infra/ansible/prep.yml on the node, logged in as login; Ansible asks for its sudo password only when it needs one."""
     asks = ["--ask-become-pass"] if batch_ssh(login, host, "sudo -n true").returncode else []
-    values = {"ansible_user": login, "prep_user": user, "prep_key": pubkey, "prep_hostname": hostname or "", "prep_fqdn": fqdn}
+    values = {"ansible_user": login, "prep_user": user, "prep_key": pubkey}
     with tempfile.TemporaryDirectory() as work:
         extra = Path(work) / "prep-vars.json"
         extra.write_text(json.dumps(values), encoding="utf-8")
@@ -371,8 +284,7 @@ def run_prep_play(login: str, host: str, *, user: str, pubkey: str, hostname: st
 
 def control_plane(repo: Path, env: str, host: str) -> str | None:
     """The control plane host joins, by its inventory name; None when it is host itself."""
-    hosts = yaml.safe_load((repo / "envs" / env / "inventory" / "hosts.yml").read_text(encoding="utf-8"))["all"]["hosts"]
-    return next((name for name, each in hosts.items() if name != host and "control_plane" in ((each or {}).get("node_roles") or [])), None)
+    return next((name for name, each in _hosts(repo, env).items() if name != host and "control_plane" in ((each or {}).get("node_roles") or [])), None)
 
 
 def proof(user: str, host: str, server: str | None) -> None:
@@ -397,44 +309,6 @@ def proof(user: str, host: str, server: str | None) -> None:
         raise PrepError("proof failed")
 
 
-def sshd_password_off() -> str:
-    return "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
-
-
-def _sudo_script(user: str, host: str, script: str) -> subprocess.CompletedProcess[str]:
-    return batch_ssh(user, host, "sudo -n bash -s", stdin=script)
-
-
-def offer_ssh_passwords_off(user: str, host: str) -> None:
-    probe = "sudo -n sshd -T | grep -ciE '^(password|kbdinteractive)authentication no$'"
-    if batch_ssh(user, host, probe).stdout.strip() == "2":
-        print("SSH password login is already off.")
-        return
-    if not confirm("Turn off SSH password login?"):
-        print("Left SSH password login on.")
-        return
-    payload = shlex.quote(sshd_password_off())
-    apply = f"""\
-set -euo pipefail
-file=/etc/ssh/sshd_config.d/00-prep-node.conf
-install -d -m 755 /etc/ssh/sshd_config.d
-printf '%s' {payload} > "$file"
-if ! sshd -t; then rm -f "$file"; systemctl reload ssh || true; exit 1; fi
-if ! systemctl reload ssh; then rm -f "$file"; systemctl reload ssh || true; exit 1; fi
-"""
-    revert = """\
-set -euo pipefail
-rm -f /etc/ssh/sshd_config.d/00-prep-node.conf
-systemctl reload ssh || true
-"""
-    if _sudo_script(user, host, apply).returncode != 0:
-        raise PrepError("sshd rejected turning off password login; removed that change")
-    if batch_ssh(user, host, "true").returncode != 0:
-        _sudo_script(user, host, revert)
-        raise PrepError("key login failed after turning off SSH passwords; removed that change")
-    print("SSH password login is off.")
-
-
 def clock_synced(value: str) -> bool:
     return value.strip() == "yes"
 
@@ -450,68 +324,15 @@ def check_clock(user: str, host: str) -> None:
         raise PrepError("stopped because the clock is not synced")
 
 
-def _host_key(text: str, host: str) -> yaml.Node | None:
-    """The inventory's key node for host, as the YAML parser reads it; its marks locate its text."""
-    node = yaml.compose(text, Loader=yaml.SafeLoader)
-    key = None
-    for step in ("all", "hosts", host):
-        if not isinstance(node, yaml.MappingNode):
-            return None
-        key, node = next(((k, v) for k, v in node.value if k.value == step), (None, None))
-        if key is None:
-            return None
-    return key
-
-
 def require_inventory_host(repo: Path, env: str, host: str) -> None:
-    path = repo / "envs" / env / "inventory" / "hosts.yml"
-    if not path.is_file() or _host_key(path.read_text(encoding="utf-8"), host) is None:
+    if host not in _hosts(repo, env):
         raise PrepError(f"{host} is not a host in the inventory. Add it with node_roles first.")
-
-
-def rename_inventory_host(text: str, old: str, new: str) -> str:
-    """Rename one host key, in place. Leave comments, roles, and other hosts as they are."""
-    if _host_key(text, new) is not None and (old == new or _host_key(text, old) is None):
-        return text
-    key = _host_key(text, old)
-    if key is None:
-        raise PrepError(f"{old} is not a host in the inventory. Add it with node_roles first.")
-    return text[: key.start_mark.index] + new + text[key.end_mark.index :]
-
-
-def apply_env_edits(repo: Path, env: str, old_host: str, new_host: str, ssh_user: str) -> bool:
-    """Rename the host in the inventory, and record the Ansible user if none is; whether that changed a file."""
-    inventory = repo / "envs" / env / "inventory" / "hosts.yml"
-    cluster = repo / "envs" / env / "values" / "cluster-vars.yaml"
-    for path in (inventory, cluster):
-        if not path.is_file():
-            raise PrepError(f"missing env file: {path.name}")
-    require_token(ssh_user, "ssh user")
-    host_user = host_ssh_user(repo, env, new_host) or host_ssh_user(repo, env, old_host)
-    if host_user is not None:
-        if ssh_user != host_user:
-            raise _ssh_user_locked(host_user, change=True)
-    else:
-        current = effective_ssh_user(repo, env)
-        if ssh_user != current:
-            raise _ssh_user_locked(current, change=False)
-    new_inv = rename_inventory_host(inventory.read_text(encoding="utf-8"), old_host, new_host)
-    renamed = new_inv != inventory.read_text(encoding="utf-8")
-    if renamed:
-        inventory.write_text(new_inv, encoding="utf-8")
-    unset = host_user is None and recorded_ssh_user(repo, env) is None
-    if unset:
-        # The schema's default, recorded: one line added, the rest of the file as it was.
-        text = cluster.read_text(encoding="utf-8")
-        separator = "" if not text or text.endswith("\n") else "\n"
-        cluster.write_text(f"{text}{separator}ssh_user: {ssh_user}\n", encoding="utf-8")
-    return renamed or unset
 
 
 def check_age_key(repo: Path, env: str) -> None:
     """The env's working age key is on this controller and one of its .sops.yaml recipients; changes nothing."""
     try:
-        path = _age.key_path(_cluster_vars(repo / "envs" / env / "values" / "cluster-vars.yaml").get("age_key_file"))
+        path = _age.key_path(read_cluster_vars(repo / "envs" / env)["age_key_file"])
     except _age.AgeError as exc:
         raise PrepError(str(exc)) from exc
     if not path.is_file():
@@ -520,13 +341,11 @@ def check_age_key(repo: Path, env: str) -> None:
         held = _age.public_keys(path)
     except _age.AgeError as exc:
         raise PrepError(str(exc)) from exc
-    public = next((key for key in held if key in _age.recipients(repo / ".sops.yaml", env)), None)
-    if public is None:
+    if not set(held) & set(_age.recipients(repo / ".sops.yaml", env)):
         raise PrepError(
             f"age key {path} is not one of envs/{env}/secrets/'s recipients in .sops.yaml; "
             "nothing was changed. Use the env's key, or follow the age key recovery in docs/secrets.md."
         )
-    print(f"Age public key: {public}")
 
 
 def run_env_schema(repo: Path, env: str) -> None:
@@ -538,24 +357,6 @@ def run_env_schema(repo: Path, env: str) -> None:
         raise PrepError(detail) from exc
     except OSError as exc:
         raise PrepError(f"env schema check failed: {exc}") from exc
-
-
-def show_git_diff(repo: Path, env: str) -> None:
-    subprocess.run(
-        [
-            "git",
-            "--no-pager",
-            "diff",
-            "--",
-            f"envs/{env}/inventory/hosts.yml",
-            f"envs/{env}/values/cluster-vars.yaml",
-            f"envs/{env}/secrets",
-            ".sops.yaml",
-        ],
-        cwd=repo,
-        check=False,
-        env=git_env(),
-    )
 
 
 def _fill_args(args: argparse.Namespace) -> tuple[str, str, str]:
@@ -570,7 +371,7 @@ def _fill_args(args: argparse.Namespace) -> tuple[str, str, str]:
 def run(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="jarvis node prep",
-        description="Prepare a fresh Ubuntu Server node for site.yml and record it in the env.",
+        description="Prepare a fresh Ubuntu Server node for jarvis site.",
     )
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("host", help="inventory hostname; must resolve on this machine")
@@ -581,36 +382,20 @@ def run(argv: list[str] | None = None) -> None:
     repo = instance_root(REPO_ROOT)
     require_env_dir(repo, env)
     run_env_schema(repo, env)
-    ansible_user = settle_ansible_user(repo, env, login, host)
+    ansible_user = settle_ansible_user(repo, env, host)
     # The key site needs, checked before any host is touched.
     check_age_key(repo, env)
-    assert_host_resolves(host, unchanged=True)
+    assert_host_resolves(host)
     require_inventory_host(repo, env, host)
 
     public = ensure_public_key(ansible_user, host)
     pubkey = public_key_text(public)
     ensure_host_key(host)
     copy_login_key(login, host, public)
-    server = control_plane(repo, env, host)
-    inventory_host, hostname = choose_hostname(login, host)
-    run_prep_play(login, host, user=ansible_user, pubkey=pubkey, hostname=hostname, fqdn=inventory_host)
-
-    proof(ansible_user, inventory_host, server)
-    offer_ssh_passwords_off(ansible_user, inventory_host)
-    check_clock(ansible_user, inventory_host)
-    if not apply_env_edits(repo, env, host, inventory_host, ansible_user):
-        print(f"PASS {inventory_host} is ready. Nothing to record: the env already lists it.")
-        return
-    schema_error: PrepError | None = None
-    try:
-        run_env_schema(repo, env)
-    except PrepError as exc:
-        schema_error = exc
-    print("git diff:")
-    show_git_diff(repo, env)
-    if schema_error is not None:
-        raise schema_error
-    print("Recorded the host in the env. Not committed.")
+    run_prep_play(login, host, user=ansible_user, pubkey=pubkey)
+    proof(ansible_user, host, control_plane(repo, env, host))
+    check_clock(ansible_user, host)
+    print(f"PASS {host} is ready for jarvis site.")
 
 
 def main(argv: list[str] | None = None) -> int:
