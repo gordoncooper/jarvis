@@ -87,40 +87,48 @@ def test_its_role_lists_every_kind_it_asks_for_and_no_other() -> None:
     assert listed == asked
 
 
-def test_sanitize_leaves_out_what_a_manifest_sets_and_keeps_what_it_names() -> None:
-    srv = _load_server_module()
+def _pod(**settings: Any) -> dict[str, Any]:
+    named = [{"name": "TOKEN", "valueFrom": {"secretKeyRef": {"name": "app", "key": "token"}}}]
+    env = [{"name": "MODE", **({"value": "typed"} if settings else {})}, *named]
+    container = {"name": "web", "image": "web:1", "ports": [{"containerPort": 80}], "env": env, "envFrom": [{"secretRef": {"name": "app"}}]}
+    return {"nodeName": "node1", **{group: [{**container, **settings}] for group in ("containers", "initContainers", "ephemeralContainers")}}
 
-    def pod(**settings: Any) -> dict[str, Any]:
-        named = [{"name": "TOKEN", "valueFrom": {"secretKeyRef": {"name": "app", "key": "token"}}}]
-        env = [{"name": "MODE", **({"value": "typed"} if settings else {})}, *named]
-        container = {"name": "web", "image": "web:1", "ports": [{"containerPort": 80}], "env": env, "envFrom": [{"secretRef": {"name": "app"}}]}
-        return {"nodeName": "node1", **{group: [{**container, **settings}] for group in ("containers", "initContainers", "ephemeralContainers")}}
 
-    probe = {"exec": {"command": ["check", "typed"]}}
-    typed = pod(command=["run"], args=["--password=typed"], lifecycle={"preStop": probe}, livenessProbe=probe, readinessProbe=probe, startupProbe=probe)
-    specs: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
-        "Pod": (typed, pod()),
-        **{
-            kind: ({"replicas": 0, "template": {"metadata": {"labels": {"app": "web"}}, "spec": typed}},
-                   {"replicas": 0, "template": {"metadata": {"labels": {"app": "web"}}, "spec": pod()}})
-            for kind in ("Deployment", "StatefulSet", "DaemonSet")
-        },
-        "CronJob": ({"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"spec": typed}}}},
-                    {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"spec": pod()}}}}),
-        "HelmRelease": ({"interval": "1h", "values": {"password": "typed"}, "postRenderers": [{"kustomize": {}}]}, {"interval": "1h"}),
-        "App": ({"chart": {"url": "oci://charts/web", "values": {"password": "typed"}}, "network": {}}, {"chart": {"url": "oci://charts/web"}, "network": {}}),
+def _workload(pod: dict[str, Any]) -> dict[str, Any]:
+    return {"replicas": 0, "template": {"metadata": {"labels": {"app": "web"}}, "spec": pod}}
+
+
+def _cron(pod: dict[str, Any]) -> dict[str, Any]:
+    return {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"spec": pod}}}}
+
+
+_PROBE = {"exec": {"command": ["check", "typed"]}}
+_TYPED = _pod(command=["run"], args=["--password=typed"], lifecycle={"preStop": _PROBE}, livenessProbe=_PROBE, readinessProbe=_PROBE, startupProbe=_PROBE)
+
+
+@pytest.mark.parametrize(
+    ("kind", "spec", "kept"),
+    [
+        pytest.param("Pod", _TYPED, _pod(), id="Pod"),
+        *(pytest.param(kind, _workload(_TYPED), _workload(_pod()), id=kind) for kind in ("Deployment", "StatefulSet", "DaemonSet")),
+        pytest.param("CronJob", _cron(_TYPED), _cron(_pod()), id="CronJob"),
+        pytest.param("HelmRelease", {"interval": "1h", "values": {"password": "typed"}, "postRenderers": [{"kustomize": {}}]}, {"interval": "1h"}, id="HelmRelease"),
+        pytest.param("App", {"chart": {"url": "oci://charts/web", "values": {"password": "typed"}}, "network": {}}, {"chart": {"url": "oci://charts/web"}, "network": {}}, id="App"),
         # What an env's render fills in stays: it names the app, its folder and its grants.
-        "Kustomization": ({"patches": [{"patch": "typed"}], "postBuild": {"substitute": {"app_name": "web"}}}, {"postBuild": {"substitute": {"app_name": "web"}}}),
-        "NetworkPolicy": ({"podSelector": {}, "patches": "its own"}, {"podSelector": {}, "patches": "its own"}),
-    }
-    for kind, (spec, kept) in specs.items():
-        item = {"kind": kind, "metadata": {"name": "web"}, "spec": spec}
-        before = json.dumps(item)
-        assert srv.sanitize_item(item) == {"kind": kind, "metadata": {"name": "web"}, "spec": kept}, kind
-        assert json.dumps(item) == before, kind
+        pytest.param("Kustomization", {"patches": [{"patch": "typed"}], "postBuild": {"substitute": {"app_name": "web"}}}, {"postBuild": {"substitute": {"app_name": "web"}}}, id="Kustomization"),
+        pytest.param("NetworkPolicy", {"podSelector": {}, "patches": "its own"}, {"podSelector": {}, "patches": "its own"}, id="another kind"),
+    ],
+)
+def test_sanitize_leaves_out_what_a_manifest_sets_and_keeps_what_it_names(kind: str, spec: dict[str, Any], kept: dict[str, Any]) -> None:
+    """A list's items name no kind of their own: it comes from the list."""
+    item = {"metadata": {"name": "web"}, "spec": spec}
+    before = json.dumps(item)
+    clean = _load_server_module().sanitize_item(item, "v1", kind)
+    assert clean == {"apiVersion": "v1", "kind": kind, "metadata": {"name": "web"}, "spec": kept}
+    assert json.dumps(item) == before
 
 
-def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
+def test_sanitize_drops_secrets_stamps_kind_and_strips_applied_copies() -> None:
     srv = _load_server_module()
     assert srv.sanitize_item({"kind": "Secret", "metadata": {"name": "s"}}) is None
     assert srv.sanitize_item({"metadata": {"name": "s"}}, "v1", "Secret") is None
@@ -128,7 +136,12 @@ def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
         {
             "metadata": {
                 "name": "pod1",
-                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": '{"secret":"x"}', "keep": "yes"},
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": '{"secret":"x"}',
+                    "objectset.rio.cattle.io/applied": "H4sIAAAA",
+                    "objectset.rio.cattle.io/id": "keep",
+                    "keep": "yes",
+                },
             }
         },
         "v1",
@@ -137,7 +150,7 @@ def test_sanitize_drops_secrets_stamps_kind_and_strips_last_applied() -> None:
     assert clean == {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": "pod1", "annotations": {"keep": "yes"}},
+        "metadata": {"name": "pod1", "annotations": {"objectset.rio.cattle.io/id": "keep", "keep": "yes"}},
     }
 
 
@@ -247,7 +260,7 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
     srv = _load_server_module()
     now = [100.0]
     client = _FakeClient([{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default"}}], {})
-    state = srv.ClusterState(client, refresh_cooldown=30.0, stale_after=900.0, clock=lambda: now[0])
+    state = srv.ClusterState(client, refresh_cooldown=30.0, clock=lambda: now[0])
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), srv.make_handler(state))
     port = server.server_address[1]

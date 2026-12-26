@@ -1,6 +1,6 @@
 # CONTRACT: cluster-read
 
-A read-only in-cluster HTTP service that caches raw cluster topology and kubelet node/pod stats for hosted apps granted a need for it. A feature: `cluster-read` under `features`.
+A read-only in-cluster HTTP service that caches cluster topology and kubelet node/pod stats for hosted apps granted a need for it. A feature: `cluster-read` under `features`.
 
 ## Offers
 

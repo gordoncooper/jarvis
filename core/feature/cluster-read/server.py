@@ -83,7 +83,9 @@ COREDNS_PATHS: tuple[str, ...] = (
     "/api/v1/namespaces/kube-system/configmaps/coredns-custom",
 )
 
-# What a manifest sets rather than names, left out: no app reads it, and one may pass the feed on to a page without a login.
+# kubectl and k3s each keep a copy of the object they applied, settings included.
+_APPLIED_COPIES = {"kubectl.kubernetes.io/last-applied-configuration", "objectset.rio.cattle.io/applied"}
+# What a manifest sets rather than names, left out: an app may pass the feed on to a page without a login.
 _POD_SPECS = {
     "Pod": "spec",
     "Deployment": "spec.template.spec",
@@ -149,8 +151,8 @@ def sanitize_item(item: dict[str, Any], api_version: str = "", kind: str = "") -
     meta = out.get("metadata")
     if isinstance(meta, dict):
         ann = meta.get("annotations")
-        if isinstance(ann, dict) and "kubectl.kubernetes.io/last-applied-configuration" in ann:
-            clean_ann = {k: v for k, v in ann.items() if k != "kubectl.kubernetes.io/last-applied-configuration"}
+        if isinstance(ann, dict) and _APPLIED_COPIES & ann.keys():
+            clean_ann = {k: v for k, v in ann.items() if k not in _APPLIED_COPIES}
             out["metadata"] = {**meta, "annotations": clean_ann}
     for setting in _SETTINGS.get(resolved_kind, ()):
         out = _without(out, setting.split("."))
@@ -243,7 +245,7 @@ class KubeClient:
 
 
 class ClusterState:
-    """Thread-safe cache for raw Kubernetes topology snapshots and kubelet stats samples."""
+    """Thread-safe cache for Kubernetes topology snapshots and kubelet stats samples."""
 
     def __init__(
         self,

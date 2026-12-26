@@ -14,7 +14,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **`cluster-read`:** `GET /cluster` is a minute old at most (was 5), and leaves out what a manifest sets: environment
+- **`cluster-read`:** `GET /cluster` is refreshed every minute (was 5), and leaves out what a manifest sets: environment
   values, commands, arguments, probes, chart values and patches. An app that read them from the feed no longer gets them
   ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
 
