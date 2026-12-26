@@ -7,6 +7,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.14.1
+
 ### Added
 
 - **`cluster-read`:** `GET /cluster` holds volumes and their claims, Deployments, StatefulSets, DaemonSets, CronJobs and
@@ -17,6 +19,10 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - **`cluster-read`:** `GET /cluster` is refreshed every minute (was 5), and leaves out what a manifest sets: environment
   values, commands, arguments, probes, chart values and patches. An app that read them from the feed no longer gets them
   ([CONTRACT.md](core/feature/cluster-read/CONTRACT.md)).
+
+### Upgrading
+
+No steps beyond the pin and its render, and an installed `v0.14.0` CLI needs no reinstall.
 
 ## v0.14.0
 
