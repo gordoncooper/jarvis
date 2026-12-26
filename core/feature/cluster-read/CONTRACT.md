@@ -8,7 +8,7 @@ A read-only in-cluster HTTP service that caches cluster topology and kubelet nod
 | --- | --- |
 | Namespace `platform-cluster-read` | Layer `feature`, Pod Security `restricted`, default-deny ingress `NetworkPolicy` |
 | Deployment and Service `cluster-read` | ClusterIP on port `8080`, exposed as named port `http` (`provide <need> cluster-read:http`) |
-| `GET /cluster` | Cached, gzipped `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`, `Cache-Control: no-cache`) and rate-limited `?refresh=1`; refreshed every minute; never reads Secrets, and leaves out what Limits names |
+| `GET /cluster` | Cached, gzipped `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`, `Cache-Control: no-cache`) and rate-limited `?refresh=1`; refreshed every minute; never reads Secrets. Each item is the API's own object without what Limits names, and nothing in it is renamed or computed |
 | `GET /stats` | Cached, gzipped raw kubelet `/stats/summary` counters per node and pod (refreshed every 15 seconds), combined with the node list (`ip`, `ready`, `cores`, `memBytes`) and `ResourceSlice` GPU inventory from the last `/cluster` snapshot; `ETag` (`304`, `Cache-Control: no-cache`) |
 | `GET /stats/history` | Cached, gzipped rolling 5-minute in-memory ring (`{intervalSeconds, samples}`) of recent `/stats` samples, oldest first; `ETag` (`304`, `Cache-Control: no-cache`), `503` before the first stats poll |
 | `GET /healthz` | Readiness endpoint: `200` while `/cluster` polls are succeeding and fresh, `503` before the first poll or when stale (no successful poll for 15 minutes) |
