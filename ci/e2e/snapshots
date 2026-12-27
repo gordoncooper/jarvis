@@ -42,7 +42,7 @@ synced() {
   # Until VolSync's claim of the snapshot is gone, no later backup runs.
   app wait --for=delete "pvc/volsync-${claim}-src" --timeout=1m || fail "VolSync's claim of the snapshot stayed"
 }
-backup_path="$(sed -n 's/^backup_path:[[:space:]]*//p' "envs/${E2E_ENV}/values/cluster-vars.yaml")"
+backup_path="$(ci/e2e/cluster read_var backup_path)"
 restic="$(mise which restic)"
 newest() {
   sudo env RESTIC_PASSWORD="$(app get secret "restic-${claim}" -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d)" \

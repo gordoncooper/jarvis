@@ -13,6 +13,8 @@ import yaml
 
 from jarvis import features as _features
 from jarvis.env import switches as _switches
+from jarvis.render.env import render_env
+from jarvis.schema import values as _values
 from jarvis.schema.env import ValidationError, validate_one_env
 from support import (
     REPO_ROOT,
@@ -160,14 +162,22 @@ def test_the_features_stage_substitutes_only_the_listed_features_values(tmp_path
     assert "substitute" not in stage["spec"]["postBuild"]
 
 
-def test_app_dns_with_no_service_range_leaves_it_to_validate(tmp_path: Path) -> None:
-    """With App DNS listed and service_cidr unset, the render fails on the missing key instead of leaving it to validate."""
-    copy = _copy(tmp_path, "app-dns")
-    _edit(copy.env_dir, "cluster-vars", {"service_cidr": None})
-    render_switches(copy.env_dir, copy.root)
-    with pytest.raises(ValidationError) as caught:
+def test_a_key_the_env_leaves_out_renders_as_its_default_written_out(tmp_path: Path) -> None:
+    """validate or the render reads an env's own lines alone, so a key left to core's default is missing, or reads as another value."""
+    copy = _copy(tmp_path, *_features.known())
+    own = yaml.safe_load((copy.env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    left_out = {key: value for key, value in _values.defaults(_values.CLUSTER_VARS).items() if key not in own}
+    assert {"pod_cidr", "service_cidr", "backup_schedule"} <= set(left_out)
+
+    def rendered(change: dict) -> dict[str, str]:
+        _edit(copy.env_dir, "cluster-vars", change)
+        render_env(copy.env_dir, copy.root)
         validate_one_env(copy.root, copy.name)
-    assert caught.value.messages == [f"envs/{copy.name}/values/cluster-vars.yaml: (top level): 'service_cidr' is a required property"]
+        return {path: text for path, text in _tree(copy).items() if path.startswith("flux/")}
+
+    short = rendered({})
+    assert rendered(left_out) == short
+    assert rendered({"service_cidr": "10.96.0.0/12"}) != short
 
 
 def _feature(module: str) -> str | None:

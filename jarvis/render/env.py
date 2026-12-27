@@ -38,7 +38,7 @@ def _render_into(env_dir: Path, repo_root: Path) -> None:
     render_switches.render_env(env_dir, repo_root)
     configmap = env_dir / CONFIGMAP_REL
     configmap.parent.mkdir(parents=True, exist_ok=True)
-    configmap.write_text(render_document(env_dir / "values" / "cluster-vars.yaml"), encoding="utf-8")
+    configmap.write_text(render_document(env_dir), encoding="utf-8")
 
 
 def _fresh(env_dir: Path, work: Path, repo_root: Path) -> Path:

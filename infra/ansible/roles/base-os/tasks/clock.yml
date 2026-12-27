@@ -1,22 +1,20 @@
 ---
-# A pool that never answers leaves a node's clock running free, and nothing else says so.
-- name: Wait up to 30 s for chrony to sync
+# Read-only, so it also runs under --check. The kernel keeps this flag, whichever time service sets it.
+- name: Read whether the clock is synced
   ansible.builtin.command:
-    argv: [chronyc, waitsync, "15", "0", "0", "2"]
+    argv: [timedatectl, show, -p, NTPSynchronized, --value]
   register: base_os_clock
   changed_when: false
   failed_when: false
+  check_mode: false
   tags:
     - base-os
-    - time
 
-- name: Warn where chrony synced to no pool
+- name: Warn of a clock that isn't synced
   ansible.builtin.debug:
     msg: >-
-      WARN chrony on {{ inventory_hostname }} synced to none of ntp_pools
-      ({{ ntp_pools | join(', ') }}){{ ' with NTS, which each must speak while chrony_nts is on' if chrony_nts | bool else '' }}.
-      chronyc -N sources -a on the host shows each. Going on.
-  when: base_os_clock.rc != 0
+      WARN {{ inventory_hostname }}'s clock isn't synced, and certificates, tokens and backups go by it:
+      timedatectl on the node says whether a time service runs there. Going on.
+  when: base_os_clock.stdout != 'yes'
   tags:
     - base-os
-    - time

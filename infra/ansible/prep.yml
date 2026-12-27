@@ -1,7 +1,6 @@
 ---
-# jarvis node prep's host steps (jarvis/node/prep.py): it changes the host only as far as jarvis
-# site needs to log in. prep.py passes the login user, prep_user, prep_key, and prep_hostname
-# (empty to keep the hostname) with prep_fqdn, its inventory name.
+# jarvis node prep's host steps: it changes the host only as far as jarvis site needs to log in.
+# prep.py passes the login user, prep_user and prep_key.
 - name: Prepare a node for jarvis site
   hosts: all
   become: true
@@ -16,19 +15,6 @@
         apt-get -o DPkg::Lock::Timeout={{ apt_lock_timeout }} install -y python3 && echo installed python3; }
       register: prep_python
       changed_when: "'installed python3' in prep_python.stdout"
-
-    - name: Set the hostname
-      when: prep_hostname | length > 0
-      ansible.builtin.hostname:
-        name: "{{ prep_hostname }}"
-        use: systemd
-
-    - name: Name the host on its 127.0.1.1 line
-      when: prep_hostname | length > 0
-      ansible.builtin.lineinfile:
-        path: /etc/hosts
-        regexp: '^127\.0\.1\.1\s'
-        line: "127.0.1.1 {{ prep_fqdn ~ ' ' if prep_fqdn != prep_hostname else '' }}{{ prep_hostname }}"
 
     - name: Look up the Ansible user
       ansible.builtin.getent:
@@ -74,10 +60,10 @@
       when: ansible_facts.default_ipv4.address is defined
       ansible.builtin.debug:
         msg: >-
-          Primary address {{ ansible_facts.default_ipv4.address }}/{{ ansible_facts.default_ipv4.prefix }}
-          on {{ ansible_facts.default_ipv4.interface }}
-          {{ 'came from DHCP. Warning: this address must stay stable (for example, a router DHCP reservation).'
-             ' k3s breaks when the address changes.' if 'proto dhcp' in prep_route.stdout else 'is static.' }}
+          {{ 'WARN primary' if 'proto dhcp' in prep_route.stdout else 'Primary' }} address
+          {{ ansible_facts.default_ipv4.address }}/{{ ansible_facts.default_ipv4.prefix }} on {{ ansible_facts.default_ipv4.interface }}
+          {{ 'came from DHCP and must stay stable (for example, a router DHCP reservation): k3s breaks when it changes.'
+             if 'proto dhcp' in prep_route.stdout else 'is static.' }}
 
     - name: Warn of a node with no primary address
       when: ansible_facts.default_ipv4.address is not defined

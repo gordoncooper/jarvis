@@ -67,6 +67,13 @@ def test_restic_check_and_offsite_read_repositories_without_a_lock(name: str, co
         (f"{values['backup_path']}/restic", True)]
 
 
+def test_core_schedules_its_backup_jobs_in_utc() -> None:
+    """A backup CronJob runs in another zone than UTC, in which verify and an env read its schedule, or in the node's own."""
+    root = sample_root(*_APPS_AND_OFFSITE)
+    assert {name: _cronjob(root, name)["spec"].get("timeZone") for name in ("etcd-snapshots", "restic-check", "restic-offsite")} == dict.fromkeys(
+        ("etcd-snapshots", "restic-check", "restic-offsite"), "Etc/UTC")
+
+
 # Exits 10 for a missing repository, 1 for a broken one and 12 (a wrong password) for one another credential wrote;
 # prints a file name it must not leak, on stdout and stderr.
 _FAKE_CHECK = """#!/bin/sh
@@ -88,13 +95,13 @@ case "$2" in */pvc-bad) exit 1 ;; */pvc-other) exit 12 ;; esac
             " on the backup node: sudo rm -r '/backups/restic/ns-c/pvc-other'",
         ], id="broken-and-foreign"),
         pytest.param(["host-etcd-snapshots"], 0, ["PASS host-etcd-snapshots"], id="no-pvc-repository"),
-        pytest.param([], 1, ["FAIL host-etcd-snapshots: restic check exited 10"], id="no-etcd-repository"),
+        pytest.param(["ns-a/pvc-ok"], 0, ["PASS ns-a/pvc-ok"], id="before-the-first-etcd-copy"),
     ],
 )  # fmt: skip
 def test_restic_check_script_checks_every_repository_and_prints_only_results(
     tmp_path: Path, repos: list[str], code: int, lines: list[str]
 ) -> None:
-    """restic-check skips a repository or its week's slice, misjudges a missing etcd repository, an empty PVC glob or a wrong password, or shows restic output."""
+    """restic-check skips a repository or its week's slice, fails an env with no PVC or none of the hourly etcd copies yet, misjudges a wrong password, or shows restic output."""
     container = _container(yaml_docs(ROOT / "core/platform/backups/restic-check.yaml")[0])
     (tmp_path / "bin").mkdir()
     # A date in week 5 since the epoch, so the slice the week picks is known: 5 % READ_DATA_SLICES + 1.

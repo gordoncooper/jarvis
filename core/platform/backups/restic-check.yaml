@@ -7,10 +7,11 @@ metadata:
   labels:
     app.kubernetes.io/name: restic-check
 spec:
-  # By default hours away from the nightly backups and from the etcd copy's prunes, which follow each k3s snapshot
-  # (00:00 and 12:00). --no-lock: a run that does overlap one blocks nothing; it can only fail and be retried.
+  # By default hours away from the nightly backups and, on a node in UTC, from the etcd copy's prunes, which follow each
+  # k3s snapshot (00:00 and 12:00, node time). --no-lock: a run that does overlap one blocks nothing; it can only fail
+  # and be retried.
   schedule: "${backup_check_schedule}"
-  timeZone: ${time_zone}
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -66,7 +67,7 @@ spec:
                   value: ""
                 # Repository list: paths under the rest-server data directory; globs expand there.
                 - name: REPOSITORIES
-                  value: "host-etcd-snapshots ns-*/pvc-*"
+                  value: "host-* ns-*/pvc-*"
                 # Each run reads slice n of this many; every pack is read once per that many weeks.
                 - name: READ_DATA_SLICES
                   value: "12"
@@ -85,7 +86,7 @@ spec:
                   }
                   cd /repositories
                   for repo in $REPOSITORIES; do
-                    # A glob that matched nothing; a plain name that is missing still fails below.
+                    # A glob that matched nothing: host-*, until the first hourly etcd copy.
                     case "$repo" in *'*'*) continue ;; esac
                     run=
                     key=

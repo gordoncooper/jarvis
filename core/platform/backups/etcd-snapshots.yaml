@@ -10,7 +10,7 @@ spec:
   # needs no knowledge of k3s's snapshot schedule. An hour with no new k3s snapshot makes no
   # restic snapshot (--skip-if-unchanged), and forget --prune prunes only when forget removed one.
   schedule: "15 * * * *"
-  timeZone: ${time_zone}
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:

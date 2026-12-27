@@ -69,7 +69,6 @@ def parser(command: str) -> argparse.ArgumentParser:
     p.add_argument("--domain", help="The env's DNS suffix, e.g. home.arpa")
     p.add_argument("--node", action="append", default=[], help="<host> or <host>:<role>,<role> (repeat per node)")
     p.add_argument("--ssh-user", help="The user Ansible logs in as on the nodes (asked for from a terminal; default: the schema's)")
-    p.add_argument("--time-zone", default="Etc/UTC", help="The nodes' time zone (default: Etc/UTC)")
     p.add_argument("--feature", action="append", default=[], choices=tuple(_features.ROWS), help="Turn a feature on (repeat)")
     p.add_argument(
         "--with-examples",
@@ -126,7 +125,6 @@ def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, co
         nodes=nodes,
         branch=branch,
         ssh_user=_ssh_user(args.ssh_user),
-        time_zone=args.time_zone,
         features=features,
         age_key_file=age_key_file,
         examples=args.with_examples,

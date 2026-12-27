@@ -54,9 +54,11 @@ def _validate(instance: Path, env: str, *, charts: bool = True) -> int:
 
 
 def test_init_writes_an_instance_that_passes_every_check(tmp_path: Path, controller: Path, capsys) -> None:
-    """An instance fresh from init fails jarvis validate, or the devcontainer or agent kit is written other than as asked."""
+    """An instance fresh from init fails jarvis validate, sets a key core has a default for, or the devcontainer or agent kit is written other than as asked."""
     code, dest = _init(tmp_path)
     out = capsys.readouterr().out
+    assert set(yaml.safe_load((dest / "envs" / "home" / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))) == {
+        "jarvis_env", "dns_suffix", "ssh_user", "age_key_file", "flux_git_repo_url", "flux_git_ref", "core_git_repo_url", "core_git_ref"}
     assert code == 0 and "jarvis node prep node1.home.lan" in out and "ssh-ed25519 " in out
     git(dest, "add", "-A")
     git(dest, "commit", "--no-verify", "-qm", "home")
@@ -164,9 +166,11 @@ def _lab(dest: Path, *extra: str) -> int:
 
 
 def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: Path, controller: Path, capsys) -> None:
-    """env add shares a working or recovery key with another env, writes the recovery key somewhere, or fails the env checks."""
+    """env add shares a working or recovery key with another env, writes the recovery key somewhere, seals by an operator's own rule, or fails the env checks."""
     code, dest = _init(tmp_path)
     assert code == 0
+    rules = dest / ".sops.yaml"
+    age.write_creation_rules(rules, [*age.creation_rules(rules), {"path_regex": ".*", "age": age.new_key_in_memory()[1]}])
     capsys.readouterr()
     assert _lab(dest) == 0
     out = capsys.readouterr().out
@@ -240,7 +244,7 @@ def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Pat
     for args in (("add", "-A"), ("commit", "--no-verify", "-qm", "two"), ("rm", "-rq", "envs/lab"), ("commit", "--no-verify", "-qm", "one")):
         git(dest, *args)
     rules = yaml.safe_load((dest / ".sops.yaml").read_text(encoding="utf-8"))["creation_rules"]
-    (dest / ".sops.yaml").write_text(yaml.safe_dump({"creation_rules": rules[:1]}), encoding="utf-8")
+    (dest / ".sops.yaml").write_text(yaml.safe_dump({"creation_rules": [rule for rule in rules if "envs/lab/" not in rule["path_regex"]]}), encoding="utf-8")
     (controller / ".config" / "sops" / "age" / "lab.txt").unlink()
     before = _files(dest, controller)
     capsys.readouterr()

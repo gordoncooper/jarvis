@@ -1,8 +1,0 @@
----
-- name: Restart chrony
-  ansible.builtin.systemd:
-    name: chrony
-    state: restarted
-  tags:
-    - base-os
-    - time

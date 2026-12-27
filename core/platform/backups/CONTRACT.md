@@ -10,20 +10,20 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | Service `restic`, port 8000 | rest-server on hostPath `backup_path/restic`, htpasswd auth, no `--append-only`, no `--private-repos`. Its only user is core's. No route. |
 | Secret `backups-restic` | `RESTIC_PASSWORD`, `RESTIC_REPOSITORY` (`rest:http://restic.platform-backups.svc.cluster.local:8000/`), `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`, bcrypt `htpasswd`. Minted once by `jarvis secrets`. |
 | Enrollment: GeneratingPolicy `pvc-backup` | For each PVC, but one being deleted, in a namespace labelled `jarvis.io/layer` `platform` or `feature`: Secret `restic-<pvc>` from `backups-restic`, and once the claim binds, ReplicationSource `<pvc>` in its namespace. Repository `ns-<namespace>/pvc-<pvc>`. A StatefulSet volume gets one source per ordinal PVC. |
-| ReplicationSource | As `enrollment.yaml` builds it: a restic mover on `backup_schedule`, with up to one CPU, keeping `backup_retention_*` and every restic snapshot of the last 7 days. |
+| ReplicationSource | As `enrollment.yaml` builds it: a restic mover on `backup_schedule` (UTC), with up to one CPU, keeping `backup_retention_*` and every restic snapshot of the last 7 days. |
 | What a backup reads | A snapshot where the claim's volume was provisioned by a driver with a default VolumeSnapshotClass. Otherwise, a volume made by hand included, a live copy: file by file, while the app writes. The source's `copyMethod` says which, `Snapshot` or `Direct`. |
 | CRDs `volumesnapshots`, `volumesnapshotclasses`, `volumesnapshotcontents` (`snapshot.storage.k8s.io`) | external-snapshotter's, at the release VolSync imports, for whichever driver the env brings. No snapshot controller, driver or class. |
 | PVC annotation `backup: none` | Never enrolled. |
 | PVC annotation `backup: paused`, ConfigMap `kube-system/backup-rebuild-hold` | Either one sets `spec.paused` on the source. `site.yml` creates the hold only on a new cluster (no `flux-system/flux-system` GitRepository) whose backup host already has `ns-*/pvc-*` repositories; `data.repos` lists them. |
-| CronJob `etcd-snapshots` | Hourly (`15 * * * *`, `time_zone`) on the control-plane node: `restic unlock`, which clears only a killed run's lock, `restic backup --skip-if-unchanged` of `backup_path/etcd-snapshots` (read-only) into `host-etcd-snapshots`, then `forget --prune` with `backup_retention_*`. Host name `etcd-snapshots`. |
-| CronJob `restic-check` | On `backup_check_schedule` on the backup node: `restic check --no-lock --read-data-subset=<n>/12` on every repository, read-only, printing `PASS` or `FAIL` for each; one matching `OWN_PASSWORD_REPOSITORIES` (empty in core, set by a feature's Component) with its own password, from `/credentials/<namespace>/`. |
+| CronJob `etcd-snapshots` | Hourly (`15 * * * *`) on the control-plane node: `restic unlock`, which clears only a killed run's lock, `restic backup --skip-if-unchanged` of `backup_path/etcd-snapshots` (read-only) into `host-etcd-snapshots`, then `forget --prune` with `backup_retention_*`. Host name `etcd-snapshots`. |
+| CronJob `restic-check` | On `backup_check_schedule` (UTC) on the backup node: `restic check --no-lock --read-data-subset=<n>/12` on every repository, read-only, printing `PASS` or `FAIL` for each; one matching `OWN_PASSWORD_REPOSITORIES` (empty in core, set by a feature's Component) with its own password, from `/credentials/<namespace>/`. |
 
 ## Expects
 
 | What | From |
 | --- | --- |
 | `envs/<env>/secrets/backups-restic.sops.yaml`, decrypted with `flux-system/sops-age` | `jarvis secrets` |
-| `backup_path`, `backup_schedule`, `backup_check_schedule`, `backup_retention_*`, `time_zone` | `values/cluster-vars.yaml` |
+| `backup_path`, `backup_schedule`, `backup_check_schedule`, `backup_retention_*` | `values/cluster-vars.yaml` |
 | A node labelled `node-role.jarvis.io/backup=true` (rest-server, `restic-check`) and one `control_plane` (`etcd-snapshots`). Each tolerates `node-role.jarvis.io/dedicated=true:NoSchedule`. | inventory |
 | HelmRelease `flux-system/volsync` Ready before the policies apply | `platform-controllers`, which waits for what it applies |
 | Kyverno's admission and background controllers may manage Secrets and ReplicationSources, and read ConfigMaps (the hold), PersistentVolumes and VolumeSnapshotClasses, cluster-wide | [kyverno](../kyverno/CONTRACT.md) |

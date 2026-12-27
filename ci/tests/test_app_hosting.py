@@ -333,7 +333,7 @@ def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, mon
     monkeypatch.setitem(_features.ROWS, "app-hosting", dataclasses.replace(_features.ROWS["app-hosting"], provides=_FEATURE["app-hosting"]))
     env_dir = _tree(tmp_path) / "envs" / "env-00"
     _edit(env_dir / _apps.APPS_VALUES, "provide files notes:http", "provide files app-hosting:rest")
-    files = _render.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    files = _render.rendered(env_dir, env_schema.read_cluster_vars(env_dir)).files
     docs = {app: list(yaml.safe_load_all(files[f"apps/{app}/network.yaml"])) for app in ("hello-web", "notes")}
     rest = next(doc["spec"] for doc in _features.objects("app-hosting") if doc["kind"] == "Service" and doc["metadata"]["name"] == "restic-apps")
     pods, port = {"matchLabels": rest["selector"]}, [{"port": rest["ports"][0]["targetPort"], "protocol": "TCP"}]
@@ -356,7 +356,7 @@ def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, mon
 def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
     """The features stage gives network-hold another address than k3s's cluster DNS, service_cidr's tenth, which kubelet hands pods."""
     env_dir = _tree(tmp_path) / "envs" / "env-00"
-    cluster_vars = {**yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")), "service_cidr": "10.96.0.0/12"}
+    cluster_vars = {**env_schema.read_cluster_vars(env_dir), "service_cidr": "10.96.0.0/12"}
     assert _render.rendered(env_dir, cluster_vars).substitute == {"cluster_dns_ip": "10.96.0.10"}
 
 
@@ -411,7 +411,7 @@ def test_render_pins_each_source_to_the_commit_its_tag_names(tmp_path: Path, mon
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
     values["apps"]["hello-web-two"] = {**values["apps"]["hello-web"], "app": "hello-web"}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-    files = _render.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    files = _render.rendered(env_dir, env_schema.read_cluster_vars(env_dir)).files
     wirings = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(files[_render.GENERATED_REL]) if doc["kind"] == "Kustomization"}
     assert {name: wirings[f"app-{name}-wiring"]["spec"]["postBuild"]["substitute"]["app_commit"] for name in ("hello-web", "hello-web-two")} == {
         "hello-web": tagged, "hello-web-two": tagged}
@@ -452,7 +452,7 @@ def test_an_apps_own_sealed_secrets_are_its_wirings_but_for_its_backup_credentia
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
     values["apps"]["notes-two"] = {**values["apps"]["notes"], "app": "notes"}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-    files = _render.rendered(env_dir, yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))).files
+    files = _render.rendered(env_dir, env_schema.read_cluster_vars(env_dir)).files
     assert {app: [item for item in yaml.safe_load(files[f"apps/{app}/kustomization.yaml"])["resources"] if item.endswith(".sops.yaml")]
             for app in ("notes", "notes-two")} == {"notes": ["../../../secrets/app-notes/notes-keys.sops.yaml"],
                                                    "notes-two": ["../../../secrets/app-notes-two/two-keys.sops.yaml"]}
@@ -681,7 +681,7 @@ def test_env_schema_rejects_apps_while_hosting_is_off(tmp_path: Path) -> None:
     """An env that lists apps turns app hosting on; the list is not silently ignored."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    cluster_vars = env_schema.read_cluster_vars(env_dir)
     assert env_schema.feature_problems(env_dir, cluster_vars) == []
     _edit(env_dir / _switches.SWITCHES_FILE, "  - app-hosting\n", "")
     assert env_schema.feature_problems(env_dir, cluster_vars) == [
@@ -740,7 +740,7 @@ def test_lan_ranges_stay_private_and_clear_of_the_cluster(tmp_path: Path, lan_ci
     """A LAN range outside RFC 1918 or overlapping the cluster's lets a LAN grant open the internet or the cluster."""
     instance = _tree(tmp_path)
     env_dir = instance / "envs" / "env-00"
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    cluster_vars = env_schema.read_cluster_vars(env_dir)
     (env_dir / _apps.APPS_VALUES).write_text(yaml.safe_dump({"lan_cidrs": lan_cidrs}), encoding="utf-8")
     assert _problems.apps_problems(env_dir, cluster_vars) == [f"envs/env-00/values/apps.yaml: {problem}"]
 
@@ -786,7 +786,7 @@ def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node
                        "gpu-demo-big": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu wk-2"]},
                        "gpu-demo-small": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu 8G wk-9"]}}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    cluster_vars = env_schema.read_cluster_vars(env_dir)
     runtime.warn.cache_clear()
     capsys.readouterr()
     where = "envs/env-00/values/apps.yaml"
@@ -847,7 +847,7 @@ def test_a_new_tag_is_held_to_the_envs_grants(tmp_path: Path, monkeypatch: pytes
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
     values["apps"][app] = {"version": "v0.3.1", **({"grants": grants} if grants else {})}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    cluster_vars = env_schema.read_cluster_vars(env_dir)
     runtime.warn.cache_clear()
     capsys.readouterr()
     assert _problems.apps_problems(env_dir, cluster_vars) == errors

@@ -7,10 +7,10 @@ metadata:
   labels:
     app.kubernetes.io/name: restic-offsite
 spec:
-  # 04:00 is away from a nightly backup_schedule (00:00 or 01:00), the etcd copy's prunes after each k3s snapshot
-  # and restic-check. --no-lock: a run that overlaps one anyway blocks nothing; it can only fail and be retried.
+  # 04:00 is away from core's default backup_schedule and restic-check and, on a node in UTC, from the etcd copy's prunes
+  # after each k3s snapshot. --no-lock: a run that overlaps one anyway blocks nothing; it can only fail and be retried.
   schedule: "0 4 * * *"
-  timeZone: ${time_zone}
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:

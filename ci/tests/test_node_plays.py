@@ -180,8 +180,8 @@ def test_node_update_lifts_jarviss_holds_for_its_upgrade_and_puts_them_back(
         pytest.param({}, "", "skipped", "WARN node-1 did not report a primary address. Going on: prep only shows it.",
                      id="no-address"),
         pytest.param({"address": "192.0.2.10", "prefix": "24", "interface": "eth0"}, "default via 192.0.2.1 proto dhcp",
-                     "Primary address 192.0.2.10/24 on eth0 came from DHCP. Warning: this address must stay stable (for example,"
-                     " a router DHCP reservation). k3s breaks when the address changes.", "skipped", id="from-dhcp"),
+                     "WARN primary address 192.0.2.10/24 on eth0 came from DHCP and must stay stable (for example, a router DHCP"
+                     " reservation): k3s breaks when it changes.", "skipped", id="from-dhcp"),
         pytest.param({"address": "192.0.2.10", "prefix": "24", "interface": "eth0"}, "default via 192.0.2.1",
                      "Primary address 192.0.2.10/24 on eth0 is static.", "skipped", id="static"),
     ],

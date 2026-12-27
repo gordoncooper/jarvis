@@ -5,7 +5,6 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import zoneinfo
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -75,6 +74,11 @@ def resolve_cluster_vars(data: dict[str, Any]) -> dict[str, Any]:
     return {**_DEFAULTS, **data}
 
 
+def read_cluster_vars(env_dir: Path) -> dict[str, Any]:
+    """The env's cluster-vars as every reader needs them: its file, resolved."""
+    return resolve_cluster_vars(yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8")) or {})
+
+
 def validate_env_tree(repo_root: Path | str) -> dict[str, dict[str, Any]]:
     """Validate every env under envs/. Returns resolved cluster-vars per env name."""
     root = Path(repo_root).resolve()
@@ -112,7 +116,7 @@ def validate_one_env(repo_root: Path | str, name: str) -> dict[str, Any]:
 
 
 def _sops_problems(root: Path, checked: list[str]) -> list[str]:
-    """One age creation rule per checked env, to core's kind of age key, and no rule but the ones jarvis writes."""
+    """One age creation rule per checked env, to core's kind of age key, and the one sops seals its files by."""
     path = root / ".sops.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -132,11 +136,12 @@ def _sops_problems(root: Path, checked: list[str]) -> list[str]:
         errors.extend(f".sops.yaml: the rule for envs/{name}/secrets/ encrypts to {key[:16]}..., not an X25519 age public"
                       f" key (age1...), the kind core reads; {_age.KIND}"
                       for key in _age.recipients(path, name) if not _age.PUBLIC_KEY.fullmatch(key))
-    existing = [p.name for p in (root / "envs").iterdir() if p.is_dir()]
-    for rule in rules:
-        if not any(_age.is_rule_for(rule, name) for name in existing):
-            where = rule.get("path_regex") if isinstance(rule, dict) else rule
-            errors.append(f".sops.yaml: creation rule {where!r} is not the rule jarvis writes for an env folder under envs/; remove it")
+        for file in _recipients.sealed_files(root / "envs" / name):
+            first = _age.sealing_rule(rules, rel := _rel(file, root))
+            if first and not _age.is_rule_for(first, name):
+                errors.append(f".sops.yaml: creation rule {first.get('path_regex', '')!r} comes before the one for envs/{name}/secrets/ and takes"
+                              f" {rel}, since sops seals by the first that matches; move it below")
+                break
     return errors
 
 
@@ -184,7 +189,7 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
         errors.extend(_values.problems(schema, docs[rel], _rel(path, repo_root)))
     if errors:
         return errors, None
-    cluster_vars = docs["values/cluster-vars.yaml"]
+    cluster_vars = resolve_cluster_vars(docs["values/cluster-vars.yaml"])
     cluster_rel = _rel(cluster_path, repo_root)
 
     errors.extend(f"{cluster_rel}: {problem}" for problem in _cluster_vars_problems(cluster_vars, name))
@@ -199,7 +204,7 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     errors.extend(_recipients.problems(repo_root, env_dir))
     if errors:
         return errors, None
-    return [], resolve_cluster_vars(cluster_vars)
+    return [], cluster_vars
 
 
 def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
@@ -207,17 +212,13 @@ def _cluster_vars_problems(data: dict[str, Any], env_name: str) -> list[str]:
     errors = []
     if data["jarvis_env"] != env_name:
         errors.append(f"jarvis_env must match the env directory name ({env_name})")
-    try:
-        zoneinfo.ZoneInfo(data["time_zone"].strip())
-    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
-        errors.append("time_zone must be an IANA time zone")
     networks = {}
     for key in ("pod_cidr", "service_cidr"):
         try:
             networks[key] = ipaddress.ip_network(data[key].strip(), strict=True)
         except ValueError:
             errors.append(f"{key} must be a CIDR")
-    errors.extend(_known_hosts_problems(resolve_cluster_vars(data)["flux_known_hosts"], data["flux_git_repo_url"]))
+    errors.extend(_known_hosts_problems(data["flux_known_hosts"], data["flux_git_repo_url"]))
     return errors
 
 
@@ -327,7 +328,7 @@ def sealed_readers(env_dir: Path, cluster_vars_path: Path) -> set[Path]:
 
 
 def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list[str]:
-    """Each listed feature's sealed files and what its secrets hook says it lacks; a file that isn't sealed, or that nothing reads, fails."""
+    """Each listed feature's sealed files and what its secrets hook says it lacks; a file that isn't sealed fails, and one nothing reads gets a WARN."""
     name = env_dir.name
     secrets = env_dir / "secrets"
     errors = [
@@ -347,10 +348,10 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
             errors.extend(lacks(env_dir))
     if errors or not secrets.is_dir():
         return errors
+    # A file only a stale flux/ leaves unread fails the render check.
     read = {path.resolve() for path in sealed_readers(env_dir, cluster_path)}
-    return [
-        f"{name}: {_rel(path, repo_root)} is sealed but nothing reads it: no rendered Kustomization lists it; run jarvis render"
-        f" --env {name}, then delete it if it is still unread, or enable what uses it"
-        for path in sorted(secrets.rglob("*.sops.yaml"))
-        if path.resolve() not in read
-    ]
+    for path in sorted(secrets.rglob("*.sops.yaml")):
+        if path.resolve() not in read:
+            warn(f"{_rel(path, repo_root)}: nothing reads it, as no rendered Kustomization lists it; run jarvis render --env {name},"
+                 " then delete it if nothing reads it still, or turn on what uses it", "env-schema")
+    return []

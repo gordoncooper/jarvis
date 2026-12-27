@@ -188,14 +188,15 @@ def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) 
 
 
 @pytest.mark.parametrize("which", [pytest.param(0, id="rule-has-the-new-key"), pytest.param(1, id="rule-has-the-old-key")])
-def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path, capsys, which: int) -> None:
-    """Mid-rotation, node prep refuses a key file with two identities when one is a recipient, or doesn't name it."""
+def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path, which: int) -> None:
+    """Mid-rotation, node prep refuses a key file with two identities when one is a recipient, or takes one with neither."""
     assert mint.main(["--env", ENV, "--rotate", "age"]) == 0
     held = age.public_keys(instance / ".age" / "keys.txt")
     recipients.set_rule(instance / ".sops.yaml", ENV, [held[which]])
-    capsys.readouterr()
     prep.check_age_key(instance, ENV)
-    assert capsys.readouterr().out == f"Age public key: {held[which]}\n"
+    recipients.set_rule(instance / ".sops.yaml", ENV, [age.new_key_in_memory()[1]])
+    with pytest.raises(prep.PrepError, match="is not one of"):
+        prep.check_age_key(instance, ENV)
 
 
 def test_a_lost_working_key_is_replaced_from_the_recovery_key(instance: Path, tmp_path: Path, capsys) -> None:

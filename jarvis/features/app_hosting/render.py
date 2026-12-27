@@ -33,7 +33,6 @@ from jarvis.features.app_hosting.values import (
     substitutes,
     wiring_name,
 )
-from jarvis.schema.env import resolve_cluster_vars
 
 # The render, under envs/<env>/flux/, which the env's flux/kustomization.yaml lists.
 GENERATED_REL = "generated/apps.yaml"
@@ -183,15 +182,14 @@ def rendered(env_dir: Path, cluster_vars: dict[str, Any]) -> features.Rendered:
     namespaces = backups.registered(env_dir, data)
     entries = tuple(backups.registration_entry(namespace) for namespace in namespaces)
     files = backups.registration_files(namespaces)
-    resolved = resolve_cluster_vars(cluster_vars)
     if app_names(data):
         settings = features.settings(env_dir, "app-hosting")[0]
         apps_root = checkout.apps_repo_root(env_dir)
         specs = {app: app_spec(apps_root, app) for app in app_names(data)}
         allows = {app: backups.allow(f"app-{app}") for app in app_names(data) if f"app-{app}" in namespaces}
-        files.update(render(env_dir.name, data, resolved, settings, specs, allows, providers(env_dir, data, specs, resolved),
+        files.update(render(env_dir.name, data, cluster_vars, settings, specs, allows, providers(env_dir, data, specs, cluster_vars),
                             checkout.pinned_commits(env_dir), {app: sealed_files(env_dir, app) for app in app_names(data)}))
-    network = features.service_range(resolved)
+    network = features.service_range(cluster_vars)
     dns = {"cluster_dns_ip": str(network.network_address + CLUSTER_DNS_HOST)} if network else {}
     return features.Rendered(files=files, root=(GENERATED_REL,) if app_names(data) else (), platform=entries, features=entries,
                              substitute=dns)

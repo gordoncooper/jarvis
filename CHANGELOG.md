@@ -7,6 +7,39 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Changed
+
+- **An env sets only what it alone can say:** `values/cluster-vars.yaml` needs seven keys, which `jarvis init` writes,
+  and every other takes core's default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
+- **`k3s_kubelet_eviction_hard`** no longer names `memory.available` by default: `node_memory_reserve_percent` sets it.
+  Dropping an env's old line restarts k3s once.
+- **Time is Ubuntu's:** core writes no `chrony.conf` and sets no time zone, and `jarvis up` warns of a node whose clock
+  isn't synced. Core's schedules run in UTC.
+- **`jarvis validate`** takes your own rules in `.sops.yaml`, below the envs', and Ansible's `ansible_*` settings on a host
+  in `inventory/hosts.yml`, but no password. A sealed file nothing reads is a `WARN`.
+- **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock (an unsynced one is a `WARN`),
+  writes nothing to the env, and prefers your `id_ed25519` key to `id_rsa`.
+
+### Removed
+
+- `time_zone`, `ntp_pools` and `chrony_nts` in `values/cluster-vars.yaml`, `--time-zone` of `jarvis init` and
+  `jarvis env add`, and `jarvis site`'s tag `time`.
+
+### Fixed
+
+- **`restic-check`** passes on a new env before its first etcd copy.
+
+### Upgrading
+
+In the commit that moves the pin, in `values/cluster-vars.yaml`:
+
+1. If `time_zone` isn't UTC, rewrite `backup_schedule` and `backup_check_schedule` in UTC. The off-host copy's 04:00 is
+   now UTC too.
+2. Delete `time_zone`, `ntp_pools` and `chrony_nts`: `jarvis validate` refuses them.
+
+For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
+the `chrony.conf` core wrote; both are now yours.
+
 ## v0.14.2
 
 ### Fixed

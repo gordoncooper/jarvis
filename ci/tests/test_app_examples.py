@@ -12,6 +12,7 @@ from jarvis.features.app_hosting import problems as _problems
 from jarvis.features.app_hosting import render as _render
 from jarvis.features.app_hosting import values as _apps
 from jarvis.features.app_hosting.app_file import chart_objects, check_folder
+from jarvis.schema.env import read_cluster_vars
 from support import (
     FILE_FAILS,
     PASS,
@@ -41,8 +42,7 @@ def _env(tmp_path: Path) -> tuple[Path, Path, dict]:
     values: dict[str, dict] = {app: {"version": sample.example_pins()[app]} for app in APPS}
     values["lan-demo"]["grants"] = ["lan-port http 18080"]
     _write(env_dir, values)
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
-    (env_dir / "flux" / _render.GENERATED_REL).write_text(_render.rendered(env_dir, cluster_vars).files[_render.GENERATED_REL], encoding="utf-8")
+    (env_dir / "flux" / _render.GENERATED_REL).write_text(_render.rendered(env_dir, read_cluster_vars(env_dir)).files[_render.GENERATED_REL], encoding="utf-8")
     return instance, env_dir, values
 
 
@@ -77,7 +77,7 @@ def test_committed_env_00_render_wires_the_examples_and_passes_env_schema() -> N
     docs = yaml.safe_load_all((env_dir / "flux" / _render.GENERATED_REL).read_text(encoding="utf-8"))
     subs = {d["spec"]["postBuild"]["substitute"]["app_name"]: d["spec"]["postBuild"]["substitute"] for d in docs if d and d["kind"] == "Kustomization"}
     assert list(subs) == APPS
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    cluster_vars = read_cluster_vars(env_dir)
     assert _problems.apps_problems(env_dir, cluster_vars) == []
 
 
@@ -106,7 +106,7 @@ def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> Non
     _instance, env_dir, values = _env(tmp_path)
     values["lan-demo"]["values"] = {"defaultPodOptions": {"hostNetwork": True}}
     _write(env_dir, values)
-    cluster_vars = yaml.safe_load((env_dir / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
+    cluster_vars = read_cluster_vars(env_dir)
     problems = _problems.apps_problems(env_dir, cluster_vars)
     where = f"envs/env-00/{_apps.APPS_VALUES}: lan-demo {values['lan-demo']['version']}: lan-demo chart {_chart('lan-demo')['version']}"
     assert problems == [f"{where}: app-file: app-lan-demo/Deployment/lan-demo: grant: host network and host ports need the app file's risky.hostNetwork"]

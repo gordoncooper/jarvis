@@ -82,13 +82,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      # What docs/nodes.md asks of a node. A runner's clock may still be syncing, and node prep would then ask one
-      # question more than the answers below hold.
+      # What docs/nodes.md asks of a node.
       - name: Make this runner the node
         run: |
           set -euo pipefail
-          timeout 120 bash -c 'until [[ "$(timedatectl show -p NTPSynchronized --value)" == yes ]]; do sleep 2; done' \
-            || { timedatectl || true; echo "::error::the runner's clock did not sync within 2 minutes"; exit 1; }
           sudo apt-get install -y -qq openssh-server >/dev/null
           sudo systemctl start ssh
           install -d -m 700 ~/.ssh
@@ -146,9 +143,8 @@ jobs:
           NODE=node1.home.lan
           LOGIN=$(id -un)
           EOF
-          # node prep's questions, in the doc's order: keep the Ansible user, add the host key,
-          # keep the hostname, leave SSH password login as it is.
-          printf '\ny\n\nn\n' > answers
+          # node prep's questions: keep the Ansible user, add the host key.
+          printf '\ny\n' > answers
           python3 "${GITHUB_WORKSPACE}/ci/quickstart/script" --vars choices.sh > quickstart.sh
           QUICKSTART_ANSWERS="${PWD}/answers" bash quickstart.sh
 
@@ -226,7 +222,8 @@ jobs:
           set -euo pipefail
           export PATH="${HOME}/.local/bin:${PATH}"
           kubectl() { mise -C "${HOME}/.cache/jarvis/core/${VERSION}-$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" exec -- kubectl "$@"; }
-          dir="$(sed -n 's/^backup_path:[[:space:]]*//p' envs/home/values/cluster-vars.yaml)/etcd-snapshots"
+          # The render holds core's default, which the env's own values leave out.
+          dir="$(sed -n 's/^  backup_path: //p' envs/home/flux/generated/cluster-vars-configmap.yaml)/etcd-snapshots"
           kubectl -n default create configmap quickstart-before-snapshot
           sudo /usr/local/bin/k3s etcd-snapshot save --name quickstart --etcd-snapshot-dir "${dir}"
           kubectl -n default create configmap quickstart-after-snapshot
