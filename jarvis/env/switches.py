@@ -163,7 +163,7 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: {core_interval}
-  url: {core_url}
+{core_timeout}  url: {core_url}
   ref:
     name: {core_ref}
 {core_commit}---
@@ -198,7 +198,7 @@ _DEPLOY_KEY_REF = "  secretRef:\n    name: flux-deploy-key\n"
 
 
 # Flux checks out a commit over the tag's name. A commit doesn't move, and Flux clones every branch whole to find one,
-# so that source reads it hourly, not each minute; a move changes its spec, which Flux reads at once.
+# so that source reads it once a day, with 10 minutes to do it; a move changes its spec, which Flux reads at once.
 _CORE_PINNED = """
 # The tag's commit as the render's core holds it: a moved tag reaches the cluster only once a render pins its commit."""
 
@@ -219,7 +219,8 @@ def sync(cluster_vars: dict[str, Any], env: str) -> str:
         core_url=cluster_vars.get("core_git_repo_url") or "",
         core_ref=core_ref,
         core_note=_CORE_PINNED if commit else "",
-        core_interval="1h" if commit else "1m",
+        core_interval="24h" if commit else "1m",
+        core_timeout="  timeout: 10m\n" if commit else "",
         core_commit=f"    commit: {commit}\n" if commit else "",
         secret_ref=_DEPLOY_KEY_REF if root_url.startswith("ssh://") else "",
         env=env,

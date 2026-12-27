@@ -265,6 +265,17 @@ done
 kubectl -n platform-backups create job etcd-snapshots-e2e --from=cronjob/etcd-snapshots
 kubectl -n platform-backups wait --for=condition=complete job/etcd-snapshots-e2e --timeout=10m \
   || { kubectl -n platform-backups logs job/etcd-snapshots-e2e --all-containers --tail 50 || true; exit 1; }
+# A run killed while it holds prune's lock, which check takes too: at 1 KiB/s it can't end first. The job's own script, next
+# in that pod as after an OOM kill, clears the lock; one that only waited for it would still be waiting at the timeout.
+# shellcheck disable=SC2016  # the pod's shell expands it
+killed='restic --limit-download=1 check --read-data >/dev/null & pid=$!
+  until [ -n "$(restic --no-lock list locks)" ]; do kill -0 "$pid" || exit 1; sleep 1; done
+  kill -9 "$pid"; wait "$pid"; [ -n "$(restic --no-lock list locks)" ]'
+kubectl -n platform-backups create job etcd-snapshots-killed --from=cronjob/etcd-snapshots --dry-run=client -o json \
+  | jq --arg killed "${killed}" '.spec.template.spec |= (.initContainers = [.containers[0] | .name = "killed" | .command[-1] = $killed])' \
+  | kubectl apply -f -
+kubectl -n platform-backups wait --for=condition=complete job/etcd-snapshots-killed --timeout=3m \
+  || { kubectl -n platform-backups logs job/etcd-snapshots-killed --all-containers --tail 50 || true; fail "a killed run's lock stops the next etcd copy"; }
 kubectl -n platform-backups patch cronjob etcd-snapshots --type merge -p '{"spec":{"suspend":false}}'
 }
 

@@ -362,7 +362,7 @@ def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("entry", ["model", "model-big"])
 def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -> None:
-    """A copy's App keeps its folder's name, something else is renamed, a copy reads another folder, a source follows its tag past the rendered commit, or an app gets an empty nameSuffix, which Flux refuses."""
+    """A copy's App keeps its folder's name, something else is renamed, a copy reads another folder, a source follows its tag past the rendered commit or clones the apps repository every hour, or an app gets an empty nameSuffix, which Flux refuses."""
     from jarvis.checks import flux_build
     from support import _kustomize_build
 
@@ -374,9 +374,9 @@ def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -
     built = yaml.safe_load_all(_kustomize_build(f"envs/env-00/flux/apps/{entry}", root=tmp_path))
     wiring = flux_envsubst([doc for doc in built if doc["kind"] in ("GitRepository", "Kustomization")],
                            {**_apps.substitutes(data, entry, {"repository": "https://example.invalid/apps"}, "c0ffee"), "dns_suffix": "x"})
-    pinned = {"name": "refs/tags/model/v0.1.0", "commit": "c0ffee"}
-    assert {doc["metadata"]["name"]: doc["spec"]["ref"] for doc in wiring if doc["kind"] == "GitRepository"} == {
-        f"app-{entry}": pinned, f"app-{entry}-file": pinned}
+    pinned = ({"name": "refs/tags/model/v0.1.0", "commit": "c0ffee"}, "24h", "10m")
+    assert {doc["metadata"]["name"]: tuple(doc["spec"].get(key) for key in ("ref", "interval", "timeout"))
+            for doc in wiring if doc["kind"] == "GitRepository"} == {f"app-{entry}": pinned, f"app-{entry}-file": pinned}
     source, kustomization = (next(doc for doc in wiring if doc["kind"] == kind and doc["metadata"]["name"].endswith("-file"))
                              for kind in ("GitRepository", "Kustomization"))
     assert source["spec"]["ignore"].split()[-1] == "!/model/app.yaml"

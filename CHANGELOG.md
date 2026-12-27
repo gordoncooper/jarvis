@@ -40,6 +40,22 @@ In the commit that moves the pin, in `values/cluster-vars.yaml`:
 For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
 the `chrony.conf` core wrote; both are now yours.
 
+## v0.14.2
+
+### Fixed
+
+- **The hourly etcd copy** may use 1 GiB of memory, as the other restic jobs do. At 256 MiB, a run could be killed partway
+  through a prune, and the lock it left failed every run after it with `repository is already locked` until someone ran
+  `restic unlock`. A run now clears a killed one's lock itself, once it's 30 minutes old at the latest.
+- **Flux's sources at a pinned commit,** two for each hosted app and core's own, are cloned once a day, not every hour, and
+  may take 10 minutes, not one. With many apps, the hourly clones could pile up until every fetch, the env repository's
+  included, timed out for hours.
+
+### Upgrading
+
+No steps beyond the pin and its render, and an installed `v0.14.0` CLI needs no reinstall. As the move lands, Flux clones
+each app's sources once more. An etcd copy that fails on a lock mends itself at its next run.
+
 ## v0.14.1
 
 ### Added

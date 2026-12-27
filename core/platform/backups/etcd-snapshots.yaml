@@ -1,4 +1,3 @@
-# Reads the k3s snapshot directory. The k3s config is unchanged.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -39,12 +38,13 @@ spec:
             - name: restic
               image: restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
               imagePullPolicy: IfNotPresent
+              # restic holds the index and the packs it works on in memory, more of them with more CPUs.
               resources:
                 requests:
                   cpu: 100m
-                  memory: 128Mi
-                limits:
                   memory: 256Mi
+                limits:
+                  memory: 1Gi
               # Snapshot files are mode 0600, owned by root.
               securityContext:
                 runAsUser: 0
@@ -75,7 +75,8 @@ spec:
                 - name: RESTIC_HOST
                   value: etcd-snapshots
               # cat config exits 10 for a missing repository; --no-lock, since a config never changes.
-              # Runs at once wait on each other's lock (--retry-lock); two first runs race on init (CONTRACT.md, Limits).
+              # unlock removes a killed run's lock: one whose process is gone from this pod, or not refreshed for 30 minutes.
+              # Runs at once wait on each other's (--retry-lock); two first runs race on init (CONTRACT.md, Limits).
               command:
                 - /bin/sh
                 - -c
@@ -88,6 +89,7 @@ spec:
                   elif [ "$status" -ne 0 ]; then
                     exit "$status"
                   fi
+                  restic unlock
                   restic --retry-lock=10m backup --skip-if-unchanged /snapshots
                   restic --retry-lock=10m forget --prune \
                     --keep-daily=${backup_retention_daily} \

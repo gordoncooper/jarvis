@@ -15,7 +15,7 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | CRDs `volumesnapshots`, `volumesnapshotclasses`, `volumesnapshotcontents` (`snapshot.storage.k8s.io`) | external-snapshotter's, at the release VolSync imports, for whichever driver the env brings. No snapshot controller, driver or class. |
 | PVC annotation `backup: none` | Never enrolled. |
 | PVC annotation `backup: paused`, ConfigMap `kube-system/backup-rebuild-hold` | Either one sets `spec.paused` on the source. `site.yml` creates the hold only on a new cluster (no `flux-system/flux-system` GitRepository) whose backup host already has `ns-*/pvc-*` repositories; `data.repos` lists them. |
-| CronJob `etcd-snapshots` | Hourly (`15 * * * *`) on the control-plane node: `restic backup --skip-if-unchanged` of `backup_path/etcd-snapshots` (read-only) into `host-etcd-snapshots`, then `forget --prune` with `backup_retention_*`. Host name `etcd-snapshots`. |
+| CronJob `etcd-snapshots` | Hourly (`15 * * * *`) on the control-plane node: `restic unlock`, which clears only a killed run's lock, `restic backup --skip-if-unchanged` of `backup_path/etcd-snapshots` (read-only) into `host-etcd-snapshots`, then `forget --prune` with `backup_retention_*`. Host name `etcd-snapshots`. |
 | CronJob `restic-check` | On `backup_check_schedule` (UTC) on the backup node: `restic check --no-lock --read-data-subset=<n>/12` on every repository, read-only, printing `PASS` or `FAIL` for each; one matching `OWN_PASSWORD_REPOSITORIES` (empty in core, set by a feature's Component) with its own password, from `/credentials/<namespace>/`. |
 
 ## Expects
