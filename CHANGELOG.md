@@ -7,6 +7,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.14.2
+
 ### Fixed
 
 - **The hourly etcd copy** may use 1 GiB of memory, as the other restic jobs do. At 256 MiB, a run could be killed partway
