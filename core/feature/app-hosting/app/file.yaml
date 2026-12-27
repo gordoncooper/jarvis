@@ -9,8 +9,10 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  # The tag's commit as render read it: a moved tag reaches the cluster only through a render.
-  interval: 1h
+  # The tag's commit as render read it: a moved tag reaches the cluster only through a render, which Flux applies at once.
+  # To find a commit Flux clones the whole repository, several apps' at once: daily, with 10 minutes for a slow link.
+  interval: 24h
+  timeout: 10m
   url: ${apps_git_repo_url}
   ref:
     name: ${app_ref}
