@@ -250,7 +250,7 @@ def test_a_sealed_app_credential_registers_on_the_apps_server(tmp_path: Path) ->
 )
 def test_a_tag_pin_renders_the_commit_the_tag_names_in_its_core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: str, moved_on: bool,
                                                                pinned: bool) -> None:  # fmt: skip
-    """A tag pin's core source pins no commit, or HEAD's, so a moved tag reaches the cluster unrendered, a --core run off the tag fails its render check, or a branch's tip or a missing tag is pinned."""
+    """A tag pin's core source pins no commit, or HEAD's, so a moved tag reaches the cluster unrendered, a --core run off the tag fails its render check, or a branch's tip or a missing tag is pinned; or a pinned one, a whole clone, is read as often as a branch's."""
     core = tmp_path / "core"
     core.mkdir()
     for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "one"), ("tag", "-a", "v1.0.0", "-m", "v1.0.0")):
@@ -262,4 +262,5 @@ def test_a_tag_pin_renders_the_commit_the_tag_names_in_its_core(tmp_path: Path, 
                     "core_git_repo_url": "https://example.com/owner/core", "core_git_ref": ref}  # fmt: skip
     source = next(doc for doc in yaml.safe_load_all(_switches.sync(cluster_vars, "env-x")) if doc["metadata"]["name"] == "core")
     commit = {"commit": git(core, "rev-parse", "v1.0.0^{commit}")} if pinned else {}
-    assert source["spec"] == {"interval": "1h" if pinned else "1m", "url": "https://example.com/owner/core", "ref": {"name": ref, **commit}}
+    pace = {"interval": "24h", "timeout": "10m"} if pinned else {"interval": "1m"}
+    assert source["spec"] == {**pace, "url": "https://example.com/owner/core", "ref": {"name": ref, **commit}}
