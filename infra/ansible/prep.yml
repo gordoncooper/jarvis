@@ -60,10 +60,10 @@
       when: ansible_facts.default_ipv4.address is defined
       ansible.builtin.debug:
         msg: >-
-          Primary address {{ ansible_facts.default_ipv4.address }}/{{ ansible_facts.default_ipv4.prefix }}
-          on {{ ansible_facts.default_ipv4.interface }}
-          {{ 'came from DHCP. Warning: this address must stay stable (for example, a router DHCP reservation).'
-             ' k3s breaks when the address changes.' if 'proto dhcp' in prep_route.stdout else 'is static.' }}
+          {{ 'WARN primary' if 'proto dhcp' in prep_route.stdout else 'Primary' }} address
+          {{ ansible_facts.default_ipv4.address }}/{{ ansible_facts.default_ipv4.prefix }} on {{ ansible_facts.default_ipv4.interface }}
+          {{ 'came from DHCP and must stay stable (for example, a router DHCP reservation): k3s breaks when it changes.'
+             if 'proto dhcp' in prep_route.stdout else 'is static.' }}
 
     - name: Warn of a node with no primary address
       when: ansible_facts.default_ipv4.address is not defined

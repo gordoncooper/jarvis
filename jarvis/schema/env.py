@@ -136,10 +136,12 @@ def _sops_problems(root: Path, checked: list[str]) -> list[str]:
         errors.extend(f".sops.yaml: the rule for envs/{name}/secrets/ encrypts to {key[:16]}..., not an X25519 age public"
                       f" key (age1...), the kind core reads; {_age.KIND}"
                       for key in _age.recipients(path, name) if not _age.PUBLIC_KEY.fullmatch(key))
-        first = _age.sealing_rule(rules, f"envs/{name}/secrets/{_BOOTSTRAP_SEALED[0]}.sops.yaml")
-        if first and not _age.is_rule_for(first, name):
-            errors.append(f".sops.yaml: creation rule {first.get('path_regex', '')!r} comes before the one for envs/{name}/secrets/ and takes"
-                          " its files, since sops seals by the first that matches; move it below")
+        for file in _recipients.sealed_files(root / "envs" / name):
+            first = _age.sealing_rule(rules, rel := _rel(file, root))
+            if first and not _age.is_rule_for(first, name):
+                errors.append(f".sops.yaml: creation rule {first.get('path_regex', '')!r} comes before the one for envs/{name}/secrets/ and takes"
+                              f" {rel}, since sops seals by the first that matches; move it below")
+                break
     return errors
 
 
@@ -350,5 +352,6 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
     read = {path.resolve() for path in sealed_readers(env_dir, cluster_path)}
     for path in sorted(secrets.rglob("*.sops.yaml")):
         if path.resolve() not in read:
-            warn(f"{_rel(path, repo_root)}: nothing reads it, as no rendered Kustomization lists it; delete it, or turn on what uses it", "env-schema")
+            warn(f"{_rel(path, repo_root)}: nothing reads it, as no rendered Kustomization lists it; run jarvis render --env {name},"
+                 " then delete it if nothing reads it still, or turn on what uses it", "env-schema")
     return []

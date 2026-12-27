@@ -30,7 +30,7 @@ An env's cluster values: values/cluster-vars.yaml. A key the env leaves out take
 | `k3s_sha256` | no; yes with k3s_version | string |  | SHA-256 of that release's amd64 k3s binary, checked on install. |
 | `k3s_version` | no; yes with k3s_sha256 | string |  | A k3s release in place of core's (v&lt;major&gt;.&lt;minor&gt;.&lt;patch&gt;+k3s&lt;n&gt;). Set with k3s_sha256, or neither. |
 | `local_path_data` | no | string | `/var/lib/jarvis/local-path` | Where the k3s local-path provisioner keeps volumes: an absolute path. |
-| `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible). |
+| `node_memory_reserve_percent` | no | integer | `10` | The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written, which by default names no memory threshold. Host-only (Ansible). |
 | `pod_cidr` | no | string | `10.42.0.0/16` | The pod network. Set it before the env's first jarvis up: a running cluster keeps its own. |
 | `service_cidr` | no | string | `10.43.0.0/16` | The service network. Set it before the env's first jarvis up: a running cluster keeps its own. |
 | `ssh_user` | no | string | `ubuntu` | The user Ansible logs in to the nodes as; tasks run as root through sudo. jarvis init writes the one it is given or asked for. A host's own ssh_user overrides it. |
@@ -45,7 +45,7 @@ What an env turns on, by name only. jarvis validate also checks each feature nam
 
 ## `inventory/hosts.yml: each host under all.hosts`
 
-An env's hosts and their roles. jarvis validate also checks one control_plane and one backup host, and at least one edge host. A host also takes Ansible's own ansible_* settings, such as ansible_port, but no password. jarvis node prep logs in as ~/.ssh/config says, whatever they are.
+An env's hosts and their roles. jarvis validate also checks one control_plane and one backup host, and at least one edge host. A host also takes Ansible's own ansible_* settings, such as ansible_port, but no password. jarvis node prep reads none of them, and needs the node's SSH on port 22.
 
 | Key | Required | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |

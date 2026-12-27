@@ -16,6 +16,7 @@ import pytest
 from ansible_role_proof import fake_tool
 from conftest import require_cli
 
+from jarvis.env import runtime
 from support import REPO_ROOT, RUN_MODULE, sample_root
 
 
@@ -162,22 +163,17 @@ def test_the_proof_wants_the_control_planes_name_on_an_agent_alone(node: Path, c
     assert named == ([] if server is None else [f"{'PASS' if passes else 'FAIL'}  cp-1.example resolves on the node, and not to itself"])
 
 
-def test_unsynced_clock_prompt_defaults_to_no(monkeypatch: pytest.MonkeyPatch) -> None:
-    module = _load()
-    prompts: list[tuple[str, bool]] = []
-
-    def fake_batch(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess([], 0, "no\n", "")
-
-    def fake_confirm(question: str, default_yes: bool = False) -> bool:
-        prompts.append((question, default_yes))
-        return False
-
-    monkeypatch.setattr(module, "batch_ssh", fake_batch)
-    monkeypatch.setattr(module, "confirm", fake_confirm)
-    with pytest.raises(module.PrepError, match="clock is not synced"):
-        module.check_clock("user", "host.example")
-    assert prompts == [("Continue with the clock unsynced?", False)]
+@pytest.mark.parametrize(
+    ("clock", "warns"),
+    [pytest.param("echo yes", False, id="synced"), pytest.param("echo no", True, id="unsynced"), pytest.param("exit 1", True, id="unread")],
+)
+def test_prep_warns_of_an_unsynced_clock_and_goes_on(node: Path, capsys, clock: str, warns: bool) -> None:
+    """prep asks about a clock that isn't synced or can't be read, stops for it or says nothing, or warns of a synced one."""
+    fake_tool(node, "timedatectl", f"#!/bin/sh\n{clock}\n")
+    runtime.warn.cache_clear()
+    _load().check_clock("ops", "node1.example")
+    assert capsys.readouterr() == ("", "WARN node prep: node1.example's clock isn't synced, and certificates, tokens and backups go by it: timedatectl"
+                                       " on the node says whether a time service runs there\n" if warns else "")
 
 
 def test_a_question_asked_with_no_terminal_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -376,8 +372,7 @@ def test_prep_asks_for_the_user_and_the_host_key_alone_and_writes_nothing_to_the
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, host: str, recorded: str | None, per_host: str | None, keys: list[str],
     user: str, key: str
 ) -> None:
-    """prep asks another question (the node's name, its SSH logins), runs another command on the node, changes the env, readies
-    another user than the env names, gives id_rsa where there is an ed25519 key, or checks the wrong node for the control plane's name."""
+    """prep asks or does more on the node than site needs, writes to the env, or readies another user, key or control plane than the env and ssh name."""
     module = _load()
     _ssh_user_env(tmp_path / "lab", recorded, per_host)
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
@@ -414,21 +409,20 @@ def test_prep_asks_for_the_user_and_the_host_key_alone_and_writes_nothing_to_the
 @pytest.mark.parametrize(
     ("recorded", "per_host", "refusal"),
     [
-        pytest.param("ops", None, "ssh_user is already ops; set ssh_user on that host in inventory/hosts.yml", id="recorded"),
-        pytest.param(None, None, "ssh_user is already ubuntu; set ssh_user on that host in inventory/hosts.yml", id="schema-default"),
-        pytest.param("ops", "alice", "ssh_user is already alice; change ssh_user on that host in inventory/hosts.yml", id="per-host"),
+        pytest.param("ops", None, "ssh_user is ops; for another, set ssh_user on that host in inventory/hosts.yml", id="recorded"),
+        pytest.param(None, None, "ssh_user is ubuntu; for another, set ssh_user on that host in inventory/hosts.yml", id="schema-default"),
+        pytest.param("ops", "alice", "ssh_user is alice; for another, change ssh_user on that host in inventory/hosts.yml", id="per-host"),
     ],
 )
 def test_run_refuses_a_different_ansible_user_before_any_host_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: str | None, per_host: str | None, refusal: str
 ) -> None:
-    """prep takes another Ansible user than the env's, or refuses it after a host step or without saying where to set it."""
+    """A no to the env's Ansible user is asked more, or stops prep after a host step or without saying where to set another."""
     module = _load()
     _ssh_user_env(tmp_path, recorded, per_host)
     host_calls = _block_host_calls(module, monkeypatch)
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(module, "confirm", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(module, "prompt", lambda *_args, **_kwargs: "other")
+    monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
 
     with pytest.raises(module.PrepError) as raised:
         module.run(["--env", "env-new", "wk-1", "--login-user", "other"])

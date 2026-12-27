@@ -29,7 +29,7 @@ In a role: a `#` comment in a host template reaches the node, so rewording it re
 
 ## prep.yml
 
-`jarvis node prep` records the node's host keys and Ansible user, asking first, and gives the login user your public key. Then `prep.yml` runs as that user: `python3`, the Ansible user with your key and passwordless sudo, and a warning when DHCP set the address. prep leaves the node's own name and SSH settings alone, and writes nothing to the env.
+`jarvis node prep` confirms the Ansible user, records the node's host keys once you accept them, and gives the login user your public key. Then `prep.yml` runs as that user: `python3`, the Ansible user with your key and passwordless sudo, and a warning when DHCP set the address. prep leaves the node's own name and SSH settings alone, and writes nothing to the env.
 
 ## Patching and reboots
 

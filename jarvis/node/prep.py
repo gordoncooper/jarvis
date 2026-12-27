@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.env.runtime import instance_root
+from jarvis.env.runtime import instance_root, warn
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, read_cluster_vars, validate_one_env
 from jarvis.secrets import age as _age
@@ -249,15 +249,11 @@ def _hosts(repo: Path, env: str) -> dict:
 
 
 def settle_ansible_user(repo: Path, env: str, host: str) -> str:
-    """The Ansible user the env names for host, once the operator agrees; another is refused before any host step."""
+    """The Ansible user the env names for host, once the operator agrees; a no stops prep before any host step."""
     own = (_hosts(repo, env).get(host) or {}).get("ssh_user")
     recorded = own or read_cluster_vars(repo / "envs" / env)["ssh_user"]
-    if confirm(f"Use {recorded} as the Ansible user?", default_yes=True):
-        return recorded
-    user = prompt("New user name")
-    require_token(user, "user")
-    if user != recorded:
-        raise PrepError(f"ssh_user is already {recorded}; {'change' if own else 'set'} ssh_user on that host in inventory/hosts.yml")
+    if not confirm(f"Use {recorded} as the Ansible user?", default_yes=True):
+        raise PrepError(f"ssh_user is {recorded}; for another, {'change' if own else 'set'} ssh_user on that host in inventory/hosts.yml")
     return recorded
 
 
@@ -302,14 +298,9 @@ def proof(user: str, host: str, server: str | None) -> None:
 
 
 def check_clock(user: str, host: str) -> None:
-    result = batch_ssh(user, host, "timedatectl show -p NTPSynchronized --value")
-    if result.returncode != 0:
-        raise PrepError(result.stderr.strip() or "could not read whether the clock is synced")
-    if result.stdout.strip() == "yes":
-        return
-    print("Warning: the clock is not synced. k3s and SOPS need a correct clock.")
-    if not confirm("Continue with the clock unsynced?"):
-        raise PrepError("stopped because the clock is not synced")
+    if batch_ssh(user, host, "timedatectl show -p NTPSynchronized --value").stdout.strip() != "yes":
+        warn(f"{host}'s clock isn't synced, and certificates, tokens and backups go by it: timedatectl on the node says whether a time"
+             " service runs there", "node prep")
 
 
 def require_inventory_host(repo: Path, env: str, host: str) -> None:

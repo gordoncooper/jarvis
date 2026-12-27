@@ -123,7 +123,7 @@ def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> N
 _ELSEWHERE = (f"envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: an app credential's Secret is in namespace platform-backups;"
               " delete the file and seal it again from a manifest that names platform-backups")
 _UNREAD = (f"WARN env-schema: envs/env-00/secrets/{APP}/{CREDENTIAL}.sops.yaml: nothing reads it, as no rendered Kustomization lists it;"
-           " delete it, or turn on what uses it\n")
+           " run jarvis render --env env-00, then delete it if nothing reads it still, or turn on what uses it\n")
 
 
 @pytest.mark.parametrize(

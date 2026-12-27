@@ -150,7 +150,7 @@
       "pattern": "^(/(?!\\.\\.?(/|$))[^/]+)+/?$"
     },
     "node_memory_reserve_percent": {
-      "description": "The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written. Host-only (Ansible).",
+      "description": "The share of every node's memory no pod is scheduled into (0 to 50): the kubelet's memory.available hard eviction threshold. Under it, pods over their requests are evicted first, by priority, before the kernel's OOM killer acts. 0 leaves eviction-hard as written, which by default names no memory threshold. Host-only (Ansible).",
       "default": 10,
       "type": "integer",
       "minimum": 0,

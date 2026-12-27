@@ -150,7 +150,7 @@ def _failed_attempts(kubectl: Kubectl, namespace: str, name: str, kubectl_line: 
 
 
 def _two_due(spec: dict, since: datetime, now: datetime) -> bool:
-    """Whether the schedule, in UTC as each of core's CronJobs reads it, had two runs due between since and now, the deadline VolSync gives a volume's sync."""
+    """Whether the schedule, read in UTC, had two runs due between since and now, the deadline VolSync gives a volume's sync."""
     try:
         runs = CronSim(str(spec.get("schedule")).replace("?", "*"), since)
         next(runs)

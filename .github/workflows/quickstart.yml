@@ -82,13 +82,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      # What docs/nodes.md asks of a node. A runner's clock may still be syncing, and node prep would then ask one
-      # question more than the answers below hold.
+      # What docs/nodes.md asks of a node.
       - name: Make this runner the node
         run: |
           set -euo pipefail
-          timeout 120 bash -c 'until [[ "$(timedatectl show -p NTPSynchronized --value)" == yes ]]; do sleep 2; done' \
-            || { timedatectl || true; echo "::error::the runner's clock did not sync within 2 minutes"; exit 1; }
           sudo apt-get install -y -qq openssh-server >/dev/null
           sudo systemctl start ssh
           install -d -m 700 ~/.ssh

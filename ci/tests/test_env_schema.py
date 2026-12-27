@@ -41,7 +41,8 @@ RULE = age.creation_rule("env-test", [FIXTURE_RECIPIENT])
 # Rules of an operator's own: one that matches every file, as one with no path_regex does, and one for files outside envs/.
 EVERY_FILE, NO_REGEX = {"path_regex": ".*", "age": FIXTURE_RECIPIENT}, {"age": FIXTURE_RECIPIENT}
 ELSEWHERE = {"path_regex": "^laptop/", "pgp": "0123456789ABCDEF"}
-TAKES = "comes before the one for envs/env-test/secrets/ and takes its files, since sops seals by the first that matches; move it below"
+TAKES = ("comes before the one for envs/env-test/secrets/ and takes envs/env-test/secrets/{}, since sops seals by the first that matches;"
+         " move it below")
 
 
 def _problems(root: Path, env: str | None = None) -> list[str]:
@@ -265,8 +266,8 @@ def test_a_sealed_file_nothing_reads_warns(tmp_path: Path, capsys: pytest.Captur
     runtime.warn.cache_clear()
     capsys.readouterr()
     assert _problems(tmp_path) == []
-    assert capsys.readouterr().err == (f"WARN env-schema: envs/env-test/{rel}: nothing reads it, as no rendered Kustomization lists it; delete it,"
-                                       " or turn on what uses it\n")
+    assert capsys.readouterr().err == (f"WARN env-schema: envs/env-test/{rel}: nothing reads it, as no rendered Kustomization lists it; run jarvis"
+                                       " render --env env-test, then delete it if nothing reads it still, or turn on what uses it\n")
 
 
 @pytest.mark.parametrize("rel", ["alerts-notify.yaml", "app-notes/token.yml", ".k3s-token.sops.yaml.swp"], ids=["unsealed", "in-a-folder", "an-editors"])
@@ -328,14 +329,23 @@ def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) 
                      id="two-rules"),
         pytest.param({"creation_rules": [{**RULE, "path_regex": "^envs/(env-test|env-x)/secrets/"}]},
                      "expected exactly one creation rule for envs/env-test/secrets/, found 0", id="rule-edited-by-hand"),
-        pytest.param({"creation_rules": [EVERY_FILE, RULE]}, f"creation rule '.*' {TAKES}", id="every-files-rule-first"),
-        pytest.param({"creation_rules": [NO_REGEX, RULE]}, f"creation rule '' {TAKES}", id="a-rule-with-no-regex-first"),
+        pytest.param({"creation_rules": [EVERY_FILE, RULE]}, f"creation rule '.*' {TAKES.format('app-notes/token.sops.yaml')}",
+                     id="every-files-rule-first"),
+        pytest.param({"creation_rules": [NO_REGEX, RULE]}, f"creation rule '' {TAKES.format('app-notes/token.sops.yaml')}",
+                     id="a-rule-with-no-regex-first"),
+        # sops looks for a match anywhere in the path.
+        pytest.param({"creation_rules": [{**EVERY_FILE, "path_regex": "\\.sops\\.yaml$"}, RULE]},
+                     f"creation rule '\\\\.sops\\\\.yaml$' {TAKES.format('app-notes/token.sops.yaml')}", id="a-rule-for-every-sealed-file-first"),
+        pytest.param({"creation_rules": [{**EVERY_FILE, "path_regex": "app-notes/"}, RULE]},
+                     f"creation rule 'app-notes/' {TAKES.format('app-notes/token.sops.yaml')}", id="a-rule-for-one-app-first"),
         pytest.param("{\n", "invalid YAML: " + yaml_error("{\n"), id="invalid-yaml"),
     ],
 )  # fmt: skip
 def test_sops_yaml_seals_each_envs_files_by_its_one_rule(tmp_path: Path, sops_yaml: dict | str, message: str) -> None:
     """A .sops.yaml with an env's rule missing, edited or twice, or another's above it that sops takes its files by, passes validate_env_tree or validate_one_env."""
-    _write_env(tmp_path)
+    app = _write_env(tmp_path) / "secrets" / "app-notes"
+    app.mkdir()
+    (app / "token.sops.yaml").write_text(SEALED_PLACEHOLDER, encoding="utf-8")
     text = sops_yaml if isinstance(sops_yaml, str) else yaml.safe_dump(sops_yaml, sort_keys=False)
     (tmp_path / ".sops.yaml").write_text(text, encoding="utf-8")
     assert _problems(tmp_path) == _problems(tmp_path, "env-test") == [f".sops.yaml: {message}"]
