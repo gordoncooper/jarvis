@@ -198,7 +198,7 @@ _DEPLOY_KEY_REF = "  secretRef:\n    name: flux-deploy-key\n"
 
 
 # Flux checks out a commit over the tag's name. A commit doesn't move, and Flux clones every branch whole to find one,
-# so that source reads it daily, not each minute, with time for a slow link; a move changes its spec, which Flux reads at once.
+# so that source reads it once a day, with 10 minutes to do it; a move changes its spec, which Flux reads at once.
 _CORE_PINNED = """
 # The tag's commit as the render's core holds it: a moved tag reaches the cluster only once a render pins its commit."""
 
