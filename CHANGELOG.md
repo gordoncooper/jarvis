@@ -48,6 +48,20 @@ In the commit that moves the pin, in `values/cluster-vars.yaml`:
 For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
 the `chrony.conf` core wrote; both are now yours.
 
+An app needs nothing: one at `v1alpha1` runs on through the move, its pods with the CPU limits they started with until they
+restart.
+
+Going back to v0.14.x takes one step more. Once its pin is back, Flux's `features` fails on the App CRD, which has no `v1`,
+until the CRD stores `v1alpha1` alone:
+
+```bash
+export KUBECONFIG=~/.kube/jarvis-<env>.yaml
+kubectl patch crd apps.hosting.jarvis.io --type=json -p '[{"op": "replace", "path": "/spec/versions/0/storage", "value": false},
+  {"op": "replace", "path": "/spec/versions/1/storage", "value": true}]'
+kubectl get apps.hosting.jarvis.io -A -o json | kubectl replace -f -
+kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1alpha1"]}}'
+```
+
 ## v0.14.2
 
 ### Fixed
