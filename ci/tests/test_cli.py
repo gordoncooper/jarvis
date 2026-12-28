@@ -170,12 +170,9 @@ _POINTER = "Its options are those of the core release an env pins: run jarvis {}
 _UP = """  up                     doctor, validate, secrets mint, node apply, wait for Flux, verify
 
 """ + _POINTER.format("up")
-_NODE_UPDATE = """  node update [--limit] [--check]
-                         OS updates and reboots, one node at a time, each verified
-"""
 
 
-def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path) -> None:
     """A usage error exits other than 2, or a form of help (jarvis --help, jarvis <command> --help, jarvis help <command>) needs an instance."""
     usage = f"{cli.__doc__}\n"
     assert "Exit codes" in usage
@@ -204,7 +201,8 @@ def test_help_outside_an_instance_is_the_commands_line_and_loads_nothing(tmp_pat
         said[name], pointer = capsys.readouterr().out.split("\n\n")
         assert pointer == _POINTER.format(name)
         assert said[name].startswith(f"  {name} ") and said[name] in listed
-    assert said["node update"] == _NODE_UPDATE.rstrip("\n")
+    assert said["node update"] == ("  node update [--limit] [--check]\n"
+                                   "                         OS updates and reboots, one node at a time, each verified")
     assert groups == {"secrets", "node", "app"}
     assert said["node"] == "\n".join(said[f"node {each}"] for each in ("prep", "apply", "update"))
 
