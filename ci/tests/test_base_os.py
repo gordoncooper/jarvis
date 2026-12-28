@@ -87,7 +87,7 @@ def test_app_dns_host_step_turns_the_stub_off_and_back_on(tmp_path: Path) -> Non
 
     def site(listed: bool) -> dict[str, int]:
         hosts = json.dumps({"jarvis_feature_hosts": [{"path": str(step), "listed": listed}]})
-        run = playbook(play_file, "-i", inventory, "-e", "ansible_connection=local", "-e", hosts, "--tags", "resolved", json=True)
+        run = playbook(play_file, "-i", inventory, "-e", "ansible_connection=local", "-e", hosts, "--tags", "feature-hosts", json=True)
         assert run.returncode == 0, run.output
         return changed(run)
 

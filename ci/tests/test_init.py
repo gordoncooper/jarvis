@@ -389,7 +389,7 @@ def test_the_wheel_builds_offline_and_holds_what_runs_outside_an_instance(tmp_pa
     zipfile.ZipFile(wheel).extractall(installed)
     for command in ("init", "env add", "app check"):
         shown = subprocess.run([sys.executable, "-m", "jarvis.cli.main", *command.split(), "--help"], cwd=tmp_path, capture_output=True,
-                               text=True, env={**os.environ, "PYTHONPATH": str(installed)})  # fmt: skip
+                               text=True, env={**os.environ, "PYTHONPATH": str(installed), "PYTHON_COLORS": "0"})  # fmt: skip
         assert (shown.returncode, shown.stderr) == (0, "") and shown.stdout.startswith(f"usage: jarvis {command} [-h]"), shown
     kit = {path.relative_to(REPO_ROOT).as_posix() for path in scaffold.KIT.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
     assert kit and kit <= names, sorted(kit - names)
