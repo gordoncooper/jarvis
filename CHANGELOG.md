@@ -24,8 +24,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   host, but no password. A sealed file nothing reads is a `WARN`.
 - **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock, writes nothing to the env, and
   prefers your `id_ed25519` key to `id_rsa`.
-- **`jarvis secrets` is a group,** and `jarvis site` is `jarvis node apply`, whose `--tags` promises `feature-hosts` and
-  `flux-operator` alone.
+- **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
 - **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
   an instance repository, `jarvis <command> --help` prints that command's line alone.
 
@@ -61,9 +60,9 @@ From then on, these commands have new names, which an older installed CLI runs t
 | `jarvis age-key-check` | `jarvis secrets check-key` |
 | `python -m jarvis.features.app_hosting.check` | `jarvis app check` |
 
-Reinstall the CLI for `jarvis app check` outside an instance repository. A repository with the agent kit copies its deny
-lists again (`agents/README.md`), as the old ones block `jarvis secrets encrypt`. Where App DNS is on, `jarvis up` restarts
-`systemd-resolved` once on each edge node.
+Reinstall the CLI for `jarvis app check` outside an instance repository. Once every env there has moved, a repository with
+the agent kit copies its files again (`agents/README.md`), `AGENTS.md` included: the old deny lists block
+`jarvis secrets encrypt`. Where App DNS is on, `jarvis up` restarts `systemd-resolved` once on each edge node.
 
 ## v0.14.2
 

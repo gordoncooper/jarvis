@@ -1,4 +1,4 @@
-"""jarvis secrets mint' mint (bootstrap): create-if-missing, the CA root and its name constraints, each Secret's shape, and its refusals."""
+"""jarvis secrets mint (bootstrap): create-if-missing, the CA root and its name constraints, each Secret's shape, and its refusals."""
 
 from __future__ import annotations
 

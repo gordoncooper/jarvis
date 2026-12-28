@@ -8,6 +8,7 @@ says there was one (core/feature/app-hosting/CONTRACT.md).
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from jarvis.cli.core import release
@@ -18,7 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis app check", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folders", metavar="folder", nargs="+", type=Path,
                         help="An app's folder, named after it: app.yaml, and deploy/ unless it runs a chart")  # fmt: skip
-    folders = [folder.absolute() for folder in parser.parse_args(argv).folders]
+    folders = [Path(os.path.abspath(folder)) for folder in parser.parse_args(argv).folders]
     # Here, since an installed jarvis, which holds no core trees to check against, prints this command's options too.
     from jarvis.features.app_hosting.app_file import check_folder
 
@@ -32,3 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         # As the API server does, the Kyverno CLI stops at each policy's first refusal of an object.
         print("app check: each policy reports its first refusal per object; fix it and run again for the next")
     return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

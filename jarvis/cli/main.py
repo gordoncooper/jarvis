@@ -42,8 +42,8 @@ Commands:
                          Delete what a hosted app the env no longer lists left in the cluster
 
 Each command's own options: jarvis <command> --help or jarvis help <command>, from inside the
-instance repo (they are those of the release the env pins). jarvis passes --env itself when the
-repo holds one env.
+instance repo (they are those of the release the env pins); init, env add and app check show
+theirs anywhere. jarvis passes --env itself when the repo holds one env.
 
 Exit codes: 0 ok, 1 a check failed, 2 usage error, 3 refused for safety (nothing changed),
 4 the environment is wrong (a missing tool, key or access), 130 stopped with Ctrl-C.
@@ -320,7 +320,11 @@ def _app_check(args: list[str], core: str | None, wants_help: bool) -> int:
         own = _core.own_release()
         if own is None:
             raise UsageError("jarvis app check cannot tell which core release it is; run it from inside an instance repo, or pass --core")
-        _core.hand_off(_core.checkout_tag(*own), argv)
+        try:
+            checkout = _core.checkout_tag(*own)
+        except _core.CoreError as unread:
+            checkout = _core.newest(own[1], unread)
+        _core.hand_off(checkout, argv)
     activate_toolchain(PRODUCT_ROOT)
     return COMMANDS["app check"].run(Path.cwd(), "", args)
 

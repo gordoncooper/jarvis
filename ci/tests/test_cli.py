@@ -201,6 +201,7 @@ def test_help_outside_an_instance_is_the_commands_line_and_loads_nothing(tmp_pat
         said[name], pointer = capsys.readouterr().out.split("\n\n")
         assert pointer == _POINTER.format(name)
         assert said[name].startswith(f"  {name} ") and said[name] in listed
+        assert (cli.main(["help", *name.split()]), capsys.readouterr().out) == (0, f"{said[name]}\n\n{pointer}")
     assert said["node update"] == ("  node update [--limit] [--check]\n"
                                    "                         OS updates and reboots, one node at a time, each verified")
     assert groups == {"secrets", "node", "app"}
@@ -1065,7 +1066,7 @@ def test_a_command_this_cli_does_not_know_is_the_pinned_releases_to_judge(tmp_pa
 
 
 def test_app_check_outside_an_instance_runs_at_the_installed_release(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed) -> None:
-    """Outside an instance, app check runs other than a cached checkout of the installed release, needs the network once it's cached, or guesses a release it can't tell."""
+    """Outside an instance, app check runs other than a cached checkout of the installed release, needs the network once it's cached, or guesses a release it can't tell; or init takes the cached one for a URL it can't read."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
     (tmp_path / "apps").mkdir()
@@ -1081,6 +1082,9 @@ def test_app_check_outside_an_instance_runs_at_the_installed_release(tmp_path: P
     said = capsys.readouterr()
     assert said.out == "" and said.err.startswith("WARN jarvis: core v1.0.0: cannot read refs/tags/v1.0.0 from")
     assert said.err.endswith(f"; core v1.0.0 runs from its cached checkout at {commit[:12]}\n")
+    # init pins the URL it's given, so a cached checkout doesn't stand in for one it can't read.
+    assert cli.main(["init", "--core-url", url, "--core-ref", "v1.0.0"]) == 4
+    assert capsys.readouterr().err.startswith("FAIL jarvis: core v1.0.0: cannot read refs/tags/v1.0.0 from")
     assert handed == [(tmp_path / "cache" / "jarvis" / "core" / f"v1.0.0-{commit}", ["app", "check", "myapp"])] * 2
     assert cli.main(["--env", "home", "app", "check", "myapp"]) == 2
     monkeypatch.setattr(cli_core, "own_release", lambda: None)
@@ -1102,7 +1106,7 @@ def test_app_check_in_an_instance_runs_at_the_envs_pin(tmp_path: Path, monkeypat
 
 
 def test_app_check_says_which_core_ran_and_judges_each_folder(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """app check doesn't say which core ran (its tag, how far past it, or the folder of a copy without its repository), stops at the first bad app, or passes one."""
+    """app check doesn't say which core ran (its tag, how far past it, or the folder of a copy without its repository), stops at the first bad app, passes one, or won't run in the checkout an installed jarvis handed it to."""
     copy = tmp_path / "jarvis" / "v1.0.0"
     copy.mkdir(parents=True)
     assert (cli_core.release(core), cli_core.release(copy)) == ("v1.0.0", str(copy))
@@ -1110,13 +1114,14 @@ def test_app_check_says_which_core_ran_and_judges_each_folder(tmp_path: Path, co
     assert cli_core.release(core) == f"v1.0.0-1-g{git(core, 'rev-parse', '--short', 'HEAD')}"
     (tmp_path / "apps" / "empty").mkdir(parents=True)
     shutil.copytree(sample.FIXTURE_APPS_REPO / "notes", tmp_path / "apps" / "notes")
-    monkeypatch.chdir(tmp_path / "apps" / "notes")
-    assert cli.main(["--core", str(REPO_ROOT), "app", "check", "../empty", "."]) == 1
+    monkeypatch.chdir(tmp_path / "apps" / "notes" / "deploy")
+    monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
+    assert cli.main(["app", "check", "../../empty", ".."]) == 1
     assert capsys.readouterr().out == (
         f"app check: core {cli_core.release(REPO_ROOT)}\n"
         "FAIL empty\n  empty: missing app.yaml; nothing of an app deploys without its app file\nPASS notes\n"
         "app check: each policy reports its first refusal per object; fix it and run again for the next\n")
-    assert cli.main(["--core", str(REPO_ROOT), "app", "check", "."]) == 0
+    assert cli.main(["--core", str(REPO_ROOT), "app", "check", ".."]) == 0
 
 
 @pytest.mark.parametrize(

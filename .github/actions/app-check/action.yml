@@ -41,8 +41,9 @@ runs:
         set -euo pipefail
         shopt -s nullglob
         excluded=" ${EXCLUDE//[$'\n\t']/ } "
+        apps="$(cd "${APPS}" && pwd -P)"
         folders=()
-        for folder in "$(realpath "${APPS}")"/*/; do
+        for folder in "${apps}"/*/; do
           [[ "${excluded}" == *" $(basename "${folder}") "* ]] || folders+=("${folder}")
         done
         (( ${#folders[@]} )) || { echo "app-check: no app folders"; exit 0; }

@@ -15,6 +15,7 @@ import yaml
 import jarvis.schema.env as env_schema
 from jarvis.env import runtime
 from jarvis.features import ROWS, folder
+from jarvis.features.app_hosting import check
 from jarvis.node import site
 from jarvis.render import env as render
 from jarvis.schema import values as _values
@@ -398,10 +399,11 @@ def test_envs_limits_the_env_checks_to_the_named_envs(tmp_path: Path, monkeypatc
         pytest.param(encrypt, ["--name", "example"], "jarvis secrets encrypt", "--env", id="encrypt"),
         pytest.param(encrypt, ["--env", "env-test"], "jarvis secrets encrypt", "--name", id="encrypt-without-name"),
         pytest.param(render, [], "jarvis render", "--env", id="render"),
+        pytest.param(check, [], "jarvis app check", "folder", id="app-check"),
     ],
 )
 def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """jarvis secrets mint (jarvis/secrets/mint.py), jarvis secrets encrypt (jarvis/secrets/encrypt.py) or jarvis render runs without --env, or encrypt without --name, also as a module."""
+    """jarvis secrets mint (jarvis/secrets/mint.py), jarvis secrets encrypt (jarvis/secrets/encrypt.py) or jarvis render runs without --env, or encrypt without --name; or one of them, or jarvis app check, does nothing as a module."""
     monkeypatch.setattr(sys, "argv", [module.__file__, *argv])
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(module.__file__, run_name="__main__")
