@@ -1,6 +1,6 @@
 """jarvis up: bring an env from its committed files to verify PASS.
 
-doctor, validate (render --check included), secrets (mints only what is missing), site, a wait for every Flux
+doctor, validate (render --check included), secrets mint (only what is missing), node apply, a wait for every Flux
 Kustomization and HelmRelease to be Ready (Flux's root source first pointed at the ref the env names), then verify.
 Each step must pass before the next starts; the first failure stops it with that step's exit code.
 """
@@ -227,8 +227,8 @@ def run(instance: Path, env: str) -> int:
     steps: list[tuple[str, Callable[[], int]]] = [
         ("doctor", lambda: doctor.run(instance, env_dir)),
         ("validate", lambda: validate.run_env(instance, env)),
-        ("secrets", lambda: mint.main(["--env", env])),
-        ("site", lambda: site.main(["--env", env])),
+        ("secrets mint", lambda: mint.main(["--env", env])),
+        ("node apply", lambda: site.main(["--env", env])),
         ("flux", lambda: wait_for_flux(instance, env)),
         ("verify", lambda: verify.main(["--env", env])),
     ]

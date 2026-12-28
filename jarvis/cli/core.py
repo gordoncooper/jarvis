@@ -63,12 +63,7 @@ def checkout(env_dir: Path, ref: str, url: str | None) -> Path:
             raise PinError(f"{env_dir / 'values' / 'cluster-vars.yaml'}: core_git_repo_url is not set")
         commit = remote_commit(url, ref)
     except (PinError, CoreError) as unread:
-        # A tag's newest cached checkout goes on where its commit can't be read now.
-        cached = _newest(tag) if tag is not None else None
-        if cached is None:
-            raise
-        _warn_cached(str(unread), tag, cached.name.rpartition("-")[2])
-        return cached
+        return _newest(tag, unread)
     if tag is None:
         print(f"WARN jarvis: {env_dir.name} follows {ref}, not a tag: running its tip, {commit[:12]}", file=sys.stderr)
     elif rendered is not None and rendered != commit:
@@ -81,17 +76,27 @@ def _warn_cached(why: str, tag: str | None, commit: str) -> None:
     print(f"WARN jarvis: {why}; core {tag} runs from its cached checkout at {commit[:12]}", file=sys.stderr)
 
 
-def _newest(tag: str) -> Path | None:
-    """The tag's most recently set-up cached checkout, of any commit, or None."""
+def _newest(tag: str | None, unread: Exception) -> Path:
+    """The tag's most recently set-up cached checkout, of any commit, which runs where its commit can't be read now; none raises unread."""
+    if tag is None:
+        raise unread
     sample = folder(tag, "0" * 40)
     named = re.compile(re.escape(sample.name[:-40]) + "[0-9a-f]{40}")
     found = [path for path in sample.parent.glob("*") if named.fullmatch(path.name) and _ready(path)] if sample.parent.is_dir() else []
-    return max(found, key=lambda path: (path / _READY).stat().st_mtime, default=None)
+    if not found:
+        raise unread
+    newest = max(found, key=lambda path: (path / _READY).stat().st_mtime)
+    _warn_cached(str(unread), tag, newest.name.rpartition("-")[2])
+    return newest
 
 
 def checkout_tag(url: str, tag: str) -> Path:
-    """The cached checkout of core at tag as url holds it now, cloned and set up on first use."""
-    return _cached(url, TAG_PREFIX + tag, remote_commit(url, TAG_PREFIX + tag), tag)
+    """The cached checkout of core at tag as url holds it now, cloned and set up on first use, or the newest where url can't be read."""
+    try:
+        commit = remote_commit(url, TAG_PREFIX + tag)
+    except CoreError as unread:
+        return _newest(tag, unread)
+    return _cached(url, TAG_PREFIX + tag, commit, tag)
 
 
 def folder(tag: str | None, commit: str) -> Path:
@@ -166,7 +171,15 @@ def own_release() -> tuple[str, str] | None:
     url, tag = str(record.get("url", "")), str(vcs.get("requested_revision", ""))
     if vcs.get("vcs") != "git" or not url or not tag:
         return None
-    return url.removeprefix("git+").removesuffix(".git"), tag
+    return url.removeprefix("git+").removesuffix(".git"), tag.removeprefix(TAG_PREFIX)
+
+
+def release(core: Path) -> str:
+    """What git calls the core checked out here: its tag, else the last one and how far past it; its folder where git holds none of it."""
+    # The app-check Action's copy of core comes without its repository, in a folder named after the ref.
+    proc = subprocess.run(["git", "-C", str(core), "describe", "--tags", "--always", "--dirty"], capture_output=True, text=True, check=False,
+                          env=git_env())  # fmt: skip
+    return proc.stdout.strip() if proc.returncode == 0 else str(core)
 
 
 def pinned_tool_paths(core: Path) -> list[str] | None:

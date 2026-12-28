@@ -17,22 +17,27 @@ Commands:
   doctor                 Check this controller: CLIs, the age key, the remote, host names
   validate               Every env check: schema, wiring, committed files, secret scan
   render [--check]       Write the env's flux/ from its values; --check lists stale files
-  secrets                Mint the env's missing secrets (--rotate age|deploy-key: a new key)
-  encrypt --name <n>     Encrypt a Secret manifest (a file or stdin) into the env's secrets/
-  age-key-check --key-file <file>
+  secrets mint           Mint the env's missing secrets
+  secrets rotate age|deploy-key
+                         Put a new working key, or a new Flux deploy key, in place of the old
+  secrets encrypt --name <n>
+                         Encrypt a Secret manifest (a file or stdin) into the env's secrets/
+  secrets check-key --key-file <file>
                          Prove an age key copy decrypts one of the env's secrets
   node prep <host>       Prepare a new node: the Ansible user, key login, passwordless sudo
+  node apply [--tags] [--limit] [--check]
+                         Apply the env's hosts with core's Ansible playbook
   node update [--limit] [--check]
                          OS updates and reboots, one node at a time, each verified
-  site [--tags] [--limit] [--check]
-                         Apply the env's hosts with core's Ansible playbook
-  up                     doctor, validate, secrets, site, wait for Flux, verify
+  up                     doctor, validate, secrets mint, node apply, wait for Flux, verify
   verify                 Standing checks of the running cluster; --smoke adds short-lived probes
   describe [<subject> [<name>]] [--json]
                          The env from its values and cluster, judging nothing: its brief, nodes, cluster or apps
   drill                  Scratch-volume and etcd restore drill
   restore (--namespace <ns> [--give-up] | --all) [--as-of <time>]
                          Restore backed-up volumes; run again, it finishes one that stopped
+  app check <folder>...  Check hosted app folders against core's app rules; outside an instance
+                         repo too, at the core release this CLI came from
   app remove <name> [--force]
                          Delete what a hosted app the env no longer lists left in the cluster
 
@@ -48,10 +53,11 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 # Only what deciding which core runs needs: an installed CLI that is not the env's pin holds no
@@ -144,24 +150,15 @@ class Command:
     takes_options: bool = True
     # The module's function that parses them.
     entry: str = "main"
-    subcommands: dict[str, Command] = field(default_factory=dict)
 
 
-def _module_main(module: str, entry: str = "main") -> Command:
-    """A command that is its module's entry, given the env."""
-    return Command(module, lambda instance, env, args: getattr(importlib.import_module(module), entry)(["--env", env, *args]),
-                   entry=entry)  # fmt: skip
-
-
-def _group(usage: str, **subcommands: Command) -> Command:
-    """A command that is only its subcommands; its help is the first one's."""
+def _module_main(module: str, entry: str = "main", *, takes_env: bool = True) -> Command:
+    """A command that is its module's entry, given the env unless it takes none."""
 
     def command(instance: Path, env: str, args: list[str]) -> int:
-        if not args or args[0] not in subcommands:
-            raise UsageError(f"usage: {usage}")
-        return subcommands[args[0]].run(instance, env, args[1:])
+        return getattr(importlib.import_module(module), entry)(["--env", env, *args] if takes_env else args)
 
-    return Command(next(iter(subcommands.values())).module, command, subcommands=subcommands)
+    return Command(module, command, entry=entry)
 
 
 def _plain(module: str, run: Callable[[Path, str], int]) -> Command:
@@ -193,38 +190,40 @@ def _up(instance: Path, env: str) -> int:
     return up.run(instance, env)
 
 
+# Each command by the words that name it: a first word shared by several is a group.
 COMMANDS: dict[str, Command] = {
     "doctor": _plain("jarvis.cli.doctor", _doctor),
     "validate": _plain("jarvis.env.validate", _validate),
     "render": _module_main("jarvis.render.env"),
-    "secrets": _module_main("jarvis.secrets.mint"),
-    "encrypt": _module_main("jarvis.secrets.encrypt"),
-    "age-key-check": _module_main("jarvis.secrets.age_key_check"),
-    "node": _group("jarvis node prep <host> [--login-user <user>], or jarvis node update [--limit <hosts>] [--check]",
-                   prep=_module_main("jarvis.node.prep"), update=_module_main("jarvis.node.site", "update_main")),
-    "site": _module_main("jarvis.node.site"),
+    "secrets mint": _module_main("jarvis.secrets.mint"),
+    "secrets rotate": _module_main("jarvis.secrets.mint", "rotate_main"),
+    "secrets encrypt": _module_main("jarvis.secrets.encrypt"),
+    "secrets check-key": _module_main("jarvis.secrets.age_key_check"),
+    "node prep": _module_main("jarvis.node.prep"),
+    "node apply": _module_main("jarvis.node.site"),
+    "node update": _module_main("jarvis.node.site", "update_main"),
     "up": _plain("jarvis.cli.up", _up),
     "verify": _module_main("jarvis.verify.run"),
     "describe": _module_main("jarvis.describe.run"),
     "drill": _module_main("jarvis.backups.drill"),
     "restore": _module_main("jarvis.backups.restore"),
-    "app": _group("jarvis app remove <name> [--force]", remove=_module_main("jarvis.features.app_hosting.remove")),
+    "app check": _module_main("jarvis.features.app_hosting.check", takes_env=False),
+    "app remove": _module_main("jarvis.features.app_hosting.remove"),
 }
 
 
-def _help(name: str, command: Command, args: list[str]) -> int:
-    """A command's own help, or its subcommand's: its options, or its docstring when it takes none."""
-    command = command.subcommands.get(args[0] if args else "", command)
-    try:
-        module = importlib.import_module(command.module)
-    except (ImportError, OSError):
-        # An installed CLI holds no core trees (schema/, core/): only the release an env pins can
-        # load this command. Inside an instance repo, help is handed off to it first.
-        print(
-            f"jarvis {name}: run jarvis {name} --help from inside an instance repo; a command's options are "
-            "those of the core release its env pins"
-        )
-        return 0
+def _listed(name: str) -> str:
+    """The lines jarvis --help gives a command, or each command of a group; an unknown name is a usage error."""
+    if name not in {word for known in COMMANDS for word in (known, known.partition(" ")[0])}:
+        raise UsageError(f"unknown command {name!r}; see jarvis --help")
+    commands = (__doc__ or "").partition("\nCommands:\n")[2].partition("\n\n")[0]
+    return "\n".join(re.findall(rf"^  {name}\b.*(?:\n {{3,}}.*)*", commands, re.MULTILINE))
+
+
+def _help(name: str) -> int:
+    """A command's own help: its options, or its docstring when it takes none."""
+    command = COMMANDS[name]
+    module = importlib.import_module(command.module)
     if not command.takes_options:
         print(module.__doc__)
         return 0
@@ -263,6 +262,15 @@ def _take(args: list[str], name: str) -> tuple[str | None, list[str]]:
     return None, args
 
 
+def _at_core(core: str | None, argv: list[str]) -> None:
+    """--core: that checkout runs argv as it is, whatever an env pins."""
+    if core is not None:
+        os.environ[_core.UNPINNED_VAR] = "1"
+        checkout = Path(core).expanduser().resolve()
+        if checkout != PRODUCT_ROOT:
+            _core.hand_off(checkout, argv)
+
+
 def _start(command: str, args: list[str], core: str | None, env_name: str | None) -> int:
     """jarvis init and jarvis env add: the new env pins the core release this CLI came from, or --core-url and --core-ref's."""
     from jarvis.cli import init
@@ -276,18 +284,13 @@ def _start(command: str, args: list[str], core: str | None, env_name: str | None
     tag, args = _take(args, "--core-ref")
     if env_name is not None:
         args = ["--env", env_name, *args] if command == "init" else args
-    if core is not None:
-        os.environ[_core.UNPINNED_VAR] = "1"
-        checkout = Path(core).expanduser().resolve()
-        if checkout != PRODUCT_ROOT:
-            forward = [*(["--core-url", url] if url else []), *(["--core-ref", tag] if tag else [])]
-            _core.hand_off(checkout, [command, *args, *forward])
+    _at_core(core, [command, *args, *(["--core-url", url] if url else []), *(["--core-ref", tag] if tag else [])])
     if not (url and tag):
         own = _core.own_release()
         if own is None:
             raise UsageError(f"jarvis {command} cannot tell which core release it is; pass --core-url and --core-ref")
-        url, tag = url or own[0], (tag or own[1]).removeprefix("refs/tags/")
-    tag = tag.removeprefix("refs/tags/")
+        url, tag = url or own[0], tag or own[1]
+    tag = tag.removeprefix(TAG_PREFIX)
     if not os.environ.get(_core.UNPINNED_VAR) and not _core.at_tag(PRODUCT_ROOT, tag):
         if os.environ.get(_core.DELEGATED_VAR):
             raise _core.CoreError(f"{PRODUCT_ROOT} is not core {tag}")
@@ -305,6 +308,21 @@ def _start(command: str, args: list[str], core: str | None, env_name: str | None
     except (init._age.AgeError, SopsError) as exc:
         print(f"FAIL {command}: {exc}", file=sys.stderr)
         return ENVIRONMENT
+
+
+def _app_check(args: list[str], core: str | None, wants_help: bool) -> int:
+    """jarvis app check outside an instance repo: at the core release this CLI came from, or --core's checkout."""
+    argv = ["app", "check", *args]
+    _at_core(core, argv)
+    if wants_help:
+        return _help("app check")
+    if not (os.environ.get(_core.UNPINNED_VAR) or os.environ.get(_core.DELEGATED_VAR)):
+        own = _core.own_release()
+        if own is None:
+            raise UsageError("jarvis app check cannot tell which core release it is; run it from inside an instance repo, or pass --core")
+        _core.hand_off(_core.checkout_tag(*own), argv)
+    activate_toolchain(PRODUCT_ROOT)
+    return COMMANDS["app check"].run(Path.cwd(), "", args)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -334,31 +352,26 @@ def _main(argv: list[str]) -> int:
     if not rest or rest[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0 if rest else USAGE
-    command, args = rest[0], rest[1:]
-    if command in ("init", "env"):
-        return _start(command, args, core, env_name)
-    if command not in COMMANDS:
-        raise UsageError(f"unknown command {command!r}; see jarvis --help")
+    if rest[0] in ("init", "env"):
+        return _start(rest[0], rest[1:], core, env_name)
+    name, args = (" ".join(rest[:2]), rest[2:]) if " ".join(rest[:2]) in COMMANDS else (rest[0], rest[1:])
     wants_help = "-h" in args or "--help" in args
-    instance: Path | None = None
-    if wants_help:
-        try:
-            instance = find_instance(Path.cwd())
-        except UsageError:
-            # Outside an instance repo: this CLI's own help, where it can load the command.
-            return _help(command, COMMANDS[command], args)
-        if env_name is None:
-            # Any env's release shows the options; with several, the first stands in for --env.
-            envs = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
-            env_name = envs[0] if envs else None
-    # Before any hand-off, so a WARN of where it runs is said here, once.
-    instance = instance or find_instance(Path.cwd())
-    if core is not None:
-        checkout = Path(core).expanduser().resolve()
-        os.environ[_core.UNPINNED_VAR] = "1"
-        if checkout != PRODUCT_ROOT:
-            without_core = [*(["--env", env_name] if env_name else []), *rest]
-            _core.hand_off(checkout, without_core)
+    try:
+        # Before any hand-off, so a WARN of where it runs is said here, once.
+        instance = find_instance(Path.cwd())
+    except UsageError:
+        listed = _listed(name)
+        if name == "app check" and env_name is None:
+            return _app_check(args, core, wants_help)
+        if not wants_help:
+            raise
+        print(f"{listed}\n\nIts options are those of the core release an env pins: run jarvis {name} --help from inside an instance repo")
+        return 0
+    if wants_help and env_name is None:
+        # Any env's release shows the options; with several, the first stands in for --env.
+        envs = sorted(path.name for path in (instance / "envs").iterdir() if path.is_dir())
+        env_name = envs[0] if envs else None
+    _at_core(core, [*(["--env", env_name] if env_name else []), *rest])
     env = choose_env(instance, env_name)
     env_dir = instance / "envs" / env
     ref, url = core_pin(env_dir)
@@ -370,17 +383,24 @@ def _main(argv: list[str]) -> int:
         problem = pin_problem(PRODUCT_ROOT, env, ref)
         if problem:
             print(f"WARN jarvis: unpinned run with --core: {problem}", file=sys.stderr)
+    # Judged here, by the release the env pins, whose commands may not be the installed CLI's.
+    listed = _listed(name)
+    if name not in COMMANDS:
+        if not wants_help:
+            raise UsageError(f"usage: jarvis {name} <command>, one of:\n{listed}")
+        print(listed)
+        return 0
     if wants_help:
-        return _help(command, COMMANDS[command], args)
+        return _help(name)
     activate_toolchain(PRODUCT_ROOT)
     if instance != PRODUCT_ROOT:
         os.environ[INSTANCE_VAR] = str(instance)
     from jarvis.secrets.sops import SopsError
 
     try:
-        return COMMANDS[command].run(instance, env, args)
+        return COMMANDS[name].run(instance, env, args)
     except SopsError as exc:
-        print(f"FAIL {command}: {exc}", file=sys.stderr)
+        print(f"FAIL {name}: {exc}", file=sys.stderr)
         return ENVIRONMENT
 
 

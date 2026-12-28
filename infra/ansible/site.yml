@@ -1,5 +1,5 @@
 ---
-# Fact asserts run before any change. jarvis site passes what validation resolved of the env once,
+# Fact asserts run before any change. jarvis node apply passes what validation resolved of the env once,
 # as one extra-vars file (site_vars in jarvis/node/site.py).
 - name: Assert facts before any change
   hosts: all
@@ -37,12 +37,12 @@
     - base-os
 
 # Each known feature's host step (core/feature/<name>/host.yml), told whether the env lists it, so
-# a step undoes itself once its feature is off. jarvis site passes the list (site_vars).
+# a step undoes itself once its feature is off. jarvis node apply passes the list (site_vars).
 - name: Feature host steps
   hosts: all
   become: true
   gather_facts: false
-  tags: [feature-hosts, resolved]
+  tags: [feature-hosts]
   tasks:
     - name: Run a feature's host step
       ansible.builtin.include_tasks:
@@ -76,7 +76,7 @@
   hosts: control_plane
   become: true
   gather_facts: false
-  # jarvis site --tags labels runs only this play: it reads no sealed token, so it needs no age key.
+  # jarvis node apply --tags labels runs only this play: it reads no sealed token, so it needs no age key.
   tags: [k3s, labels]
   tasks:
     - ansible.builtin.import_role:
@@ -98,7 +98,7 @@
   pre_tasks:
     - name: Say the flux-operator play is skipped in check mode
       ansible.builtin.debug:
-        msg: "check mode: skipping the Flux Operator play; run jarvis site --check --tags flux-operator to include it"
+        msg: "check mode: skipping the Flux Operator play; run jarvis node apply --check --tags flux-operator to include it"
       when: ansible_check_mode and 'flux-operator' not in ansible_run_tags
       tags: [always]
   roles:

@@ -48,11 +48,11 @@ def problems(instance: Path, env_dir: Path) -> list[str]:
         rel = path.relative_to(instance).as_posix()
         found = file_recipients(path)
         if found is None:
-            errors.append(f"{rel}: not SOPS-encrypted with age; seal it with jarvis encrypt")
+            errors.append(f"{rel}: not SOPS-encrypted with age; seal it with jarvis secrets encrypt")
         elif set(found) != set(wanted):
             errors.append(
                 f"{rel}: encrypted to {len(found)} age recipient(s) that are not the {len(wanted)} in "
-                f".sops.yaml's rule for envs/{env_dir.name}/secrets/; run jarvis secrets --env {env_dir.name} --update-recipients"
+                f".sops.yaml's rule for envs/{env_dir.name}/secrets/; run jarvis secrets mint --env {env_dir.name} --update-recipients"
             )
     return errors
 
@@ -158,7 +158,7 @@ def rotate(instance: Path, env: str, key_file: Path) -> tuple[str, str]:
     stamp = datetime.now(UTC).strftime("%Y-%m-%d")
     text = key_file.read_text(encoding="utf-8")
     key_file.write_text(
-        f"# created: {stamp} by jarvis secrets --rotate age\n# public key: {new}\n{secret}\n" + text, encoding="utf-8"
+        f"# created: {stamp} by jarvis secrets rotate age\n# public key: {new}\n{secret}\n" + text, encoding="utf-8"
     )
     os.chmod(key_file, 0o600)
     set_rule(sops_config, env, [new, *keys[1:]])

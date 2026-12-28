@@ -37,7 +37,7 @@ def key_path(raw: str | None) -> Path:
 
 
 def public_keys(path: Path) -> list[str]:
-    """The public key of each identity in a key file, newest first (jarvis secrets --rotate age puts the new one first)."""
+    """The public key of each identity in a key file, newest first (jarvis secrets rotate age puts the new one first)."""
     proc = subprocess.run(["age-keygen", "-y", str(path)], capture_output=True, text=True, check=False)
     found = proc.stdout.split()
     if proc.returncode or not found or not all(PUBLIC_KEY.fullmatch(key) for key in found):

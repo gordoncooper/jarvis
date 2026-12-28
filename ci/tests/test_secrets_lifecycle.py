@@ -19,9 +19,9 @@ from jarvis.secrets import age, mint, recipients
 
 ENV = "env-00"
 OPERATIONS = [
-    pytest.param(["--add-recovery-key"], id="add-recovery-key"),
-    pytest.param(["--update-recipients"], id="update-recipients"),
-    pytest.param(["--rotate", "age"], id="rotate-age"),
+    pytest.param(mint.main, "--add-recovery-key", id="add-recovery-key"),
+    pytest.param(mint.main, "--update-recipients", id="update-recipients"),
+    pytest.param(mint.rotate_main, "age", id="rotate-age"),
 ]
 
 
@@ -37,11 +37,11 @@ def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _replacing(secret: str) -> str:
     """The commands that replace secret in the env's own cluster, never the controller's default one's."""
-    return f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret {secret} && jarvis site --env {ENV} --tags flux-operator"
+    return f"{kubectl_command(kubeconfig_for(ENV))} -n flux-system delete secret {secret} && jarvis node apply --env {ENV} --tags flux-operator"
 
 
 def _bring_up() -> None:
-    """The kubeconfig jarvis site writes once the env's cluster runs."""
+    """The kubeconfig jarvis node apply writes once the env's cluster runs."""
     kubeconfig_for(ENV).parent.mkdir(parents=True)
     kubeconfig_for(ENV).touch()
 
@@ -101,7 +101,7 @@ def test_update_recipients_follows_the_rule(instance: Path, capsys) -> None:
     files = [path.relative_to(instance).as_posix() for path in recipients.sealed_files(instance / "envs" / ENV)]
     assert files and recipients.problems(instance, instance / "envs" / ENV) == [
         f"{rel}: encrypted to 1 age recipient(s) that are not the 2 in .sops.yaml's rule for envs/{ENV}/secrets/;"
-        f" run jarvis secrets --env {ENV} --update-recipients"
+        f" run jarvis secrets mint --env {ENV} --update-recipients"
         for rel in files
     ]
     assert mint.main(["--env", ENV, "--update-recipients"]) == 0
@@ -113,7 +113,7 @@ def test_update_recipients_follows_the_rule(instance: Path, capsys) -> None:
 
 
 def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: Path, tmp_path: Path, capsys) -> None:
-    """--rotate age leaves the old working key opening a file, or drops the recovery key."""
+    """rotate age leaves the old working key opening a file, or drops the recovery key."""
     _bring_up()
     key_file = instance / ".age" / "keys.txt"
     old_secret = _identity(key_file.read_text())
@@ -121,7 +121,7 @@ def test_rotating_the_working_key_retires_the_old_one_from_every_file(instance: 
     capsys.readouterr()
     recovery_public = age.recipients(instance / ".sops.yaml", ENV)[1]
     old_public = age.public_key(key_file)
-    assert mint.main(["--env", ENV, "--rotate", "age"]) == 0
+    assert mint.rotate_main(["--env", ENV, "age"]) == 0
     held = age.public_keys(key_file)
     assert len(held) == 2 and held[1] == old_public
     rule = age.recipients(instance / ".sops.yaml", ENV)
@@ -152,17 +152,17 @@ def test_a_key_that_is_not_a_recipient_cannot_rotate(instance: Path, tmp_path: P
 
 
 def test_rotating_the_deploy_key_seals_a_new_one(instance: Path, capsys) -> None:
-    """--rotate deploy-key keeps the old key, doesn't print the new public half and the forge step, or sends an env with no cluster yet to replace its Secret."""
+    """rotate deploy-key keeps the old key, doesn't print the new public half and the forge step, or sends an env with no cluster yet to replace its Secret."""
     sealed = instance / "envs" / ENV / "secrets" / "flux-deploy-key.sops.yaml"
     assert not sealed.exists()
     seen = []
     replace, forge = _replacing("flux-deploy-key"), ". Once Flux reads the repo, remove the old deploy key from the forge"
     before_the_cluster = (f"jarvis up --env {ENV}; if the cluster already runs (its kubeconfig isn't on this machine), instead"
-                          f" jarvis site --env {ENV} --tags kubeconfig && {replace}{forge}")
+                          f" jarvis node apply --env {ENV} --tags kubeconfig && {replace}{forge}")
     for then in (f"jarvis up --env {ENV}", before_the_cluster, replace + forge):
         if then == replace + forge:
             _bring_up()
-        assert mint.main(["--env", ENV, "--rotate", "deploy-key"]) == 0
+        assert mint.rotate_main(["--env", ENV, "deploy-key"]) == 0
         seen.append(sealed.read_bytes())
         identity = yaml.safe_load(subprocess.check_output(["sops", "decrypt", str(sealed)], text=True))["stringData"]["identity"]
         public = serialization.load_ssh_private_key(identity.encode(), None).public_key().public_bytes(
@@ -181,7 +181,7 @@ def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) 
     """doctor doesn't WARN while the env's secrets open for one key only, or still WARNs once the recovery key opens them."""
     env_dir = instance / "envs" / ENV
     assert check_recovery(instance, env_dir) == [
-        ("WARN", f"envs/{ENV}/secrets/ open for one age key only; add the recovery key: jarvis secrets --env {ENV} --add-recovery-key")
+        ("WARN", f"envs/{ENV}/secrets/ open for one age key only; add the recovery key: jarvis secrets mint --env {ENV} --add-recovery-key")
     ]
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
     assert check_recovery(instance, env_dir) == [("PASS", f"envs/{ENV}/secrets/ open for 2 age keys (working and recovery)")]
@@ -190,7 +190,7 @@ def test_doctor_asks_for_the_recovery_key_until_the_env_has_one(instance: Path) 
 @pytest.mark.parametrize("which", [pytest.param(0, id="rule-has-the-new-key"), pytest.param(1, id="rule-has-the-old-key")])
 def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path, which: int) -> None:
     """Mid-rotation, node prep refuses a key file with two identities when one is a recipient, or takes one with neither."""
-    assert mint.main(["--env", ENV, "--rotate", "age"]) == 0
+    assert mint.rotate_main(["--env", ENV, "age"]) == 0
     held = age.public_keys(instance / ".age" / "keys.txt")
     recipients.set_rule(instance / ".sops.yaml", ENV, [held[which]])
     prep.check_age_key(instance, ENV)
@@ -200,14 +200,14 @@ def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path,
 
 
 def test_a_lost_working_key_is_replaced_from_the_recovery_key(instance: Path, tmp_path: Path, capsys) -> None:
-    """With only the recovery key, --rotate age can't replace the lost working key, drops the recovery key, or leaves the lost key opening a file."""
+    """With only the recovery key, rotate age can't replace the lost working key, drops the recovery key, or leaves the lost key opening a file."""
     key_file = instance / ".age" / "keys.txt"
     lost = _one_identity(tmp_path, _identity(key_file.read_text()), "lost.txt")
     assert mint.main(["--env", ENV, "--add-recovery-key"]) == 0
     secret = _identity(capsys.readouterr().out)
     lost_public, recovery_public = age.recipients(instance / ".sops.yaml", ENV)
     key_file.write_text(secret + "\n", encoding="utf-8")
-    assert mint.main(["--env", ENV, "--rotate", "age"]) == 0
+    assert mint.rotate_main(["--env", ENV, "age"]) == 0
     new_public = age.public_keys(key_file)[0]
     assert age.recipients(instance / ".sops.yaml", ENV) == [new_public, recovery_public]
     assert lost_public not in age.recipients(instance / ".sops.yaml", ENV)
@@ -216,10 +216,10 @@ def test_a_lost_working_key_is_replaced_from_the_recovery_key(instance: Path, tm
     assert _schema_ok(instance)
 
 
-@pytest.mark.parametrize("flags", OPERATIONS)
+@pytest.mark.parametrize(("command", "arg"), OPERATIONS)
 @pytest.mark.parametrize("key", ["stranger", "absent"])
 def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
-    instance: Path, tmp_path: Path, capsys, monkeypatch, key: str, flags: list[str]
+    instance: Path, tmp_path: Path, capsys, monkeypatch, key: str, command, arg: str
 ) -> None:
     """A working key that opens nothing gets a recovery key made, printed or added to the rule before the refusal."""
     key_file = tmp_path / f"{key}.txt"
@@ -228,7 +228,7 @@ def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
     monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(key_file))
     files = recipients.sealed_files(instance / "envs" / ENV)
     before = _snapshot([instance / ".sops.yaml", key_file, *files])
-    assert mint.main(["--env", ENV, *flags]) == 1
+    assert command(["--env", ENV, arg]) == 1
     assert capsys.readouterr().out == "FAIL secrets: " + (
         f"{key_file} does not open {len(files)} of envs/{ENV}'s sealed files ({files[0].relative_to(instance)} and"
         " more): it is not this env's working key; nothing was changed\n"
@@ -241,8 +241,8 @@ def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
 
 @pytest.mark.parametrize("stop", [pytest.param(recipients.RecipientsError("sops updatekeys failed"), id="sops-fails"),
                                   pytest.param(KeyboardInterrupt(), id="ctrl-c")])
-@pytest.mark.parametrize("flags", [OPERATIONS[0], OPERATIONS[2]])
-def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypatch, flags: list[str], stop: BaseException) -> None:
+@pytest.mark.parametrize(("command", "arg"), [OPERATIONS[0], OPERATIONS[2]])
+def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypatch, command, arg: str, stop: BaseException) -> None:
     """A re-encryption that fails or is stopped partway leaves .sops.yaml, a sealed file or the key file changed."""
     key_file = instance / ".age" / "keys.txt"
     sealed = recipients.sealed_files(instance / "envs" / ENV)
@@ -260,12 +260,12 @@ def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypa
     old = age.public_key(key_file)
     if isinstance(stop, KeyboardInterrupt):
         with pytest.raises(KeyboardInterrupt):
-            mint.main(["--env", ENV, *flags])
+            command(["--env", ENV, arg])
     else:
-        assert mint.main(["--env", ENV, *flags]) == 1
+        assert command(["--env", ENV, arg]) == 1
     printed, failure = capsys.readouterr().out.split("FAIL secrets: ")
     assert _snapshot(files) == before
-    if flags == ["--rotate", "age"]:
+    if arg == "age":
         assert printed == f"PASS new working key {rules[0][0]} in {key_file}, in place of {old} in .sops.yaml\n"
         put_back, discard = f".sops.yaml, .age/keys.txt, {sealed[0].relative_to(instance)}", ""
     else:

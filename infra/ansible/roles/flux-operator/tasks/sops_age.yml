@@ -97,8 +97,8 @@
       run_once: true
       no_log: true
 
-    # sops_age_recipients: the env's .sops.yaml rule's, which jarvis site resolves. The first is the
-    # working key (jarvis init, --add-recovery-key and --rotate age keep it first). The cluster gets
+    # sops_age_recipients: the env's .sops.yaml rule's, which jarvis node apply resolves. The first is the
+    # working key (jarvis init and jarvis secrets keep it first). The cluster gets
     # that one only: the recovery key stays offline, out of etcd and its snapshots.
     - name: Keep only the identity for the env's working key
       ansible.builtin.set_fact:
@@ -115,8 +115,8 @@
           No identity in the age key file {{ sops_age_key_file }} is the env's working key
           ({{ sops_age_recipients[0] }}, the first age recipient for envs/{{ jarvis_env }}/secrets/
           in .sops.yaml). Point SOPS_AGE_KEY_FILE or age_key_file at this env's working key. If the
-          working key is lost and the file holds the recovery key, run jarvis secrets --env
-          {{ jarvis_env }} --rotate age first (docs/secrets.md, Recovery).
+          working key is lost and the file holds the recovery key, run jarvis secrets rotate age
+          --env {{ jarvis_env }} first (docs/secrets.md, Recovery).
 
     # The secret's identity lines, without its comment lines.
     - name: Read the existing sops-age secret's identities

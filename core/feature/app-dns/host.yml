@@ -16,7 +16,7 @@
       ansible.builtin.copy:
         dest: /etc/systemd/resolved.conf.d/jarvis.conf
         content: |
-          # Managed by jarvis site (App DNS's host step): no stub listener on this edge host.
+          # Managed by Ansible (App DNS's host step): no stub listener on this edge host.
           [Resolve]
           DNSStubListener=no
         owner: root

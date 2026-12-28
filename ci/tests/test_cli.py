@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import fnmatch
 import importlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -164,33 +166,75 @@ def test_the_env_is_implicit_only_when_there_is_one(tmp_path: Path) -> None:
         assert str(raised.value) == message
 
 
-def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+_POINTER = "Its options are those of the core release an env pins: run jarvis {} --help from inside an instance repo\n"
+_UP = """  up                     doctor, validate, secrets mint, node apply, wait for Flux, verify
+
+""" + _POINTER.format("up")
+_NODE_UPDATE = """  node update [--limit] [--check]
+                         OS updates and reboots, one node at a time, each verified
+"""
+
+
+def test_usage_errors_exit_2_and_help_needs_no_instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A usage error exits other than 2, or a form of help (jarvis --help, jarvis <command> --help, jarvis help <command>) needs an instance."""
-    monkeypatch.chdir(tmp_path)
     usage = f"{cli.__doc__}\n"
     assert "Exit codes" in usage
-    # Most of these words are in the usage too, so each form must print the command's own help, and both the same.
-    for command, words in ((["restore"], "--as-of"), (["site"], "--tags"), (["node", "update"], "usage: jarvis node update"),
-                           (["node", "prep"], "--login-user"), (["up"], "doctor, validate")):
-        assert cli.main([*command, "--help"]) == 0
-        own = capsys.readouterr()
-        assert cli.main(["help", *command]) == 0
-        assert capsys.readouterr() == own and words in own.out and own.out != usage and own.err == "", own
-    # As a shell runs the installed script (own is up's help): main() gets the words typed, no more, and exits with its code.
+    # As a shell runs the installed script: main() gets the words typed, no more, and exits with its code.
     outside = "jarvis: run jarvis from inside an instance repo (a git repository that holds envs/)\n"
-    for argv, code, out, err in (([], 2, usage, ""), (["--help"], 0, usage, ""), (["up", "--help"], 0, own.out, ""),
-                                 (["help", "up"], 0, own.out, ""), (["--env", "lab", "verify"], 2, "", outside),
+    for argv, code, out, err in (([], 2, usage, ""), (["--help"], 0, usage, ""), (["up", "--help"], 0, _UP, ""),
+                                 (["help", "up"], 0, _UP, ""), (["--env", "lab", "verify"], 2, "", outside),
                                  (["bogus", "--env", "lab"], 2, "", "jarvis: unknown command 'bogus'; see jarvis --help\n")):  # fmt: skip
         shell = subprocess.run([str(Path(sys.executable).parent / "jarvis"), *argv], cwd=tmp_path, capture_output=True, text=True)
         assert (shell.returncode, shell.stdout, shell.stderr) == (code, out, err), argv
 
 
-def test_every_command_names_a_module_that_has_its_entry(tmp_path: Path) -> None:
+def test_help_outside_an_instance_is_the_commands_line_and_loads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Outside an instance, a command's --help loads it, so what it prints depends on how jarvis was installed, or a command has no line in jarvis --help."""
+    monkeypatch.chdir(tmp_path)
+
+    def refused(name: str):
+        raise AssertionError(f"loaded {name}")
+
+    monkeypatch.setattr(cli.importlib, "import_module", refused)
+    (listed,) = [part for part in str(cli.__doc__).split("\n\n") if part.startswith("Commands:")]
+    groups = {name.partition(" ")[0] for name in cli.COMMANDS if " " in name}
+    said = {}
+    for name in {*cli.COMMANDS, *groups} - {"app check"}:
+        assert cli.main([*name.split(), "--help"]) == 0
+        said[name], pointer = capsys.readouterr().out.split("\n\n")
+        assert pointer == _POINTER.format(name)
+        assert said[name].startswith(f"  {name} ") and said[name] in listed
+    assert said["node update"] == _NODE_UPDATE.rstrip("\n")
+    assert groups == {"secrets", "node", "app"}
+    assert said["node"] == "\n".join(said[f"node {each}"] for each in ("prep", "apply", "update"))
+
+
+def test_every_command_names_a_module_that_has_its_entry() -> None:
     """Each command's module exists and has the entry the CLI calls."""
-    for name, top in cli.COMMANDS.items():
-        for command in (top, *top.subcommands.values()):
-            module = importlib.import_module(command.module)
-            assert hasattr(module, command.entry if command.takes_options else "run"), name
+    for name, command in cli.COMMANDS.items():
+        assert hasattr(importlib.import_module(command.module), command.entry if command.takes_options else "run"), name
+
+
+def test_in_an_instance_a_group_lists_its_commands_and_help_is_a_commands_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """A group alone, or with a word it doesn't know, runs a command, exits other than 2 or doesn't name its commands; or a command's --help isn't its own."""
+    monkeypatch.chdir(_repo(copy_sample(tmp_path / "instance")))
+    monkeypatch.setenv(cli_core.UNPINNED_VAR, "1")
+    commands = """  secrets mint           Mint the env's missing secrets
+  secrets rotate age|deploy-key
+                         Put a new working key, or a new Flux deploy key, in place of the old
+  secrets encrypt --name <n>
+                         Encrypt a Secret manifest (a file or stdin) into the env's secrets/
+  secrets check-key --key-file <file>
+                         Prove an age key copy decrypts one of the env's secrets
+"""
+    for argv in (["secrets"], ["secrets", "--rotate", "age"]):
+        assert cli.main(argv) == 2
+        said = capsys.readouterr()
+        assert (said.out, said.err.splitlines()[1:]) == ("", ["jarvis: usage: jarvis secrets <command>, one of:", *commands.splitlines()])
+    assert (cli.main(["secrets", "--help"]), capsys.readouterr().out) == (0, commands)
+    for command, words in (("secrets rotate", "usage: jarvis secrets rotate [-h] {age,deploy-key}"), ("secrets mint", "usage: jarvis secrets mint "),
+                           ("node apply", "usage: jarvis node apply "), ("node update", "usage: jarvis node update "), ("up", up.__doc__)):  # fmt: skip
+        assert (cli.main([*command.split(), "--help"]), capsys.readouterr().out.startswith(words)) == (0, True), command
 
 
 def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -202,8 +246,8 @@ def test_core_runs_this_checkout_unpinned_and_says_so(tmp_path: Path, monkeypatc
     assert os.environ["INSTANCE"] == str(instance)
 
 
-def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_path: Path, monkeypatch, capsys) -> None:
-    """jarvis site runs without the apps checkout for an env that lists apps, or not at their pinned tags."""
+def test_node_apply_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_path: Path, monkeypatch, capsys) -> None:
+    """jarvis node apply runs without the apps checkout for an env that lists apps, or not at their pinned tags."""
     values = copy_sample(instance := tmp_path / "instance", "app-hosting") / "envs" / "env-00" / "values"
     remote = sample.apps_repo(tmp_path / "remote")
     # The env's https URL, served from the local repository.
@@ -214,7 +258,7 @@ def test_site_validates_an_env_with_hosted_apps_from_its_apps_repository(tmp_pat
     monkeypatch.setattr(site, "shutil", types.SimpleNamespace(which=lambda name: name))
     monkeypatch.setattr(site, "playbook_command", lambda *a, **k: ["true"])
     monkeypatch.chdir(_repo(instance))
-    assert cli.main(["--core", str(REPO_ROOT), "site"]) == 0, capsys.readouterr()
+    assert cli.main(["--core", str(REPO_ROOT), "node", "apply"]) == 0, capsys.readouterr()
 
 
 def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,18 +272,14 @@ def test_validate_checks_only_the_named_env(tmp_path: Path, monkeypatch: pytest.
     assert str(raised.value) == "this command takes no arguments: --extra"
 
 
-def test_app_remove_runs_for_the_env_and_any_other_app_command_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """jarvis app remove hands its arguments to the command with the env; app with no or another subcommand is a usage error."""
+def test_app_remove_runs_for_the_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """jarvis app remove hands its arguments to the command without the env."""
     from jarvis.features.app_hosting import remove
 
     seen: list[list[str]] = []
     monkeypatch.setattr(remove, "main", lambda argv: seen.append(argv) or 0)
-    assert cli.COMMANDS["app"].run(Path("."), "lab", ["remove", "notes", "--force"]) == 0
+    assert cli.COMMANDS["app remove"].run(Path("."), "lab", ["notes", "--force"]) == 0
     assert seen == [["--env", "lab", "notes", "--force"]]
-    for args in ([], ["rm", "notes"]):
-        with pytest.raises(cli.UsageError) as raised:
-            cli.COMMANDS["app"].run(Path("."), "lab", args)
-        assert str(raised.value) == "usage: jarvis app remove <name> [--force]"
 
 
 def test_doctor_fails_an_age_key_others_can_read(tmp_path: Path) -> None:
@@ -433,11 +473,11 @@ def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.
     plain.write_text("apiVersion: v1\nkind: Secret\nmetadata: {name: sample-secret}\nstringData: {token: x}\n", encoding="utf-8")
     monkeypatch.chdir(instance)
     before = sorted(path for path in instance.rglob("*") if ".git" not in path.parts)
-    assert cli.main(["--core", str(REPO_ROOT), "encrypt", "--name", "sample-secret", str(plain)]) == 4
+    assert cli.main(["--core", str(REPO_ROOT), "secrets", "encrypt", "--name", "sample-secret", str(plain)]) == 4
     # Before it, --core's own WARN that the env pins another release.
     *warned, failed = capsys.readouterr().err.splitlines()
     assert (failed, [line for line in warned if not line.startswith("WARN jarvis: unpinned run with --core: ")]) == (
-        "FAIL encrypt: sops could not encrypt envs/env-00/secrets/sample-secret.sops.yaml: error loading config: no matching"
+        "FAIL secrets encrypt: sops could not encrypt envs/env-00/secrets/sample-secret.sops.yaml: error loading config: no matching"
         " creation rules found", [])
     assert sorted(path for path in instance.rglob("*") if ".git" not in path.parts) == before
 
@@ -627,13 +667,13 @@ def test_up_stops_at_the_first_failing_step(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(up.doctor, "run", step("doctor"))
     monkeypatch.setattr(up.validate, "run", lambda instance: ran.append(f"validate {os.environ['ENVS']}") or 0)
-    monkeypatch.setattr(up.mint, "main", step("secrets"))
-    monkeypatch.setattr(up.site, "main", step("site", 3))
+    monkeypatch.setattr(up.mint, "main", step("secrets mint"))
+    monkeypatch.setattr(up.site, "main", step("node apply", 3))
     monkeypatch.setattr(up, "wait_for_flux", step("flux"))
     assert up.run(tmp_path, "home") == 3
-    assert ran == ["doctor", "validate home", "secrets", "site"]
-    banners = "".join(f"== up: {name}\n" for name in ("doctor", "validate", "secrets", "site"))
-    assert capsys.readouterr().out == banners + "FAIL up: stopped at site (exit 3)\n"
+    assert ran == ["doctor", "validate home", "secrets mint", "node apply"]
+    banners = "".join(f"== up: {name}\n" for name in ("doctor", "validate", "secrets mint", "node apply"))
+    assert capsys.readouterr().out == banners + "FAIL up: stopped at node apply (exit 3)\n"
 
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -851,7 +891,7 @@ _NO_INCLUDE = "no artifact available for include 'core'"
     [
         pytest.param((_repository("flux-system", _SSH, "False", _REFUSED_FETCH, failed=True),),
                      f"GitRepository/flux-system can't be fetched: {_REFUSED_FETCH}; is the deploy key jarvis printed on the repository?"
-                     " Flux goes on once it is. If the key is lost, jarvis secrets --env home --rotate deploy-key makes a new one",
+                     " Flux goes on once it is. If the key is lost, jarvis secrets rotate deploy-key --env home makes a new one",
                      id="no-deploy-key"),
         # It was fetched before, so its deploy key works.
         pytest.param((_repository("flux-system", _SSH, "False", _REFUSED_FETCH, failed=True, fetched=f"refs/heads/main@sha1:{'f' * 40}"),),
@@ -1012,19 +1052,73 @@ def test_help_in_an_instance_is_the_pinned_releases(tmp_path: Path, monkeypatch:
     assert handed == [(tmp_path / "cached", ["--env", "home", "validate", "--help"])]
 
 
-def test_help_outside_an_instance_says_where_to_ask_when_this_cli_cannot_load_it(tmp_path: Path, monkeypatch, capsys) -> None:
-    """An installed CLI without core trees answers --help outside an instance with a traceback."""
-    monkeypatch.chdir(tmp_path)
+def test_a_command_this_cli_does_not_know_is_the_pinned_releases_to_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed) -> None:
+    """A CLI refuses a command that only the release an env pins has, as one from before or after a rename does, or that release takes one it lacks."""
+    _env(tmp_path, "home", "refs/tags/v9.9.9", "https://github.com/example/jarvis")
+    monkeypatch.chdir(_repo(tmp_path))
+    monkeypatch.setattr(cli_core, "checkout", lambda env_dir, ref, url: tmp_path / "cached")
+    for argv in (["site", "--tags", "k3s"], ["secrets"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+    assert handed == [(tmp_path / "cached", ["site", "--tags", "k3s"]), (tmp_path / "cached", ["secrets"])]
+    monkeypatch.setenv(cli_core.UNPINNED_VAR, "1")
+    assert cli.main(["site", "--tags", "k3s"]) == 2
+    assert capsys.readouterr().err.splitlines()[-1] == "jarvis: unknown command 'site'; see jarvis --help"
 
-    def missing(name: str):
-        raise FileNotFoundError(f"{name}: schema/cluster-vars.schema.json")
 
-    monkeypatch.setattr(cli.importlib, "import_module", missing)
-    assert cli.main(["validate", "--help"]) == 0
+def test_app_check_outside_an_instance_runs_at_the_installed_release(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys, handed) -> None:
+    """Outside an instance, app check runs other than a cached checkout of the installed release, needs the network once it's cached, or guesses a release it can't tell."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli_core, "setup", lambda checkout: (checkout / ".jarvis-ready").touch())
+    (tmp_path / "apps").mkdir()
+    monkeypatch.chdir(tmp_path / "apps")
+    url, commit = f"file://{core}", git(core, "rev-parse", "v1.0.0^{commit}")
+    monkeypatch.setattr(cli_core, "own_release", lambda: (url, "v1.0.0"))
+    with pytest.raises(SystemExit):
+        cli.main(["app", "check", "myapp"])
+    assert capsys.readouterr() == ("", "")
+    core.rename(tmp_path / "gone")
+    with pytest.raises(SystemExit):
+        cli.main(["app", "check", "myapp"])
+    said = capsys.readouterr()
+    assert said.out == "" and said.err.startswith("WARN jarvis: core v1.0.0: cannot read refs/tags/v1.0.0 from")
+    assert said.err.endswith(f"; core v1.0.0 runs from its cached checkout at {commit[:12]}\n")
+    assert handed == [(tmp_path / "cache" / "jarvis" / "core" / f"v1.0.0-{commit}", ["app", "check", "myapp"])] * 2
+    assert cli.main(["--env", "home", "app", "check", "myapp"]) == 2
+    monkeypatch.setattr(cli_core, "own_release", lambda: None)
+    assert cli.main(["app", "check", "myapp"]) == 2
+    assert capsys.readouterr().err == (
+        "jarvis: run jarvis from inside an instance repo (a git repository that holds envs/)\n"
+        "jarvis: jarvis app check cannot tell which core release it is; run it from inside an instance repo, or pass --core\n")
+
+
+def test_app_check_in_an_instance_runs_at_the_envs_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handed) -> None:
+    """In an instance, app check runs at the installed release instead of the env's."""
+    _env(tmp_path, "home", "refs/tags/v9.9.9", "https://github.com/example/jarvis")
+    monkeypatch.chdir(_repo(tmp_path))
+    monkeypatch.setattr(cli_core, "checkout", lambda env_dir, ref, url: tmp_path / "pinned")
+    monkeypatch.setattr(cli_core, "own_release", lambda: ("https://github.com/example/jarvis", "v9.9.8"))
+    with pytest.raises(SystemExit):
+        cli.main(["app", "check", "myapp"])
+    assert handed == [(tmp_path / "pinned", ["app", "check", "myapp"])]
+
+
+def test_app_check_says_which_core_ran_and_judges_each_folder(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """app check doesn't say which core ran (its tag, how far past it, or the folder of a copy without its repository), stops at the first bad app, or passes one."""
+    copy = tmp_path / "jarvis" / "v1.0.0"
+    copy.mkdir(parents=True)
+    assert (cli_core.release(core), cli_core.release(copy)) == ("v1.0.0", str(copy))
+    git(core, "commit", "-q", "--allow-empty", "-m", "two")
+    assert cli_core.release(core) == f"v1.0.0-1-g{git(core, 'rev-parse', '--short', 'HEAD')}"
+    (tmp_path / "apps" / "empty").mkdir(parents=True)
+    shutil.copytree(sample.FIXTURE_APPS_REPO / "notes", tmp_path / "apps" / "notes")
+    monkeypatch.chdir(tmp_path / "apps" / "notes")
+    assert cli.main(["--core", str(REPO_ROOT), "app", "check", "../empty", "."]) == 1
     assert capsys.readouterr().out == (
-        "jarvis validate: run jarvis validate --help from inside an instance repo; a command's options are"
-        " those of the core release its env pins\n"
-    )
+        f"app check: core {cli_core.release(REPO_ROOT)}\n"
+        "FAIL empty\n  empty: missing app.yaml; nothing of an app deploys without its app file\nPASS notes\n"
+        "app check: each policy reports its first refusal per object; fix it and run again for the next\n")
+    assert cli.main(["--core", str(REPO_ROOT), "app", "check", "."]) == 0
 
 
 @pytest.mark.parametrize(
@@ -1274,6 +1368,51 @@ def test_a_checkout_without_its_cli_names_its_fix(tmp_path: Path, core: Path, mo
     assert cli.main(["--core", str(core), "render"] if where == "core" else ["render"]) == 4
     program = checkout / ".venv" / "bin" / "jarvis"
     assert capsys.readouterr() == ("", f"FAIL jarvis: {program} is missing; {fix.format(checkout=checkout)}\n")
+
+
+# What the agent kit denies by module, for each command: frozen, since a kit someone copied can't follow a move.
+_DENIED_MODULES = {
+    "node": "jarvis.node.*",
+    "drill": "jarvis.backups.drill*",
+    "restore": "jarvis.backups.restore*",
+    "app remove": "jarvis.features.app_hosting.remove*",
+    "secrets mint": "jarvis.secrets.mint*",
+    "verify": "jarvis.verify.run*",
+    "describe": "jarvis.describe.run*",
+}
+_KIT = ["claude-settings.json", "cursor-cli.json"]
+
+
+def _denies(kit: str, line: str) -> bool:
+    """Whether kit's deny list blocks a shell line, as its client matches one."""
+    program, _, args = line.partition(" ")
+    for rule in json.loads((scaffold.KIT / "agents" / kit).read_text(encoding="utf-8"))["permissions"]["deny"]:
+        client, _, pattern = rule.removesuffix(")").partition("(")
+        if client == "Bash" and fnmatch.fnmatchcase(line, pattern):
+            return True
+        if client == "Shell" and fnmatch.fnmatchcase(program, pattern.partition(":")[0]) and fnmatch.fnmatchcase(args, pattern.partition(":")[2] or "*"):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("kit", _KIT)
+def test_the_agent_kit_denies_the_module_each_command_runs(kit: str) -> None:
+    """A denied command's module moved, or a kit's line names another, so python -m runs what the kit denies by name."""
+    deny = (scaffold.KIT / "agents" / kit).read_text(encoding="utf-8")
+    assert re.findall(r"\*(jarvis\..+)\)", deny) == list(_DENIED_MODULES.values())
+    for denied, module in _DENIED_MODULES.items():
+        run = {command.module for name, command in cli.COMMANDS.items() if name == denied or name.startswith(f"{denied} ")}
+        assert run and not [each for each in run if not fnmatch.fnmatchcase(each, module)], denied
+
+
+@pytest.mark.parametrize("kit", _KIT)
+def test_the_agent_kit_denies_the_commands_that_reach_a_host_a_cluster_or_a_key(kit: str) -> None:
+    """The kit lets an agent run a command that reaches a host, a cluster or a key, wherever --env stands, or denies one that only reads or writes the repository."""
+    allowed = {"doctor", "validate", "render", "secrets encrypt", "app check"}
+    for name in cli.COMMANDS:
+        group, _, own = name.partition(" ")
+        for line in (f"jarvis {name} --env home", f"jarvis --env home {name}", f"bin/jarvis {group} --env home {own}".rstrip()):
+            assert _denies(kit, line) == (name not in allowed), line
 
 
 def test_release_notes_are_the_tags_changelog_section() -> None:

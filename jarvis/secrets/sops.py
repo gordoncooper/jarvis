@@ -1,4 +1,4 @@
-"""Shared SOPS encryption helpers (jarvis secrets, jarvis encrypt)."""
+"""Shared SOPS encryption helpers (jarvis secrets mint, jarvis secrets encrypt)."""
 
 from __future__ import annotations
 

@@ -33,7 +33,7 @@ _CHECKS = [task["ansible.builtin.import_tasks"] for task in load_ansible("roles/
 
 @pytest.mark.parametrize("flags", [pytest.param((), id="apply"), pytest.param(("--check",), id="check")])
 def test_base_os_warns_of_an_unsynced_clock_and_a_pending_reboot_and_goes_on(tmp_path: Path, flags: tuple[str, ...]) -> None:
-    """jarvis site says nothing of a node whose clock isn't synced or can't be read, or that needs a reboot, warns of one that is fine, changes one, or stops."""
+    """jarvis node apply says nothing of a node whose clock isn't synced or can't be read, or that needs a reboot, warns of one that is fine, changes one, or stops."""
     require_cli("ansible-playbook")
     # What timedatectl prints for the host, and nothing with exit 1 where it can't read the clock.
     fake_tool(tmp_path / "bin", "timedatectl", '#!/bin/sh\n[ "$*" = "show -p NTPSynchronized --value" ] && cat "$CLOCK"\n')

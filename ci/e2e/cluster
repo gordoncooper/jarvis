@@ -63,7 +63,7 @@ create() {
 
 bootstrap() {
   local site_vars="${RUNNER_TEMP:?}/site-vars.json"
-  # As jarvis site passes every play.
+  # As jarvis node apply passes every play.
   .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.node.site import write_vars; write_vars(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))' \
     "${ROOT}" "${E2E_ENV}" "${site_vars}"
   cd infra/ansible

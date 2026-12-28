@@ -8,7 +8,7 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 | --- | --- |
 | Namespace `platform-backups` | Layer `platform`, Pod Security `privileged` (root on host paths); no mover runs here. |
 | Service `restic`, port 8000 | rest-server on hostPath `backup_path/restic`, htpasswd auth, no `--append-only`, no `--private-repos`. Its only user is core's. No route. |
-| Secret `backups-restic` | `RESTIC_PASSWORD`, `RESTIC_REPOSITORY` (`rest:http://restic.platform-backups.svc.cluster.local:8000/`), `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`, bcrypt `htpasswd`. Minted once by `jarvis secrets`. |
+| Secret `backups-restic` | `RESTIC_PASSWORD`, `RESTIC_REPOSITORY` (`rest:http://restic.platform-backups.svc.cluster.local:8000/`), `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`, bcrypt `htpasswd`. Minted once by `jarvis secrets mint`. |
 | Enrollment: GeneratingPolicy `pvc-backup` | For each PVC, but one being deleted, in a namespace labelled `jarvis.io/layer` `platform` or `feature`: Secret `restic-<pvc>` from `backups-restic`, and once the claim binds, ReplicationSource `<pvc>` in its namespace. Repository `ns-<namespace>/pvc-<pvc>`. A StatefulSet volume gets one source per ordinal PVC. |
 | ReplicationSource | As `enrollment.yaml` builds it: a restic mover on `backup_schedule` (UTC), with up to one CPU, keeping `backup_retention_*` and every restic snapshot of the last 7 days. |
 | What a backup reads | A snapshot where the claim's volume was provisioned by a driver with a default VolumeSnapshotClass. Otherwise, a volume made by hand included, a live copy: file by file, while the app writes. The source's `copyMethod` says which, `Snapshot` or `Direct`. |
@@ -22,7 +22,7 @@ Every PVC in a core namespace is backed up by VolSync's restic mover to a rest-s
 
 | What | From |
 | --- | --- |
-| `envs/<env>/secrets/backups-restic.sops.yaml`, decrypted with `flux-system/sops-age` | `jarvis secrets` |
+| `envs/<env>/secrets/backups-restic.sops.yaml`, decrypted with `flux-system/sops-age` | `jarvis secrets mint` |
 | `backup_path`, `backup_schedule`, `backup_check_schedule`, `backup_retention_*` | `values/cluster-vars.yaml` |
 | A node labelled `node-role.jarvis.io/backup=true` (rest-server, `restic-check`) and one `control_plane` (`etcd-snapshots`). Each tolerates `node-role.jarvis.io/dedicated=true:NoSchedule`. | inventory |
 | HelmRelease `flux-system/volsync` Ready before the policies apply | `platform-controllers`, which waits for what it applies |

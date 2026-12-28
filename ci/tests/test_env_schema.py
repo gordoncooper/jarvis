@@ -46,7 +46,7 @@ TAKES = ("comes before the one for envs/env-test/secrets/ and takes envs/env-tes
 
 
 def _problems(root: Path, env: str | None = None) -> list[str]:
-    """What validate_env_tree refuses in root, or validate_one_env (jarvis site's) for env; [] when it passes."""
+    """What validate_env_tree refuses in root, or validate_one_env (jarvis node apply's) for env; [] when it passes."""
     try:
         validate_env_tree(root) if env is None else validate_one_env(root, env)
     except ValidationError as error:
@@ -129,7 +129,7 @@ def test_cluster_vars_resolve_with_the_schema_defaults(tmp_path: Path, change: d
     [("500Mi", 3), ("1.5Gi", 9), (".5Gi", 3), ("2e+9", 11), ("1600000Ki", 9), ("2G", 11), ("2e9", 11), ("2000M", 11), ("2000000k", 11), ("2000000000", 11), ("12.5%", 12)],
 )
 def test_site_reads_every_threshold_validate_passes(monkeypatch: pytest.MonkeyPatch, threshold: str, percent: int) -> None:
-    """jarvis site stops on an eviction threshold jarvis validate passes, or reads it as another size beside the node's reserve."""
+    """jarvis node apply stops on an eviction threshold jarvis validate passes, or reads it as another size beside the node's reserve."""
     monkeypatch.syspath_prepend(REPO_ROOT / "infra" / "ansible" / "roles" / "k3s" / "filter_plugins")
     reserve = importlib.import_module("memory_reserve").with_memory_reserve
     for text in (f"memory.available<{threshold}", f"nodefs.available<10%, memory.available < {threshold},"):
@@ -219,7 +219,7 @@ def test_a_host_takes_ansibles_own_settings_and_no_other_key(tmp_path: Path, set
 
 
 def test_a_hosts_own_eviction_hard_is_held_to_the_envs_rule(tmp_path: Path) -> None:
-    """A host's eviction-hard passes validate in a form the env's may not have, and stops jarvis site."""
+    """A host's eviction-hard passes validate in a form the env's may not have, and stops jarvis node apply."""
     host = "{node_roles: [control_plane, backup, edge], k3s_kubelet_eviction_hard: 'memory.available<100MB'}"
     _write_env(tmp_path, hosts_yml=f"all: {{hosts: {{node.example: {host}}}}}\n")
     assert _problems(tmp_path) == ["envs/env-test/inventory/hosts.yml: all.hosts.node.example."
@@ -231,16 +231,16 @@ def test_a_hosts_own_eviction_hard_is_held_to_the_envs_rule(tmp_path: Path) -> N
     [
         *(pytest.param({}, [], rel, f"env-test: missing required file envs/env-test/{rel}", id=Path(rel).name.split(".")[0])
           for rel in ("values/cluster-vars.yaml", "inventory/hosts.yml", "values/switches.yaml")),
-        *(pytest.param({}, [], rel, f"env-test: missing required file envs/env-test/{rel}; jarvis secrets --env env-test mints it",
+        *(pytest.param({}, [], rel, f"env-test: missing required file envs/env-test/{rel}; jarvis secrets mint --env env-test mints it",
                        id=Path(rel).name.split(".")[0])
           for rel in ("secrets/k3s-token.sops.yaml", "secrets/cert-manager-ca.sops.yaml", "secrets/backups-restic.sops.yaml")),
         pytest.param({"flux_git_repo_url": "ssh://git@github.com/example-owner/example-cluster"}, [],
                      "secrets/flux-deploy-key.sops.yaml",
                      "env-test: missing required file envs/env-test/secrets/flux-deploy-key.sops.yaml;"
-                     " jarvis secrets --env env-test --rotate deploy-key makes one", id="ssh-root-deploy-key"),
+                     " jarvis secrets rotate deploy-key --env env-test makes one", id="ssh-root-deploy-key"),
         *(pytest.param({}, [feature], f"secrets/{file}",
                        f"env-test: values/switches.yaml lists {feature}, missing required file envs/env-test/secrets/{file};"
-                       f" seal it with jarvis encrypt --env env-test --name {file.removesuffix('.sops.yaml')} <manifest>",
+                       f" seal it with jarvis secrets encrypt --env env-test --name {file.removesuffix('.sops.yaml')} <manifest>",
                        id=feature)
           for feature, row in ROWS.items() for file in row.sealed),
     ],
@@ -279,7 +279,7 @@ def test_secrets_holds_sealed_files_alone(tmp_path: Path, rel: str) -> None:
     (env / "secrets" / rel).parent.mkdir(exist_ok=True)
     (env / "secrets" / rel).write_text("kind: Secret\n", encoding="utf-8")
     assert _problems(tmp_path) == [f"env-test: envs/env-test/secrets/{rel} is not a sealed *.sops.yaml, and a secret can't be taken back once it is"
-                                   " pushed: move it out of secrets/, and if it is a secret, seal it with jarvis encrypt --env env-test"
+                                   " pushed: move it out of secrets/, and if it is a secret, seal it with jarvis secrets encrypt --env env-test"
                                    " --name <name> <manifest>"]
 
 
@@ -307,18 +307,18 @@ def test_a_feature_keeps_its_sealed_file_while_off(tmp_path: Path) -> None:
 
 
 def test_every_sealed_file_opens_for_exactly_the_env_recipients(tmp_path: Path) -> None:
-    """A sealed file not SOPS-encrypted to exactly the env's creation-rule recipients passes, or fails without naming jarvis secrets --update-recipients."""
+    """A sealed file not SOPS-encrypted to exactly the env's creation-rule recipients passes, or fails without naming jarvis secrets mint --update-recipients."""
     token = copy_sample(tmp_path) / "envs" / "env-00" / "secrets" / "k3s-token.sops.yaml"
     assert _problems(tmp_path, "env-00") == []
     doc = yaml.safe_load(token.read_text(encoding="utf-8"))
     token.write_text("stringData:\n  server_token: plain\n", encoding="utf-8")
     assert _problems(tmp_path, "env-00") == [
-        "envs/env-00/secrets/k3s-token.sops.yaml: not SOPS-encrypted with age; seal it with jarvis encrypt"]
+        "envs/env-00/secrets/k3s-token.sops.yaml: not SOPS-encrypted with age; seal it with jarvis secrets encrypt"]
     doc["sops"]["age"] = doc["sops"]["age"][:1] + [{"recipient": FIXTURE_RECIPIENT, "enc": "x"}]
     token.write_text(yaml.safe_dump(doc), encoding="utf-8")
     assert _problems(tmp_path, "env-00") == [
         "envs/env-00/secrets/k3s-token.sops.yaml: encrypted to 2 age recipient(s) that are not the 1 in .sops.yaml's rule"
-        " for envs/env-00/secrets/; run jarvis secrets --env env-00 --update-recipients"]
+        " for envs/env-00/secrets/; run jarvis secrets mint --env env-00 --update-recipients"]
 
 
 @pytest.mark.parametrize(
@@ -365,7 +365,7 @@ def test_an_operators_own_creation_rules_pass(tmp_path: Path, rules: list[dict])
 
 
 def test_an_envs_rule_encrypts_only_to_cores_kind_of_key(tmp_path: Path) -> None:
-    """An env's rule with a recipient other than an X25519 age key passes, though jarvis secrets --rotate age cannot read it."""
+    """An env's rule with a recipient other than an X25519 age key passes, though jarvis secrets rotate age cannot read it."""
     _write_env(tmp_path)
     quantum = f"age1pq1{'q' * 1900}"
     for sealed in (tmp_path / "envs" / "env-test" / "secrets").glob("*.sops.yaml"):
@@ -394,14 +394,14 @@ def test_envs_limits_the_env_checks_to_the_named_envs(tmp_path: Path, monkeypatc
 @pytest.mark.parametrize(
     ("module", "argv", "prog", "missing"),
     [
-        pytest.param(mint, [], "jarvis secrets", "--env", id="secrets"),
-        pytest.param(encrypt, ["--name", "example"], "jarvis encrypt", "--env", id="encrypt"),
-        pytest.param(encrypt, ["--env", "env-test"], "jarvis encrypt", "--name", id="encrypt-without-name"),
+        pytest.param(mint, [], "jarvis secrets mint", "--env", id="secrets"),
+        pytest.param(encrypt, ["--name", "example"], "jarvis secrets encrypt", "--env", id="encrypt"),
+        pytest.param(encrypt, ["--env", "env-test"], "jarvis secrets encrypt", "--name", id="encrypt-without-name"),
         pytest.param(render, [], "jarvis render", "--env", id="render"),
     ],
 )
 def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """jarvis secrets (jarvis/secrets/mint.py), jarvis encrypt (jarvis/secrets/encrypt.py) or jarvis render runs without --env, or encrypt without --name, also as a module."""
+    """jarvis secrets mint (jarvis/secrets/mint.py), jarvis secrets encrypt (jarvis/secrets/encrypt.py) or jarvis render runs without --env, or encrypt without --name, also as a module."""
     monkeypatch.setattr(sys, "argv", [module.__file__, *argv])
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(module.__file__, run_name="__main__")
@@ -410,7 +410,7 @@ def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monk
 
 
 def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main) -> tuple[int, list[str]]:
-    """Run jarvis site (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook; return its exit code and the stub's argv, extra-vars as @vars."""
+    """Run jarvis node apply (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook; return its exit code and the stub's argv, extra-vars as @vars."""
     log = tmp_path / "ap.log"
     log.unlink(missing_ok=True)
     stub = tmp_path / "bin" / "ansible-playbook"
@@ -426,7 +426,7 @@ def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=
 
 
 def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """jarvis site runs the playbook on other inventories, without the env's values and each known feature's host step in one extra-vars file, or --check without --diff."""
+    """jarvis node apply runs the playbook on other inventories, without the env's values and each known feature's host step in one extra-vars file, or --check without --diff."""
     root = copy_sample(tmp_path / "instance")
     command = ["site.yml", "-i", f"{root}/envs/env-00/inventory/hosts.yml", "-i", "../inventory/roles", "-e", "@vars"]
     assert _run_site(tmp_path, monkeypatch) == (0, command)
@@ -453,7 +453,7 @@ def test_site_refuses_an_invalid_env_before_ansible(tmp_path: Path, monkeypatch:
     """The env schema runs first; an invalid env runs no playbook and exits 3."""
     monkeypatch.setattr(site, "validate_one_env", _invalid)
     assert _run_site(tmp_path, monkeypatch) == (3, [])
-    assert capsys.readouterr().out == "REFUSE site: env-00 fails validation\nenvs/env-00: broken\n"
+    assert capsys.readouterr().out == "REFUSE node apply: env-00 fails validation\nenvs/env-00: broken\n"
 
 
 def test_node_update_runs_update_yml_as_site_runs_site_yml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:

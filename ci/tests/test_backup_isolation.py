@@ -115,7 +115,7 @@ def test_env_schema_rejects_a_credential_outside_its_folder(tmp_path: Path) -> N
         validate_one_env(tmp_path, "env-00")
     assert caught.value.messages == [
         "envs/env-00/values/apps.yaml: notes: backups are on and it keeps a backup: true volume, so its credential is"
-        " sealed: jarvis secrets --env env-00 (or set backups: false)",
+        " sealed: jarvis secrets mint --env env-00 (or set backups: false)",
         f"envs/env-00/secrets/{CREDENTIAL}.sops.yaml: an app credential is sealed only in its own folder, envs/env-00/secrets/{APP}/",
     ]
 
@@ -184,7 +184,7 @@ def test_an_apps_own_sealed_secret_stays_in_its_namespace(tmp_path: Path, namesp
 
 @pytest.fixture
 def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A copy of the sample, as the instance jarvis secrets mints into."""
+    """A copy of the sample, as the instance jarvis secrets mint mints into."""
     root = copy_sample(tmp_path, *FEATURES)
     monkeypatch.setattr(mint, "REPO_ROOT", root)
     monkeypatch.setattr(mint, "_repo_root", lambda: root)
@@ -197,7 +197,7 @@ def _tree(root: Path) -> dict[Path, bytes | None]:
 
 
 def test_secrets_writes_nothing_when_a_later_app_is_refused(instance: Path) -> None:
-    """jarvis secrets seals one app's credential, then stops at the next app's, which git records."""
+    """jarvis secrets mint seals one app's credential, then stops at the next app's, which git records."""
     env_dir = instance / "envs" / "env-00"
     values, sealed = env_dir / "values" / "apps.yaml", env_dir / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     notes = yaml.safe_load(values.read_text(encoding="utf-8"))["apps"]["notes"]
@@ -215,7 +215,7 @@ def test_secrets_writes_nothing_when_a_later_app_is_refused(instance: Path) -> N
 
 
 def test_secrets_checks_the_ca_before_it_seals_an_app_credential(instance: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """jarvis secrets seals an app's credential, then refuses the ca.crt it is to restore: the sealed CA holds no certificate."""
+    """jarvis secrets mint seals an app's credential, then refuses the ca.crt it is to restore: the sealed CA holds no certificate."""
     monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(instance / ".age" / "keys.txt"))
     env_dir = instance / "envs" / "env-00"
     encrypt_secret_to_file(repo_root=instance, env="env-00", name="cert-manager-ca", sops_bin="sops",
@@ -230,7 +230,7 @@ def test_secrets_checks_the_ca_before_it_seals_an_app_credential(instance: Path,
 
 
 def test_new_restic_password_reaches_a_listed_apps_recorded_credential(instance: Path) -> None:
-    """jarvis secrets mints again a listed app's credential git records, unasked or not at all under --new-restic-password."""
+    """jarvis secrets mint mints again a listed app's credential git records, unasked or not at all under --new-restic-password."""
     sealed = instance / "envs" / "env-00" / "secrets" / APP / f"{CREDENTIAL}.sops.yaml"
     for args in (("init", "-q"), ("add", "--", str(sealed)), ("commit", "-q", "-m", "sealed")):
         git(instance, *args)

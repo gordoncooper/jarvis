@@ -72,7 +72,7 @@ def test_a_missing_sealed_file_fails_validate_once_and_names_its_command(tmp_pat
     assert capsys.readouterr().out.splitlines() == [
         "FAIL env-schema",
         "  env-00: values/switches.yaml lists alerts, missing required file envs/env-00/secrets/alerts-notify.sops.yaml;"
-        " seal it with jarvis encrypt --env env-00 --name alerts-notify <manifest>",
+        " seal it with jarvis secrets encrypt --env env-00 --name alerts-notify <manifest>",
         *(f"SKIP {name}: env-schema failed" for name in validate.CHECKS if name not in ("env-schema", "secret-scan")),
         "PASS secret-scan",
     ]

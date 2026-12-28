@@ -168,7 +168,7 @@ def env_name() -> str:
 
 
 def site_vars_file(dest: Path, repo_root: Path | None = None, *, env: str | None = None, **override: object) -> Path:
-    """dest, holding what jarvis site passes every play for the sample env (or env at repo_root), override's keys set; None drops a key."""
+    """dest, holding what jarvis node apply passes every play for the sample env (or env at repo_root), override's keys set; None drops a key."""
     from jarvis.node.site import site_vars
 
     root, name = repo_root or sample_root(), env or env_name()
@@ -227,7 +227,7 @@ def ansible_render_template(
     templates_dir: Path,
     inventory: Path | None = None,
 ) -> str:
-    """Render a role template with ansible.builtin.template, what jarvis site passes for the sample env beneath variables."""
+    """Render a role template with ansible.builtin.template, what jarvis node apply passes for the sample env beneath variables."""
     src = templates_dir / template_name
     with tempfile.NamedTemporaryFile(delete=False) as handle:
         dest = Path(handle.name)

@@ -14,7 +14,7 @@ Flux's notification-controller posts each failed Kustomization or HelmRelease re
 | What | From |
 | --- | --- |
 | `alerts_provider` | `values/alerts.yaml`, optional ([reference](../../../docs/reference.md); default `generic`): a [Flux Provider type](https://fluxcd.io/flux/components/notification/providers/) whose whole target is its `address` |
-| Secret `flux-system/alerts-notify`, key `address` | `secrets/alerts-notify.sops.yaml`, sealed by the owner with `jarvis encrypt` |
+| Secret `flux-system/alerts-notify`, key `address` | `secrets/alerts-notify.sops.yaml`, sealed by the owner with `jarvis secrets encrypt` |
 | notification-controller | The FluxInstance ([flux-operator](../../platform/flux-operator/CONTRACT.md)) |
 
 ## Health
@@ -38,7 +38,7 @@ Flux's notification-controller posts each failed Kustomization or HelmRelease re
      address: <webhook URL>
    ```
 
-3. `jarvis encrypt --env <env> --name alerts-notify <manifest>`, then delete the manifest.
+3. `jarvis secrets encrypt --env <env> --name alerts-notify <manifest>`, then delete the manifest.
 4. List `alerts` under `features`, `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
 
 ## Turn it off

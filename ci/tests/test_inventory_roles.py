@@ -27,7 +27,7 @@ def test_env_hosts_file_alone_fails_before_any_change(tmp_path: Path) -> None:
     assert [task["task"]["name"] for play in run.json["plays"] for task in play["tasks"]] == ["Assert exactly one control_plane host"]
     assert failed_task(run) == (
         "Assert exactly one control_plane host",
-        "control_plane has 0 hosts; expected exactly one. Pass both inventories with jarvis site --env <env>"
+        "control_plane has 0 hosts; expected exactly one. Pass both inventories with jarvis node apply --env <env>"
         " (hosts file, then infra/inventory/roles).",
     )
     assert changed(run) == dict.fromkeys(yaml.safe_load(hosts.read_text(encoding="utf-8"))["all"]["hosts"], 0)

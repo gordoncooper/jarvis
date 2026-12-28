@@ -1,5 +1,5 @@
 ---
-# controller_kubeconfig_path: the env's kubeconfig on the controller, which jarvis site passes.
+# controller_kubeconfig_path: the env's kubeconfig on the controller, which jarvis node apply passes.
 - name: Install the per-env kubeconfig for the site.yml runner
   vars:
     k3s_kubeconfig_server_pattern: 'https://127\.0\.0\.1:6443'
@@ -16,7 +16,7 @@
           - k3s_kubeconfig_stat.stat.exists
         fail_msg: >-
           {{ inventory_hostname }} has no {{ k3s_kubeconfig_path }}, which the k3s server writes when it
-          starts: run jarvis site --env {{ jarvis_env }} without --tags (its k3s play), or check
+          starts: run jarvis node apply --env {{ jarvis_env }} without --tags (its k3s play), or check
           systemctl status k3s on {{ inventory_hostname }}.
         quiet: true
 

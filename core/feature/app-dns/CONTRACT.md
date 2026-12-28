@@ -19,7 +19,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 | Clients that use App DNS reaching it at an edge node's address; the controller reaching port 53 at each, for `jarvis verify` | the env's owner |
 | A node named inside `${dns_suffix}` still resolves wherever [its name must](../../../docs/nodes.md#what-a-node-needs): whatever holds that name there answers it before App DNS is asked | the env's owner |
 | Gateway `platform-gateway/jarvis`, whose status carries Traefik's address | [traefik](../../platform/traefik/CONTRACT.md) |
-| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`, `/etc/resolv.conf` linked to resolved's upstream list), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis site` (tags `feature-hosts`, `resolved`); with the feature off, it puts a host back on the stub |
+| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`, `/etc/resolv.conf` linked to resolved's upstream list), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis node apply` (tag `feature-hosts`); with the feature off, it puts a host back on the stub |
 
 ## Health
 
@@ -32,7 +32,7 @@ A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRo
 ## Turn it on
 
 1. Add `app-dns` to `features`, render and commit.
-2. `jarvis site --env <env> --tags resolved`: edge hosts leave the stub while nothing holds port 53 yet.
+2. `jarvis node apply --env <env> --tags feature-hosts`: edge hosts leave the stub while nothing holds port 53 yet.
 3. Push, then `jarvis up`. Clients can then ask App DNS for `<dns_suffix>`, at every edge node's address.
 
 ## Turn it off

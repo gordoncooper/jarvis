@@ -28,7 +28,7 @@ ROOT_SOURCE = "flux-system"
 SYNC_FILE = "sync.yaml"
 # The sealed read-only deploy key an ssh:// root reads with.
 DEPLOY_KEY_FILE = "flux-deploy-key.sops.yaml"
-# Sealed once jarvis secrets has run; platform-configs applies the last two.
+# Sealed once jarvis secrets mint has run; platform-configs applies the last two.
 _BOOTSTRAP_SEALED = ("k3s-token", "cert-manager-ca", "backups-restic")
 # Each values file and the schema that holds its shape. switches_problems applies switches'.
 _FILES = {
@@ -101,7 +101,7 @@ def validate_env_tree(repo_root: Path | str) -> dict[str, dict[str, Any]]:
 
 
 def validate_one_env(repo_root: Path | str, name: str) -> dict[str, Any]:
-    """Validate one env and its .sops.yaml creation rules. jarvis site runs this first."""
+    """Validate one env and its .sops.yaml creation rules. jarvis node apply runs this first."""
     if not _values.env_name_ok(name):
         raise ValidationError([f"invalid env name: {name}"])
     root = Path(repo_root).resolve()
@@ -131,8 +131,8 @@ def _sops_problems(root: Path, checked: list[str]) -> list[str]:
         if count != 1:
             errors.append(f".sops.yaml: expected exactly one creation rule for envs/{name}/secrets/, found {count}")
             continue
-        # A key of another kind (set on the rule by hand, the files re-sealed with jarvis secrets --update-recipients)
-        # seals, but jarvis secrets --rotate age refuses it on the day the working key is lost.
+        # A key of another kind (set on the rule by hand, the files re-sealed with jarvis secrets mint --update-recipients)
+        # seals, but jarvis secrets rotate age refuses it on the day the working key is lost.
         errors.extend(f".sops.yaml: the rule for envs/{name}/secrets/ encrypts to {key[:16]}..., not an X25519 age public"
                       f" key (age1...), the kind core reads; {_age.KIND}"
                       for key in _age.recipients(path, name) if not _age.PUBLIC_KEY.fullmatch(key))
@@ -170,9 +170,9 @@ def _validate_env(env_dir: Path, repo_root: Path) -> tuple[list[str], dict[str, 
     required += minted
     if cluster_path.is_file() and _ssh_root(cluster_path):
         required.append(secrets / DEPLOY_KEY_FILE)
-    # What makes each sealed file: jarvis init made them, and jarvis secrets makes them again.
-    makes = {**dict.fromkeys(minted, f"jarvis secrets --env {name} mints it"),
-             secrets / DEPLOY_KEY_FILE: f"jarvis secrets --env {name} --rotate deploy-key makes one"}  # fmt: skip
+    # What makes each sealed file: jarvis init made them, and jarvis secrets mint makes them again.
+    makes = {**dict.fromkeys(minted, f"jarvis secrets mint --env {name} mints it"),
+             secrets / DEPLOY_KEY_FILE: f"jarvis secrets rotate deploy-key --env {name} makes one"}  # fmt: skip
     errors = [
         f"{name}: missing required file {_rel(path, repo_root)}" + (f"; {makes[path]}" if path in makes else "")
         for path in required
@@ -333,13 +333,13 @@ def _sealed_problems(env_dir: Path, repo_root: Path, cluster_path: Path) -> list
     secrets = env_dir / "secrets"
     errors = [
         f"{name}: {_rel(path, repo_root)} is not a sealed *.sops.yaml, and a secret can't be taken back once it is pushed:"
-        f" move it out of secrets/, and if it is a secret, seal it with jarvis encrypt --env {name} --name <name> <manifest>"
+        f" move it out of secrets/, and if it is a secret, seal it with jarvis secrets encrypt --env {name} --name <name> <manifest>"
         for path in sorted(secrets.rglob("*"))
         if not path.is_dir() and not path.name.endswith(".sops.yaml")
     ]
     errors += [
         f"{name}: {_switches.SWITCHES_FILE} lists {feature}, missing required file {_rel(secrets / file, repo_root)};"
-        f" seal it with jarvis encrypt --env {name} --name {file.removesuffix('.sops.yaml')} <manifest>"
+        f" seal it with jarvis secrets encrypt --env {name} --name {file.removesuffix('.sops.yaml')} <manifest>"
         for feature, file in _feature_sealed(env_dir)
         if not (secrets / file).is_file()
     ]

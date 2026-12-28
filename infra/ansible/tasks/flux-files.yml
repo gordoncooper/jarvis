@@ -11,7 +11,7 @@
         that:
           - flux_instance_file is file or _running
         fail_msg: >-
-          {{ flux_instance_file }} is missing: the core checkout jarvis site runs from has no
+          {{ flux_instance_file }} is missing: the core checkout jarvis node apply runs from has no
           core/flux/flux-instance.yaml.
 
     - name: Require the env's Flux sources in Git
@@ -25,7 +25,7 @@
     - name: Warn of a missing FluxInstance on a running cluster
       ansible.builtin.debug:
         msg: >-
-          WARN {{ flux_instance_file }} is missing: the core checkout jarvis site runs from has no
+          WARN {{ flux_instance_file }} is missing: the core checkout jarvis node apply runs from has no
           core/flux/flux-instance.yaml. Going on: a cluster Flux already syncs does not read it; on one
           it hasn't bootstrapped yet, flux-operator stops at it.
       when: flux_instance_file is not file

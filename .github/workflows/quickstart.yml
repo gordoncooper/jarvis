@@ -172,7 +172,7 @@ jobs:
           grep -qx 'features: \[app-dns\]' envs/home/values/switches.yaml
           jarvis render
           git commit -qam "home: App DNS on"
-          jarvis site --tags resolved
+          jarvis node apply --tags feature-hosts
           git push -q
           jarvis up
           getent hosts github.com || { echo "::error::with App DNS on, the node does not resolve github.com"; exit 1; }

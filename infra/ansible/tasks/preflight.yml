@@ -7,7 +7,7 @@
     fail_msg: >-
       control_plane has {{ groups['control_plane'] | default([]) | length }} hosts;
       expected exactly one.
-      Pass both inventories with jarvis site --env <env>
+      Pass both inventories with jarvis node apply --env <env>
       (hosts file, then infra/inventory/roles).
 
 - name: Collect host architecture and OS release
@@ -40,5 +40,5 @@
       - jarvis_instance_root is defined
       - jarvis_instance_root | length > 0
     fail_msg: >-
-      jarvis_instance_root is not set: run jarvis site --env <env> from the instance repository,
+      jarvis_instance_root is not set: run jarvis node apply --env <env> from the instance repository,
       which passes it.

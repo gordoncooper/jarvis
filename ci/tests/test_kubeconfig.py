@@ -35,7 +35,7 @@ current-context: default
 
 
 def _kubeconfig(tmp_path: Path, *flags: str, source: str | None = _SOURCE) -> Run:
-    """Run the kubeconfig role for env fixture on control-1, source as the node's kubeconfig (None: none) and the controller's under tmp_path/home, as jarvis site passes it."""
+    """Run the kubeconfig role for env fixture on control-1, source as the node's kubeconfig (None: none) and the controller's under tmp_path/home, as jarvis node apply passes it."""
     node_kubeconfig = tmp_path / "k3s.yaml"
     if source is not None:
         node_kubeconfig.write_text(source, encoding="utf-8")
@@ -76,7 +76,7 @@ def test_kubeconfig_rewrites_server_and_hides_secrets(tmp_path: Path) -> None:
     ("source", "refusal"),
     [
         pytest.param(None, ("Require the node kubeconfig", "control-1 has no {node}, which the k3s server writes when it starts:"
-                            " run jarvis site --env fixture without --tags (its k3s play), or check systemctl status k3s on"
+                            " run jarvis node apply --env fixture without --tags (its k3s play), or check systemctl status k3s on"
                             " control-1."), id="no-node-kubeconfig"),
         pytest.param(_SOURCE.replace(_LOOPBACK, "https://kube.example:6443"), (
             "Fail when the kubeconfig server line did not change",

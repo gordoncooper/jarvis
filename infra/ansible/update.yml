@@ -1,5 +1,5 @@
 ---
-# jarvis node update (infra/ansible/README.md). It gets what jarvis site passes.
+# jarvis node update (infra/ansible/README.md). It gets what jarvis node apply passes.
 - name: Read jarvis verify before the first node
   hosts: all
   gather_facts: false

@@ -124,7 +124,7 @@ def bootstrap_apps(env_dir: Path, namespaces: list[str], sops: str, *, new_resti
     missing = [namespace for namespace in namespaces if not _sops.secret_path(repo, env, secret_name(namespace), namespace).exists()]
     if not new_restic_password:
         for namespace in missing:
-            _mint.refuse_recorded(sealed_rel(env, namespace), f"jarvis secrets --env {env} --new-restic-password")
+            _mint.refuse_recorded(sealed_rel(env, namespace), f"jarvis secrets mint --env {env} --new-restic-password")
     for namespace in missing:
         document = _mint.secret_doc({"name": secret_name(namespace), "namespace": SECRET_NAMESPACE},
                                     _mint.restic_string_data(APPS_REPOSITORY, rest_username(namespace)))
@@ -144,7 +144,7 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
         needing = []  # the problems hook says why the apps can't be read
     return [
         f"envs/{env}/{_apps.APPS_VALUES}: {app}: backups are on and it keeps a backup: true volume, so its credential is"
-        f" sealed: jarvis secrets --env {env} (or set backups: false)"
+        f" sealed: jarvis secrets mint --env {env} (or set backups: false)"
         for app in needing
         if not (env_dir.parents[1] / sealed_rel(env, f"app-{app}")).is_file()
     ] + [

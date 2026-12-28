@@ -595,7 +595,7 @@ def _raise_for_etcd_pod(kubectl: Kubectl, env: str) -> None:
         if parts == [NO_SNAPSHOT]:
             raise DrillError(
                 "k3s has written no etcd snapshot yet; it writes one on its snapshot schedule"
-                " (k3s_etcd_snapshot_schedule_cron, default 00:00 and 12:00), and jarvis site takes"
+                " (k3s_etcd_snapshot_schedule_cron, default 00:00 and 12:00), and jarvis node apply takes"
                 " one on a new cluster. Run the drill again after the next etcd-snapshots run"
             )
         if len(parts) == 2 and parts[0] == NOT_COPIED:

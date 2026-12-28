@@ -1,4 +1,4 @@
-"""Create-if-missing SOPS bootstrap secrets for an env. Never overwrites a sealed file, except under `--rotate`.
+"""Create-if-missing SOPS bootstrap secrets for an env. Never replaces a sealed value.
 
 Also writes envs/<env>/ca.crt, the public CA certificate, and never the key.
 A new CA permits only that env's dns_suffix. A backup credential git already records,
@@ -346,7 +346,7 @@ def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
     repo = _repo_root()
     restic = _sops.secret_path(repo, env, "backups-restic")
     if not restic.exists() and not new_restic_password:
-        refuse_recorded(restic.relative_to(repo).as_posix(), f"jarvis secrets --env {env} --new-restic-password")
+        refuse_recorded(restic.relative_to(repo).as_posix(), f"jarvis secrets mint --env {env} --new-restic-password")
     ca_secret = _secrets_dir(env) / CA_SECRET_FILENAME
     ca_root = _ca_root_path(env)
     others = [ca_root] + [
@@ -402,14 +402,10 @@ def _key_file(env: str) -> Path:
         raise SystemExit(f"secrets: {exc}") from exc
 
 
-def _lifecycle(args: argparse.Namespace) -> int:
-    """The recipient and rotation operations: each changes the rule or a key, then re-encrypts."""
-    repo, env = _repo_root(), args.env
-    key_file = _key_file(env)
+def _reseal(env: str, *, add_recovery_key: bool = False, rotate: bool = False) -> int:
+    """Re-encrypt what .sops.yaml's rule no longer matches, once the recovery key is added or the working key replaced."""
+    repo, key_file = _repo_root(), _key_file(env)
     os.environ["SOPS_AGE_KEY_FILE"] = str(key_file)
-    if args.rotate == "deploy-key":
-        # Sealing needs only the public recipients.
-        return _rotate_deploy_key(env)
     # What these operations may change: the rule, the env's sealed files and the key file. A failure
     # puts each back as it was, so the repository and the key file end where they started.
     before = _snapshot([repo / ".sops.yaml", key_file, *_recipients.sealed_files(repo / "envs" / env)])
@@ -417,10 +413,10 @@ def _lifecycle(args: argparse.Namespace) -> int:
         # Every check before the first change: a key that cannot open the files must not get as far
         # as printing a recovery key or editing the rule.
         _recipients.require_working_key(repo, env, key_file)
-        if args.add_recovery_key:
+        if add_recovery_key:
             if _recipients.add_recovery(repo, env) is None:
                 print(f"PASS envs/{env}/secrets/ already has a second recipient; nothing changed")
-        elif args.rotate == "age":
+        elif rotate:
             old, new = _recipients.rotate(repo, env, key_file)
             print(f"PASS new working key {new} in {key_file}, in place of {old} in .sops.yaml")
         changed = _recipients.update(repo, env)
@@ -430,7 +426,7 @@ def _lifecycle(args: argparse.Namespace) -> int:
         restored = _restore(before)
         if restored:
             print(f"     Put back as they were: {', '.join(_display(repo, path) for path in restored)}.")
-            if args.add_recovery_key:
+            if add_recovery_key:
                 print("     The recovery key printed above was never used: discard it.")
         if refused:
             return 1
@@ -439,7 +435,7 @@ def _lifecycle(args: argparse.Namespace) -> int:
         print(f"PASS re-encrypted {rel}")
     if not changed:
         print(f"PASS every sealed file of {env} opens for exactly its recipients; nothing changed")
-    if args.rotate == "age":
+    if rotate:
         print(
             f"Next: commit and push, then {_into_cluster(env, 'sops-age')}. That makes the cluster's sops-age from {_key_file(env)}. Once"
             " Flux is Ready, delete every other key's lines from that file, so it holds the new working key only."
@@ -476,11 +472,11 @@ def _display(repo: Path, path: Path) -> str:
 def _into_cluster(env: str, secret: str) -> str:
     """The commands that put a key made anew in the env's cluster: jarvis up makes the Secret, but never replaces one."""
     kubeconfig = kubeconfig_for(env)
-    replace = f"{kubectl_command(kubeconfig)} -n flux-system delete secret {secret} && jarvis site --env {env} --tags flux-operator"
+    replace = f"{kubectl_command(kubeconfig)} -n flux-system delete secret {secret} && jarvis node apply --env {env} --tags flux-operator"
     if kubeconfig.is_file():
         return replace
     return (f"jarvis up --env {env}; if the cluster already runs (its kubeconfig isn't on this machine), instead"
-            f" jarvis site --env {env} --tags kubeconfig && {replace}")
+            f" jarvis node apply --env {env} --tags kubeconfig && {replace}")
 
 
 def _rotate_deploy_key(env: str) -> int:
@@ -504,7 +500,7 @@ def _rotate_deploy_key(env: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="jarvis secrets", description=__doc__)
+    parser = argparse.ArgumentParser(prog="jarvis secrets mint", description=__doc__)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument(
         "--new-restic-password",
@@ -525,16 +521,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Give an env with one age recipient its offline recovery key (shown once), then re-encrypt",
     )
-    which.add_argument(
-        "--rotate",
-        choices=("age", "deploy-key"),
-        help="age: a new working key, every file re-encrypted to it; deploy-key: a new Flux deploy key",
-    )
     args = parser.parse_args(argv)
-    if args.update_recipients or args.add_recovery_key or args.rotate:
+    if args.update_recipients or args.add_recovery_key:
         if args.new_restic_password:
-            parser.error("--update-recipients, --add-recovery-key and --rotate are runs of their own")
-        return _lifecycle(args)
+            parser.error("--update-recipients and --add-recovery-key are runs of their own")
+        return _reseal(args.env, add_recovery_key=args.add_recovery_key)
     created = bootstrap(args.env, new_restic_password=args.new_restic_password)
     if created:
         for rel in created:
@@ -542,6 +533,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("secrets: all files present; nothing changed")
     return 0
+
+
+def rotate_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="jarvis secrets rotate", description="Replace one of the env's keys with a new one, and print the steps left.")
+    parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("key", choices=("age", "deploy-key"),
+                        help="age: a new working key, every file re-encrypted to it; deploy-key: a new Flux deploy key")  # fmt: skip
+    args = parser.parse_args(argv)
+    # Sealing the deploy key needs only the public recipients.
+    return _rotate_deploy_key(args.env) if args.key == "deploy-key" else _reseal(args.env, rotate=True)
 
 
 if __name__ == "__main__":

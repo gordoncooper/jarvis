@@ -1,6 +1,6 @@
 """Apply an env's hosts with core's Ansible playbook (infra/ansible/site.yml).
 
-  jarvis site [--tags <tags>] [--limit <hosts>] [--check]
+  jarvis node apply [--tags <tags>] [--limit <hosts>] [--check]
   jarvis node update [--limit <hosts>] [--check]   (infra/ansible/update.yml: OS updates and reboots)
 
 The env schema runs first and refuses before Ansible on any error. The playbook reads the
@@ -88,13 +88,14 @@ def run(env: str, *, name: str, playbook: str, tags: str | None, limit: str | No
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="jarvis site", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog="jarvis node apply", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
-    parser.add_argument("--tags", help="Run only these play tags (comma-separated)")
+    parser.add_argument("--tags", help="Run only these play tags (comma-separated): feature-hosts, every feature's host steps, or "
+                        "flux-operator, the Flux Operator and the keys it reads; only these two are promised to stay as they are")  # fmt: skip
     parser.add_argument("--limit", help="Run only on these hosts")
     parser.add_argument("--check", action="store_true", help="Dry run: show what would change")
     args = parser.parse_args(argv)
-    return run(args.env, name="site", playbook="site.yml", tags=args.tags, limit=args.limit, check=args.check)
+    return run(args.env, name="node apply", playbook="site.yml", tags=args.tags, limit=args.limit, check=args.check)
 
 
 def update_main(argv: list[str] | None = None) -> int:

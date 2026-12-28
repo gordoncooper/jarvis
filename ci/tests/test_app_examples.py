@@ -1,4 +1,4 @@
-"""The jarvis-apps apps (a snapshot in fixtures/app-hosting/jarvis-apps: the examples env-00 lists, and gpu-demo) against jarvis/features/app_hosting/check.py, the env's wiring, env-schema and admission."""
+"""The jarvis-apps apps (a snapshot in fixtures/app-hosting/jarvis-apps: the examples env-00 lists, and gpu-demo) against jarvis app check, the env's wiring, env-schema and admission."""
 
 from __future__ import annotations
 
