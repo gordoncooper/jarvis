@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -25,7 +26,7 @@ HOSTING = PRODUCT_ROOT / "core" / "feature" / "app-hosting"
 CRD_FILE = HOSTING / "crd" / "app-crd.yaml"
 APP_FILE = "app.yaml"
 DEPLOY_DIR = "deploy"
-API_VERSION = "hosting.jarvis.io/v1alpha1"
+API_VERSION = "hosting.jarvis.io/v1"
 KIND = "App"
 # ${app_host}'s zone in the folder check: app-file holds a route's hostname to <name>[-<entry>].apps.,
 # and app-grants, which the cluster alone runs, holds the rest to the env's.
@@ -63,8 +64,8 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
     errors.extend(f"{name}/{APP_FILE}: {problem}" for problem in app_problems(app, own, k3s, host=name))
     if errors:
         return errors
-    # Flux's nameSuffix gives a copy's App the copy's name (core/feature/app-hosting/app/file.yaml).
-    app = {**app, "metadata": {"name": name}}
+    # As the cluster holds it: at the version core reads, a copy's under its own name (core/feature/app-hosting/app/file.yaml).
+    app = {**app, "apiVersion": API_VERSION, "metadata": {"name": name}}
     chart = app["spec"].get("chart")
     if chart and (folder / DEPLOY_DIR).exists():
         return [f"{name}/{DEPLOY_DIR}: an app with a chart ships no {DEPLOY_DIR}/; its objects are the chart's"]
@@ -140,7 +141,7 @@ def web_labels(folder: Path) -> list[str]:
 
 def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | None = None) -> list[str]:
     """The folder's rules (one App, named after its folder), then kubeconform against the App CRD; host is a copy's name, which starts its web names."""
-    if app.get("apiVersion") != API_VERSION or app.get("kind") != KIND:
+    if app.get("apiVersion") not in _served() or app.get("kind") != KIND:
         return [f"apiVersion and kind are {API_VERSION} {KIND}"]
     metadata = app.get("metadata")
     if not isinstance(metadata, dict) or set(metadata) != {"name"}:
@@ -153,6 +154,13 @@ def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | No
             if entry.get("name") and len(host or name) + 1 + len(entry["name"]) > 63:
                 errors.append(f"spec.network.web: entry {entry['name']!r} makes host label {host or name}-{entry['name']}, longer than 63")
     return errors
+
+
+@functools.cache
+def _served() -> list[str]:
+    """Each apiVersion the App CRD serves, all under one schema."""
+    spec = yaml.safe_load(CRD_FILE.read_text(encoding="utf-8"))["spec"]
+    return [f"{spec['group']}/{version['name']}" for version in spec["versions"] if version["served"]]
 
 
 # validate's env-schema and render each check every listed app, so one process checks the same App
@@ -251,6 +259,15 @@ def _namespace_values(namespaces: Iterable[dict]) -> dict:
             "namespaceSelector": [{"name": meta["name"], "labels": meta.get("labels") or {}} for meta in namespaces]}
 
 
+def _readable(value: Any) -> Any:
+    """value as Kyverno can write and PyYAML read it back: Kyverno misindents text of several lines that starts with an empty one or a space."""
+    if isinstance(value, dict):
+        return {key: _readable(each) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_readable(each) for each in value]
+    return value.lstrip() if isinstance(value, str) and "\n" in value else value
+
+
 def admission_problems(app: dict, name: str, objects: list[dict]) -> list[str]:
     """What app-tenant and app-file refuse of objects as the app's tenant applies them, after app-priority and app-gpu."""
     return list(_admission(json.dumps([app, name, objects], sort_keys=True, default=str)))
@@ -259,6 +276,7 @@ def admission_problems(app: dict, name: str, objects: list[dict]) -> list[str]:
 @functools.cache
 def _admission(key: str) -> tuple[str, ...]:
     app, name, objects = json.loads(key)
+    objects = _readable(objects)
     namespace, tenant = f"app-{name}", f"system:serviceaccount:flux-system:app-{name}"
     objects = [{**doc, "metadata": {"namespace": namespace, **(doc.get("metadata") or {})}} for doc in objects]
     labels = {"kubernetes.io/metadata.name": namespace, "hosting.jarvis.io/app": name}

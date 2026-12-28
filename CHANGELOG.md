@@ -9,6 +9,11 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
+- **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0: move each app at its next version.
+- **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
+  counts its CPU requests, not its limits. A limit an app sets still holds.
+- **`cluster-read`** lists Apps at `v1`, and leaves a node's counters out of a `GET /stats` poll that the node hasn't
+  answered whole within 5 seconds.
 - **An env sets only what it alone can say:** `values/cluster-vars.yaml` needs seven keys, which `jarvis init` writes,
   and every other takes core's default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
 - **`k3s_kubelet_eviction_hard`** no longer names `memory.available` by default: `node_memory_reserve_percent` sets it.
@@ -28,6 +33,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 ### Fixed
 
 - **`restic-check`** passes on a new env before its first etcd copy.
+- **`${need_<need>}`** is set, as `<address>:<port>`, when an env provides the need from one LAN address (`/32`).
+- **`jarvis validate` and `jarvis render`** no longer crash on an app whose container has text that starts with an empty
+  line, such as a script in its `args`.
 
 ### Upgrading
 

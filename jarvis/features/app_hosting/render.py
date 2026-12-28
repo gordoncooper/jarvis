@@ -92,8 +92,8 @@ def resources_documents(data: dict[str, Any], app: str, spec: dict[str, Any]) ->
     # It counts the app's own pods, all at this class (app-file); a backup's mover carries none, so neither can crowd out the other.
     own = {"matchExpressions": [{"scopeName": "PriorityClass", "operator": "In", "values": ["hosted-app"]}]}
     docs = [{"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": QUOTA, "namespace": namespace},
-             "spec": {"hard": {"limits.cpu": cap["cpu"], "limits.memory": cap["memory"], "requests.cpu": cap["cpu"],
-                               "requests.memory": cap["memory"]}, "scopeSelector": own}}]
+             "spec": {"hard": {"limits.memory": cap["memory"], "requests.cpu": cap["cpu"], "requests.memory": cap["memory"]},
+                      "scopeSelector": own}}]
     if gpu is not None and "gpu" in spec:
         floor = gpu[0] or str((spec["gpu"] or {}).get("memory") or "")
         memory = f"device.capacity['gpu.nvidia.com'].memory.compareTo(quantity('{floor}')) >= 0"

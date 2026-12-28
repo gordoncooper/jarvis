@@ -5,10 +5,13 @@ from __future__ import annotations
 import gzip
 import importlib.util
 import json
+import ssl
+import subprocess
 import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -404,6 +407,48 @@ def test_kube_client_ignores_only_404_and_failed_list_keeps_snapshot() -> None:
     finally:
         api.shutdown()
         api.server_close()
+
+
+def test_a_kubelet_slow_with_its_whole_answer_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A kubelet whose answer trickles in, no one wait too long, holds up every machine's numbers; or one that answers in time is left out."""
+    srv = _load_server_module()
+    hung_up = threading.Event()
+
+    class Kubelet(BaseHTTPRequestHandler):
+        trickles = 200
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(self.trickles):
+                    self.wfile.write(b" ")
+                    hung_up.wait(0.05)
+                self.wfile.write(b'{"node": {}}')
+            except OSError:
+                hung_up.set()
+
+    cert, key = str(tmp_path / "cert.pem"), str(tmp_path / "key.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=kubelet", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-out", cert, "-keyout", key], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    kubelet = ThreadingHTTPServer(("127.0.0.1", 0), Kubelet)
+    kubelet.socket = context.wrap_socket(kubelet.socket, server_side=True)
+    threading.Thread(target=kubelet.serve_forever, daemon=True).start()
+    monkeypatch.setattr(srv, "KUBELET_PORT", kubelet.server_address[1])
+    client = srv.KubeClient("", "token", ssl.create_default_context(cafile=cert))
+    try:
+        assert client.fetch_node_stats("127.0.0.1", timeout=0.5) is None
+        assert hung_up.wait(5), "it went on reading"
+        Kubelet.trickles = 1
+        assert client.fetch_node_stats("127.0.0.1") == {"node": {}}
+    finally:
+        kubelet.shutdown()
+        kubelet.server_close()
 
 
 def test_feature_provides_port() -> None:

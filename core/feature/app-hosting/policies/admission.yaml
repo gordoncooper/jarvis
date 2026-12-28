@@ -119,7 +119,7 @@ metadata:
 spec:
   failurePolicy: Fail
   paramKind:
-    apiVersion: hosting.jarvis.io/v1alpha1
+    apiVersion: hosting.jarvis.io/v1
     kind: App
   matchConstraints:
     namespaceSelector:
@@ -270,7 +270,7 @@ spec:
         sys.exit("network-hold: the pod's network policies did not arrive within 60 s (kube-dns's 9153 still answers)" if dns
                  else "network-hold: cluster DNS did not answer on 53 within 60 s")
         ''', "${cluster_dns_ip}"]),
-         "resources": dyn({"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "100m", "memory": "32Mi"}}),
+         "resources": dyn({"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "32Mi"}}),
          "securityContext": dyn({"runAsNonRoot": dyn(true), "runAsUser": dyn(65534), "allowPrivilegeEscalation": dyn(false),
                                  "readOnlyRootFilesystem": dyn(true), "capabilities": dyn({"drop": ["ALL"]}),
                                  "seccompProfile": dyn({"type": "RuntimeDefault"})})}

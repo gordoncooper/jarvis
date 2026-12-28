@@ -491,12 +491,12 @@ def network_hold() -> dict:
 
 
 def app_doc(apps: Path, name: str, **spec: object) -> dict:
-    """App name from apps, or a new one, as the cluster holds it (in its namespace), spec's keys set."""
+    """App name from apps, or a new one, as the cluster holds it (at v1, in its namespace), spec's keys set."""
     path = apps / name / "app.yaml"
     app = yaml_docs(path)[0] if path.is_file() else {
-        "apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "App", "metadata": {"name": name},
-        "spec": {"network": {"web": [{"service": "web", "port": 80}]}, "volumes": []},
+        "kind": "App", "metadata": {"name": name}, "spec": {"network": {"web": [{"service": "web", "port": 80}]}, "volumes": []},
     }  # fmt: skip
+    app["apiVersion"] = "hosting.jarvis.io/v1"
     app["spec"].update(spec)
     app["metadata"]["namespace"] = f"app-{name}"
     return app

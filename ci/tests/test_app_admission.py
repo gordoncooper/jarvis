@@ -265,8 +265,8 @@ def test_each_new_app_pod_starts_in_cores_network_hold(tmp_path: Path) -> None:
     assert [pod["spec"].get("initContainers") for pod in held] == [[hold], [hold, seed], None, None, None]
     assert held[4] == deployment
     assert hold["command"][-1] == "${cluster_dns_ip}" and hold["securityContext"]["runAsNonRoot"] is True
-    # The namespace's quota needs every container's CPU and memory limits, and LimitRanger runs before Kyverno adds the hold.
-    assert {kind: set(values) for kind, values in hold["resources"].items()} == {"limits": {"cpu", "memory"}, "requests": {"cpu", "memory"}}
+    # The namespace's quota needs every container's CPU request and memory limit, and LimitRanger runs before Kyverno adds the hold.
+    assert {kind: set(values) for kind, values in hold["resources"].items()} == {"limits": {"memory"}, "requests": {"cpu", "memory"}}
     run_admission(tmp_path, ENV, "hold", None, [
         (app_pod("held", "notes"), PASS),
         (app_pod("held-with-own", "notes", initContainers=[hold, seed]), PASS),
@@ -521,7 +521,7 @@ def test_app_check_holds_a_charts_variables_to_the_apps_own(tmp_path: Path, caps
     folder = tmp_path / "wiki"
     folder.mkdir()
     chart = {"url": "oci://example.invalid/wiki", "version": "1.0.0", "values": {"token": "${github_token}", "literal": "$${HOME}"}}
-    (folder / "app.yaml").write_text(yaml.safe_dump({"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "App", "metadata": {"name": "wiki"},
+    (folder / "app.yaml").write_text(yaml.safe_dump({"apiVersion": "hosting.jarvis.io/v1", "kind": "App", "metadata": {"name": "wiki"},
                                                      "spec": {"volumes": [], "chart": chart}}), encoding="utf-8")
     assert check.main([str(folder)]) == 1
     assert capsys.readouterr().out == (
@@ -712,6 +712,12 @@ patches:
     patch: |
       - {{op: add, path: /spec/template/spec/hostNetwork, value: true}}
 """
+_ARGS = """resources: [web.yaml]
+patches:
+  - target: {kind: Deployment}
+    patch: |
+      - {op: add, path: /spec/template/spec/containers/0/args, value: [-c, "\\nset -e\\nserve\\n"]}
+"""
 _REFUSES = "app-file: app-web-demo/Deployment/{}: grant: host network and host ports need the app file's risky.hostNetwork"
 _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotations: {{{}}}\ndata: {{run: 'echo ${{HOME_DIR}}'}}\n"
 
@@ -733,6 +739,7 @@ _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotat
         pytest.param({"a/b/kustomization.yml": "namePrefix: more-\nresources: [../c]\n", "a/c/kustomization.yaml": "resources: [script.yaml]\n",
                       "a/c/script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="two-folders-below"),
         pytest.param({"web.yaml": "# nothing yet\n"}, "builds no object; a link isn't read", id="no-object"),
+        pytest.param({"kustomization.yaml": _ARGS}, None, id="text-that-starts-with-an-empty-line"),
     ],
 )  # fmt: skip
 def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[str, str | None], problem: str | None) -> None:
@@ -796,7 +803,7 @@ def _rename(folder: Path, name: str) -> None:
 
 
 # kubeconform names the App CRD's schema by its temporary copy, left out here.
-_SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSON formatting: jsonschema validation failed with 'hosting.jarvis.io/app_v1alpha1.json#' - "
+_SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSON formatting: jsonschema validation failed with 'hosting.jarvis.io/app_v1.json#' - "
 
 
 @pytest.mark.parametrize(
@@ -804,7 +811,7 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
     [
         pytest.param(lambda folder: (folder / "app.yaml").unlink(), "web-demo: missing app.yaml; nothing of an app deploys without its app file", id="missing"),
         pytest.param(lambda folder: (folder / "app.yaml").write_text("kind: App\n", encoding="utf-8"),
-                     "web-demo/app.yaml: apiVersion and kind are hosting.jarvis.io/v1alpha1 App", id="invalid"),
+                     "web-demo/app.yaml: apiVersion and kind are hosting.jarvis.io/v1 App", id="invalid"),
         pytest.param(lambda folder: folder.rename(folder.parent / "renamed"),
                      "renamed/app.yaml: metadata.name is 'web-demo'; an app's name is its folder name, renamed", id="misnamed"),
         pytest.param(lambda folder: _rename(folder, "a" * 60),

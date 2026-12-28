@@ -13,6 +13,7 @@ import pytest
 from apiserver import Api as _Api
 from apiserver import eventually, serve, token
 
+from jarvis.features.app_hosting import render
 from jarvis.features.app_hosting.app_file import stand_in_crd
 from support import (
     POLICIES,
@@ -48,6 +49,7 @@ SNAPSHOT = {"dataSource": {"apiGroup": "snapshot.storage.k8s.io", "kind": "Volum
 
 APPS = REPO_ROOT / "ci" / "tests" / "fixtures" / "app-hosting" / "apps"
 CRD = REPO_ROOT / "core" / "feature" / "app-hosting" / "crd" / "app-crd.yaml"
+BASELINE = REPO_ROOT / "core" / "feature" / "app-hosting" / "app" / "baseline.yaml"
 GRANT_REVOKE = REPO_ROOT / "core" / "feature" / "app-hosting" / "grant-revoke.yaml"
 WIRING_BINDING = REPO_ROOT / "core" / "feature" / "app-hosting" / "app" / "grant-revoke.yaml"
 PRIVILEGED: dict = {"containers": [{"name": "c", "image": "x", "securityContext": {"privileged": True}}]}
@@ -56,7 +58,7 @@ PATHS = {
     "CustomResourceDefinition": "/apis/apiextensions.k8s.io/v1/customresourcedefinitions",
     "ValidatingAdmissionPolicy": "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies",
     "ValidatingAdmissionPolicyBinding": "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings",
-    "App": "/apis/hosting.jarvis.io/v1alpha1/namespaces/{namespace}/apps",
+    "App": "/apis/hosting.jarvis.io/v1/namespaces/{namespace}/apps",
     "Deployment": "/apis/apps/v1/namespaces/{namespace}/deployments",
     "ReplicaSet": "/apis/apps/v1/namespaces/{namespace}/replicasets",
     "ClusterRole": "/apis/rbac.authorization.k8s.io/v1/clusterroles",
@@ -69,6 +71,8 @@ PATHS = {
     "HTTPRoute": "/apis/gateway.networking.k8s.io/v1/namespaces/{namespace}/httproutes",
     "NetworkPolicy": "/apis/networking.k8s.io/v1/namespaces/{namespace}/networkpolicies",
     "PersistentVolumeClaim": "/api/v1/namespaces/{namespace}/persistentvolumeclaims",
+    "LimitRange": "/api/v1/namespaces/{namespace}/limitranges",
+    "ResourceQuota": "/api/v1/namespaces/{namespace}/resourcequotas",
 }
 
 
@@ -226,13 +230,54 @@ def test_a_labelled_namespace_with_no_app_refuses_what_a_wired_one_admits(api: A
     assert api.refusal(_deployment("wired")) == ""
 
 
+def test_an_app_file_at_v1alpha1_is_held_as_one_at_v1(api: Api) -> None:
+    """An App applied at v1alpha1, as an old tag's is, is refused, or app-file doesn't hold the app to it as it does at v1."""
+    old = {**app_doc(APPS, "old", risky={"privileged": True}), "apiVersion": "hosting.jarvis.io/v1alpha1"}
+    at_v1alpha1 = lambda path: path.replace("/v1/", "/v1alpha1/")  # noqa: E731
+    api.create(_namespace("old", ["privileged"]))
+    status, answer = api.request("POST", at_v1alpha1(_collection(old)), old)
+    assert status == 201, answer
+    eventually(lambda: not api.refusal(_deployment("old", **PRIVILEGED)), "app-file to read the App")
+    live = api.get(app_doc(APPS, "old"))
+    assert live["apiVersion"] == "hosting.jarvis.io/v1"
+    old["metadata"]["resourceVersion"] = live["metadata"]["resourceVersion"]
+    del old["spec"]["risky"]
+    status, answer = api.request("PUT", at_v1alpha1(_path(old)), old)
+    assert status == 200, answer
+    eventually(lambda: api.refusal(_deployment("old", **PRIVILEGED)) == _denied("app-file", ASK), "app-file to refuse what the App no longer asks for")
+
+
+def test_an_apps_cpu_is_capped_by_its_requests_alone(api: Api) -> None:
+    """A container that sets no CPU limit gets one, or no request; one's own limit goes, or counts against the app's cap; or requests above the cap pass."""
+    def container(name: str, **resources: dict) -> dict:
+        return {**app_pod("t", "sized")["spec"]["containers"][0], "name": name, "resources": resources}
+
+    _running(api, "sized", [], [_deployment("sized")])
+    [limits] = [doc for doc in yaml_docs(BASELINE) if doc["kind"] == "LimitRange"]
+    api.create({**limits, "metadata": {**limits["metadata"], "namespace": "app-sized"}})
+    [quota] = render.resources_documents({"sized": {"version": "v0.1.0"}}, "sized", {})
+    # No controller runs here to count what the quota holds.
+    hard = quota["spec"]["hard"]
+    status, answer = api.request("PUT", f"{_path(quota)}/status", {**api.create(quota), "status": {"hard": hard, "used": dict.fromkeys(hard, "0")}})
+    assert status == 200, answer
+    over = app_pod("over", "sized", containers=[container("big", requests={"cpu": "600m"})])
+    eventually(lambda: api.refusal(over) == 'pods "over" is forbidden: exceeded quota: env-quota, requested: requests.cpu=600m,'
+               " used: requests.cpu=0, limited: requests.cpu=500m", "the quota to refuse requests above the cap")
+    status, answer = api.request("POST", f"{_collection(over)}?dryRun=All", app_pod("fits", "sized", containers=[
+        container("plain"), container("own", requests={"cpu": "200m"}, limits={"cpu": "4"})]))
+    assert status == 201, answer
+    assert {each["name"]: each["resources"] for each in json.loads(answer)["spec"]["containers"]} == {
+        "plain": {"requests": {"cpu": "50m", "memory": "128Mi"}, "limits": {"memory": "128Mi"}},
+        "own": {"requests": {"cpu": "200m", "memory": "128Mi"}, "limits": {"cpu": "4", "memory": "128Mi"}}}
+
+
 def test_while_the_app_kind_is_not_served_app_file_refuses_only_in_an_apps_namespace(api: Api) -> None:
     """While the API server can't resolve app-file's App kind, as for a minute after it starts, a pod outside an app's namespace is refused, or one in it admitted."""
     shipped = {doc["kind"]: doc for doc in yaml_docs(POLICIES / "admission.yaml") if doc["metadata"]["name"] == "app-file"}
     policy, binding = shipped["ValidatingAdmissionPolicy"], shipped["ValidatingAdmissionPolicyBinding"]
     # app-file as the API server holds it before discovery: a param kind it can't find.
     unserved = {**policy, "metadata": {"name": "app-file-unserved"},
-                "spec": {**policy["spec"], "paramKind": {"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "Unserved"}}}
+                "spec": {**policy["spec"], "paramKind": {"apiVersion": "hosting.jarvis.io/v1", "kind": "Unserved"}}}
     bound = {**binding, "metadata": {"name": "app-file-unserved"}, "spec": {**binding["spec"], "policyName": "app-file-unserved"}}
     core = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "platform-unserved", "labels": {"jarvis.io/layer": "platform"}}}
     probe = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "probe", "namespace": "platform-unserved"},

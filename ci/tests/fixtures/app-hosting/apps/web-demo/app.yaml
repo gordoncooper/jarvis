@@ -1,4 +1,4 @@
-apiVersion: hosting.jarvis.io/v1alpha1
+apiVersion: hosting.jarvis.io/v1
 kind: App
 metadata:
   name: web-demo

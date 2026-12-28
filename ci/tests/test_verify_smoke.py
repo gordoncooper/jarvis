@@ -298,7 +298,7 @@ def test_admission_fails_when_the_policies_do_not_hold(tmp_path: Path, probe, ch
 
 # app-file's answer in an API server's first minute, before it has read the App kind.
 UNSET = ("ValidatingAdmissionPolicy 'app-file' denied request: failed to configure policy: "
-         "failed to find resource referenced by paramKind: 'hosting.jarvis.io/v1alpha1, Kind=App'")
+         "failed to find resource referenced by paramKind: 'hosting.jarvis.io/v1, Kind=App'")
 
 
 def test_admission_waits_for_the_api_server_to_set_up_its_policies(tmp_path: Path) -> None:
