@@ -49,10 +49,10 @@ In the commit that moves the pin, in `values/cluster-vars.yaml`:
 For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
 the `chrony.conf` core wrote; both are now yours.
 
-Apps run on through the move. A pod keeps the CPU limit it started with until it restarts.
+Apps run on through the move. A pod keeps the CPU limit it started with until it's replaced.
 
-To go back to v0.14.x, move the pin back, and once Flux's `features` fails on the App CRD, take `v1` out of its stored
-versions:
+To go back to v0.14.x, revert the commit that moved the pin, and any app's move to a version that says `v1`. Once Flux's
+`features` fails on the App CRD, take `v1` out of its stored versions:
 
 ```bash
 export KUBECONFIG=~/.kube/jarvis-<env>.yaml

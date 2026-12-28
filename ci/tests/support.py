@@ -326,7 +326,7 @@ def yaml_docs(source: Path | str) -> list[dict]:
 
 
 def load_script(*parts: str):
-    """A script of the repository with no .py suffix (ci/select-tests, say), as a module."""
+    """A script of the repository that is in no package (ci/select-tests, say), as a module."""
     path = REPO_ROOT.joinpath(*parts)
     loader = importlib.machinery.SourceFileLoader(path.name.replace("-", "_"), str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)

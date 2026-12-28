@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import dataclasses
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -353,15 +352,6 @@ def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, mon
     backups = docs["notes"][0]["spec"]
     assert (backups["podSelector"], backups["egress"][0]["to"][0]["podSelector"]) == (
         {"matchLabels": {"app.kubernetes.io/created-by": "volsync"}}, pods)
-
-
-def test_core_reads_apps_at_the_version_they_are_stored_at() -> None:
-    """Core reads Apps at a version it may drop, where a 404 fails nothing: cluster-read's feed holds no App, and app-grant-revoke takes each for gone."""
-    crd = REPO_ROOT / "core" / "feature" / "app-hosting" / "crd" / "app-crd.yaml"
-    [stored] = [version["name"] for version in yaml.safe_load(crd.read_text(encoding="utf-8"))["spec"]["versions"] if version["storage"]]
-    assert {(path.name, version) for path in (REPO_ROOT / "core").rglob("*") if path.suffix in (".yaml", ".py")
-            for version in re.findall(r"hosting\.jarvis\.io/(v\d\w*)", path.read_text(encoding="utf-8"))} == {
-        (name, stored) for name in ("admission.yaml", "gpu.yaml", "grant-revoke.yaml", "server.py")}
 
 
 def test_network_hold_waits_on_k3s_cluster_dns(tmp_path: Path) -> None:

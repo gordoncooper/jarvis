@@ -714,9 +714,9 @@ patches:
 """
 _ARGS = """resources: [web.yaml]
 patches:
-  - target: {kind: Deployment}
+  - target: {{kind: Deployment}}
     patch: |
-      - {op: add, path: /spec/template/spec/containers/0/args, value: [-c, "\\nset -e\\nserve\\n"]}
+      - {{op: add, path: /spec/template/spec/containers/0/args, value: [-c, "{}set -e\\nserve\\n"]}}
 """
 _REFUSES = "app-file: app-web-demo/Deployment/{}: grant: host network and host ports need the app file's risky.hostNetwork"
 _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotations: {{{}}}\ndata: {{run: 'echo ${{HOME_DIR}}'}}\n"
@@ -739,7 +739,8 @@ _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotat
         pytest.param({"a/b/kustomization.yml": "namePrefix: more-\nresources: [../c]\n", "a/c/kustomization.yaml": "resources: [script.yaml]\n",
                       "a/c/script.yaml": _SCRIPT.format("kustomize.toolkit.fluxcd.io/substitute: disabled")}, None, id="two-folders-below"),
         pytest.param({"web.yaml": "# nothing yet\n"}, "builds no object; a link isn't read", id="no-object"),
-        pytest.param({"kustomization.yaml": _ARGS}, None, id="text-that-starts-with-an-empty-line"),
+        pytest.param({"kustomization.yaml": _ARGS.format("\\n")}, None, id="text-that-starts-with-an-empty-line"),
+        pytest.param({"kustomization.yaml": _ARGS.format("  ")}, None, id="text-that-starts-with-a-space"),
     ],
 )  # fmt: skip
 def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[str, str | None], problem: str | None) -> None:

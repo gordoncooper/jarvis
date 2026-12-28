@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 from typing import Any
@@ -25,6 +26,7 @@ from support import (
     app_route,
     app_wiring,
     hosting_built,
+    load_script,
     yaml_docs,
 )
 
@@ -231,7 +233,7 @@ def test_a_labelled_namespace_with_no_app_refuses_what_a_wired_one_admits(api: A
 
 
 def test_an_app_file_at_v1alpha1_is_held_as_one_at_v1(api: Api) -> None:
-    """An App applied at v1alpha1, as an old tag's is, is refused, or app-file doesn't hold the app to it as it does at v1."""
+    """An App applied at v1alpha1, as an old tag's is, is refused, cluster-read's feed leaves it out or gives it at v1alpha1, or app-file doesn't hold the app to it as it does at v1."""
     old = {**app_doc(APPS, "old", risky={"privileged": True}), "apiVersion": "hosting.jarvis.io/v1alpha1"}
     at_v1alpha1 = lambda path: path.replace("/v1/", "/v1alpha1/")  # noqa: E731
     api.create(_namespace("old", ["privileged"]))
@@ -240,6 +242,11 @@ def test_an_app_file_at_v1alpha1_is_held_as_one_at_v1(api: Api) -> None:
     eventually(lambda: not api.refusal(_deployment("old", **PRIVILEGED)), "app-file to read the App")
     live = api.get(app_doc(APPS, "old"))
     assert live["apiVersion"] == "hosting.jarvis.io/v1"
+    # The feed reads a path the API server doesn't serve as an empty list, with no error.
+    server = load_script("core/feature/cluster-read/server.py")
+    [path] = [path for path in server.RESOURCE_PATHS if path.startswith("/apis/hosting.jarvis.io/")]
+    feed = server.KubeClient(api.url, api.token, ssl.create_default_context(cafile=str(api.account / "ca.crt"))).list_items(path)
+    assert ("hosting.jarvis.io/v1", "old") in {(item["apiVersion"], item["metadata"]["name"]) for item in feed}
     old["metadata"]["resourceVersion"] = live["metadata"]["resourceVersion"]
     del old["spec"]["risky"]
     status, answer = api.request("PUT", at_v1alpha1(_path(old)), old)
