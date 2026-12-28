@@ -276,8 +276,6 @@ spec:
                                  "seccompProfile": dyn({"type": "RuntimeDefault"})})}
     - name: hosts
       expression: "object.kind == 'HTTPRoute' && has(object.spec.hostnames) ? object.spec.hostnames : []"
-    - name: grants
-      expression: "has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
     - name: volsyncOwned
       expression: >-
         object.kind == 'PersistentVolumeClaim' && has(object.metadata.ownerReferences) &&
@@ -501,12 +499,6 @@ spec:
            c.securityContext.capabilities.add.exists(cap, cap != 'NET_BIND_SERVICE')) ||
           (has(c.securityContext.procMount) && c.securityContext.procMount != 'Default') ||
           (has(c.securityContext.appArmorProfile) && c.securityContext.appArmorProfile.type == 'Unconfined'))
-    # Others (nfs, iscsi, rbd, cephfs and the like) mount from the node's network, past any NetworkPolicy.
-    - name: usesOtherVolume
-      expression: >-
-        has(variables.podSpec.volumes) && variables.podSpec.volumes.exists(v, !(
-          has(v.configMap) || has(v.secret) || has(v.emptyDir) || has(v.persistentVolumeClaim) ||
-          has(v.projected) || has(v.downwardAPI) || has(v.csi) || has(v.ephemeral) || has(v.hostPath)))
     - name: usesHostNetwork
       expression: >-
         (has(variables.podSpec.hostNetwork) && variables.podSpec.hostNetwork) ||
