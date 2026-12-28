@@ -149,7 +149,7 @@ step_sealed_secret() {
 env_dir="envs/${E2E_ENV}"
 host="lan-demo.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
 printf '%s\n' 'apiVersion: v1' 'kind: Secret' 'metadata: {name: notes-e2e, namespace: app-notes}' 'stringData: {token: "${e2e}"}' \
-  | .venv/bin/jarvis --env "${E2E_ENV}" encrypt --folder app-notes --name notes-e2e
+  | .venv/bin/jarvis --env "${E2E_ENV}" secrets encrypt --folder app-notes --name notes-e2e
 .venv/bin/python -c '
 import sys, yaml
 path = sys.argv[1]
