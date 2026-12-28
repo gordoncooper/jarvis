@@ -9,11 +9,12 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0: move each app at its next version.
+- **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0. An older core refuses `v1`, so
+  move an app at its next version once the envs that run it are on this release.
 - **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
   counts its CPU requests, not its limits. A limit an app sets still holds.
-- **`cluster-read`** lists Apps at `v1`, and leaves a node's counters out of a `GET /stats` poll that the node hasn't
-  answered whole within 5 seconds.
+- **`cluster-read`** lists Apps at `v1`, and `GET /stats` leaves out the counters of a node that takes over 5 seconds to
+  give them all.
 - **An env sets only what it alone can say:** `values/cluster-vars.yaml` needs seven keys, which `jarvis init` writes,
   and every other takes core's default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
 - **`k3s_kubelet_eviction_hard`** no longer names `memory.available` by default: `node_memory_reserve_percent` sets it.
@@ -34,8 +35,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - **`restic-check`** passes on a new env before its first etcd copy.
 - **`${need_<need>}`** is set, as `<address>:<port>`, when an env provides the need from one LAN address (`/32`).
-- **`jarvis validate` and `jarvis render`** no longer crash on an app whose container has text that starts with an empty
-  line, such as a script in its `args`.
+- **`jarvis validate` and `jarvis render`** crashed on a container's text, a script in `args` say, that starts with an empty
+  line.
 
 ### Upgrading
 
@@ -48,11 +49,10 @@ In the commit that moves the pin, in `values/cluster-vars.yaml`:
 For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
 the `chrony.conf` core wrote; both are now yours.
 
-An app needs nothing: one at `v1alpha1` runs on through the move, its pods with the CPU limits they started with until they
-restart.
+Apps run on through the move. A pod keeps the CPU limit it started with until it restarts.
 
-Going back to v0.14.x takes one step more. Once its pin is back, Flux's `features` fails on the App CRD, which has no `v1`,
-until the CRD stores `v1alpha1` alone:
+To go back to v0.14.x, move the pin back, and once Flux's `features` fails on the App CRD, take `v1` out of its stored
+versions:
 
 ```bash
 export KUBECONFIG=~/.kube/jarvis-<env>.yaml
