@@ -65,7 +65,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
    ```
 
    Either way, the objects meet admission: [its table](../core/feature/app-hosting/GRANTS.md#what-admission-holds). Nothing waits for an app's pods, so a long first start, such as a model download, needs a `startupProbe` that outlasts it.
-3. Check it from your apps repository, with [the CLI](quickstart.md#2-install-the-tools): `jarvis app check myapp`. It checks against the CLI's own core release; run inside an instance repository, with the folder's path, against the one the env pins. CI runs it as `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; like the cluster, each policy reports only its first refusal of an object, so fix it and run again. An object's misspelt field, or a web entry with no such Service, shows only in the cluster.
+3. Check it from your apps repository, with [the CLI](quickstart.md#2-install-the-tools): `jarvis app check myapp`. It checks against the CLI's own core release; run inside an instance repository, with the folder's path, against the one the env pins (with `--env <env>` where the repository holds more than one). CI runs it as `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; like the cluster, each policy reports only its first refusal of an object, so fix it and run again. An object's misspelt field, or a web entry with no such Service, shows only in the cluster.
 4. Release it as the tag an env runs, `myapp/v0.1.0`, and never move a released tag: an env pins the commit it named.
 
 ## Limits
