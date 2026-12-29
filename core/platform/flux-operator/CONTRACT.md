@@ -27,4 +27,4 @@ The Flux Operator and the Flux controllers it installs, bootstrapped once by Ans
 | HelmRelease `flux-operator`, Deployment `flux-operator` | Ready, Available |
 | `jarvis verify`'s `Flux Ready` | GitRepositories `flux-system` and `core` Ready, as every Flux object; a `WARN` while `flux-system` follows another ref than `flux_git_ref` |
 
-When GitHub rotates its SSH host key, the schema's default moves in a core release; an env that sets `flux_known_hosts` updates it. The next `jarvis site --tags flux-operator` writes it into `flux-deploy-key`, with no age key.
+When GitHub rotates its SSH host key, the schema's default moves in a core release; an env that sets `flux_known_hosts` updates it. The next `jarvis node apply --tags flux-operator` writes it into `flux-deploy-key`, with no age key.

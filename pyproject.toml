@@ -26,7 +26,7 @@ dependencies = [
 jarvis = "jarvis.cli.main:main"
 
 [dependency-groups]
-# Ansible, for jarvis site and the role tests.
+# Ansible, for jarvis node apply and the role tests.
 ops = [
   "ansible==15.1.0",
   "ansible-core==2.22.1",

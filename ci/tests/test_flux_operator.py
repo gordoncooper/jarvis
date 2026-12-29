@@ -92,7 +92,7 @@ def test_sops_age_tasks_use_no_log() -> None:
     ],
 )
 def test_untagged_check_run_skips_the_flux_operator_play(check_mode: bool, tags: list[str], runs: bool) -> None:
-    """An untagged --check run reaches the flux-operator role or its pre-task doesn't say so, or jarvis site --tags flux-operator, or a run that is not a check, skips it."""
+    """An untagged --check run reaches the flux-operator role or its pre-task doesn't say so, or jarvis node apply --tags flux-operator, or a run that is not a check, skips it."""
     plays = yaml.safe_load((ANSIBLE_DIR / "site.yml").read_text(encoding="utf-8"))
     play, role = next((play, role) for play in plays for role in play.get("roles", [])
                       if isinstance(role, dict) and role["role"] == "flux-operator")
@@ -221,7 +221,7 @@ def _version(api: apiserver.Api, path: str) -> int:
 
 def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tuple[str, ...] = (),
           env: dict[str, str] | None = None, json: bool = True, shown: bool = False) -> Run:
-    """Run the flux-operator role (or its tasks_from files in order) on localhost against kubeconfig's server alone; shown runs it again as jarvis site prints it."""
+    """Run the flux-operator role (or its tasks_from files in order) on localhost against kubeconfig's server alone; shown runs it again as jarvis node apply prints it."""
     require_cli("ansible-playbook")
     tasks = "".join(role_tasks("flux-operator", name) for name in tasks_from) or role_tasks("flux-operator")
     config = str(kubeconfig or "/nonexistent/kubeconfig")
@@ -232,7 +232,7 @@ def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tu
     argv = (local_play(tmp_path, tasks), *LOCALHOST, "-e", f"ansible_python_interpreter={sys.executable}", *args)
     run = playbook(*argv, env=reach, json=json)
     if shown:
-        # A refusal changes nothing, so this run meets the same state, and prints as jarvis site's does.
+        # A refusal changes nothing, so this run meets the same state, and prints as jarvis node apply's does.
         again = playbook(*argv, env=reach)
         assert again.returncode == run.returncode, again.output
         run.output += again.output
@@ -240,7 +240,7 @@ def _role(tmp_path: Path, kubeconfig: Path | None, *args: object, tasks_from: tu
 
 
 def _flux_operator_extra(kubeconfig: Path) -> list[str]:
-    """What jarvis site passes the role from the sample env's cluster-vars; a wait that cannot pass fails in seconds."""
+    """What jarvis node apply passes the role from the sample env's cluster-vars; a wait that cannot pass fails in seconds."""
     cluster = load_cluster_vars()
     return ["-e", json.dumps({
         "k3s_kubeconfig_path": str(kubeconfig),
@@ -265,7 +265,7 @@ def _backup_inventory(tmp_path: Path) -> Path:
 
 
 def _key_vars(keyfile: Path, *recipients: str) -> list[str]:
-    """What jarvis site resolves for the role: the working key's path and the env's recipients."""
+    """What jarvis node apply resolves for the role: the working key's path and the env's recipients."""
     return ["-e", json.dumps({"sops_age_key_file": str(keyfile), "sops_age_recipients": list(recipients)})]
 
 
@@ -411,8 +411,8 @@ def test_key_file_without_the_working_identity_refuses_before_the_operator_insta
         "Refuse a key file without the env's working key",
         f"No identity in the age key file {keyfile} is the env's working key ({ids['working'].public}, the first age recipient"
         f" for envs/{load_cluster_vars()['jarvis_env']}/secrets/ in .sops.yaml). Point SOPS_AGE_KEY_FILE or age_key_file at"
-        " this env's working key. If the working key is lost and the file holds the recovery key, run jarvis secrets --env"
-        f" {load_cluster_vars()['jarvis_env']} --rotate age first (docs/secrets.md, Recovery)."), run.output
+        " this env's working key. If the working key is lost and the file holds the recovery key, run jarvis secrets rotate age --env"
+        f" {load_cluster_vars()['jarvis_env']} first (docs/secrets.md, Recovery)."), run.output
     assert changed(run) == {"localhost": 0} and ran(run, "Check whether Flux Operator deployment exists") == {}
     assert (helm_log.exists(), _get(api, _secret_path("sops-age"))) == (False, None)
     assert [name for name, identity in ids.items() if identity.line in run.output] == []
@@ -567,7 +567,7 @@ def test_root_source_lookup_error_does_not_set_the_hold(tmp_path: Path) -> None:
     assert ran(run, "Stat restic data on the backup host") == {}
 
 
-# The schema's default for flux_known_hosts, which jarvis site passes.
+# The schema's default for flux_known_hosts, which jarvis node apply passes.
 _GITHUB_KEY = defaults("cluster-vars")["flux_known_hosts"]
 
 

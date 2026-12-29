@@ -1,6 +1,6 @@
 # Ansible
 
-The playbooks behind `jarvis site`, `jarvis node prep` and `jarvis node update`, run once the env schema passes, with the env's resolved `cluster-vars.yaml` as one extra-vars file. The inventory is the env's hosts file, then `infra/inventory/roles`, which makes each `node_roles` entry a group.
+The playbooks behind `jarvis node apply`, `jarvis node prep` and `jarvis node update`, run once the env schema passes, with the env's resolved `cluster-vars.yaml` as one extra-vars file. The inventory is the env's hosts file, then `infra/inventory/roles`, which makes each `node_roles` entry a group.
 
 ## site.yml
 
@@ -13,7 +13,7 @@ A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts 
 
 ## Tags
 
-`jarvis site --tags <tag>`; the opening play still checks every host, so a node that is down needs `--limit`.
+`jarvis node apply --tags <tag>`, of which `feature-hosts` and `flux-operator` alone are promised to operators; the opening play still checks every host, so a node that is down needs `--limit`.
 
 | Tag | Runs |
 | --- | --- |
@@ -23,9 +23,8 @@ A run that touches k3s (`--tags k3s`, untagged, `--check`, a new node) decrypts 
 | `flux-operator` | The Flux Operator, `sops-age` (the working key alone), the deploy key, and FluxInstance and `sync.yaml` (once); the deploy key's `known_hosts` every run |
 | `kubeconfig` | `~/.kube/jarvis-<env>.yaml` (mode `0600`), its context named after the env |
 | `feature-hosts` | Each feature's `host.yml`, run on every host and told `feature_listed`, so switching the feature off undoes it ([features](../../core/feature/CONTRACT.md)) |
-| `resolved` | The same play, for App DNS's resolved stub on edge hosts |
 
-In a role: a `#` comment in a host template reaches the node, so rewording it restarts the service (explain in a Jinja `{# #}` comment); and `jarvis site` prints a failed task's message even under `no_log`, so no assert or `fail` names a variable a `no_log` task sets.
+In a role: a `#` comment in a host template reaches the node, so rewording it restarts the service (explain in a Jinja `{# #}` comment); and `jarvis node apply` prints a failed task's message even under `no_log`, so no assert or `fail` names a variable a `no_log` task sets.
 
 ## prep.yml
 

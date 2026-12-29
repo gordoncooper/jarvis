@@ -35,7 +35,7 @@ from jarvis.verify import run as verify_tool
 from jarvis.verify.backups import SECRET_KEYS_TEMPLATE
 from jarvis.verify.common import CheckError, Context
 from jarvis.verify.platform import ENABLELB, FLUX_RESOURCES
-from support import REPO_ROOT, completed, write_env_marker, yaml_error
+from support import REPO_ROOT, completed, copy_sample, write_env_marker, yaml_error
 
 SECRET_VALUE = "SHOULD_NOT_PRINT"
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
@@ -1133,8 +1133,8 @@ def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
     # Python 3.14's argparse colours its help under FORCE_COLOR or PYTHON_COLORS=1; PYTHON_COLORS=0 wins over both.
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"} | {"PYTHON_COLORS": "0"}
     done = subprocess.run(
-        [str(Path(sys.executable).parent / "jarvis"), "verify", "--help"],
-        cwd=tmp_path, env=env, capture_output=True, text=True,
+        [str(Path(sys.executable).parent / "jarvis"), "--core", str(REPO_ROOT), "verify", "--help"],
+        cwd=copy_sample(tmp_path), env=env, capture_output=True, text=True,
     )
     assert done.returncode == 0 and done.stdout.startswith("usage: jarvis verify "), done
 

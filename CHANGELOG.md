@@ -7,6 +7,11 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Added
+
+- **`jarvis app check <folder>...`** checks an app against core's rules, at the installed CLI's release or, inside an
+  instance repository, at the env's pin. The app-check Action runs it.
+
 ### Changed
 
 - **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0. An older core refuses `v1`, so
@@ -15,21 +20,24 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   counts its CPU requests, not its limits. A limit an app sets still holds.
 - **`cluster-read`** lists Apps at `v1`, and `GET /stats` leaves out the counters of a node that takes over 5 seconds to
   give them all.
-- **An env sets only what it alone can say:** `values/cluster-vars.yaml` needs seven keys, which `jarvis init` writes,
-  and every other takes core's default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
-- **`k3s_kubelet_eviction_hard`** no longer names `memory.available` by default: `node_memory_reserve_percent` sets it.
-  Dropping an env's old line restarts k3s once.
-- **Time is Ubuntu's:** core writes no `chrony.conf` and sets no time zone, and `jarvis up` warns of a node whose clock
-  isn't synced. Core's schedules run in UTC.
-- **`jarvis validate`** takes your own rules in `.sops.yaml`, below the envs', and Ansible's `ansible_*` settings on a host
-  in `inventory/hosts.yml`, but no password. A sealed file nothing reads is a `WARN`.
-- **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock (an unsynced one is a `WARN`),
-  writes nothing to the env, and prefers your `id_ed25519` key to `id_rsa`.
+- **An env sets only what it alone can say:** seven keys in `values/cluster-vars.yaml`, and every other takes core's
+  default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
+- **`k3s_kubelet_eviction_hard`** leaves `memory.available` to `node_memory_reserve_percent`. Dropping an env's old line
+  restarts k3s once.
+- **Time is Ubuntu's:** core writes no `chrony.conf` and sets no time zone. Its schedules run in UTC, and `jarvis up` warns
+  of a node whose clock isn't synced.
+- **`jarvis validate`** takes your own rules in `.sops.yaml`, below the envs', and Ansible's `ansible_*` settings on a
+  host, but no password. A sealed file nothing reads is a `WARN`.
+- **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock, writes nothing to the env, and
+  prefers your `id_ed25519` key to `id_rsa`.
+- **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
+- **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
+  an instance repository, `jarvis <command> --help` prints that command's line alone.
 
 ### Removed
 
 - `time_zone`, `ntp_pools` and `chrony_nts` in `values/cluster-vars.yaml`, `--time-zone` of `jarvis init` and
-  `jarvis env add`, and `jarvis site`'s tag `time`.
+  `jarvis env add`, and the tags `time` and `resolved`.
 
 ### Fixed
 
@@ -48,6 +56,22 @@ In the commit that moves the pin, in `values/cluster-vars.yaml`:
 
 For about a minute after the push, Flux says `time_zone` isn't set, which clears itself. A node keeps its time zone and
 the `chrony.conf` core wrote; both are now yours.
+
+From then on, these commands have new names, which an older installed CLI runs too:
+
+| Was | Now |
+| --- | --- |
+| `jarvis site` | `jarvis node apply` |
+| `jarvis site --tags resolved` | `jarvis node apply --tags feature-hosts` |
+| `jarvis secrets` | `jarvis secrets mint` |
+| `jarvis secrets --rotate age`, `--rotate deploy-key` | `jarvis secrets rotate age`, `rotate deploy-key` |
+| `jarvis encrypt` | `jarvis secrets encrypt` |
+| `jarvis age-key-check` | `jarvis secrets check-key` |
+| `python -m jarvis.features.app_hosting.check` | `jarvis app check` |
+
+Reinstall the CLI for `jarvis app check` outside an instance repository. Once every env there has moved, a repository with
+the agent kit copies its files again (`agents/README.md`), `AGENTS.md` included: the old deny lists block
+`jarvis secrets encrypt`. Where App DNS is on, `jarvis up` restarts `systemd-resolved` once on each edge node.
 
 Apps run on through the move. A pod keeps the CPU limit it started with until it's replaced.
 

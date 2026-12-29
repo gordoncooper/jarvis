@@ -13,7 +13,7 @@ cert-manager signs every certificate from the env's internal CA, the Gateway's w
 
 | What | From |
 | --- | --- |
-| Secret `cert-manager-ca` (`tls.crt`, `tls.key`; 10-year CA, name-constrained to `dns_suffix`) and public root `envs/<env>/ca.crt` | `jarvis secrets` |
+| Secret `cert-manager-ca` (`tls.crt`, `tls.key`; 10-year CA, name-constrained to `dns_suffix`) and public root `envs/<env>/ca.crt` | `jarvis secrets mint` |
 
 ## Health
 

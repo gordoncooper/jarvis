@@ -33,7 +33,7 @@ _NO_FLUX_INSTANCE = "Warn of a missing FluxInstance on a running cluster"
 _NO_FLUX_SYNC = "Warn of missing Flux sources on a running cluster"
 _KEY_MODE = "Warn of an age key file that is not mode 0600 and owned by the runner"
 _CONTROL_PLANES = "Assert exactly one control_plane host"
-_COUNTED = ("control_plane has {} hosts; expected exactly one. Pass both inventories with jarvis site --env <env> (hosts file,"
+_COUNTED = ("control_plane has {} hosts; expected exactly one. Pass both inventories with jarvis node apply --env <env> (hosts file,"
             " then infra/inventory/roles).")
 # A host's facts the opening play reads, as on a node core supports; CI's runner may run another release.
 _UBUNTU = {"architecture": "x86_64", "distribution": "Ubuntu", "distribution_version": "26.04"}
@@ -44,7 +44,7 @@ _UNMARKED = ("Refuse host with foreign or unmarked k3s", "k3s is already present
 def _site(tmp_path: Path, *flags: str, control_plane: tuple[str, ...] = ("cp-1",), gpu: tuple[str, ...] = (),
           host_vars: dict[str, dict] | None = None, running: bool = False, is_active_rc: int | None = 4, fail: str = "",
           **values: object) -> tuple[Run, list[str]]:
-    """Run site.yml --tags always as jarvis site runs it for cp-1 and wk-1 on this machine, the sample env's vars with values over them (None drops one); return the run and its sorted systemctl calls but --version."""
+    """Run site.yml --tags always as jarvis node apply runs it for cp-1 and wk-1 on this machine, the sample env's vars with values over them (None drops one); return the run and its sorted systemctl calls but --version."""
     require_cli("ansible-playbook")
     hosts = {name: {"node_roles": ["control_plane" if name in control_plane else "workers", *(["gpu"] if name in gpu else [])],
                     **(host_vars or {}).get(name, {})} for name in _BOTH}
@@ -75,12 +75,12 @@ def _failures(run: Run) -> dict[str, tuple[str, str]]:
         pytest.param({"control_plane": ()}, (_CONTROL_PLANES, _COUNTED.format(0)), _BOTH, [], id="no-control-plane"),
         pytest.param({"control_plane": _BOTH}, (_CONTROL_PLANES, _COUNTED.format(2)), _BOTH, [], id="two-control-planes"),
         pytest.param({"jarvis_instance_root": None}, ("Require the instance repository", "jarvis_instance_root is not set: run"
-                     " jarvis site --env <env> from the instance repository, which passes it."), _BOTH, [], id="no-instance-repository"),
+                     " jarvis node apply --env <env> from the instance repository, which passes it."), _BOTH, [], id="no-instance-repository"),
         # On a new cluster, whose control plane has no k3s yet: its bootstrap applies both.
         pytest.param({"jarvis_env": "env-absent"}, (_FLUX_SYNC, "envs/env-absent/flux/sync.yaml is missing: run jarvis render"
                      " --env env-absent, then commit and push."), _BOTH, _PROBES, id="env-without-its-flux"),
         pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, (_FLUX_INSTANCE, "/nonexistent/flux-instance.yaml is"
-                     " missing: the core checkout jarvis site runs from has no core/flux/flux-instance.yaml."), _BOTH, _PROBES,
+                     " missing: the core checkout jarvis node apply runs from has no core/flux/flux-instance.yaml."), _BOTH, _PROBES,
                      id="no-core-flux-instance"),
         # k3s is on the host when it is active, or its binary or data directory is there (any file, any directory).
         pytest.param({"running": True, "is_active_rc": None}, _UNMARKED, _BOTH, _PROBES, id="unmarked-k3s"),
@@ -204,7 +204,7 @@ _SYNC_SAID = ("WARN envs/env-00/flux/sync.yaml is missing. Going on: a cluster F
         pytest.param({"flux_sync_file": "/nonexistent/sync.yaml"}, "control-plane", _NO_FLUX_SYNC, {"cp-1": _SYNC_SAID},
                      id="an-agent-joins-without-its-flux"),
         pytest.param({"flux_instance_file": "/nonexistent/flux-instance.yaml"}, "every-host", _NO_FLUX_INSTANCE,
-                     {"cp-1": "WARN /nonexistent/flux-instance.yaml is missing: the core checkout jarvis site runs from has no"
+                     {"cp-1": "WARN /nonexistent/flux-instance.yaml is missing: the core checkout jarvis node apply runs from has no"
                       " core/flux/flux-instance.yaml. Going on: a cluster Flux already syncs does not read it; on one it hasn't"
                       " bootstrapped yet, flux-operator stops at it."}, id="running-without-core-flux-instance"),
     ],

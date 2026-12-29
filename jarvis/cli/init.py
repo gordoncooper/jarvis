@@ -6,7 +6,7 @@
 init makes <dir> (default: here; it must be empty) a git repo holding one env: its values, its
 inventory, .sops.yaml, a README, and unless --no-ci the Renovate config and the CI caller. It
 creates the working age key if there is none, makes the offline recovery key and prints its
-private half once, mints the env's secrets (jarvis secrets), seals a read-only deploy key for an
+private half once, mints the env's secrets (jarvis secrets mint), seals a read-only deploy key for an
 ssh:// --repo-url, renders the env and installs a pre-commit hook. The env passes jarvis validate
 as soon as init returns, once each listed feature's own sealed file is sealed (init names it). env add does the same for one more env in an existing repo. Each env is
 independent: its own working key (env add's default: ~/.config/sops/age/<env>.txt), its own
@@ -201,7 +201,7 @@ def _finish(instance: Path, spec: scaffold.EnvSpec, deploy_public: str | None, s
         steps.append(f"Add this read-only deploy key to the repository on your forge (write access off):\n       {deploy_public}")
     steps += [
         f"Seal envs/{spec.name}/secrets/{file}, as core/feature/{name}/CONTRACT.md says:"
-        f" jarvis encrypt --env {spec.name} --name {file.removesuffix('.sops.yaml')} <manifest>"
+        f" jarvis secrets encrypt --env {spec.name} --name {file.removesuffix('.sops.yaml')} <manifest>"
         for name in spec.features
         for file in _features.ROWS[name].sealed
     ]

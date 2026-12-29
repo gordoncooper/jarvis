@@ -1,4 +1,4 @@
-"""The gpu feature's host step (core/feature/gpu/host.yml) with dpkg, apt and uname faked on PATH, through jarvis site's feature play."""
+"""The gpu feature's host step (core/feature/gpu/host.yml) with dpkg, apt and uname faked on PATH, through jarvis node apply's feature play."""
 
 from __future__ import annotations
 

@@ -127,7 +127,7 @@ def check_recovery(instance: Path, env_dir: Path) -> list[tuple[str, str]]:
     keys = recipients(instance / ".sops.yaml", env_dir.name)
     if len(keys) >= 2:
         return [("PASS", f"envs/{env_dir.name}/secrets/ open for {len(keys)} age keys (working and recovery)")]
-    message = f"envs/{env_dir.name}/secrets/ open for one age key only; add the recovery key: jarvis secrets --env {env_dir.name} --add-recovery-key"
+    message = f"envs/{env_dir.name}/secrets/ open for one age key only; add the recovery key: jarvis secrets mint --env {env_dir.name} --add-recovery-key"
     return [("WARN", message)]
 
 

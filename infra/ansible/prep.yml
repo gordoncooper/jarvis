@@ -1,7 +1,7 @@
 ---
-# jarvis node prep's host steps: it changes the host only as far as jarvis site needs to log in.
+# jarvis node prep's host steps: it changes the host only as far as jarvis node apply needs to log in.
 # prep.py passes the login user, prep_user and prep_key.
-- name: Prepare a node for jarvis site
+- name: Prepare a node for jarvis node apply
   hosts: all
   become: true
   gather_facts: false

@@ -1,4 +1,4 @@
-"""Prepare a fresh Ubuntu Server node for jarvis site: it changes the node only as far as site needs to log in."""
+"""Prepare a fresh Ubuntu Server node for jarvis node apply: it changes the node only as far as that needs to log in."""
 
 from __future__ import annotations
 
@@ -276,7 +276,7 @@ def control_plane(repo: Path, env: str, host: str) -> str | None:
 
 
 def proof(user: str, host: str, server: str | None) -> None:
-    """The host is ready for jarvis site. server: the control plane an agent joins by name; None on the control plane itself."""
+    """The host is ready for jarvis node apply. server: the control plane an agent joins by name; None on the control plane itself."""
     login = batch_ssh(user, host, "true")
     sudo = batch_ssh(user, host, "sudo -n true")
     checks = [("key login works", login.returncode == 0, login), ("passwordless sudo", sudo.returncode == 0, sudo)]
@@ -350,7 +350,7 @@ def _fill_args(args: argparse.Namespace) -> tuple[str, str, str]:
 def run(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="jarvis node prep",
-        description="Prepare a fresh Ubuntu Server node for jarvis site.",
+        description="Prepare a fresh Ubuntu Server node for jarvis node apply.",
     )
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("host", help="inventory hostname; must resolve on this machine")
@@ -361,7 +361,7 @@ def run(argv: list[str] | None = None) -> None:
     repo = instance_root(REPO_ROOT)
     run_env_schema(repo, env)
     ansible_user = settle_ansible_user(repo, env, host)
-    # The key site needs, checked before any host is touched.
+    # The key node apply needs, checked before any host is touched.
     check_age_key(repo, env)
     assert_host_resolves(host)
     require_inventory_host(repo, env, host)
@@ -373,7 +373,7 @@ def run(argv: list[str] | None = None) -> None:
     run_prep_play(login, host, user=ansible_user, pubkey=pubkey)
     proof(ansible_user, host, control_plane(repo, env, host))
     check_clock(ansible_user, host)
-    print(f"PASS {host} is ready for jarvis site.")
+    print(f"PASS {host} is ready for jarvis node apply.")
 
 
 def main(argv: list[str] | None = None) -> int:

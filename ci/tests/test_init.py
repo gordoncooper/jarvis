@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, 
     assert code == 0 and steps == [
         "  1. Add this read-only deploy key to the repository on your forge (write access off):", steps[1],
         "  2. Seal envs/home/secrets/alerts-notify.sops.yaml, as core/feature/alerts/CONTRACT.md says:"
-        " jarvis encrypt --env home --name alerts-notify <manifest>",
+        " jarvis secrets encrypt --env home --name alerts-notify <manifest>",
         "  3. Prepare the node: jarvis node prep node1.home.lan",
         "  4. Commit and push: git add -A && git commit -m 'home: first cluster'"
         " && git remote add origin ssh://git@github.com/me/lab && git push -u origin main",
@@ -86,7 +87,7 @@ def test_init_names_each_feature_file_to_seal(tmp_path: Path, controller: Path, 
     assert _validate(dest, "home", charts=False) == 1
     assert [line for line in capsys.readouterr().out.splitlines() if line.startswith("  ")] == [
         "  home: values/switches.yaml lists alerts, missing required file envs/home/secrets/alerts-notify.sops.yaml;"
-        " seal it with jarvis encrypt --env home --name alerts-notify <manifest>"]
+        " seal it with jarvis secrets encrypt --env home --name alerts-notify <manifest>"]
 
 
 def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, controller: Path, capsys) -> None:
@@ -372,8 +373,8 @@ def test_the_agent_kit_is_opt_in(tmp_path: Path, controller: Path) -> None:
     assert json.loads((dest / ".claude/settings.json").read_text())["permissions"]["deny"]
 
 
-def test_the_wheel_builds_offline_and_holds_everything_init_copies(tmp_path: Path) -> None:
-    """The wheel needs the network to build, or leaves out something init copies."""
+def test_the_wheel_builds_offline_and_holds_what_runs_outside_an_instance(tmp_path: Path) -> None:
+    """The wheel needs the network to build, or leaves out something init copies or a command that runs outside an instance needs to show its options."""
     source = tmp_path / "src"
     for rel in filter(None, git(REPO_ROOT, "ls-files", "-z").split("\0")):
         if (REPO_ROOT / rel).is_file() and not (REPO_ROOT / rel).is_symlink():
@@ -384,6 +385,12 @@ def test_the_wheel_builds_offline_and_holds_everything_init_copies(tmp_path: Pat
     assert built.returncode == 0, built.stderr
     (wheel,) = (tmp_path / "dist").glob("*.whl")
     names = set(zipfile.ZipFile(wheel).namelist())
+    installed = tmp_path / "installed"
+    zipfile.ZipFile(wheel).extractall(installed)
+    for command in ("init", "env add", "app check"):
+        shown = subprocess.run([sys.executable, "-m", "jarvis.cli.main", *command.split(), "--help"], cwd=tmp_path, capture_output=True,
+                               text=True, env={**os.environ, "PYTHONPATH": str(installed), "PYTHON_COLORS": "0"})  # fmt: skip
+        assert (shown.returncode, shown.stderr) == (0, "") and shown.stdout.startswith(f"usage: jarvis {command} [-h]"), shown
     kit = {path.relative_to(REPO_ROOT).as_posix() for path in scaffold.KIT.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
     assert kit and kit <= names, sorted(kit - names)
 

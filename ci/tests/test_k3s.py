@@ -39,7 +39,7 @@ _CONFIGS = ("config.yaml.j2", "agent-config.yaml.j2")
 
 
 def _render_configs(tmp_path: Path, hosts: dict[str, dict], **env: Any) -> Run:
-    """Each host's server and agent configs and ssh user as jarvis site renders them for the sample env, env's keys over it: tmp_path/<host>-<file>."""
+    """Each host's server and agent configs and ssh user as jarvis node apply renders them for the sample env, env's keys over it: tmp_path/<host>-<file>."""
     require_cli("ansible-playbook")
     inventory = tmp_path / "hosts.yml"
     inventory.write_text(json.dumps({"all": {"hosts": hosts}}), encoding="utf-8")

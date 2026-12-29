@@ -372,7 +372,7 @@ def test_prep_asks_for_the_user_and_the_host_key_alone_and_writes_nothing_to_the
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, host: str, recorded: str | None, per_host: str | None, keys: list[str],
     user: str, key: str
 ) -> None:
-    """prep asks or does more on the node than site needs, writes to the env, or readies another user, key or control plane than the env and ssh name."""
+    """prep asks or does more on the node than jarvis node apply needs, writes to the env, or readies another user, key or control plane than the env and ssh name."""
     module = _load()
     _ssh_user_env(tmp_path / "lab", recorded, per_host)
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
@@ -403,7 +403,7 @@ def test_prep_asks_for_the_user_and_the_host_key_alone_and_writes_nothing_to_the
     assert (home / "ssh.log").read_text(encoding="utf-8").splitlines() == [f"login@{host} sudo -n true", *(f"{user}@{host} {command}" for command in (
         "true", "sudo -n true", *server, "timedatectl show -p NTPSynchronized --value"))]
     assert {path: path.read_bytes() for path in (tmp_path / "lab").rglob("*") if path.is_file()} == before
-    assert capsys.readouterr().out.splitlines()[-1] == f"PASS {host} is ready for jarvis site."
+    assert capsys.readouterr().out.splitlines()[-1] == f"PASS {host} is ready for jarvis node apply."
 
 
 @pytest.mark.parametrize(

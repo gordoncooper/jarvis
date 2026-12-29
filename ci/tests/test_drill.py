@@ -386,7 +386,7 @@ def test_drill_pods_run_cores_image_placed_as_the_live_templates(
                      id="etcd-not-copied"),
         pytest.param({"etcd_log": f"{drill_tool.NO_SNAPSHOT}\n"}, 1,
                      [*_READ, "FAIL drill: k3s has written no etcd snapshot yet; it writes one on its snapshot schedule"
-                      " (k3s_etcd_snapshot_schedule_cron, default 00:00 and 12:00), and jarvis site takes one on a new"
+                      " (k3s_etcd_snapshot_schedule_cron, default 00:00 and 12:00), and jarvis node apply takes one on a new"
                       " cluster. Run the drill again after the next etcd-snapshots run"], [*_TO_ETCD, *_CLEANUP],
                      id="no-etcd-snapshot"),
         pytest.param({"etcd_log": "open repository\nFatal: wrong password or no key found\n"}, 1,

@@ -1,55 +1,38 @@
-"""Validate hosted app folders (core/feature/app-hosting/CONTRACT.md).
+"""Check hosted app folders against the app rules of one core release, as an env's admission holds them.
 
-    jarvis/features/app_hosting/check.py <folder>...
-    jarvis/features/app_hosting/check.py --repo <apps repository> [--exclude <name>]...
-
---repo checks every top-level folder of the apps repository except hidden ones and each
---exclude (the repository's own tooling); a folder without app.yaml fails. The apps
-repository's CI runs it through the app-check Action at a core tag
-(.github/actions/app-check). It needs the jarvis package's Python dependencies, flux, kubeconform
-and kyverno, helm for an app with a chart, and kustomize when deploy/ holds a kustomization.
-Exit 1 lists every problem.
+Outside an instance repo that is the release the installed jarvis came from, and inside one the
+release the env pins; its first line says which. Each problem is listed under its app, and exit 1
+says there was one (core/feature/app-hosting/CONTRACT.md).
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
-from jarvis.features.app_hosting.app_file import check_folder
-
-
-def repo_folders(repo: Path, exclude: list[str]) -> list[Path]:
-    """Every top-level folder of repo except hidden ones and those named in exclude."""
-    return sorted(
-        path for path in repo.iterdir()
-        if path.is_dir() and not path.name.startswith(".") and path.name not in exclude
-    )
+from jarvis.cli.core import release
+from jarvis.paths import PRODUCT_ROOT
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("folders", nargs="*", type=Path, help="App folders, each <name>/ holding app.yaml and deploy/")
-    parser.add_argument("--repo", type=Path, help="Check every app folder of this apps repository")
-    parser.add_argument("--exclude", action="append", default=[], help="With --repo, a top-level folder that is not an app")
-    args = parser.parse_args(argv)
-    if bool(args.folders) == bool(args.repo):
-        parser.error("give either app folders or --repo")
-    if args.exclude and not args.repo:
-        parser.error("--exclude needs --repo")
-    folders = repo_folders(args.repo, args.exclude) if args.repo else args.folders
-    if not folders:
-        print("app-check: no app folders")
-        return 0
-    problems = [problem for folder in folders for problem in check_folder(folder)]
-    for problem in problems:
-        print(problem)
-    if problems:
+    parser = argparse.ArgumentParser(prog="jarvis app check", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folders", metavar="folder", nargs="+", type=Path,
+                        help="An app's folder, named after it: app.yaml, and deploy/ unless it runs a chart")  # fmt: skip
+    folders = [Path(os.path.abspath(folder)) for folder in parser.parse_args(argv).folders]
+    # Here, since an installed jarvis, which holds no core trees to check against, prints this command's options too.
+    from jarvis.features.app_hosting.app_file import check_folder
+
+    print(f"app check: core {release(PRODUCT_ROOT)}", flush=True)
+    failed = False
+    for folder in folders:
+        problems = check_folder(folder)
+        failed = failed or bool(problems)
+        print("\n  ".join([f"{'FAIL' if problems else 'PASS'} {folder.name}", *problems]), flush=True)
+    if failed:
         # As the API server does, the Kyverno CLI stops at each policy's first refusal of an object.
-        print("app-check: each policy reports its first refusal per object; fix it and run again for the next")
-    if not problems:
-        print(f"app-check: {len(folders)} app folder(s) OK: {', '.join(folder.name for folder in folders)}")
-    return 1 if problems else 0
+        print("app check: each policy reports its first refusal per object; fix it and run again for the next")
+    return int(failed)
 
 
 if __name__ == "__main__":

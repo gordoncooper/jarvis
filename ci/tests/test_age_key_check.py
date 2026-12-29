@@ -1,4 +1,4 @@
-"""age-key-check prints PASS, or FAIL and why the key was refused before the decrypt, and never the decrypted secret."""
+"""jarvis secrets check-key prints PASS, or FAIL and why the key was refused before the decrypt, and never the decrypted secret."""
 
 from __future__ import annotations
 

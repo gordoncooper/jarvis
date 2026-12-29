@@ -41,7 +41,7 @@ Needs the age public key only.
      AWS_SECRET_ACCESS_KEY: <secret key>
    ```
 
-3. `jarvis encrypt --env <env> --name backups-offsite <manifest>`, then delete the manifest.
+3. `jarvis secrets encrypt --env <env> --name backups-offsite <manifest>`, then delete the manifest.
 4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
 5. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository, or a `SKIP` with its reason. A target that does not answer, or refuses the login, fails every repository at once with `off-host target not reachable or refused the login`.
 

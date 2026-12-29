@@ -68,7 +68,7 @@ def seal(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="jarvis encrypt", description=__doc__)
+    parser = argparse.ArgumentParser(prog="jarvis secrets encrypt", description=__doc__)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--name", required=True, help="Secret name (<component>-<purpose>)")
     parser.add_argument("--folder", help="The folder under the env's secrets/ the file goes in")

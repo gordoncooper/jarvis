@@ -66,7 +66,7 @@ def check(env: str, key_file: Path) -> str | None:
     if sops is None:
         return "sops is not on PATH (run jarvis doctor)"
     try:
-        with tempfile.TemporaryDirectory(prefix="jarvis-age-key-check-") as empty:
+        with tempfile.TemporaryDirectory(prefix="jarvis-check-key-") as empty:
             result = subprocess.run(
                 [sops, "decrypt", str(secret)],
                 cwd=instance_root(REPO_ROOT),
@@ -83,7 +83,7 @@ def check(env: str, key_file: Path) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="jarvis age-key-check", description=__doc__)
+    parser = argparse.ArgumentParser(prog="jarvis secrets check-key", description=__doc__)
     parser.add_argument("--env", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--key-file", required=True, type=Path, help="Age private key file")
     args = parser.parse_args(argv)

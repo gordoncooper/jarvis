@@ -39,6 +39,14 @@ runs:
         EXCLUDE: ${{ inputs.exclude }}
       run: |
         set -euo pipefail
-        args=()
-        for name in ${EXCLUDE}; do args+=(--exclude "${name}"); done
-        mise -C "${CORE}" exec -- "${RUNNER_TEMP}/app-check-venv/bin/python" -m jarvis.features.app_hosting.check --repo "$(realpath "${APPS}")" "${args[@]}"
+        shopt -s nullglob
+        excluded=" ${EXCLUDE//[$'\n\t']/ } "
+        apps="$(cd "${APPS}" && pwd -P)"
+        folders=()
+        for folder in "${apps}"/*/; do
+          [[ "${excluded}" == *" $(basename "${folder}") "* ]] || folders+=("${folder}")
+        done
+        (( ${#folders[@]} )) || { echo "app-check: no app folders"; exit 0; }
+        # From core, which is no instance repo, so the caller's own envs/ can't send the check to an env's pin.
+        cd "${CORE}"
+        "${RUNNER_TEMP}/app-check-venv/bin/jarvis" --core . app check "${folders[@]}"

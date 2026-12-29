@@ -1,4 +1,4 @@
-"""jarvis encrypt: where it seals each Secret, and what it refuses before sops runs."""
+"""jarvis secrets encrypt: where it seals each Secret, and what it refuses before sops runs."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def _doc(name: str | None, namespace: str | None = "demo", token: str = "PLAINTE
 
 
 def _sealed(name: str | None, namespace: str | None = "demo", token: str = "PLAINTEXT-MARKER") -> dict:
-    """The Secret as jarvis encrypt seals it: Flux substitutes nothing in it, since it decrypts first."""
+    """The Secret as jarvis secrets encrypt seals it: Flux substitutes nothing in it, since it decrypts first."""
     doc = _doc(name, namespace, token)
     doc["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/substitute"] = "disabled"
     return doc
@@ -75,7 +75,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_seal_writes_each_secret_where_the_env_reads_it(
     root: Path, capsys: pytest.CaptureFixture[str], argv: list[str], rel: str, given: tuple, sealed: tuple
 ) -> None:
-    """jarvis encrypt writes other than one file of the whole Secret's ciphertext where render and the schema read it."""
+    """jarvis secrets encrypt writes other than one file of the whole Secret's ciphertext where render and the schema read it."""
     plain = root / "plain.yaml"
     plain.write_text(_secret(*given), encoding="utf-8")
 
@@ -180,7 +180,7 @@ def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, mon
 )  # fmt: skip
 def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd,
                                                        text: str | bytes | None, message: str) -> None:
-    """A manifest jarvis encrypt cannot read or parse gets its text quoted, reaches sops, or prints more than one line."""
+    """A manifest jarvis secrets encrypt cannot read or parse gets its text quoted, reaches sops, or prints more than one line."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test").mkdir(parents=True)
     bin_dir, marker = support.marker_sops(tmp_path)
@@ -208,7 +208,7 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
 def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
     root: Path, flags: list[str], rel: str, name: str, namespace: str
 ) -> None:
-    """jarvis encrypt replaces a sealed file, an app's credential too, only with --force."""
+    """jarvis secrets encrypt replaces a sealed file, an app's credential too, only with --force."""
     plain = root / "plain.yaml"
     argv = ["--env", "env-test", *flags, str(plain)]
     plain.write_text(_secret(name, namespace), encoding="utf-8")

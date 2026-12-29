@@ -149,7 +149,7 @@ step_sealed_secret() {
 env_dir="envs/${E2E_ENV}"
 host="lan-demo.apps.$(sed -n 's/^dns_suffix:[[:space:]]*//p' "${env_dir}/values/cluster-vars.yaml")"
 printf '%s\n' 'apiVersion: v1' 'kind: Secret' 'metadata: {name: notes-e2e, namespace: app-notes}' 'stringData: {token: "${e2e}"}' \
-  | .venv/bin/jarvis --env "${E2E_ENV}" encrypt --folder app-notes --name notes-e2e
+  | .venv/bin/jarvis --env "${E2E_ENV}" secrets encrypt --folder app-notes --name notes-e2e
 .venv/bin/python -c '
 import sys, yaml
 path = sys.argv[1]
@@ -167,7 +167,7 @@ for attempt in $(seq 1 60); do
   [ "${attempt}" -lt 60 ] || fail "notes-e2e holds '${token}', lan-demo's APP_HOST '${seen}'"
   sleep 10
 done
-# Sealed as jarvis encrypt seals, Flux decrypts it and substitutes nothing in it.
+# Sealed as jarvis secrets encrypt seals, Flux decrypts it and substitutes nothing in it.
 [[ "${token}" == '${e2e}' ]] || fail "notes-e2e's token changed on its way in: ${token}"
 [[ "$(kubectl -n flux-system get kustomization app-notes-wiring -o jsonpath='{.spec.decryption.secretRef.name}')" == sops-age ]] \
   || fail "app-notes-wiring does not decrypt"

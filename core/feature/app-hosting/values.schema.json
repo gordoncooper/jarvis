@@ -147,7 +147,7 @@
             }
           },
           "backups": {
-            "description": "Whether the app's backup: true volumes are backed up. On, jarvis secrets mints the app's own credential and validate requires it, once the app keeps such a volume. Off, none is sealed and nothing reports the volumes.",
+            "description": "Whether the app's backup: true volumes are backed up. On, jarvis secrets mint makes the app's own credential and validate requires it, once the app keeps such a volume. Off, none is sealed and nothing reports the volumes.",
             "type": "boolean",
             "default": true
           },
