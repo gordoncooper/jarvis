@@ -1032,26 +1032,26 @@ _UNREADABLE = "features: [\n"
 
 
 @pytest.mark.parametrize(
-    ("knobs", "calls", "out"),
+    ("knobs", "calls", "code", "out"),
     [
-        pytest.param({"repo_marker": "wrong"}, [], "FAIL environment: ENV=env-test does not match its repository marker\n",
+        pytest.param({"repo_marker": "wrong"}, [], 4, "FAIL environment: ENV=env-test does not match its repository marker\n",
                      id="repository-marker"),
-        pytest.param({"marker": "wrong"}, [_MARKER_READ],
-                     "FAIL environment: refusing cluster whose environment marker is not ENV=env-test\n", id="cluster-marker"),
-        pytest.param({"marker": None}, [_MARKER_READ], "FAIL environment: Flux has not applied the env's repository to this cluster yet"
+        pytest.param({"marker": "wrong"}, [_MARKER_READ], 3,
+                     "REFUSE environment: refusing cluster whose environment marker is not ENV=env-test\n", id="cluster-marker"),
+        pytest.param({"marker": None}, [_MARKER_READ], 1, "FAIL environment: Flux has not applied the env's repository to this cluster yet"
                      " (it has no ConfigMap cluster-vars): jarvis up --env env-test waits for it, and says what Flux can't fetch\n",
                      id="flux-has-applied-nothing"),
         # A file verify cannot read never reads as an env that enables nothing.
-        pytest.param({"switches": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: values/switches.yaml: invalid "
+        pytest.param({"switches": _UNREADABLE}, [_MARKER_READ], 1, "FAIL verify components: values/switches.yaml: invalid "
                      f"YAML: {yaml_error(_UNREADABLE)}\n", id="unreadable-switches"),
-        pytest.param({"switches": "features: [app-hosting]\n", "apps": _UNREADABLE}, [_MARKER_READ], "FAIL verify components: "
+        pytest.param({"switches": "features: [app-hosting]\n", "apps": _UNREADABLE}, [_MARKER_READ], 1, "FAIL verify components: "
                      f"values/apps.yaml: invalid YAML: {yaml_error(_UNREADABLE)}\n", id="unreadable-apps"),
     ],
 )
-def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: dict, calls: list, out: str) -> None:
-    """verify runs a standing check before reading both markers and the switches and apps files, or reads on past a bad one."""
+def test_verify_refuses_before_any_check(tmp_path, monkeypatch, capsys, knobs: dict, calls: list, code: int, out: str) -> None:
+    """verify runs a standing check before reading both markers and the switches and apps files, reads on past a bad one, or gives another env's cluster or files the code of a failed check."""
     cluster = Cluster(**knobs)
-    assert _run(tmp_path, cluster, monkeypatch) == 1
+    assert _run(tmp_path, cluster, monkeypatch) == code
     assert (cluster.calls, capsys.readouterr().out) == (calls, out)
 
 
@@ -1071,7 +1071,7 @@ def test_kubectl_uses_the_environment_kubeconfig_and_adds_timeouts(monkeypatch, 
 
 
 def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """A kubectl call past verify's timeout fails as one line, with no traceback."""
+    """A kubectl call past verify's timeout fails with a traceback, or a cluster out of reach as a failed check."""
 
     def run(argv: list[str], *, timeout: float | None, **kwargs: object) -> CompletedProcess[str]:
         # A call without a timeout answers at once, so only a timeout verify passes can expire.
@@ -1083,7 +1083,7 @@ def test_a_kubectl_that_times_out_is_a_clean_fail(tmp_path: Path, monkeypatch: p
         return verify_tool.bound_kubectl(args, input=input, repo_root=tmp_path, kubeconfig=tmp_path / "kubeconfig")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert _run(tmp_path, Cluster(), monkeypatch, kubectl=kubectl) == 1
+    assert _run(tmp_path, Cluster(), monkeypatch, kubectl=kubectl) == 4
     assert capsys.readouterr() == ("FAIL environment: read cluster environment marker: kubectl timed out\n", "")
 
 
@@ -1126,6 +1126,16 @@ def test_verify_warns_a_month_before_the_kubeconfig_expires(tmp_path: Path, monk
     assert verify_tool.main(["--env", "env-test"]) == 0
     expected = out.format(date=f"{expires:%Y-%m-%d}" if expires else "", path=path)
     assert capsys.readouterr().out == f"{expected}PASS checks\n"
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param(b"users: [\n", id="not-yaml"), pytest.param(b"just text\n", id="text-alone"), pytest.param(b"\xff\n", id="not-text"),
+    pytest.param(b"users: [{user: {client-certificate-data: bm8gY2VydA==}}]\n", id="no-certificate"),
+])  # fmt: skip
+def test_a_kubeconfig_verify_cannot_read_is_kubectls_to_report(tmp_path: Path, text: bytes) -> None:
+    """A broken kubeconfig ends verify with a traceback over a certificate's date, before kubectl can say what's wrong with it."""
+    (path := tmp_path / "config").write_bytes(text)
+    assert verify_tool.kubeconfig_expiry(path, "env-test", datetime.now(UTC)) is None
 
 
 def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:

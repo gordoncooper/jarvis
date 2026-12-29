@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -68,8 +69,8 @@ def _run(
             check=False,
         )
     except FileNotFoundError:
-        print(f"{argv[0]} is not on PATH (run jarvis doctor)", flush=True)
-        raise SystemExit(1) from None
+        print(f"FAIL {argv[0]} is not on PATH (run jarvis doctor)", file=sys.stderr)
+        raise SystemExit(4) from None
     except subprocess.TimeoutExpired:
         return CompletedProcess(list(argv), 1, "", f"{argv[0]} timed out")
 
@@ -254,7 +255,7 @@ def check_nodes_ready(kubectl: Kubectl, *, env: str, k3s_version: str) -> None:
     problems: list[str] = []
     try:
         unreported = _unreported(kubectl, names)
-    except (CheckError, EnvError) as exc:
+    except EnvError as exc:
         problems.append(str(exc))
         unreported = {}
     for name, item in zip(names, listed, strict=True):

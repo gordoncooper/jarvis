@@ -424,12 +424,12 @@ def test_drill_that_fails_after_it_starts_cleans_up(
 
 
 _MARKER_READ = ["get", "configmap", "cluster-vars", "-n", "flux-system", "-o", "json"]
-_WRONG_REPOSITORY = "ENV=env-test does not match its repository marker"
-_WRONG_CLUSTER = "refusing cluster whose environment marker is not ENV=env-test"
+_WRONG_REPOSITORY = (4, "FAIL drill: ENV=env-test does not match its repository marker\n")
+_WRONG_CLUSTER = (3, "REFUSE drill: refusing cluster whose environment marker is not ENV=env-test\n")
 
 
 @pytest.mark.parametrize(
-    ("run", "marker", "message", "calls"),
+    ("run", "marker", "result", "calls"),
     [
         pytest.param({"repo_marker": "wrong"}, "env-test", _WRONG_REPOSITORY, [], id="repository-marker"),
         pytest.param({"repo_marker": "wrong", "cleanup_only": True}, "env-test", _WRONG_REPOSITORY, [],
@@ -440,30 +440,29 @@ _WRONG_CLUSTER = "refusing cluster whose environment marker is not ENV=env-test"
     ],
 )
 def test_drill_checks_both_env_markers_before_it_reads_the_cluster(
-    run: dict, marker: str, message: str, calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    run: dict, marker: str, result: tuple[int, str], calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A drill or cleanup-only reads a cluster, or acts for an instance, whose env marker isn't the env's."""
+    """A drill or cleanup-only reads a cluster, or acts for an instance, whose env marker isn't the env's, or exits as if a check had failed."""
     cluster = Cluster(marker=marker, namespace=True, pods={("platform-backups", "drill-etcd-restore")})
-    assert _run(tmp_path, monkeypatch, cluster, **run) == 1
-    assert capsys.readouterr().out == f"FAIL drill: {message}\n"
+    assert (_run(tmp_path, monkeypatch, cluster, **run), capsys.readouterr().out) == result
     assert cluster.calls == calls
 
 
-_LEFTOVER = "run jarvis drill --cleanup-only --env env-test first."
-_UNPLACED = "live backup workload has an unsupported pod template"
-_NO_CRONJOB = 'read etcd-snapshots CronJob: Error from server (NotFound): cronjob "etcd-snapshots" not found'
+_LEFTOVER = "REFUSE drill: run jarvis drill --cleanup-only --env env-test first."
+_UNPLACED = "FAIL drill: live backup workload has an unsupported pod template"
+_NO_CRONJOB = 'FAIL drill: read etcd-snapshots CronJob: Error from server (NotFound): cronjob "etcd-snapshots" not found'
 
 
 @pytest.mark.parametrize(
     ("knobs", "flags", "message", "changes"),
     [
-        pytest.param({"hold": True}, {}, "backup rebuild hold is present: run jarvis restore --all --env env-test first", [],
+        pytest.param({"hold": True}, {}, "REFUSE drill: backup rebuild hold is present: run jarvis restore --all --env env-test first", [],
                      id="hold"),
-        pytest.param({"forbidden": drill_tool.HOLD_NAME}, {}, f"read backup rebuild hold: {_FORBIDDEN}", [],
+        pytest.param({"forbidden": drill_tool.HOLD_NAME}, {}, f"FAIL drill: read backup rebuild hold: {_FORBIDDEN}", [],
                      id="hold-unreadable"),
         pytest.param({"namespace": True}, {}, _LEFTOVER, [], id="leftover-namespace"),
-        pytest.param({"forbidden": "platform-drill"}, {}, f"read namespace platform-drill: {_FORBIDDEN}", [],
+        pytest.param({"forbidden": "platform-drill"}, {}, f"FAIL drill: read namespace platform-drill: {_FORBIDDEN}", [],
                      id="namespace-unreadable"),
         pytest.param({"pods": {("platform-backups", "drill-etcd-restore")}}, {}, _LEFTOVER, [],
                      id="leftover-etcd-pod"),
@@ -472,9 +471,9 @@ _NO_CRONJOB = 'read etcd-snapshots CronJob: Error from server (NotFound): cronjo
         pytest.param({"pods": {("platform-backups", "jarvis-drill-repo-probe")}}, {}, _LEFTOVER, [],
                      id="leftover-probe-pod"),
         pytest.param({"forbidden": "jarvis-drill-repo-probe"}, {},
-                     f"read pod platform-backups/jarvis-drill-repo-probe: {_FORBIDDEN}", [], id="pod-unreadable"),
+                     f"FAIL drill: read pod platform-backups/jarvis-drill-repo-probe: {_FORBIDDEN}", [], id="pod-unreadable"),
         pytest.param({"probe_log": "PRESENT\n"}, {}, _LEFTOVER, _PROBE, id="leftover-repository"),
-        pytest.param({"probe_log": "\n"}, {}, "repository probe returned an invalid result", _PROBE,
+        pytest.param({"probe_log": "\n"}, {}, "FAIL drill: repository probe returned an invalid result", _PROBE,
                      id="repository-probe-unclear"),
         pytest.param({"cronjob": _variant(_CRONJOB, unplaced=True)}, {}, _UNPLACED, [], id="etcd-template-unplaced"),
         pytest.param({"deployment": _variant(_RESTIC, unplaced=True)}, {}, _UNPLACED, [],
@@ -488,10 +487,10 @@ def test_drill_refuses_before_any_change(
     knobs: dict, flags: dict, message: str, changes: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A drill changes something before refusing a rebuild hold, a drill's leftovers, or a live template it can't find or copy."""
+    """A drill changes something before refusing a rebuild hold, a drill's leftovers, or a live template it can't find or copy, or exits 3 for more than the first two."""
     cluster = Cluster(**knobs)
-    assert _run(tmp_path, monkeypatch, cluster, **flags) == 1
-    assert capsys.readouterr().out == f"FAIL drill: {message}\n"
+    assert _run(tmp_path, monkeypatch, cluster, **flags) == (3 if message.startswith("REFUSE") else 1)
+    assert capsys.readouterr().out == f"{message}\n"
     assert cluster.changes == changes
 
 

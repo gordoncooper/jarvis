@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from jarvis.env import validate
+from jarvis.env.runtime import Refused
 from jarvis.render import env as render
 from support import copy_sample
 
@@ -76,6 +77,6 @@ def test_a_refused_render_names_the_envs_file_and_leaves_flux_as_it_was(tmp_path
     flux = _flux(tmp_path, monkeypatch)
     before = _files(flux)
     (flux.parent / rel).write_text(text, encoding="utf-8")
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Refused) as refused:
         render.main(["--env", "env-00"])
-    assert (refused.value.code, _files(flux)) == (message, before)
+    assert (str(refused.value), _files(flux)) == (message, before)

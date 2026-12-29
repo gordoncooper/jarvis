@@ -23,10 +23,11 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 from jarvis.backups.volsync import RECORD_NAMESPACE, record_name, unfinished
-from jarvis.cli.main import REFUSED
 from jarvis.env.runtime import (
     EnvError,
     Kubectl,
+    Refused,
+    WrongEnvironment,
     instance_root,
     kubeconfig_for,
     kubectl,
@@ -49,21 +50,13 @@ NAMESPACE_TIMEOUT = "5m"
 _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 
 
-class Refused(Exception):
-    pass
-
-
-class Failed(Exception):
-    pass
-
-
 def _found(proc: CompletedProcess[str], what: str) -> bool:
     """Whether kubectl found the object; a missing kind (the App CRD once app hosting is gone) finds none."""
     if proc.returncode == 0:
         return True
     if not_found(proc) or "the server doesn't have a resource type" in proc.stderr:
         return False
-    raise Failed(f"{what}: {reason(proc)}")
+    raise EnvError(f"{what}: {reason(proc)}")
 
 
 def unbacked(kubectl_: Kubectl, namespace: str, now: datetime, kubectl_line: str, env: str) -> list[str]:
@@ -90,7 +83,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
     namespace = f"app-{name}"
     data, errors = _apps.load_values(env_dir)
     if errors:
-        raise Failed(f"{_apps.APPS_VALUES}: {'; '.join(errors)}")
+        raise Refused(f"{_apps.APPS_VALUES}: {'; '.join(errors)}")
     if name in data:
         raise Refused(f"{_apps.APPS_VALUES} lists {name}: take its entry out, run jarvis render, commit and push, then run this again")
     if needed := [f"{app} ({grant})" for app in _apps.app_names(data) for grant in _apps.grants_for(data, app)
@@ -140,7 +133,7 @@ def run(kubectl_: Kubectl, say: Callable[[str], None], *, env_dir: Path, name: s
 
 def _step(proc: CompletedProcess[str], what: str) -> None:
     if proc.returncode != 0 and not not_found(proc):
-        raise Failed(f"{what}: {reason(proc)}")
+        raise EnvError(f"{what}: {reason(proc)}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -159,16 +152,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if not config.is_file():
-            raise Failed(f"kubeconfig does not exist: {config}")
+            raise WrongEnvironment(f"kubeconfig does not exist: {config}")
         validate_cluster(kubectl_, args.env)
         run(kubectl_, lambda line: print(line, flush=True), env_dir=repo_root / "envs" / args.env, name=args.name,
             force=args.force, now=_now(), kubectl_line=kubectl_command(config))
-    except Refused as exc:
-        print(f"REFUSE app remove: {exc}", flush=True)
-        return REFUSED
-    except (CheckError, EnvError, Failed) as exc:
-        print(f"FAIL app remove: {exc}", flush=True)
-        return 1
+    except EnvError as exc:
+        print(f"{exc.word} app remove: {exc}", flush=True)
+        return exc.code
     return 0
 
 

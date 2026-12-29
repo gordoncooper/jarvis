@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 
-from jarvis.env.runtime import Kubectl, json_object
+from jarvis.env.runtime import EnvError, Kubectl, json_object
 from jarvis.env.runtime import kubectl as run_kubectl
 
 # (host, ca_file, address): the call connects to address in place of resolving host.
@@ -23,7 +23,7 @@ CORE_LAYERS = f"{LAYER} in (platform,feature)"
 UNLABELLED_CORE = {"kube-system", "flux-system"}
 
 
-class CheckError(Exception):
+class CheckError(EnvError):
     pass
 
 

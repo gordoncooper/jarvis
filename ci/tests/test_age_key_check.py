@@ -65,7 +65,7 @@ def test_key_check_fails_before_sops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], mode: int | str | None,
     other_owner: bool, secret: bool, sops_ran: bool, cause: str,
 ) -> None:  # fmt: skip
-    """A bad key file (missing, not a file, not 0600, not the runner's) or an env with no secret reaches sops."""
+    """A bad key file (missing, not a file, not 0600, not the runner's) or an env with no secret reaches sops, or a bad file exits as a key that opens nothing does."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     bin_dir, marker = support.marker_sops(tmp_path)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -82,7 +82,7 @@ def test_key_check_fails_before_sops(
     owner = os.getuid() + other_owner
     monkeypatch.setattr(age_key_check.os, "getuid", lambda: owner)
 
-    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == 1
+    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == (1 if sops_ran or not secret else 4)
 
     assert capfd.readouterr() == (f"FAIL {cause.format(key=key)}\n", "")
     assert marker.exists() is sops_ran
@@ -97,7 +97,7 @@ def test_key_check_fails_before_sops(
 )  # fmt: skip
 def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
                                               sops_script: str | None, cause: str) -> None:
-    """A missing or broken sops goes unnamed in the FAIL line."""
+    """A missing or broken sops goes unnamed in the FAIL line, or exits as if the key had failed the check."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test" / "secrets").mkdir(parents=True)
     (tmp_path / "envs" / "env-test" / "secrets" / "app.sops.yaml").write_text("fake-ciphertext\n", encoding="utf-8")
@@ -110,7 +110,7 @@ def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytes
         (bin_dir / "sops").chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
 
-    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == 1
+    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == 4
 
     assert capfd.readouterr() == (f"FAIL {cause}\n", "")
 
@@ -130,7 +130,7 @@ def test_an_error_in_the_check_prints_only_fail(monkeypatch: pytest.MonkeyPatch,
 @pytest.mark.parametrize("make", [lambda path: age.create_key(path), lambda path: age.new_key_in_memory()],
                          ids=["to-a-file", "in-memory"])
 def test_an_age_keygen_too_old_for_pq_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make) -> None:
-    """An age-keygen older than 1.3.0 (no -pq) fails as only "age-keygen failed" instead of in its own words."""
+    """An age-keygen older than 1.3.0 (no -pq) fails as only "age-keygen failed" instead of in its own words, or as a failed step."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     # What age 1.2.1's age-keygen prints for -pq=false: Go's flag package, then its usage.
@@ -140,4 +140,4 @@ def test_an_age_keygen_too_old_for_pq_says_so(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     with pytest.raises(age.AgeError) as raised:
         make(tmp_path / "keys.txt")
-    assert str(raised.value) == "age-keygen failed: flag provided but not defined: -pq"
+    assert (str(raised.value), raised.value.code) == ("age-keygen failed: flag provided but not defined: -pq", 4)

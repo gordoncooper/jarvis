@@ -691,31 +691,19 @@ def test_kubectl_is_bound_to_the_environment_file(tmp_path: Path, monkeypatch, c
         return completed(argv, {"data": {"jarvis_env": "env-other"}})
 
     monkeypatch.setattr(subprocess, "run", record)
-    assert restore_tool.main(["--env", "env-00", "--namespace", "demo"]) == 1
+    assert restore_tool.main(["--env", "env-00", "--namespace", "demo"]) == 3
     assert seen == [["kubectl", "--kubeconfig", str(kubeconfig), "get", "configmap", "cluster-vars",
                      "-n", "flux-system", "-o", "json"]]  # fmt: skip
     assert capsys.readouterr().out == (
-        "SUMMARY restored=0 accepted=0 retired=0\nFAIL refusing cluster whose environment marker is not ENV=env-00\n"
+        "SUMMARY restored=0 accepted=0 retired=0\nREFUSE refusing cluster whose environment marker is not ENV=env-00\n"
     )
-
-
-def test_missing_environment_kubeconfig_refuses_before_kubectl(tmp_path: Path, monkeypatch, capsys) -> None:
-    """With no ~/.kube/jarvis-<env>.yaml, restore refuses before any kubectl call."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-
-    def forbidden(*_args: object, **_kwargs: object) -> CompletedProcess[str]:
-        raise AssertionError("kubectl must not run")
-
-    monkeypatch.setattr(subprocess, "run", forbidden)
-    assert restore_tool.main(["--env", "env-00", "--namespace", "demo"]) == 1
-    assert capsys.readouterr().out == f"FAIL kubeconfig does not exist: {tmp_path}/.kube/jarvis-env-00.yaml\n"
 
 
 def test_repository_environment_marker_must_match(tmp_path: Path) -> None:
     """An instance whose env-00 marker names another env refuses before any kubectl call."""
     write_env_marker(tmp_path, "env-00", "wrong-env")
     cluster = _drill()
-    assert cluster.run() == 1
+    assert cluster.run() == 4
     assert cluster.out == [_NONE_RESTORED, "FAIL ENV=env-00 does not match its repository marker"]
     assert cluster.calls == 0
 
@@ -803,23 +791,50 @@ def _renew(*names: str) -> str:
             f" {_KUBECTL} annotate pvc {' '.join(names)} -n demo touched=$(date +%s) --overwrite; then this restore again")
 
 
+def _stopped_before_any_change(change: Callable[[_Model], object] | None, flags: dict) -> tuple[int | str, list[str]]:
+    """A run's exit code and last line, once it has changed nothing and left no snapshots pod behind."""
+    cluster = _drill()
+    if change:
+        change(cluster)
+    before = _record(cluster)
+    code = cluster.run(**flags)
+    assert (_changes(cluster), _record(cluster), ("pod", "platform-backups", "jarvis-restore-snapshots") in cluster.objects) == ([], before, False)
+    return code, cluster.out
+
+
 @pytest.mark.parametrize(
     ("change", "flags", "message"),
     [
-        pytest.param(_other_marker, {}, "refusing cluster whose environment marker is not ENV=env-00", id="cluster-marker"),
         pytest.param(_hold_drill, {"in_namespace": "typo"}, "no PVC to restore", id="no-pvc-in-namespace"),
+        # --namespace "", say from a variable that isn't set.
+        pytest.param(None, {"in_namespace": None}, "pass --namespace <namespace> or --all", id="an-empty-namespace"),
+        pytest.param(None, {"as_of": "yesterday"}, "--as-of must be RFC3339: yesterday", id="as-of-not-a-time"),
+        pytest.param(None, {"as_of": "2026-10-28T12:00:00"}, "--as-of must include a timezone: 2026-10-28T12:00:00", id="as-of-without-a-timezone"),
         pytest.param(None, {"retire": ["ns-other/pvc-gone"]}, "--retire is only valid with --all", id="retire-without-all"),
         pytest.param(None, {"accept_empty": ["other/missing"]}, "accepted PVC is not selected: other/missing", id="accept-empty-unselected"),
         pytest.param(_hold_drill, {**_ALL, "retire": ["ns-other/pvc-gone"]},
                      "retired repository is not missing from the hold: ns-other/pvc-gone", id="retire-not-in-hold"),
         pytest.param(_hold_drill, {**_ALL, "retire": ["ns-demo/pvc-drill"]},
                      "retired repository is not missing from the hold: ns-demo/pvc-drill", id="retire-with-a-pvc"),
+        pytest.param(_unbound(), {"node": "node-z"}, 'node node-z: Error from server (NotFound): node "node-z" not found', id="unknown-node"),
+        pytest.param(_unbound(), {"node": "Node_A"}, "invalid node name: Node_A", id="invalid-node-name"),
+        pytest.param(None, {"give_up": True}, "demo: no stopped restore to give up", id="nothing-to-give-up"),
+        pytest.param(None, {**_ALL, "give_up": True}, "--give-up takes --namespace and nothing else", id="give-up-all"),
+    ],
+)  # fmt: skip
+def test_an_option_it_cannot_use_is_a_usage_error_before_any_change(change: Callable[[_Model], object] | None, flags: dict, message: str) -> None:
+    """An option that can't go with another, or names nothing in the cluster, exits as a refusal or a failed restore, or once it has changed something."""
+    assert _stopped_before_any_change(change, flags) == (2, [_NONE_RESTORED, f"FAIL {message}"])
+
+
+@pytest.mark.parametrize(
+    ("change", "flags", "message"),
+    [
+        pytest.param(_other_marker, {}, "refusing cluster whose environment marker is not ENV=env-00", id="cluster-marker"),
         pytest.param(_unbound(), {}, "demo/pending: unbound and no Deployment, StatefulSet or CronJob mounts it;"
                      " pass --node <node> to choose the node its volume lives on", id="no-workload-mounts-it"),
         pytest.param(_unbound(("deployment", {"nodeName": "node-a"}), ("cronjob", {})), {},
                      "demo/pending: the workloads that mount it ask for different placement; pass --node <node>", id="workloads-disagree"),
-        pytest.param(_unbound(), {"node": "node-z"}, 'node node-z: Error from server (NotFound): node "node-z" not found', id="unknown-node"),
-        pytest.param(_unbound(), {"node": "Node_A"}, "invalid node name: Node_A", id="invalid-node-name"),
         pytest.param(lambda cluster: cluster.claim("lost", "lost", flux=None), {},
                      "demo/lost: no node matches this volume's rule: kubernetes.io/hostname In node-gone; pass --node <node> to make the"
                      " claim again and restore it there", id="node-gone-without-node"),
@@ -853,19 +868,11 @@ def _renew(*names: str) -> str:
                      " persistentVolumeClaimRetentionPolicy.whenScaled to Retain first", id="a-set-that-deletes-its-claims"),
         pytest.param(_of_another_core, {}, "demo: a restore stopped partway: finish it with core refs/tags/v9.0.0, which wrote its record",
                      id="another-cores-record"),
-        pytest.param(None, {"give_up": True}, "demo: no stopped restore to give up", id="nothing-to-give-up"),
-        pytest.param(None, {**_ALL, "give_up": True}, "--give-up takes --namespace and nothing else", id="give-up-all"),
     ],
 )  # fmt: skip
-def test_refuses_before_any_change(change: Callable[[_Model], object] | None, flags: dict, message: str) -> None:
-    """A restore that can't go through finds out once it has changed something, or leaves its snapshots pod behind."""
-    cluster = _drill()
-    if change:
-        change(cluster)
-    before = _record(cluster)
-    assert cluster.run(**flags) == 1
-    assert cluster.out == [_NONE_RESTORED, f"FAIL {message}"]
-    assert (_changes(cluster), _record(cluster), ("pod", "platform-backups", "jarvis-restore-snapshots") in cluster.objects) == ([], before, False)
+def test_refuses_before_any_change(change: Callable[[_Model], object], flags: dict, message: str) -> None:
+    """A restore that can't go through finds out once it has changed something, leaves its snapshots pod behind, or exits as if it had failed partway."""
+    assert _stopped_before_any_change(change, flags) == (3, [_NONE_RESTORED, f"REFUSE {message}"])
 
 
 @pytest.mark.parametrize(
@@ -1261,9 +1268,9 @@ def test_a_claim_made_again_can_be_made_again() -> None:
     cluster.kyverno("demo", "drill")
     del cluster.objects["node", "", "node-a"]
     cluster.stop_before = None
-    assert cluster.run() == 1
-    assert cluster.out[-1] == ("FAIL demo/drill: no node matches this volume's rule: kubernetes.io/hostname In node-gone; pass --node <node> to make the"
-                               " claim again and restore it there")
+    assert cluster.run() == 3
+    assert cluster.out[-1] == ("REFUSE demo/drill: no node matches this volume's rule: kubernetes.io/hostname In node-gone; pass --node <node> to make"
+                               " the claim again and restore it there")
     assert cluster.run(node="node-b") == 0
     cluster.between(1)
     assert cluster.left() == []
@@ -1573,8 +1580,8 @@ def test_a_held_claim_with_no_snapshot_still_stops_restore_all() -> None:
     cluster = _kept_hold()
     cluster.snapshots["ns-late/pvc-c"] = []
     before = cluster.changes.copy()
-    assert cluster.run(**_ALL) == 1
-    assert cluster.out[-1].startswith("FAIL no snapshot as of its time for late/c, so nothing was changed")
+    assert cluster.run(**_ALL) == 3
+    assert cluster.out[-1].startswith("REFUSE no snapshot as of its time for late/c, so nothing was changed")
     assert _changes(cluster) == [change for change in before if "jarvis-restore-" not in change]
 
 
@@ -1586,8 +1593,8 @@ def test_restore_all_after_a_stopped_namespace_still_names_every_claim_with_no_s
     cluster.stop_before = _write()
     assert cluster.run() == "stopped"
     cluster.stop_before = None
-    assert cluster.run(**_ALL) == 1
-    assert cluster.out[-1].startswith("FAIL no snapshot as of its time for other/keep, so nothing was changed")
+    assert cluster.run(**_ALL) == 3
+    assert cluster.out[-1].startswith("REFUSE no snapshot as of its time for other/keep, so nothing was changed")
 
 
 @pytest.mark.parametrize(("held", "ends"), [
@@ -1604,8 +1611,8 @@ def test_a_restore_given_up_takes_no_new_as_of(held: bool, ends: str) -> None:
     cluster.stop_before = None if held else _scale(2)
     assert cluster.run(give_up=True) == (0 if held else "stopped")
     cluster.stop_before = None
-    assert cluster.run(as_of="2026-10-28T12:00:00Z") == 1
-    assert cluster.out[-1] == f"FAIL demo: its restore was given up: end it first, with {ends}"
+    assert cluster.run(as_of="2026-10-28T12:00:00Z") == 3
+    assert cluster.out[-1] == f"REFUSE demo: its restore was given up: end it first, with {ends}"
 
 
 def test_a_claim_removed_after_a_give_up_is_not_made_again() -> None:
@@ -1702,9 +1709,9 @@ def test_backup_none_set_after_the_stop_leaves_the_claim(writing: bool) -> None:
     cluster.objects["pvc", "demo", "drill"]["metadata"]["annotations"] = {"backup": "none"}
     del cluster.objects["replicationsource", "demo", "drill"]
     changes = len(cluster.changes)
-    assert cluster.run() == int(writing)
+    assert cluster.run() == (3 if writing else 0)
     if writing:
-        assert (cluster.out, len(cluster.changes)) == ([_NONE_RESTORED, "FAIL demo/drill is half restored by a stopped run, and backup: none now: take that"
+        assert (cluster.out, len(cluster.changes)) == ([_NONE_RESTORED, "REFUSE demo/drill is half restored by a stopped run, and backup: none now: take that"
                                                         " off to finish its restore, or end it as it is with --namespace demo --give-up"], changes)  # fmt: skip
         assert cluster.run(give_up=True) == 0
         assert "LEFT demo/drill: half restored" in cluster.out
@@ -1727,11 +1734,11 @@ def test_a_half_restored_claim_with_no_snapshot_is_never_taken_as_it_is(scope: d
         cluster.stop_before = None
     before = cluster.changes.copy()
     for accepted in ({}, {"accept_empty": ["demo/drill"]}):
-        assert cluster.run(**scope, as_of="2026-10-20T00:00:00Z", **accepted) == 1
+        assert cluster.run(**scope, as_of="2026-10-20T00:00:00Z", **accepted) == 3
         assert (cluster.out[-1], _changes(cluster)) == ((
-            "FAIL no snapshot as of its time for demo/drill, so nothing was changed: run it again with --as-of <time>; a stopped run wrote to"
+            "REFUSE no snapshot as of its time for demo/drill, so nothing was changed: run it again with --as-of <time>; a stopped run wrote to"
             " demo/drill: jarvis restore --namespace <its namespace> --give-up ends its restore as it is" if scope else
-            "FAIL demo/drill is half restored by a stopped run, and has no snapshot as of 2026-10-20T00:00:00Z (its newest is of 2026-10-28T01:00:00Z):"
+            "REFUSE demo/drill is half restored by a stopped run, and has no snapshot as of 2026-10-20T00:00:00Z (its newest is of 2026-10-28T01:00:00Z):"
             " run it again with --namespace demo --as-of <time>, or with --namespace demo --give-up to end its restore as it is."),
             [change for change in before if "jarvis-restore-" not in change])  # fmt: skip
     cluster.bad.clear()

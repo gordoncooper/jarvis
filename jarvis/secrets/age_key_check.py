@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from jarvis.env.runtime import instance_root
+from jarvis.env.runtime import EnvError, WrongEnvironment, instance_root, tool
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.values import env_name_ok
 
@@ -48,23 +47,21 @@ def _decrypt_env(key_file: Path, empty: str) -> dict[str, str]:
 
 
 def check(env: str, key_file: Path) -> str | None:
-    """None when key_file decrypts one of the env's secrets, else why not."""
+    """None when key_file decrypts one of the env's secrets, else why not; a file that is no key file of yours stops the check."""
     try:
         info = key_file.stat()
     except OSError:
-        return f"{key_file} is missing"
+        raise WrongEnvironment(f"{key_file} is missing") from None
     if not key_file.is_file():
-        return f"{key_file} is not a file"
+        raise WrongEnvironment(f"{key_file} is not a file")
     if info.st_uid != os.getuid():
-        return f"{key_file} is not yours"
+        raise WrongEnvironment(f"{key_file} is not yours")
     if (info.st_mode & 0o777) != _MODE_0600:
-        return f"{key_file} is mode {info.st_mode & 0o777:04o}, not 0600 (chmod 600 {key_file})"
+        raise WrongEnvironment(f"{key_file} is mode {info.st_mode & 0o777:04o}, not 0600 (chmod 600 {key_file})")
     secret = _one_secret(env)
     if secret is None:
         return f"envs/{env}/secrets/ holds no sealed file to open"
-    sops = shutil.which("sops")
-    if sops is None:
-        return "sops is not on PATH (run jarvis doctor)"
+    sops = tool("sops")
     try:
         with tempfile.TemporaryDirectory(prefix="jarvis-check-key-") as empty:
             result = subprocess.run(
@@ -76,7 +73,7 @@ def check(env: str, key_file: Path) -> str | None:
                 check=False,
             )
     except OSError:
-        return "sops could not run"
+        raise WrongEnvironment("sops could not run") from None
     if result.returncode == 0 and result.stdout.strip():
         return None
     return f"{key_file} does not open envs/{env}/secrets/{secret.name}"
@@ -89,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         problem = check(args.env, args.key_file)
+    except EnvError as exc:
+        print(f"FAIL {exc}")
+        return exc.code
     except Exception:
         # A traceback can quote decrypted bytes. The owner sees FAIL and no more.
         problem = ""

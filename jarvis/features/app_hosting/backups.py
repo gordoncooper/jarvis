@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from jarvis.env.runtime import Refused
 from jarvis.features.app_hosting import checkout
 from jarvis.features.app_hosting import values as _apps
 from jarvis.secrets import mint as _mint
@@ -140,7 +141,7 @@ def app_credentials(env_dir: Path, sops: str | None = None, *, new_restic_passwo
         return bootstrap_apps(env_dir, [f"app-{app}" for app in _needing_credentials(env_dir)], sops, new_restic_password=new_restic_password)
     try:
         needing = _needing_credentials(env_dir)
-    except SystemExit:
+    except Refused:
         needing = []  # the problems hook says why the apps can't be read
     return [
         f"envs/{env}/{_apps.APPS_VALUES}: {app}: backups are on and it keeps a backup: true volume, so its credential is"
@@ -172,7 +173,7 @@ def _needing_credentials(env_dir: Path) -> list[str]:
     try:
         apps_root = checkout.apps_repo_root(env_dir)
     except checkout.AppsRepoError as exc:
-        raise SystemExit(f"secrets: the env's apps decide which credentials to mint: {exc}") from exc
+        raise Refused(f"the env's apps decide which credentials to mint: {exc}") from exc
     needing = []
     for app in _apps.app_names(data):
         try:

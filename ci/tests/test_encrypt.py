@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import io
 import os
 import subprocess
 from pathlib import Path
@@ -12,12 +13,14 @@ import yaml
 from conftest import require_cli
 
 import support
+from jarvis.env.runtime import Misused, Refused
 from jarvis.features.app_hosting import backups
 from jarvis.secrets import encrypt
 from jarvis.secrets.sops import SopsError
 
 CREDENTIAL = "backups-restic-app-demo"
-SEGMENTS = "refusing env, namespace or name: only [a-z0-9-] segments are allowed"
+NO_MAPPING = "the manifest's metadata, and any annotations in it, are mappings"
+SEGMENTS = "an env, a namespace and a name hold only [a-z0-9-]"
 NAMESPACE = "{} holds a Secret in namespace platform-backups; to seal it in app-demo, delete the file and seal it again"
 NOT_A_SECRET = "stdin must be a Kubernetes Secret manifest (kind: Secret)"
 
@@ -129,6 +132,9 @@ def test_a_features_secret_without_a_namespace_is_sealed_with_a_warning(root: Pa
                      id="other-kind"),
         pytest.param(encrypt.seal, "env-test", "sample-secret", "- kind: Secret\n", NOT_A_SECRET, id="list"),
         pytest.param(encrypt.seal, "env-test", "sample-secret", "just text\n", NOT_A_SECRET, id="scalar"),
+        pytest.param(encrypt.seal, "env-test", "sample-secret", "kind: Secret\nmetadata: sample-secret\n", NO_MAPPING, id="metadata-text"),
+        pytest.param(encrypt.seal, "env-test", "sample-secret", "kind: Secret\nmetadata: [sample-secret]\n", NO_MAPPING, id="metadata-list"),
+        pytest.param(encrypt.seal, "env-test", "sample-secret", "kind: Secret\nmetadata: {annotations: x}\n", NO_MAPPING, id="annotations-text"),
         pytest.param(encrypt.seal, "env-test", "sample-secret", _secret("another-name"), "metadata.name must match --name",
                      id="name-differs"),
     ],
@@ -136,7 +142,7 @@ def test_a_features_secret_without_a_namespace_is_sealed_with_a_warning(root: Pa
 def test_seal_refuses_before_sops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seal, env: str, name: str, plaintext: str, message: str
 ) -> None:  # fmt: skip
-    """A bad env, folder, name, path or manifest reaches sops or makes a file."""
+    """A bad env, folder, name, path or manifest reaches sops or makes a file, or one that can't be used exits as a refusal does."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     for folder in ("Not-valid", "env-test", "env-linked"):
         (tmp_path / "envs" / folder).mkdir(parents=True)
@@ -145,10 +151,10 @@ def test_seal_refuses_before_sops(
     bin_dir, marker = support.marker_sops(tmp_path)
     before = _paths(tmp_path)
 
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Refused if env == "env-linked" else Misused) as refused:
         seal(env, name, plaintext, sops_bin=str(bin_dir / "sops"))
 
-    assert refused.value.code == message
+    assert str(refused.value) == message
     assert not marker.exists() and _paths(tmp_path) == before
 
 
@@ -171,6 +177,7 @@ def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, mon
     [
         pytest.param(None, "cannot read {plain}: No such file or directory", id="missing-file"),
         pytest.param(b"kind: Secret\nstringData: {token: \xff}\n", "cannot read {plain}: it is not UTF-8 text", id="not-utf-8"),
+        pytest.param("\n", "empty input", id="empty"),
         pytest.param("kind: Secret\nstringData:\n  token: PLAINTEXT-MARKER\n bad: [\n", "the manifest is not YAML at line 4, column 2",
                      id="not-yaml"),
         # The parser's own problem here would quote the value.
@@ -189,11 +196,18 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
     if text is not None:
         plain.write_bytes(text if isinstance(text, bytes) else text.encode())
 
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Misused) as refused:
         encrypt.main(["--env", "env-test", "--name", "sample-secret", str(plain)])
 
     # capfd reads the process fds, so a parser message printed on the way out fails here too.
-    assert (refused.value.code, marker.exists(), capfd.readouterr()) == (message.format(plain=plain), False, ("", ""))
+    assert (str(refused.value), marker.exists(), capfd.readouterr()) == (message.format(plain=plain), False, ("", ""))
+
+
+def test_encrypt_says_when_stdin_is_not_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A manifest on stdin that isn't text gives a traceback, which can quote it."""
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"token: \xff\n"), encoding="utf-8"))
+    with pytest.raises(Misused, match="^cannot read stdin: it is not UTF-8 text$"):
+        encrypt.main(["--env", "env-test", "--name", "sample-secret"])
 
 
 @pytest.mark.parametrize(
@@ -216,9 +230,9 @@ def test_seal_refuses_to_overwrite_a_sealed_secret_without_force(
     sealed = (root / rel).read_bytes()
     plain.write_text(_secret(name, namespace, token="SECOND-VALUE"), encoding="utf-8")
 
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Refused) as refused:
         encrypt.main(argv)
-    assert refused.value.code == f"{root / rel} exists; pass --force to replace"
+    assert str(refused.value) == f"{root / rel} exists; pass --force to replace"
     assert (root / rel).read_bytes() == sealed
 
     assert encrypt.main([*argv, "--force"]) == 0
@@ -244,9 +258,9 @@ def test_a_replaced_secret_keeps_its_namespace(root: Path, namespace: str | None
     plain.write_text(_secret(CREDENTIAL, namespace, token="SECOND-VALUE"), encoding="utf-8")
 
     if outcome == NAMESPACE:
-        with pytest.raises(SystemExit) as refused:
+        with pytest.raises(Refused) as refused:
             encrypt.main(argv)
-        assert (refused.value.code, (root / rel).read_bytes()) == (NAMESPACE.format(root / rel), sealed)
+        assert (str(refused.value), (root / rel).read_bytes()) == (NAMESPACE.format(root / rel), sealed)
     else:
         assert encrypt.main(argv) == 0
         assert _opened(root, rel) == _sealed(CREDENTIAL, outcome, token="SECOND-VALUE")

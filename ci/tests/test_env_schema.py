@@ -412,15 +412,15 @@ def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monk
     assert (exited.value.code, out, err.splitlines()[-1]) == (2, "", f"{prog}: error: the following arguments are required: {missing}")
 
 
-def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main, exits: int = 0) -> tuple[int, list[str]]:
-    """Run jarvis node apply (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook that exits so; return its exit code and the stub's argv, extra-vars as @vars."""
+def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main, exits: int = 0, lists: int = 0) -> tuple[int, list[str]]:
+    """Run jarvis node apply (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook that exits so, and lists when asked for its hosts; return its exit code and the stub's argv, extra-vars as @vars."""
     log = tmp_path / "ap.log"
     log.unlink(missing_ok=True)
     stub = tmp_path / "bin" / "ansible-playbook"
     stub.parent.mkdir(exist_ok=True)
     stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"${CALL_LOG}\"\n"
                     "for a; do case \"$a\" in @*) cp \"${a#@}\" \"${CALL_LOG}.vars\";; esac; done\n"
-                    f"exit {exits}\n")
+                    f"[ \"$a\" = --list-hosts ] && exit {lists}\nexit {exits}\n")
     stub.chmod(0o755)
     monkeypatch.setenv("CALL_LOG", str(log))
     monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
@@ -464,6 +464,14 @@ def test_a_playbooks_exit_code_becomes_jarviss(tmp_path: Path, monkeypatch: pyte
     """jarvis node apply or node update exits with one of Ansible's own codes, or with a jarvis code that means something else."""
     copy_sample(tmp_path / "instance")
     assert [_run_site(tmp_path, monkeypatch, main=main, exits=ansible)[0] for main in (site.main, site.update_main)] == [code, code]
+
+
+@pytest.mark.parametrize(("lists", "code"), [pytest.param(1, 2, id="no-host-to-list"), pytest.param(0, 1, id="another-error")])
+def test_a_limit_that_leaves_no_host_is_a_usage_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lists: int, code: int) -> None:
+    """jarvis node apply or node update gives a --limit that leaves no host a failed run's code, or another error of Ansible's a usage error's."""
+    copy_sample(tmp_path / "instance")
+    assert [_run_site(tmp_path, monkeypatch, "--limit", "node9", main=main, exits=ExitCode.GENERIC_ERROR, lists=lists)[0]
+            for main in (site.main, site.update_main)] == [code, code]
 
 
 def _invalid(root: Path, name: str) -> dict:

@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from jarvis import features as _features
-from jarvis.env.runtime import instance_root
+from jarvis.env.runtime import Misused, Refused, instance_root, tool
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.secrets import sops as _sops
 
@@ -37,17 +37,19 @@ def seal(
         # The parser's place only: its snippet and its problem can quote the manifest, a secret value.
         mark = getattr(exc, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
-        raise SystemExit(f"the manifest is not YAML{where}") from None
+        raise Misused(f"the manifest is not YAML{where}") from None
     if not isinstance(doc, dict) or doc.get("kind") != "Secret":
-        raise SystemExit("stdin must be a Kubernetes Secret manifest (kind: Secret)")
+        raise Misused("stdin must be a Kubernetes Secret manifest (kind: Secret)")
     meta = doc.get("metadata") or {}
+    if not isinstance(meta, dict) or not isinstance(meta.get("annotations") or {}, dict):
+        raise Misused("the manifest's metadata, and any annotations in it, are mappings")
     if meta.get("name") and meta.get("name") != name:
-        raise SystemExit("metadata.name must match --name")
+        raise Misused("metadata.name must match --name")
     if out.exists() and not force:
-        raise SystemExit(f"{out} exists; pass --force to replace")
+        raise Refused(f"{out} exists; pass --force to replace")
     namespace = _sops.clear_namespace(out)
     if namespace is not None and meta.get("namespace") not in (None, namespace):
-        raise SystemExit(f"{out} holds a Secret in namespace {namespace}; to seal it in {meta['namespace']}, delete the file and seal it again")
+        raise Refused(f"{out} holds a Secret in namespace {namespace}; to seal it in {meta['namespace']}, delete the file and seal it again")
     meta["name"] = name
     if namespace is not None:
         meta["namespace"] = namespace
@@ -55,7 +57,7 @@ def seal(
     meta["annotations"] = {**(meta.get("annotations") or {}), "kustomize.toolkit.fluxcd.io/substitute": "disabled"}
     doc["metadata"] = meta
 
-    sops = sops_bin or _sops.require_sops()
+    sops = sops_bin or tool("sops")
     _sops.encrypt_secret_to_file(
         repo_root=_repo_root(),
         env=env,
@@ -80,17 +82,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("file", nargs="?", help="Plaintext Secret YAML (default: stdin)")
     args = parser.parse_args(argv)
 
-    if args.file:
-        try:
-            plaintext = Path(args.file).read_text(encoding="utf-8")
-        except OSError as exc:
-            raise SystemExit(f"cannot read {args.file}: {exc.strerror}") from None
-        except UnicodeDecodeError:
-            raise SystemExit(f"cannot read {args.file}: it is not UTF-8 text") from None
-    else:
-        plaintext = sys.stdin.read()
+    try:
+        plaintext = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+    except OSError as exc:
+        raise Misused(f"cannot read {args.file or 'stdin'}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise Misused(f"cannot read {args.file or 'stdin'}: it is not UTF-8 text") from None
     if not plaintext.strip():
-        raise SystemExit("empty input")
+        raise Misused("empty input")
 
     path = seal(args.env, args.name, plaintext, force=args.force, folder=args.folder)
     print(path.relative_to(_repo_root()))
