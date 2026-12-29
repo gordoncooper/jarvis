@@ -1,8 +1,8 @@
 name: instance
 
 # CI for an instance repository, called from the ci.yml jarvis init writes there (docs/deploy.md).
-# Each env is checked by the core its core_git_ref pins, checked out at .core/, not by this
-# workflow's own tag; a core before v0.5.0 has no CLI, so every env must pin v0.5.0 or later.
+# One job, since GitHub bills each job a whole minute at least. The jarvis CLI of this workflow's
+# own commit hands each env to the core that env pins, as an operator's does.
 # The render push uses a GitHub App's token, not GITHUB_TOKEN: a push made with GITHUB_TOKEN
 # starts no workflow, so the PR's checks would never run on the rendered commit.
 
@@ -23,55 +23,23 @@ permissions:
   contents: read
 
 jobs:
-  envs:
-    name: envs
+  # An instance's ruleset requires this job by name (docs/releasing.md, What is frozen).
+  ci:
     runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.list.outputs.matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # secret-scan reads the whole history.
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: List envs, their core repository and core pin
-        id: list
-        run: |
-          set -euo pipefail
-          value() { sed -n "s/^$1:[[:space:]]*//p" "$2" | tr -d "\"'"; }
-          legs=()
-          for dir in envs/*/; do
-            env="$(basename "${dir}")"
-            vars="${dir}values/cluster-vars.yaml"
-            url="$(value core_git_repo_url "${vars}")"
-            ref="$(value core_git_ref "${vars}")"
-            [[ -n "${ref}" ]] || { echo "${env}: no core_git_ref" >&2; exit 1; }
-            [[ "${url%.git}" =~ ^https://github\.com/([^/]+/[^/]+)$ ]] || {
-              echo "${env}: core_git_repo_url ${url} is not a https://github.com/<owner>/<repo> URL" >&2
-              exit 1
-            }
-            legs+=("{\"env\":\"${env}\",\"core_repo\":\"${BASH_REMATCH[1]}\",\"core_ref\":\"${ref}\"}")
-          done
-          (( ${#legs[@]} > 0 )) || { echo "no envs under envs/" >&2; exit 1; }
-          echo "matrix={\"include\":[$(IFS=,; echo "${legs[*]}")]}" >> "${GITHUB_OUTPUT}"
-
-  # Renovate moved a pin: render every env with its pinned core and push the result.
-  render:
-    name: render
-    needs: envs
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.user.login == 'renovate[bot]'
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && inputs.render-client-id != ''
-    runs-on: ubuntu-latest
-    outputs:
-      pushed: ${{ steps.push.outputs.pushed }}
-    steps:
-      - name: Checkout the PR branch
+      - name: Checkout this workflow's core at .core/
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.head_ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .core
           persist-credentials: false
 
       - name: Install mise
@@ -80,26 +48,30 @@ jobs:
           version: 2026.12.18
           install: false
 
+      - name: Install the jarvis CLI
+        run: make -C .core venv
+
+      # Renovate moved a pin: render every env and push the result to the PR's branch.
       - name: Render each env with its pinned core
         id: render
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.user.login == 'renovate[bot]'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && inputs.render-client-id != ''
         env:
-          MATRIX: ${{ needs.envs.outputs.matrix }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          while read -r env repo ref; do
-            core="${RUNNER_TEMP}/core/${env}"
-            git init -q "${core}"
-            # The tag itself, so the CLI sees its checkout is the env's pin and runs it as it is.
-            git -C "${core}" fetch -q --depth 1 "https://github.com/${repo}.git" "+${ref}:${ref}"
-            git -C "${core}" checkout -q --detach "${ref}"
-            make -C "${core}" venv >/dev/null
-            "${core}/.venv/bin/jarvis" --env "${env}" render
-          done < <(jq -r '.include[] | "\(.env) \(.core_repo) \(.core_ref)"' <<<"${MATRIX}")
+          # The push extends the PR's own commit; the checks read its merge with the base, as on any PR.
+          git checkout -q --detach "${HEAD_SHA}"
+          for dir in envs/*/; do
+            .core/.venv/bin/jarvis --env "$(basename "${dir}")" render
+          done
           if [[ -n "$(git status --porcelain -- envs)" ]]; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
           else
-            echo "changed=false" >> "${GITHUB_OUTPUT}"
-            echo "Every env's flux/ already matches its render." >> "${GITHUB_STEP_SUMMARY}"
+            git checkout -q --detach "${GITHUB_SHA}"
           fi
 
       - name: Mint the render App's token
@@ -111,8 +83,7 @@ jobs:
           private-key: ${{ secrets.render-private-key }}
           permission-contents: write
 
-      - name: Push the render
-        id: push
+      - name: Push the render, and leave the checks to the pushed commit
         if: steps.render.outputs.changed == 'true'
         env:
           TOKEN: ${{ steps.token.outputs.token }}
@@ -125,51 +96,11 @@ jobs:
           git -c user.name=jarvis-render -c user.email=jarvis-render@noreply.invalid \
             commit -q -m "Render envs for this pin change" -m "jarvis render at each env's pinned core."
           git push -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${BRANCH}"
-          echo "pushed=true" >> "${GITHUB_OUTPUT}"
-          echo "Pushed the render; the checks run on that commit." >> "${GITHUB_STEP_SUMMARY}"
-
-  env:
-    name: env ${{ matrix.env }} (core ${{ matrix.core_ref }})
-    needs: [envs, render]
-    # After a pushed render the checks run on the new commit instead.
-    if: >-
-      !cancelled() && needs.envs.result == 'success'
-      && needs.render.result != 'failure' && needs.render.outputs.pushed != 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.envs.outputs.matrix) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # secret-scan reads the whole history.
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Checkout the env's pinned core at .core/
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ matrix.core_repo }}
-          ref: ${{ matrix.core_ref }}
-          path: .core
-          persist-credentials: false
-
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.18
-          install: false
-
-      # The pinned core's own tools, from its mise.toml and uv.lock, and its jarvis CLI: the same
-      # deps task the CLI runs for a pinned release, without core's test tools.
-      - name: Install the pinned core's tools
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.core/.venv
-        run: mise -C .core run deps
+          echo "::error::Rendered and pushed: the checks run on the pushed commit."
+          exit 1
 
       # The chart archives and kubeconform schemas jarvis validate downloads, as core's own CI keeps
-      # them: the newest cache restores and each leg saves its own, so a run reaches a chart host
+      # them: the newest cache restores and each run saves its own, so a run reaches a chart host
       # only for a version no earlier run pulled.
       - name: Restore the chart and schema cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -177,31 +108,18 @@ jobs:
           path: |
             ~/.cache/jarvis/charts
             ~/.cache/jarvis/kubeconform
-          key: jarvis-charts-${{ matrix.env }}-${{ github.run_id }}
+          key: jarvis-charts-${{ github.run_id }}
           restore-keys: jarvis-charts-
 
       # The same command an operator runs. It fetches the tags of the env's apps repository and
       # checks each app at its pin.
-      - name: jarvis validate
-        env:
-          ENV_NAME: ${{ matrix.env }}
-        run: .core/.venv/bin/jarvis --env "${ENV_NAME}" validate
-
-  # Green only when every env leg is, and red on a commit the render replaced.
-  ci:
-    name: ci
-    needs: [render, env]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Every env passed
-        env:
-          RENDER: ${{ needs.render.result }}
-          PUSHED: ${{ needs.render.outputs.pushed }}
-          ENV_RESULT: ${{ needs.env.result }}
+      - name: jarvis validate, for every env
         run: |
-          if [[ "${PUSHED}" == "true" ]]; then
-            echo "Rendered and pushed: the checks run on the pushed commit." >&2
-            exit 1
-          fi
-          [[ "${RENDER}" != "failure" && "${ENV_RESULT}" == "success" ]]
+          set -euo pipefail
+          failed=()
+          for dir in envs/*/; do
+            env="$(basename "${dir}")"
+            echo "== ${env}"
+            .core/.venv/bin/jarvis --env "${env}" validate || failed+=("${env}")
+          done
+          (( ${#failed[@]} == 0 )) || { echo "::error::jarvis validate failed for ${failed[*]}"; exit 1; }
