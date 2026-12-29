@@ -16,6 +16,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0. An older core refuses `v1`, so
   move an app at its next version once the envs that run it are on this release.
+- **An app's probe or lifecycle hook that names a `host`** is refused, granted or not: the node's kubelet calls it, past the
+  app's NetworkPolicies. A `Host` header in `httpHeaders` still works.
 - **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
   counts its CPU requests, not its limits. A limit an app sets still holds.
 - **`cluster-read`** lists Apps at `v1`, reads the kubelets every 5 seconds, not 15, and leaves out the counters of a node
@@ -31,6 +33,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   host, but no password. A sealed file nothing reads is a `WARN`.
 - **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock, writes nothing to the env, and
   prefers your `id_ed25519` key to `id_rsa`.
+- **`jarvis node apply`, `jarvis node update` and `jarvis up`** exit with jarvis's codes, not Ansible's: 1 for a failed host,
+  4 for one out of reach. `jarvis drill` exits 1 when a signal other than Ctrl-C stops it.
 - **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
 - **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
   an instance repository, `jarvis <command> --help` prints that command's line alone.

@@ -17,6 +17,7 @@ from apiserver import eventually, serve, token
 from jarvis.features.app_hosting import render
 from jarvis.features.app_hosting.app_file import stand_in_crd
 from support import (
+    NO_HOST,
     POLICIES,
     REPO_ROOT,
     SUFFIX,
@@ -217,7 +218,7 @@ def api():
             return all(server.request("GET", PATHS[kind].format(namespace="app-wired"))[0] == 200 for kind in ("App", "HTTPRoute"))
 
         eventually(served, "the App and HTTPRoute CRDs to be served")
-        for app in (app_doc(APPS, "wired"), app_doc(APPS, "granted", risky={"privileged": True}),
+        for app in (app_doc(APPS, "wired"), app_doc(APPS, "granted", risky={"privileged": True, "hostNetwork": True}),
                     app_doc(APPS, "annotation-gone", risky={"privileged": True}), app_doc(APPS, "upgraded"), app_doc(APPS, "notes"),
                     app_doc(APPS, "own", network={"web": [{"service": "own", "port": 80, "ownRoute": True}]})):
             server.create(app)
@@ -306,6 +307,26 @@ def test_a_risky_item_needs_the_namespace_annotation(api: Api) -> None:
     """A risky item the App asks for is admitted without the namespace's grant annotation, or refused with it."""
     assert api.refusal(_deployment("annotation-gone", **PRIVILEGED)) == _denied("app-grants", GRANT)
     assert api.refusal(_deployment("granted", **PRIVILEGED)) == ""
+
+
+@pytest.mark.parametrize(("field", "hook"), [
+    pytest.param("livenessProbe", None, id="liveness"), pytest.param("readinessProbe", None, id="readiness"),
+    pytest.param("startupProbe", None, id="startup"), pytest.param("lifecycle", "postStart", id="post-start"),
+    pytest.param("lifecycle", "preStop", id="pre-stop"),
+])
+def test_no_probe_or_hook_names_a_host_whatever_the_grants(api: Api, field: str, hook: str | None) -> None:
+    """A container's or a sidecar's probe or hook names a host in an app granted beyond Pod Security, or one with a Host header is refused."""
+    def calls(action: dict, containers: str = "containers", **sidecar: str) -> str:
+        container = {**app_pod("t", "granted")["spec"]["containers"][0], "name": "calls", **sidecar, field: {hook: action} if hook else action}
+        return api.refusal(_deployment("granted", **{containers: [container]}))
+
+    http = {"path": "/", "port": 8080}
+    assert {
+        "http": calls({"httpGet": {**http, "host": "10.0.0.1"}}),
+        "tcp": calls({"tcpSocket": {"port": 8080, "host": "10.0.0.1"}}),
+        "sidecar": calls({"httpGet": {**http, "host": "10.0.0.1"}}, "initContainers", restartPolicy="Always"),
+        "header": calls({"httpGet": {**http, "httpHeaders": [{"name": "Host", "value": "myapp.example"}]}}),
+    } == {**dict.fromkeys(("http", "tcp", "sidecar"), _denied("app-file", NO_HOST)), "header": ""}
 
 
 @pytest.mark.parametrize(("name", "app", "hostnames", "user", "refusals"), [

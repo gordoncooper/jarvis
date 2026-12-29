@@ -25,7 +25,7 @@ ValidatingAdmissionPolicies in `policies/admission.yaml`; `jarvis app check` run
 | Namespace `app-<name>` exactly when labelled `<name>`; an App only in its own namespace | `app-identity` |
 | The tenant writes only in `app-<name>`, and only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes, PodDisruptionBudgets, HorizontalPodAutoscalers and its App | `app-tenant` |
 | Services are ClusterIP (headless included), with no `externalIPs`, hostname annotation (`coredns.io/hostname`, external-dns) or Traefik annotation; a Job names no owner; Jobs, Services and HTTPRoutes gain no finalizer | `app-tenant` |
-| Pod Security `restricted`, but for a probe's or hook's `host`, with no sysctl, root, host network, host port or `hostPath`, unless the App asks and the env grants the `risky` item | `app-file`, `app-grants` |
+| Pod Security `restricted`, with no sysctl, root, host network, host port or `hostPath`, unless the App asks and the env grants the `risky` item; no probe or lifecycle hook names a `host`, granted or not | `app-file`, `app-grants` |
 | Volumes only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi or a granted hostPath; an `ephemeral` one passes, but its claim is refused as undeclared | `app-file` |
 | Each container's memory request equals its limit (or a limit alone, or neither, which takes the default) | `app-file` |
 | PriorityClass `hosted-app` only, which MutatingPolicy `app-priority` sets on every workload | `app-file` |
@@ -49,5 +49,4 @@ ValidatingAdmissionPolicies in `policies/admission.yaml`; `jarvis app check` run
 - `host-network` voids every NetworkPolicy on the app's node, so the app reaches every pod there and the node's own ports; `lan-all`, or a LAN range holding a node, reaches those ports as any LAN device can.
 - Movers in app namespaces run privileged, and core's backup login can delete an app's repository, not read it.
 - A busy app can slow core: its CPU requests are capped, not its use, and both doors share Traefik.
-- A probe or lifecycle hook that names a `host` has the node's kubelet call it, past the app's NetworkPolicies.
 - A card is held by whichever claim gets it first: an app keeps a node's card only where every `gpu` grant names a node.

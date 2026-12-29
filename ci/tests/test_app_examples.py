@@ -15,6 +15,7 @@ from jarvis.features.app_hosting.app_file import chart_objects, check_folder
 from jarvis.schema.env import read_cluster_vars
 from support import (
     FILE_FAILS,
+    NO_HOST,
     PASS,
     REPO_ROOT,
     app_deploy,
@@ -101,12 +102,18 @@ def test_gpu_demo_passes_admission_once_core_makes_its_claim(tmp_path: Path) -> 
     run_admission(tmp_path, env, "gpu-demo", None, [*((doc, PASS) for doc in claimed), *((doc, FILE_FAILS) for doc in docs)])
 
 
-def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path) -> None:
-    """Env values for a chart that ask for the host's network pass env-schema."""
+@pytest.mark.parametrize(("chart_values", "refusal"), [
+    pytest.param({"defaultPodOptions": {"hostNetwork": True}}, "grant: host network and host ports need the app file's risky.hostNetwork",
+                 id="host-network"),
+    pytest.param({"controllers": {"lan-demo": {"containers": {"whoami": {"probes": {"readiness": {"spec": {"httpGet": {"host": "10.0.0.1"}}}}}}}}},
+                 NO_HOST, id="probe-host"),
+])
+def test_env_values_for_a_chart_are_held_to_the_app_rules(tmp_path: Path, chart_values: dict, refusal: str) -> None:
+    """Env values for a chart that ask for the host's network, or give a probe a host, pass env-schema."""
     _instance, env_dir, values = _env(tmp_path)
-    values["lan-demo"]["values"] = {"defaultPodOptions": {"hostNetwork": True}}
+    values["lan-demo"]["values"] = chart_values
     _write(env_dir, values)
     cluster_vars = read_cluster_vars(env_dir)
     problems = _problems.apps_problems(env_dir, cluster_vars)
     where = f"envs/env-00/{_apps.APPS_VALUES}: lan-demo {values['lan-demo']['version']}: lan-demo chart {_chart('lan-demo')['version']}"
-    assert problems == [f"{where}: app-file: app-lan-demo/Deployment/lan-demo: grant: host network and host ports need the app file's risky.hostNetwork"]
+    assert problems == [f"{where}: app-file: app-lan-demo/Deployment/lan-demo: {refusal}"]

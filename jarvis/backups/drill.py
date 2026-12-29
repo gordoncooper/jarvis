@@ -61,13 +61,11 @@ class DrillError(Exception):
 
 
 class DrillSignal(BaseException):
-    def __init__(self, signum: int) -> None:
-        super().__init__(signal.Signals(signum).name)
-        self.signum = signum
+    pass
 
 
 def _raise_signal(signum: int, _frame: object) -> None:
-    raise DrillSignal(signum)
+    raise DrillSignal(signal.Signals(signum).name)
 
 
 def _line(text: str) -> None:
@@ -630,7 +628,7 @@ def _run(
 ) -> int:
     started = False
     cleanup_template: dict | None = None
-    exit_signal: int | None = None
+    code = 1
     failed: str | None = None
     try:
         repository_values(instance_root(REPO_ROOT), env)
@@ -772,11 +770,9 @@ def _run(
             raise DrillError("etcd snapshot checksum mismatch")
         _line(f"ETCD snapshot {parts[3]} checksum {parts[1]}")
     except KeyboardInterrupt:
-        exit_signal = signal.SIGINT
-        failed = "interrupted"
+        code, failed = 130, "interrupted"
     except DrillSignal as exc:
-        exit_signal = exc.signum
-        failed = f"interrupted by {signal.Signals(exc.signum).name}"
+        failed = f"interrupted by {exc}"
     except (DrillError, EnvError, json.JSONDecodeError) as exc:
         failed = str(exc)
     finally:
@@ -786,7 +782,7 @@ def _run(
                 failed = failed or "cleanup incomplete"
     if failed:
         _line(f"FAIL drill: {failed}")
-        return 128 + exit_signal if exit_signal is not None else 1
+        return code
     _line("PASS drill cleanup complete")
     return 0
 
