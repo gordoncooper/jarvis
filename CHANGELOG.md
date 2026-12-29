@@ -16,10 +16,13 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 - **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0. An older core refuses `v1`, so
   move an app at its next version once the envs that run it are on this release.
+- **An app's probe or lifecycle hook that names a `host`** is refused, granted or not: the node's kubelet calls it, past the
+  app's NetworkPolicies. A `Host` header in `httpHeaders` still works.
 - **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
   counts its CPU requests, not its limits. A limit an app sets still holds.
-- **`cluster-read`** lists Apps at `v1`, and `GET /stats` leaves out the counters of a node that takes over 5 seconds to
-  give them all.
+- **`cluster-read`** lists Apps at `v1`, reads the kubelets every 5 seconds, not 15, and leaves out the counters of a node
+  that takes over 4 to give them all. `GET /stats/history` holds 15 minutes, not 5, and a pod's `netTime` says when its
+  network was read.
 - **An env sets only what it alone can say:** seven keys in `values/cluster-vars.yaml`, and every other takes core's
   default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
 - **`k3s_kubelet_eviction_hard`** leaves `memory.available` to `node_memory_reserve_percent`. Dropping an env's old line
@@ -30,9 +33,22 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   host, but no password. A sealed file nothing reads is a `WARN`.
 - **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock, writes nothing to the env, and
   prefers your `id_ed25519` key to `id_rsa`.
+- **`jarvis node apply`, `jarvis node update` and `jarvis up`** exit with jarvis's codes, not Ansible's: 1 for a failed host,
+  4 for one out of reach. `jarvis drill` exits 1 when a signal other than Ctrl-C stops it.
 - **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
 - **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
   an instance repository, `jarvis <command> --help` prints that command's line alone.
+- **Each contract's Offers** holds only what v1.0.0 will promise. These work as before, but are Limits now, and a later
+  release may change them:
+  - App DNS: the names of a LoadBalancer with no `coredns.io/hostname` annotation, and pods resolving the env's names.
+  - Backups: `backup: paused`, the last 7 days kept beyond `backup_retention_*`, and the hours of the etcd and off-host
+    copies.
+  - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`. An app still
+    asks with `nvidia.com/gpu: 1`.
+  - Hosted apps: the name of each object core makes for an app that isn't in its contract's Offers or Grants, such as
+    `app-web`, `app-gpu` and `env-gpu`, and `app-grant-revoke`.
+  - Traefik's hour for a request, and what the `platform-configs` stage lists.
+- **The off-host copy's contract** reads a repository back with one `restic restore`, no longer through the drill's namespace.
 
 ### Removed
 
@@ -510,7 +526,7 @@ host in `inventory/hosts.yml`, since `jarvis validate` now refuses it, before th
   restores the repositories from the off-host copy when the data disk is lost, where it said to
   restore one etcd snapshot file. [etcd cluster reset](docs/backups.md#etcd-cluster-reset) ends with
   `jarvis up --env <env>`. The off-host
-  [restore into the drill namespace](core/feature/offsite-backup-copy/CONTRACT.md#restore-from-it-into-the-drill-namespace)
+  restore into the drill namespace (`core/feature/offsite-backup-copy/CONTRACT.md`)
   opens a hosted app's repository with that app's password, where it used the off-host copy's for
   every repository. [docs/operations.md](docs/operations.md) is new: what to run each month and each
   year.

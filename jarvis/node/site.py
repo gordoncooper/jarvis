@@ -26,6 +26,10 @@ from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import age
 
+# Ansible's exit codes (ansible.errors.ExitCode) that mean one of jarvis's; any other is a failed run, 1. Its 4 is a host out
+# of reach, or a playbook it can't read; its 5 a bad setting, an ANSIBLE_* variable's, as jarvis writes its command line.
+_EXITS = {0: 0, 4: 4, 5: 4, 99: 130}
+
 
 def site_vars(instance: Path, env: str, cluster_vars: dict[str, Any]) -> dict[str, Any]:
     """What every play reads of the env, resolved once."""
@@ -84,7 +88,7 @@ def run(env: str, *, name: str, playbook: str, tags: str | None, limit: str | No
             print(f"FAIL {name}: ansible-playbook is not on PATH (run jarvis doctor)", flush=True)
             return 4
         command = playbook_command(instance, env, vars_file, tags=tags, limit=limit, check=check, playbook=playbook)
-        return subprocess.run(command, cwd=PRODUCT_ROOT / "infra" / "ansible", check=False).returncode
+        return _EXITS.get(subprocess.run(command, cwd=PRODUCT_ROOT / "infra" / "ansible", check=False).returncode, 1)
 
 
 def main(argv: list[str] | None = None) -> int:

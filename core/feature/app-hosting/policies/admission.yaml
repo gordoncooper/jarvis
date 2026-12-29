@@ -318,6 +318,14 @@ spec:
       message: "grant: host network and host ports need the app file's risky.hostNetwork"
     - expression: "!variables.usesHostPath || (has(params.spec.risky) && has(params.spec.risky.hostPath) && params.spec.risky.hostPath)"
       message: "grant: hostPath volumes need the app file's risky.hostPath"
+    # Pod Security's baseline rule, which no grant lifts: the node's kubelet calls the host, past the app's NetworkPolicies.
+    - expression: >-
+        variables.containers.all(c,
+          [c.?livenessProbe, c.?readinessProbe, c.?startupProbe, c.?lifecycle.?postStart, c.?lifecycle.?preStop].all(p,
+            [p.?httpGet.?host.orValue(''), p.?tcpSocket.?host.orValue('')].all(h, h == null || h == '')))
+      message: >-
+        an app's probes and lifecycle hooks name no host, granted or not; an app that answers for one hostname
+        gets it as a Host header in httpHeaders
     - expression: >-
         (object.kind == 'PersistentVolumeClaim' ? [object] :
          object.kind == 'StatefulSet' && has(object.spec.volumeClaimTemplates) ? object.spec.volumeClaimTemplates : []

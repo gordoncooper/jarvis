@@ -6,7 +6,7 @@ How an agent works on core. The brief, and the charter when the session has one,
 
 - **No real hosts, clusters or secrets.** No SSH, no `kubectl`, `helm` or `flux` against a cluster, no `jarvis` command that reaches a host, a cluster or a secret, and never decrypt a file or read a key, a kubeconfig or k3s's files. The [deny lists](../ci/README.md#coding-agent-deny-lists) block many forms; treat the rest as blocked too. The one exception is a test env the brief names, holding no other env's data or keys, within what the brief allows.
 - **No merges, tags, force-pushes or pushes to `main`.** The owner merges every PR and pushes every tag.
-- **Core holds no identity.** No env name, hostname, `dns_suffix`, `ssh_user`, owner handle, personal name, agent or private-repository name, real LAN address or numeric user ID ([schema/CONTRACT.md](../schema/CONTRACT.md)), in code, tests, commits, branch names, PR text, comments or reviews. A value that differs per deployment is an env setting. A finding from one env becomes a general fix, never a special case, and a test env's results stay in its instance repo.
+- **Core holds no identity.** No env name, hostname, `dns_suffix`, `ssh_user`, owner handle, personal name, agent or private-repository name, real LAN address or numeric user ID, in code, tests, commits, branch names, PR text, comments or reviews. A value that differs per deployment is an env setting. A finding from one env becomes a general fix, never a special case, and a test env's results stay in its instance repo.
 
 ## Already guarded
 
