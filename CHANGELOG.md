@@ -14,6 +14,12 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
+- **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0. An older core refuses `v1`, so
+  move an app at its next version once the envs that run it are on this release.
+- **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
+  counts its CPU requests, not its limits. A limit an app sets still holds.
+- **`cluster-read`** lists Apps at `v1`, and `GET /stats` leaves out the counters of a node that takes over 5 seconds to
+  give them all.
 - **An env sets only what it alone can say:** seven keys in `values/cluster-vars.yaml`, and every other takes core's
   default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
 - **`k3s_kubelet_eviction_hard`** leaves `memory.available` to `node_memory_reserve_percent`. Dropping an env's old line
@@ -36,6 +42,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 ### Fixed
 
 - **`restic-check`** passes on a new env before its first etcd copy.
+- **`${need_<need>}`** is set, as `<address>:<port>`, when an env provides the need from one LAN address (`/32`).
+- **`jarvis validate` and `jarvis render`** crashed on a container's text, a script in `args` say, that starts with an empty
+  line.
 
 ### Upgrading
 
@@ -63,6 +72,19 @@ From then on, these commands have new names, which an older installed CLI runs t
 Reinstall the CLI for `jarvis app check` outside an instance repository. Once every env there has moved, a repository with
 the agent kit copies its files again (`agents/README.md`), `AGENTS.md` included: the old deny lists block
 `jarvis secrets encrypt`. Where App DNS is on, `jarvis up` restarts `systemd-resolved` once on each edge node.
+
+Apps run on through the move. A pod keeps the CPU limit it started with until it's replaced.
+
+To go back to v0.14.x, revert the commit that moved the pin, and any app's move to a version that says `v1`. Once Flux's
+`features` fails on the App CRD, take `v1` out of its stored versions:
+
+```bash
+export KUBECONFIG=~/.kube/jarvis-<env>.yaml
+kubectl patch crd apps.hosting.jarvis.io --type=json -p '[{"op": "replace", "path": "/spec/versions/0/storage", "value": false},
+  {"op": "replace", "path": "/spec/versions/1/storage", "value": true}]'
+kubectl get apps.hosting.jarvis.io -A -o json | kubectl replace -f -
+kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1alpha1"]}}'
+```
 
 ## v0.14.2
 

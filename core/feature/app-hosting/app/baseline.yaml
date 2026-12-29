@@ -50,8 +50,8 @@ spec:
           protocol: TCP
 ---
 # Per-container defaults, small, for a container that sets no requests or limits. Memory's request is its limit, as
-# app-file requires: the app reserves all it may use. The namespace's quota (render's env-quota, 500m and 512Mi by
-# default) leaves room beside a default pod for a rollout surge.
+# app-file requires: the app reserves all it may use. CPU gets no limit, since requests share a busy node. The namespace's
+# quota (render's env-quota, 500m and 512Mi by default) leaves room beside a default pod for a rollout surge.
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -61,7 +61,6 @@ spec:
   limits:
     - type: Container
       default:
-        cpu: 100m
         memory: 128Mi
       defaultRequest:
         cpu: 50m
