@@ -33,17 +33,17 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 **Where app hosting is on, before the pin moves,** while the env runs v0.15.0 (one on an older release moves there first):
 
 1. Move each app to a version whose app file says `hosting.jarvis.io/v1`, and wait until Flux has applied it.
-2. Take `v1alpha1` out of what the cluster stores, the last command only once every App says `replaced`:
+2. Take `v1alpha1` out of what the cluster stores:
 
    ```bash
    export KUBECONFIG=~/.kube/jarvis-<env>.yaml
    # Kyverno reads which versions the API serves only when it starts.
    kubectl -n kyverno rollout restart deployment kyverno-background-controller
    kubectl -n kyverno rollout status deployment kyverno-background-controller
-   # Each App, and the version Flux applied it at, or Flux can't apply it again.
-   kubectl get apps.hosting.jarvis.io -A -o json --show-managed-fields \
-     | sed 's|hosting.jarvis.io/v1[a-z0-9]*|hosting.jarvis.io/v1|' | kubectl replace -f -
-   kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1"]}}'
+   # Each App, and the version Flux applied it at, or Flux can't apply it again. The patch runs only once all are done.
+   (set -o pipefail; kubectl get apps.hosting.jarvis.io -A -o json --show-managed-fields \
+     | sed 's|hosting.jarvis.io/v1[a-z0-9]*|hosting.jarvis.io/v1|' | kubectl replace -f -) \
+     && kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1"]}}'
    ```
 
 If the pin has already moved, run them then: until they have run, Flux fails on the App CRD or on each app's file.
