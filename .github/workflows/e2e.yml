@@ -331,6 +331,23 @@ jobs:
           done
           cat "${RUNNER_TEMP}/verify.log"
 
+      # What this release's Upgrading asks for before the pin moves, on the last release and by its code. The next
+      # release's PR takes this step out.
+      - name: Each app at v1, and the App CRD's old version out of what the cluster stores
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          cp "${GITHUB_WORKSPACE}/jarvis/kit/examples-apps.yaml" "envs/${E2E_ENV}/values/apps.yaml"
+          mise exec -- .venv/bin/jarvis --env "${E2E_ENV}" render
+          "${GITHUB_WORKSPACE}/ci/e2e/env-repo" push "e2e: each app at v1" "${PWD}"
+          mise exec -- .venv/bin/python -c 'import sys; from pathlib import Path; from jarvis.cli.up import wait_for_flux
+          sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
+          kubectl -n kyverno rollout restart deployment kyverno-background-controller
+          kubectl -n kyverno rollout status deployment kyverno-background-controller
+          kubectl get apps.hosting.jarvis.io -A -o json --show-managed-fields \
+            | sed 's|hosting.jarvis.io/v1[a-z0-9]*|hosting.jarvis.io/v1|' | kubectl replace -f -
+          kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1"]}}'
+
       # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a step adds it
       # here, and the next release's PR takes it out.
       - name: The env moved to this commit, as its CHANGELOG's Upgrading says
@@ -356,6 +373,10 @@ jobs:
           revision="$(kubectl -n flux-system get gitrepository core -o jsonpath='{.status.artifact.revision}')"
           echo "core source: ${revision}" | tee -a "${GITHUB_STEP_SUMMARY}"
           [[ "${revision}" == "${CORE_REF}@sha1:$(git rev-parse HEAD)" ]] || { echo "::error::Flux's core source is not at this commit"; exit 1; }
+          # Flux applies each App again now, not at its next interval, after this job ends. It goes with the step above.
+          for app in $(kubectl get apps.hosting.jarvis.io -A -o jsonpath='{.items[*].metadata.name}'); do
+            flux reconcile kustomization "app-${app}-file"
+          done
 
       - name: jarvis verify --smoke, after the move
         run: .venv/bin/jarvis --env "${E2E_ENV}" verify --smoke
