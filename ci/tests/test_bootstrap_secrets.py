@@ -188,7 +188,7 @@ def test_sops_failure_leaves_no_target_file(root: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        pytest.param("../x", "refusing env, namespace or name: only [a-z0-9-] segments are allowed", id="not-a-name"),
+        pytest.param("../x", "an env, a namespace and a name hold only [a-z0-9-]", id="not-a-name"),
         pytest.param("env-missing", "env folder does not exist", id="no-env-folder"),
     ],
 )

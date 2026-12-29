@@ -90,7 +90,7 @@ def run(env: str, *, name: str, playbook: str, tags: str | None, limit: str | No
         command = playbook_command(instance, env, vars_file, tags=tags, limit=limit, check=check, playbook=playbook)
         folder = PRODUCT_ROOT / "infra" / "ansible"
         code = subprocess.run(command, cwd=folder, check=False).returncode
-        # Its 1 is any error before the first task. Asked only to list the hosts, it fails again where --limit leaves none.
+        # 1 is an error of Ansible's own, not a host's. Asked only to list the hosts, it fails again where --limit leaves none.
         if code == 1 and limit and subprocess.run([*command, "--list-hosts"], cwd=folder, capture_output=True, check=False).returncode:
             return 2
         return EXITS.get(code, 1)

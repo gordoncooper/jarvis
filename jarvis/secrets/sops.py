@@ -20,7 +20,7 @@ def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = No
     """Return envs/<env>/secrets/[<namespace>/]<name>.sops.yaml, or refuse before sops runs."""
     segments = (name,) if namespace is None else (name, namespace)
     if not env_name_ok(env) or not all(_SEGMENT.fullmatch(segment) for segment in segments):
-        raise Misused("refusing env, namespace or name: only [a-z0-9-] segments are allowed")
+        raise Misused("an env, a namespace and a name hold only [a-z0-9-]")
     root = repo_root.resolve()
     env_dir = root / "envs" / env
     if not env_dir.is_dir():

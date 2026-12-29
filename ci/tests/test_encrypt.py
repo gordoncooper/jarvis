@@ -18,7 +18,7 @@ from jarvis.secrets import encrypt
 from jarvis.secrets.sops import SopsError
 
 CREDENTIAL = "backups-restic-app-demo"
-SEGMENTS = "refusing env, namespace or name: only [a-z0-9-] segments are allowed"
+SEGMENTS = "an env, a namespace and a name hold only [a-z0-9-]"
 NAMESPACE = "{} holds a Secret in namespace platform-backups; to seal it in app-demo, delete the file and seal it again"
 NOT_A_SECRET = "stdin must be a Kubernetes Secret manifest (kind: Secret)"
 

@@ -272,7 +272,7 @@ def _at_core(core: str | None, argv: list[str]) -> None:
 
 
 def _run(name: str, command: Callable[[], int]) -> int:
-    """command's exit code, with one line of why it stopped where it says so itself."""
+    """command's exit code; an EnvError that stops it prints one line and gives its own."""
     from jarvis.env.runtime import EnvError
 
     try:
