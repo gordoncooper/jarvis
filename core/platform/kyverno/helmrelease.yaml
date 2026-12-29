@@ -1,5 +1,3 @@
-# CEL policies (policies.kyverno.io) only; no ClusterPolicy.
-# Reports and cleanup controllers are off. Admission and background stay on.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:

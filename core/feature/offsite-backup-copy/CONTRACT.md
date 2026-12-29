@@ -6,14 +6,17 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 | What | Detail |
 | --- | --- |
-| CronJob `platform-backups/restic-offsite` | Daily 04:00 UTC: `restic copy --no-lock` of every local repository into `<backups-offsite RESTIC_REPOSITORY><path>`, `init --copy-chunker-params` when missing. Skips `host-etcd-snapshots` until the hourly etcd copy has made it, `jarvis drill`'s repository, and an `ns-app-*` one whose app has no registered credential (a removed app's once its sealed file is deleted, or that of an app with `backups: false`). Never forgets or prunes. An `ns-app-*` repository is copied with that app's password on both sides. |
+| The daily copy | CronJob `platform-backups/restic-offsite` copies each local repository to `<RESTIC_REPOSITORY><repository>`, but the drill's and an `ns-app-*` one whose app has no registered credential (a removed app's once its sealed file is deleted, or that of an app with `backups: false`) |
+| What opens it | The copy's own `RESTIC_PASSWORD`; an `ns-app-*` repository opens with that app's, as it does locally |
 
 ## Expects
 
 | What | From |
 | --- | --- |
 | `secrets/backups-offsite.sops.yaml` with `RESTIC_REPOSITORY` (ending `/`; `rest:` or `s3:`, not `sftp:`), `RESTIC_PASSWORD` (not the local one), and the backend's login as restic reads it: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for `s3:`, `RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD` for `rest:` | the owner |
-| The local repositories, and a node labelled `node-role.jarvis.io/backup=true` | [backups](../../platform/backups/CONTRACT.md) |
+| The target answers from the backup node | the owner |
+| The local repositories in `<backup_path>/restic`, core's password for them and a node labelled `node-role.jarvis.io/backup=true` | [backups](../../platform/backups/CONTRACT.md) |
+| Each hosted app's backup credential, registered | [app-hosting](../app-hosting/CONTRACT.md) |
 
 ## Health
 
@@ -45,7 +48,7 @@ Needs the age public key only.
 4. List `offsite-backup-copy` under `features`, `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
 5. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n platform-backups create job --from=cronjob/restic-offsite restic-offsite-first`; its log has one `PASS` per repository, or a `SKIP` with its reason. A target that does not answer, or refuses the login, fails every repository at once with `off-host target not reachable or refused the login`.
 
-Put the off-host restic password on the offline keep-safe list ([secrets.md](../../../docs/secrets.md#keep-safe-list)).
+Put the target's login and the off-host password on the [keep-safe list](../../../docs/secrets.md#keep-safe-list).
 
 ## Restore every repository onto a new disk
 
@@ -61,73 +64,20 @@ Part of [Rebuild a dead node](../../../docs/backups.md#rebuild-a-dead-node), wit
 
    `<local>` is core's password and `<off-host>` the copy's; for an `ns-app-*` repository both are that app's own. Then delete the password files.
 
-## Restore from it into the drill namespace
+## Read a repository back
 
-To read one repository back, only while no drill runs:
+To check that the copy opens, on any machine that reaches the target and has `restic`, with the target's login exported and `RESTIC_PASSWORD` set to what opens the repository (read as in step 1 above):
 
-1. Create namespace `platform-drill` labelled `jarvis.io/layer=platform`, as `jarvis drill` makes it, so core's backups give it Secret `restic-drill`; then PVC `drill` in it, annotated `backup: paused`, sized like the source.
-2. Apply this Job, with `<image>` from CronJob `restic-offsite`, `<source>` the repository (`ns-<namespace>/pvc-<pvc>`) and `<from>` the Secret that encrypts it off-host: `backups-offsite` for a core repository, `backups-restic-app-<app>` for a hosted app's (`ns-app-<app>/pvc-<pvc>`). The copy is written with core's password, which `restic-drill` holds.
-
-   ```yaml
-   apiVersion: batch/v1
-   kind: Job
-   metadata:
-     name: restic-offsite-restore
-     namespace: platform-backups
-   spec:
-     backoffLimit: 0
-     template:
-       spec:
-         restartPolicy: Never
-         automountServiceAccountToken: false
-         affinity:
-           nodeAffinity:
-             requiredDuringSchedulingIgnoredDuringExecution:
-               nodeSelectorTerms:
-                 - matchExpressions:
-                     - {key: node-role.jarvis.io/backup, operator: In, values: ["true"]}
-         tolerations:
-           - {key: node-role.jarvis.io/dedicated, operator: Equal, value: "true", effect: NoSchedule}
-         containers:
-           - name: restic
-             image: <image>
-             securityContext: {runAsUser: 0}
-             resources:
-               requests: {cpu: 100m, memory: 256Mi}
-               limits: {memory: 1Gi}
-             envFrom:
-               - secretRef: {name: backups-offsite}
-             env:
-               - name: RESTIC_FROM_PASSWORD
-                 valueFrom: {secretKeyRef: {name: <from>, key: RESTIC_PASSWORD}}
-               - name: RESTIC_PASSWORD
-                 valueFrom: {secretKeyRef: {name: backups-restic, key: RESTIC_PASSWORD}}
-               - {name: SOURCE, value: <source>}
-             command:
-               - /bin/sh
-               - -c
-               - |
-                 dest=/repositories/ns-platform-drill/pvc-drill
-                 if restic --repo "$dest" init --from-repo "$RESTIC_REPOSITORY$SOURCE" --copy-chunker-params >/dev/null 2>&1 &&
-                   restic --repo "$dest" copy --from-repo "$RESTIC_REPOSITORY$SOURCE" >/dev/null 2>&1; then
-                   echo "PASS $SOURCE"
-                 else
-                   echo "FAIL $SOURCE"; exit 1
-                 fi
-             volumeMounts:
-               - {name: repositories, mountPath: /repositories}
-         volumes:
-           - name: repositories
-             hostPath: {path: <backup_path>/restic, type: Directory}
-   ```
-
-3. On `PASS`, delete the Job and run `jarvis restore --env <env> --namespace platform-drill --node <node>`.
-4. Compare PVC `drill`'s files with the source, then `jarvis drill --cleanup-only --env <env>`.
+```bash
+restic --repo <target>ns-<namespace>/pvc-<pvc> restore latest --target <empty folder>
+```
 
 ## Turn it off
 
-Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`: CronJob `restic-offsite` and Secret `backups-offsite` are gone once it ends; a Secret sealed with `prune: disabled` stays until deleted by hand. `secrets/backups-offsite.sops.yaml` stays in Git, not applied, and the off-host repositories stay where they are.
+Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`. Nothing of it stays on the cluster, and the off-host repositories stay where they are.
 
 ## Limits
 
-- The off-host side only grows; its owner prunes it.
+- It runs at 04:00 UTC, and no setting moves it.
+- The off-host side only grows: the copy never forgets or prunes, so its owner does.
+- Two copies at once on a repository the target doesn't have yet can leave it unreadable (each runs `restic init`): start one by hand only while none runs or is due.

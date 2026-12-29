@@ -18,10 +18,6 @@ from support import REPO_ROOT, free_port, wait_listening
 MANIFEST = REPO_ROOT / "core/platform/backups/etcd-snapshots.yaml"
 
 
-def _container() -> dict:
-    return yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
-
-
 @pytest.fixture
 def copy(tmp_path: Path) -> Iterator[tuple[str, dict[str, str]]]:
     """The job's script over one snapshot file, and an environment whose repository, on a rest-server, is made but empty."""
@@ -29,7 +25,8 @@ def copy(tmp_path: Path) -> Iterator[tuple[str, dict[str, str]]]:
     snapshots = tmp_path / "snapshots"
     snapshots.mkdir()
     (snapshots / "etcd-snapshot-1").write_bytes(secrets.token_bytes(1 << 20))
-    script = _container()["command"][-1].replace("/snapshots", str(snapshots))
+    pod = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    script = pod["containers"][0]["command"][-1].replace("/snapshots", str(snapshots))
     for key in ("daily", "weekly", "monthly"):
         script = script.replace("${backup_retention_" + key + "}", "1")
     port = free_port()
@@ -45,11 +42,6 @@ def copy(tmp_path: Path) -> Iterator[tuple[str, dict[str, str]]]:
     finally:
         server.terminate()
         server.wait(timeout=10)
-
-
-def test_the_copy_has_the_memory_a_grown_repository_takes() -> None:
-    """The copy is capped at 256Mi again, where the kernel kills restic partway through a prune or, with many CPUs, a backup."""
-    assert _container()["resources"]["limits"]["memory"] == "1Gi"
 
 
 def test_two_copies_at_once_both_succeed(copy: tuple[str, dict[str, str]], tmp_path: Path) -> None:

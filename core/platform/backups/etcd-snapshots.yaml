@@ -75,7 +75,7 @@ spec:
                 - name: RESTIC_HOST
                   value: etcd-snapshots
               # cat config exits 10 for a missing repository; --no-lock, since a config never changes.
-              # unlock removes a killed run's lock: one whose process is gone from this pod, or not refreshed for 30 minutes.
+              # unlock clears a killed run's lock once it's 30 minutes old, or at once where no process here has its PID.
               # Runs at once wait on each other's (--retry-lock); two first runs race on init (CONTRACT.md, Limits).
               command:
                 - /bin/sh

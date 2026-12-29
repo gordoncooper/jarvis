@@ -1,33 +1,36 @@
 # CONTRACT: App DNS
 
-A second CoreDNS with the k8s_gateway plugin answers `${dns_suffix}` from HTTPRoute hostnames, and cluster DNS forwards the zone to it. A feature: `app-dns` under `features`. Without it, the names resolve however the env's owner makes them ([traefik](../../platform/traefik/CONTRACT.md)).
+A second CoreDNS with the k8s_gateway plugin answers `<dns_suffix>` from the cluster's own routes. A feature: `app-dns` under `features`. Without it, the names resolve however the env's owner makes them ([traefik](../../platform/traefik/CONTRACT.md)).
 
 ## Offers
 
 | What | Detail |
 | --- | --- |
-| Names | Each HTTPRoute hostname in `${dns_suffix}`, at its Gateway's `status.addresses` (Traefik's); each LoadBalancer Service at its own addresses, by its `coredns.io/hostname` (an app's LAN port) or, with none, `<service>.<namespace>.${dns_suffix}`; TTL 30s. Any other name in the zone, a node's included, gets `NXDOMAIN` |
-| Service | LoadBalancer on UDP and TCP 53 at ClusterIP `service_cidr`'s 53rd address, published by ServiceLB on edge nodes; `patches/` lets it through core's `load-balancers` rule |
-| `kube-system/coredns-custom` | Key `app-dns.server` forwards the zone to that address |
-| HelmRelease `flux-system/k8s-gateway` | OCI chart `codeberg.org/k8s-gateway/charts/k8s-gateway` and its image, pinned by digest, in namespace `platform-app-dns` (layer `feature`, Pod Security `baseline`) |
+| DNS for `<dns_suffix>` on port 53 of every edge node | Each HTTPRoute hostname in the zone, at its Gateway's `status.addresses` (Traefik's); each LoadBalancer Service with the annotation `coredns.io/hostname` (an app's LAN port), by that name, at its own addresses |
 
 ## Expects
 
 | What | From |
 | --- | --- |
-| `dns_suffix`; `service_cidr` of /22 or larger, so its 53rd address sits in Kubernetes' static ClusterIP band (validate) | `values/cluster-vars.yaml` |
+| `dns_suffix`; `service_cidr` of /22 or larger (`jarvis validate`) | `values/cluster-vars.yaml` |
 | Clients that use App DNS reaching it at an edge node's address; the controller reaching port 53 at each, for `jarvis verify` | the env's owner |
-| A node named inside `${dns_suffix}` still resolves wherever [its name must](../../../docs/nodes.md#what-a-node-needs): whatever holds that name there answers it before App DNS is asked | the env's owner |
-| Gateway `platform-gateway/jarvis`, whose status carries Traefik's address | [traefik](../../platform/traefik/CONTRACT.md) |
-| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`, `/etc/resolv.conf` linked to resolved's upstream list), so their own lookups don't reach App DNS on port 53 | `host.yml`, run by `jarvis node apply` (tag `feature-hosts`); with the feature off, it puts a host back on the stub |
+| A node named inside `<dns_suffix>` still resolves wherever [its name must](../../../docs/nodes.md#what-a-node-needs): whatever holds that name there answers it before App DNS is asked | the env's owner |
+| Gateway `platform-gateway/jarvis`, whose `status.addresses` are Traefik's | [traefik](../../platform/traefik/CONTRACT.md) |
+| Edge nodes off the systemd-resolved stub (`DNSStubListener=no`, `/etc/resolv.conf` linked to resolved's upstream list) | `host.yml`, run by `jarvis node apply` (tag `feature-hosts`); with the feature off, it puts a host back on the stub |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
-| Deployment `k8s-gateway` | Ready (`/health` on 8080, `/ready` on 8181) |
-| `jarvis verify` | `App DNS names`: App DNS answers `testapp.${dns_suffix}` with Traefik's addresses at every edge address; a `WARN` when none answers, which a network that keeps the controller from port 53 looks like too; a note where the controller's own DNS doesn't |
+| Deployment `platform-app-dns/k8s-gateway` | Ready (`jarvis verify`'s `core workloads available`) |
+| `jarvis verify`'s `App DNS names` | App DNS answers `testapp.<dns_suffix>` with Traefik's addresses at every edge address; a `WARN` when none answers, which a network that keeps the controller from port 53 looks like too; a note where the controller's own DNS doesn't |
 | `jarvis verify --smoke`'s `smoke: a new HTTPRoute name answers at App DNS` | a new HTTPRoute that the core door reads `Accepted` is answered at every edge address |
+
+## Limits
+
+- A LoadBalancer without that annotation answers at `<service>.<namespace>.<dns_suffix>`, a side effect of the upstream plugin that core doesn't promise.
+- Any other name in the zone, a node's included, gets `NXDOMAIN`.
+- Pods resolve the zone too, as cluster DNS forwards it (key `app-dns.server` of ConfigMap `kube-system/coredns-custom`), which core doesn't promise either. Turning the feature off deletes that ConfigMap, with any key the operator added to it.
 
 ## Turn it on
 

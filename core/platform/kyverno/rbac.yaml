@@ -1,4 +1,5 @@
-# Chart roles aggregate these. Prune stays off so a path move cannot drop the backup permissions.
+# Chart roles aggregate these, and list ConfigMaps themselves, where pvc-backup finds the rebuild hold. Prune stays off so
+# a path move cannot drop the backup permissions.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -12,11 +13,6 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # The pvc-backup policies list kube-system ConfigMaps for backup-rebuild-hold. A list cannot be
-  # narrowed by resourceNames.
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "list", "watch"]
   # Whether a claim's volume takes snapshots, and where it is.
   - apiGroups: [""]
     resources: ["persistentvolumes"]

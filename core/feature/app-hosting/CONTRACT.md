@@ -8,13 +8,13 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 
 | Field | Meaning |
 | --- | --- |
-| `network.web[]` | `service`, `port` (plain HTTP) and an optional `name`: route `app-web[-<name>]` at `<app>[-<name>].apps.<dns_suffix>`, TLS from core. With `ownRoute: true` the app ships it at that entry's host (`${app_host}` for the unnamed one), `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]` |
+| `network.web[]` | `service`, `port` (plain HTTP) and an optional `name`: a route at `<app>[-<name>].apps.<dns_suffix>`, TLS from core. With `ownRoute: true` the app ships it at that entry's host (`${app_host}` for the unnamed one), `parentRefs: [{name: jarvis, namespace: platform-gateway, sectionName: apps}]` |
 | `network.ports[]` | Named ports: `name`, `service` (with a selector), `port`, `protocol` |
 | `network.needs[]` | What the app must reach, by names it picks |
 | `network.egress` | `internet`, `lan`; default false |
-| `volumes[]` (required) | Every PVC or claim template: `name`, `backup`. Neither the file nor `deploy/` names a StorageClass; the env may, in a chart app's `values` |
-| `resources` | `cpu`, `memory`: the namespace's cap the app asks; default 500m, 512Mi, and above that the env's entry sets it |
-| `gpu` | One GPU; `memory` (`<n>G`, in 10⁹ bytes) is the least it has, and `{}` takes any. Each container's `nvidia.com/gpu: 1` becomes core's claim |
+| `volumes[]` (required) | Every PVC or claim template: `name`, `backup`. Name no StorageClass: each env has its own default, and sets another in a chart app's `values` |
+| `resources` | `cpu`, `memory`: the cap on its pods' summed CPU requests and memory; default 500m, 512Mi, and above that the env's entry sets it |
+| `gpu` | One GPU; `memory` (`<n>G`, in 10⁹ bytes) is the least it has, and `{}` takes any. Each container's `nvidia.com/gpu: 1`, no init container's, becomes core's claim |
 | `risky` | `privileged`, `root`, `hostNetwork`, `hostPath` |
 | `chart` | `url` (`oci://`), `version`, `values`, and an optional `digest` (`sha256:`), which the cluster pulls: an upstream chart in place of `deploy/` |
 
@@ -36,35 +36,38 @@ What each grant opens, what admission holds every app to, and what neither holds
 
 | What | Detail |
 | --- | --- |
-| Per listed app | Namespace `app-<name>`; tenant `flux-system/app-<name>`, which applies the app at the commit its tag named when render read it; NetworkPolicies `default-deny`, `same-namespace`, `cluster-dns`, and with a web entry `app-web` (from Traefik); LimitRange `app` (a container that sets none gets requests 50m and 128Mi, a memory limit of 128Mi, and no CPU limit); ResourceQuota `env-quota` at the entry's `resources` (else the App's), over the CPU requests and the memory of the pods at PriorityClass `hosted-app`: every one of the app's, no backup mover; ResourceQuota `app-nodeports` (none); ResourceQuota `app-gpu` (one `gpu.nvidia.com` device with the grant `gpu`, none without); with a granted `gpu` ask, ResourceClaimTemplate `env-gpu` at the grant's floor (else the App's), and the grant's node as the namespace's annotation `hosting.jarvis.io/gpu-node` |
-| A copy | An entry with `app: <folder>` and the key `<folder>-<suffix>` runs that folder at its tag, its App renamed by Flux's `nameSuffix`: its sources read the folder, its Helm release name and Renovate's dependency are the folder's, and everything else is the copy's |
-| Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, made by `jarvis secrets mint`. Each PVC backs up to `ns-app-<name>/pvc-<pvc>` on rest-server `platform-backups/restic-apps`, whose login `ns-app-<name>` reaches only that folder, and which only the app's backup movers reach (NetworkPolicy `env-backups`). Left sealed when the env drops the app, it still opens those backups: for `restic-check`, the off-host copy, and the app itself if it's listed again |
-| An app's own Secrets | Each `secrets/app-<name>/*.sops.yaml` but its backup credential, sealed with `jarvis secrets encrypt --folder app-<name>` in namespace `app-<name>`, which its wiring decrypts and applies; its pods name it |
-| Revoking a grant | CronJob `platform-app-hosting/app-grant-revoke`, every five minutes, deletes the Pods, unfinished Jobs and HTTPRoutes a removed grant no longer admits, or all of them once the App is gone, and writes nothing else (ValidatingAdmissionPolicy `app-grant-revoke`) |
+| Per listed app | Namespace `app-<name>`, where the app's own account applies it at the commit its tag named when render read it. Its pods reach one another and cluster DNS, and Traefik them with a web entry; grants open the rest. A container that sets none gets requests 50m and 128Mi, and a memory limit of 128Mi. ResourceQuota `env-quota` holds its pods, no backup mover, to the entry's `resources` (else the App's) |
+| A copy | An entry with `app: <folder>` and the key `<folder>-<suffix>` runs that folder at its tag: its Helm release name and Renovate's dependency are the folder's, and everything else, its App's name included, is the copy's |
+| Backups | With the entry's `backups` on (the default) and a `backup: true` volume, its own credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml`, made by `jarvis secrets mint`. Each such PVC backs up as core's do ([backups](../../platform/backups/CONTRACT.md)), to `ns-app-<name>/pvc-<pvc>`, by a login that reaches only that folder and that no pod of the app's reads. Left sealed when the env drops the app, it still opens them, for `restic-check`, the off-host copy, and the app if it's listed again |
+| An app's own Secrets | Each `secrets/app-<name>/*.sops.yaml` but its backup credential, sealed with `jarvis secrets encrypt --folder app-<name>` for namespace `app-<name>`, where its wiring applies it; its pods name it |
+| Revoking a grant | The Pods and unfinished Jobs a removed risky or `gpu` grant no longer admits are deleted within minutes |
 
 ## Expects
 
 | What | From |
 | --- | --- |
 | The apps repository at `repository`, https with no credential; each app at tag `<folder>/v<x.y.z>` | the env |
-| Its objects meet admission at its tag; a chart's host needs no credential; its values read only the variables above | the app, checked by `jarvis validate`, and by its author with `jarvis app check <folder>...` or the app-check Action (`.github/actions/app-check`) |
-| Every risky or `gpu` ask has its grant; a need comes from one place; a `lan-port` number core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, inside RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN; `resources` for an app asking above 500m or 512Mi (one below the ask warns); a `gpu` grant's floor at or above the App's, its node in the inventory (one without the `gpu` role warns); `values` only for a chart app; an app's own Secrets sealed for its namespace; no Service `lan-<port>` for a granted port, nor two apps' one web name; a copy named `<folder>-<suffix>` | the env, checked by `jarvis validate` |
+| Its objects meet what `app-tenant` and `app-file` hold ([GRANTS.md](GRANTS.md#what-admission-holds)); a chart's host needs no credential; its values read only the variables above | the app, checked by `jarvis validate`, and by its author with `jarvis app check <folder>...` or the app-check Action (`.github/actions/app-check`) |
+| Every risky or `gpu` ask has its grant; a need comes from one named port, or from LAN addresses; a `lan-port` number and protocol core and the node don't hold, and one app's only; `lan_cidrs` (IPv4, in RFC 1918, clear of the cluster's ranges) for `lan-all` or a provide from the LAN; `resources` for an app asking above the default (one below the ask warns); a `gpu` grant's floor no lower than the App's, and its node in the inventory (without the `gpu` role, a warning); `values` only for a chart app; its backup credential, and its own Secrets sealed for its namespace; no Service `lan-<port>` for a granted port, nor two apps' one web name; a copy named `<folder>-<suffix>` | the env, checked by `jarvis validate` |
 | DeviceClass `gpu.nvidia.com` for a `gpu` ask, each card a device with capacity `memory` in a pool named for its node; without it, the app's pods wait | [gpu](../gpu/CONTRACT.md) |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
-| `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready |
-| `jarvis verify`'s `hosted app` lines | Each app's namespace baseline and quota, risky and `gpu` grants, routes, LAN ports, needs and backups match the env; where a `gpu` grant names a node, each claim's card is there (a claim waiting while another namespace holds a card there warns); `app-grant-revoke` keeps succeeding; a dropped app's namespace is reported. `pod health` warns of an app's pod that isn't Ready or is refused |
+| `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready (`jarvis verify`'s `Flux Ready`) |
+| `jarvis verify`'s `hosted app` lines | Each app's namespace has its baseline and quota, the env's `gpu` and risky grants, and its web entries' routes and no others; each volume not declared `backup: false` has a backup; each LAN port and need made from a Service still matches it; the job behind a revoke keeps succeeding; where a `gpu` grant names a node, each claim's card is there (a claim waiting while another namespace holds one there warns). A dropped app's namespace warns |
+| `jarvis verify`'s `pod health` | An app's pod that isn't Ready or is refused warns |
 | `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so are a pod's `nvidia.com/gpu` and a tenant's LoadBalancer |
 
 ## Limits
 
-What neither the grants nor admission hold: [GRANTS.md](GRANTS.md#limits).
+- The names of core's other objects for an app may change in any release.
+- Turning an app's `backups` off unregisters its credential, so `restic-check` fails on the backups it has until `<backup_path>/restic/ns-app-<name>` is deleted.
+- What an app can still do: [GRANTS.md](GRANTS.md#limits).
 
 ## Turn it off
 
 1. [Turn off](../../../docs/add-a-hosted-app.md#turn-it-off) each app.
-2. Choose what happens to the removed apps' backups. To keep them, stop here: app hosting stays on with no app listed, and `restic-check` goes on opening them. To drop them, delete each app's credential, `secrets/app-<name>/backups-restic-app-<name>.sops.yaml` (Git history keeps it), then render, commit and push; run `jarvis app remove <name>` again, which deletes its Secret; and as root on the backup node delete `<backup_path>/restic/ns-app-<name>`, or `restic-check` fails on it.
-3. Take `app-hosting` out of `features`, render, commit and push. Its objects prune but the App CRD, whose deletion deletes every App. Once `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get apps.hosting.jarvis.io -A` lists none, `delete crd apps.hosting.jarvis.io` the same way.
+2. To keep any of their backups, stop here: app hosting stays on with no app listed, and `restic-check` goes on opening them. Otherwise drop each app's as [Retire an app](../../../docs/add-a-hosted-app.md#retire-an-app) says.
+3. Take `app-hosting` out of `features`, render, commit and push. Its objects prune but the App CRD, which would take every App with it. Once `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get apps.hosting.jarvis.io -A` lists none, `delete crd apps.hosting.jarvis.io` the same way.

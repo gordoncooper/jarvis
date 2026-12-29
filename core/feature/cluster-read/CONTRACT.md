@@ -6,36 +6,31 @@ A read-only in-cluster HTTP service that caches cluster topology and kubelet nod
 
 | What | Detail |
 | --- | --- |
-| Namespace `platform-cluster-read` | Layer `feature`, Pod Security `restricted`, default-deny ingress `NetworkPolicy` |
-| Deployment and Service `cluster-read` | ClusterIP on port `8080`, exposed as named port `http` (`provide <need> cluster-read:http`) |
-| `GET /cluster` | Cached, gzipped `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`, `Cache-Control: no-cache`) and rate-limited `?refresh=1`; refreshed every minute; never reads Secrets. Each item is the API's own object without what Limits names, and nothing in it is renamed or computed |
+| Named port `http` | Plain HTTP, for each app the env grants `provide <need> cluster-read:http`, and no other |
+| `GET /cluster` | Cached `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`, `Cache-Control: no-cache`) and rate-limited `?refresh=1`, gzipped for a client that takes it, and refreshed every minute. `items` is every object of each kind its ClusterRole lists (`cluster-read.yaml`), and ConfigMaps `coredns` and `coredns-custom`; never a Secret. Each is the API's own object without what Limits names, and nothing in it is renamed or computed |
 | `GET /stats` | Cached, gzipped raw kubelet `/stats/summary` counters per node and pod (refreshed every 15 seconds), combined with the node list (`ip`, `ready`, `cores`, `memBytes`) and `ResourceSlice` GPU inventory from the last `/cluster` snapshot; `ETag` (`304`, `Cache-Control: no-cache`) |
 | `GET /stats/history` | Cached, gzipped rolling 5-minute in-memory ring (`{intervalSeconds, samples}`) of recent `/stats` samples, oldest first; `ETag` (`304`, `Cache-Control: no-cache`), `503` before the first stats poll |
-| `GET /healthz` | Readiness endpoint: `200` while `/cluster` polls are succeeding and fresh, `503` before the first poll or when stale (no successful poll for 15 minutes) |
 
 ## Expects
 
 | What | From |
 | --- | --- |
 | Node kubelets answering `/stats/summary` on port `10250` with certs signed by the cluster CA | k3s nodes |
-| `provide <need> cluster-read:http` in `values/apps.yaml` for each hosted app that reads it | [app-hosting](../app-hosting/CONTRACT.md) |
+| `provide <need> cluster-read:http` in `values/apps.yaml` for each hosted app that reads it | the env ([app-hosting](../app-hosting/CONTRACT.md)) |
 
 ## Health
 
 | Check | Pass |
 | --- | --- |
-| Kustomization `features` | Ready (`jarvis verify`'s `Flux Ready`) |
-| Deployment `platform-cluster-read/cluster-read` | Ready (`/healthz` `200` on `8080`, checked by `jarvis verify`'s `core workloads available`) |
+| Deployment `platform-cluster-read/cluster-read` | Ready (`jarvis verify`'s `core workloads available`): `GET /healthz` gives `200` once `/cluster` has been read, and `503` after 15 minutes without a read that worked |
 
 ## Turn it on
 
-1. List `cluster-read` under `features` in `values/switches.yaml`.
-2. `jarvis render --env <env>`, commit and push, then `jarvis up --env <env>`.
-3. Grant any hosted app that needs it `provide <need> cluster-read:http` in `values/apps.yaml`.
+List `cluster-read` under `features`, and grant each hosted app that reads it `provide <need> cluster-read:http` in `values/apps.yaml`. Then `jarvis render --env <env>`, commit and push, and `jarvis up --env <env>`.
 
 ## Turn it off
 
-Remove any `provide ... cluster-read:http` grant from `values/apps.yaml`, take `cluster-read` out of `features`, render, commit and push, then `jarvis up --env <env>`. The namespace, ServiceAccount, ClusterRole, Role, Deployment and Service all prune cleanly.
+Take each `provide … cluster-read:http` grant out of `values/apps.yaml` and `cluster-read` out of `features`, render, commit and push, then `jarvis up --env <env>`. Nothing of it stays on the cluster.
 
 ## Limits
 
