@@ -6,7 +6,7 @@ A read-only in-cluster HTTP service that caches cluster topology and kubelet nod
 
 | What | Detail |
 | --- | --- |
-| Named port `http` | Plain HTTP, for each app the env grants `provide <need> cluster-read:http`, and no other |
+| Named port `http` | Plain HTTP, for each app the env grants `provide <need> cluster-read:http` |
 | `GET /cluster` | Cached `{fetchedAt, ttlSeconds, items}` with `ETag` (`304`, `Cache-Control: no-cache`) and rate-limited `?refresh=1`, gzipped for a client that takes it, and refreshed every minute. `items` is every object of each kind its ClusterRole lists (`cluster-read.yaml`), and ConfigMaps `coredns` and `coredns-custom`; never a Secret. Each is the API's own object without what Limits names, and nothing in it is renamed or computed |
 | `GET /stats` | Cached, gzipped raw kubelet `/stats/summary` counters per node and pod (refreshed every 15 seconds), combined with the node list (`ip`, `ready`, `cores`, `memBytes`) and `ResourceSlice` GPU inventory from the last `/cluster` snapshot; `ETag` (`304`, `Cache-Control: no-cache`) |
 | `GET /stats/history` | Cached, gzipped rolling 5-minute in-memory ring (`{intervalSeconds, samples}`) of recent `/stats` samples, oldest first; `ETag` (`304`, `Cache-Control: no-cache`), `503` before the first stats poll |

@@ -28,8 +28,8 @@ A second CoreDNS with the k8s_gateway plugin answers `<dns_suffix>` from the clu
 
 ## Limits
 
-- A LoadBalancer without that annotation answers at `<service>.<namespace>.<dns_suffix>`, a side effect of the upstream plugin that core doesn't promise.
-- Any other name in the zone, a node's included, gets `NXDOMAIN`.
+- The upstream plugin's other names for a LoadBalancer, such as `<service>.<namespace>.<dns_suffix>` for one with no annotation, are a side effect that core doesn't promise.
+- Any other name under `<dns_suffix>`, a node's included, gets `NXDOMAIN`.
 - Pods resolve the zone too, as cluster DNS forwards it (key `app-dns.server` of ConfigMap `kube-system/coredns-custom`), which core doesn't promise either. Turning the feature off deletes that ConfigMap, with any key the operator added to it.
 
 ## Turn it on
@@ -40,7 +40,7 @@ A second CoreDNS with the k8s_gateway plugin answers `<dns_suffix>` from the clu
 
 ## Turn it off
 
-1. Wherever clients use the names, make `*.<dns_suffix>` resolve to an edge node's address without App DNS. App DNS's answers stop at the next step, and `jarvis verify`, which reaches the cluster by address, stays green.
+1. Wherever clients use the names, make `*.<dns_suffix>` resolve to an edge node's address without App DNS. App DNS's answers stop at the next step, and `jarvis verify`, which reaches Traefik by address, stays green.
 2. Take `app-dns` out of `features`, render, commit and push. Everything prunes, since it stores nothing; cluster DNS may forward the zone to nothing for a moment.
 3. Wait until `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get namespace platform-app-dns` says NotFound: ServiceLB no longer holds port 53.
 4. `jarvis up`: edge hosts go back on the stub.

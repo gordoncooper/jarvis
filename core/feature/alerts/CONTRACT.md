@@ -1,12 +1,12 @@
 # CONTRACT: alerts
 
-Flux's notification-controller posts each failed Kustomization or HelmRelease reconcile to one target the env owner picks. A feature: `alerts` under `features`.
+Flux's notification-controller posts failed reconciles to one target the env owner picks. A feature: `alerts` under `features`.
 
 ## Offers
 
 | What | Detail |
 | --- | --- |
-| A post to the env's target | Each `error` event of a Kustomization or HelmRelease in `flux-system`, where every one of core's and the hosted apps' is |
+| A post to the env's target | When a Kustomization or HelmRelease in `flux-system`, where core's and the hosted apps' are, fails to reconcile (an `error` event) |
 
 ## Expects
 
@@ -43,9 +43,9 @@ Flux's notification-controller posts each failed Kustomization or HelmRelease re
 
 ## Turn it off
 
-Take `alerts` out of `features`, render, commit and push, then `jarvis up --env <env>`. Nothing of it stays on the cluster.
+Take `alerts` out of `features`, render, commit and push, then `jarvis up --env <env>`. Nothing of it stays on the cluster, its Secret sealed as above included.
 
 ## Limits
 
 - Delivery isn't tested: a target that refuses the post, or a wrong `address`, shows nowhere in `jarvis verify`.
-- A source that can't fetch, a Git repository or a chart, posts nothing: what it feeds stays Ready at what it last fetched.
+- A source that can't fetch, a Git repository or a chart, posts nothing, and neither does what only waits on it.

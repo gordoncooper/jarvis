@@ -6,7 +6,7 @@ Core pieces an env runs only once it lists them under `features` in `values/swit
 
 | What | Detail |
 | --- | --- |
-| A name under `features` | `alerts`, `app-dns`, `app-hosting`, `cluster-read`, `gpu` and `offsite-backup-copy` each turn on the folder of that name, whose contract says what it adds. Core knows a feature while its folder holds a `kustomization.yaml`; any other name gets one line, `unknown name` |
+| A name under `features` | `alerts`, `app-dns`, `app-hosting`, `cluster-read`, `gpu` and `offsite-backup-copy` each turn on the folder of that name, whose contract says what it adds. Core knows a feature that has a row and whose folder holds a `kustomization.yaml`; any other name gets one line, `unknown name` |
 | Switching one off | Everything below it goes on working, and its objects prune, but what its contract's **Turn it off** names. Its sealed and settings files stay in Git, not applied, so switching it back on needs no new seal |
 
 ## A feature's folder

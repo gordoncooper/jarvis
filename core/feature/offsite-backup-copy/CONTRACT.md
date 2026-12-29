@@ -26,8 +26,6 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 ## Turn it on
 
-Needs the age public key only.
-
 1. Set up the target: an empty bucket, or a rest-server path only this env writes, whose login may create repositories under `RESTIC_REPOSITORY`.
 2. Write a mode `0600` manifest outside the repo, with a new password (`openssl rand -base64 32`) and the backend's login:
 
@@ -64,6 +62,8 @@ Part of [Rebuild a dead node](../../../docs/backups.md#rebuild-a-dead-node), wit
 
    `<local>` is core's password and `<off-host>` the copy's; for an `ns-app-*` repository both are that app's own. Then delete the password files.
 
+One lost or corrupt repository comes back the same way, alone, once what is left of it is moved out of `<backup_path>/restic`.
+
 ## Read a repository back
 
 To check that the copy opens, on any machine that reaches the target and has `restic`, with the target's login exported and `RESTIC_PASSWORD` set to what opens the repository (read as in step 1 above):
@@ -74,7 +74,7 @@ restic --repo <target>ns-<namespace>/pvc-<pvc> restore latest --target <empty fo
 
 ## Turn it off
 
-Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`. Nothing of it stays on the cluster, and the off-host repositories stay where they are.
+Take `offsite-backup-copy` out of `features`, render, commit and push, then `jarvis up --env <env>`. Nothing of it stays on the cluster, its Secret sealed as above included, and the off-host repositories stay where they are.
 
 ## Limits
 

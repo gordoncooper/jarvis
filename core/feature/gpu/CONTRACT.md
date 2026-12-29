@@ -7,7 +7,7 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 | What | Detail |
 | --- | --- |
 | The driver | NVIDIA's open driver, from Ubuntu's archive, on each `gpu` host with a `-generic` kernel (`host.yml`). It loads at the host's next boot |
-| When it moves | The driver and the kernel move only with `jarvis node update`, which gives the reboot they need; `jarvis node apply` names the updates waiting |
+| When it moves | Once installed, the driver and the kernel move only with `jarvis node update`, which gives the reboot they need; `jarvis node apply` names the updates waiting |
 | DeviceClass `gpu.nvidia.com` | One whole GPU. Each card is a device with capacity `memory`, in a ResourceSlice pool named for its node |
 
 ## Expects
@@ -25,15 +25,15 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 
 ## Limits
 
-- The driver's branch, now `580-server`, is core's: a release may move it, which that release's `jarvis up` does.
+- The driver's branch, now `580-server`, is core's: a release may move it, and that release's `jarvis up` then installs the new one.
 - Core promises no way to a card but that DeviceClass. The chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com` come with it unpromised, and NVIDIA's container toolkit and compute domains aren't installed.
 
 ## Turn it on
 
 1. Give each GPU host the `gpu` role in `inventory/hosts.yml`, add `gpu` to `features`, render, commit and push.
 2. `jarvis up`: each `gpu` host gets the driver and `REBOOT PENDING`, and `up` ends with two FAILs until step 3's reboot: `GPUs`, and `core workloads available` on the plugin's DaemonSet.
-3. `jarvis node update`: each reboots into it, and `jarvis verify` lists every card.
+3. `jarvis node update`: each reboots into it, but one that is this controller, which the run leaves to you. `jarvis verify` then lists every card.
 
 ## Turn it off
 
-Take `gpu` out of `features`, or a host's `gpu` role, then render, commit, push and `jarvis up`. Everything on the cluster prunes, and each host lifts the holds, purges the driver and deletes `/etc/jarvis/holds`; the driver stays loaded until the host's next reboot. Its kernel metapackages stay, unheld, and the driver's dependencies (its firmware among them) stay for `apt autoremove`.
+Take `gpu` out of `features`, or a host's `gpu` role, then render, commit, push and `jarvis up`. With the feature off, nothing of it stays on the cluster; either way, the host lifts the holds, purges the driver and deletes `/etc/jarvis/holds`; the driver stays loaded until the host's next reboot. Its kernel metapackages stay, unheld, and the driver's dependencies (its firmware among them) stay for `apt autoremove`.

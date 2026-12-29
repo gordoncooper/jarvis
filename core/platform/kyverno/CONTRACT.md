@@ -6,8 +6,9 @@ Kyverno generates core's backup objects and admits core's workloads by core's ru
 
 | What | Detail |
 | --- | --- |
-| Core's rules at admission (`rules/`) | In namespaces labelled `jarvis.io/layer` `platform` or `feature`: every image by digest (`images-pinned`); CPU and memory requests and a memory limit on every container, and no CPU limit on a long-running one (`resources`); both probes on a long-running one (`probes`), but for the upstream Deployments `rules.yaml` names; no LoadBalancer Service (`load-balancers`). What a controller made from an admitted object isn't asked again. A feature adds its own exception from its `patches/` |
-| Core's rules in `jarvis validate` | The same, over every object Flux builds from the env's root source and every chart core's HelmReleases install, with the Git-only rules `backups`, `flux-prune` and `flux-identity`; `jarvis/checks/git-rules.yaml` says what each holds |
+| Core's rules (`rules/rules.yaml`) | Every image by digest (`images-pinned`); CPU and memory requests and a memory limit on every container, and a CPU limit only on a Job's or an init container (`resources`); both probes on a long-running container, but for the upstream Deployments the rule names (`probes`); no LoadBalancer Service (`load-balancers`). A feature adds its own exception from its `patches/` |
+| Where they hold | In `jarvis validate`, over every object Flux builds from the env's root source and every chart core's HelmReleases install; and at admission in the namespaces labelled `jarvis.io/layer` `platform` or `feature`, but Kyverno's own. There, an object with an owner is asked by `load-balancers` alone |
+| The Git-only rules | `backups`, `flux-prune` and `flux-identity`, which `jarvis validate` adds; `jarvis/checks/git-rules.yaml` says what each holds |
 | Rights for generated backups | Kyverno's admission and background controllers manage Secrets and ReplicationSources, and read ConfigMaps, PersistentVolumes and VolumeSnapshotClasses, cluster-wide |
 
 ## Expects
@@ -25,6 +26,7 @@ Kyverno generates core's backup objects and admits core's workloads by core's ru
 
 ## Limits
 
+- While its admission controller is down, core's namespaces refuse a new or changed workload or Service; the pods that workloads already there make still start.
 - Its admission and background controllers can read and write every Secret.
 - It runs for core's policies: no policy reports, cleanup policies or PolicyExceptions.
 - Core pins the chart by digest, and nothing checks its signature.

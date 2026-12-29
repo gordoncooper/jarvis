@@ -33,6 +33,15 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
 - **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
   an instance repository, `jarvis <command> --help` prints that command's line alone.
+- **Each contract's Offers** holds only what v1.0.0 will promise. These work as before, but are Limits now, and a later
+  release may change them:
+  - App DNS: the names of a LoadBalancer with no `coredns.io/hostname` annotation, and pods resolving the env's names.
+  - Backups: `backup: paused`, the last 7 days kept beyond `backup_retention_*`, and the hours of the etcd and off-host
+    copies.
+  - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`.
+  - Hosted apps: the names of the objects core makes for an app, its namespace, quota and `lan-<port>` aside.
+  - Traefik's hour for a request, and what the `platform-configs` stage lists.
+- **The off-host copy's contract** reads a repository back with one `restic restore`, no longer through the drill's namespace.
 
 ### Removed
 
