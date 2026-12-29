@@ -38,6 +38,17 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 - **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
 - **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
   an instance repository, `jarvis <command> --help` prints that command's line alone.
+- **Each contract's Offers** holds only what v1.0.0 will promise. These work as before, but are Limits now, and a later
+  release may change them:
+  - App DNS: the names of a LoadBalancer with no `coredns.io/hostname` annotation, and pods resolving the env's names.
+  - Backups: `backup: paused`, the last 7 days kept beyond `backup_retention_*`, and the hours of the etcd and off-host
+    copies.
+  - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`. An app still
+    asks with `nvidia.com/gpu: 1`.
+  - Hosted apps: the name of each object core makes for an app that isn't in its contract's Offers or Grants, such as
+    `app-web`, `app-gpu` and `env-gpu`, and `app-grant-revoke`.
+  - Traefik's hour for a request, and what the `platform-configs` stage lists.
+- **The off-host copy's contract** reads a repository back with one `restic restore`, no longer through the drill's namespace.
 
 ### Removed
 
@@ -515,7 +526,7 @@ host in `inventory/hosts.yml`, since `jarvis validate` now refuses it, before th
   restores the repositories from the off-host copy when the data disk is lost, where it said to
   restore one etcd snapshot file. [etcd cluster reset](docs/backups.md#etcd-cluster-reset) ends with
   `jarvis up --env <env>`. The off-host
-  [restore into the drill namespace](core/feature/offsite-backup-copy/CONTRACT.md#restore-from-it-into-the-drill-namespace)
+  restore into the drill namespace (`core/feature/offsite-backup-copy/CONTRACT.md`)
   opens a hosted app's repository with that app's password, where it used the off-host copy's for
   every repository. [docs/operations.md](docs/operations.md) is new: what to run each month and each
   year.
