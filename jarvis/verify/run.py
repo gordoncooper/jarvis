@@ -64,8 +64,8 @@ def run(
         values = repository_values(repo_root, env)
         validate_cluster(kubectl, env)
     except EnvError as exc:
-        _line(f"FAIL environment: {exc}")
-        return 1
+        _line(f"{exc.word} environment: {exc}")
+        return exc.code
 
     try:
         roles = _inventory(repo_root, env)
@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     kubeconfig = kubeconfig_for(args.env)
     if not kubeconfig.is_file():
         _line(f"FAIL kubeconfig does not exist: {kubeconfig}")
-        return 1
+        return 4
     if warning := kubeconfig_expiry(kubeconfig, args.env, datetime.now(UTC)):
         _line(warning)
 

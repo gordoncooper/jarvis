@@ -6,7 +6,7 @@ on core's own envs. Each check reads every env under envs/.
   jarvis validate
   python -m jarvis.env.validate [--only <name>]...   (core's own tests: one check by name)
 
-Exit 0 when every check passes, 1 when one fails.
+Exit 0 when every check passes, 1 when one fails, 4 when a tool they run is missing.
 """
 
 from __future__ import annotations
@@ -14,14 +14,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from jarvis.checks.rendered import scan_kubeconform, scan_policies
-from jarvis.env.runtime import instance_root
+from jarvis.env.runtime import Refused, instance_root, tool
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.render import env as _render
 from jarvis.schema.env import ENVS_VAR, ValidationError, env_dirs, validate_env_tree
@@ -42,16 +41,14 @@ def _render_check(instance: Path) -> list[str]:
         try:
             if stale := _render.stale(env_dir, instance):
                 problems += [*(f"envs/{env_dir.name}/{line}" for line in stale), f"re-render with jarvis render --env {env_dir.name}"]
-        except SystemExit as exc:
+        except Refused as exc:
             problems.append(str(exc))  # a refusal names the env's own file
     return problems
 
 
 def _secret_scan(instance: Path) -> list[str]:
     """gitleaks over the instance's whole git history, then over what is staged, with a WARN for what it could not scan."""
-    gitleaks = shutil.which("gitleaks")
-    if gitleaks is None:
-        return ["gitleaks is not on PATH (run jarvis doctor)"]
+    gitleaks = tool("gitleaks")
     probe = subprocess.run(["git", "-C", str(instance), "rev-parse", "--is-shallow-repository"],
                            capture_output=True, text=True, check=False, env=git_env())  # fmt: skip
     scans = [["git"], ["git", "--pre-commit", "--staged"]]

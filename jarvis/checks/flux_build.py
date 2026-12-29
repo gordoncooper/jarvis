@@ -16,6 +16,7 @@ from pathlib import Path
 import yaml
 
 from jarvis import paths as _paths
+from jarvis.env.runtime import tool
 from jarvis.paths import git_env
 from jarvis.schema.env import CORE_SOURCE_DIR, ROOT_SOURCE, SYNC_FILE
 
@@ -110,9 +111,7 @@ def _substitute_from(doc: dict, built: list[dict]) -> tuple[dict[str, str], list
 
 def build(artifact: Path, doc: dict, values: dict[str, str]) -> tuple[list[dict], str | None]:
     """The objects doc applies, built by `flux build kustomization` with values as its substitute."""
-    flux = shutil.which("flux")
-    if flux is None:
-        return [], "flux not found on PATH (run jarvis doctor)"
+    flux = tool("flux")
     spec = dict(doc.get("spec") or {})
     path = spec.get("path")
     if not isinstance(path, str) or not path.strip():

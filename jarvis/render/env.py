@@ -23,7 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from jarvis.env.runtime import instance_root
+from jarvis.env.runtime import Refused, instance_root
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.render import switches as render_switches
 from jarvis.render.cluster_vars import render_document
@@ -42,10 +42,10 @@ def _render_into(env_dir: Path, repo_root: Path) -> None:
 
 
 def _fresh(env_dir: Path, work: Path, repo_root: Path) -> Path:
-    """A copy of env_dir under work, its flux/ rendered from scratch; SystemExit names what the values get wrong."""
+    """A copy of env_dir under work, its flux/ rendered from scratch; Refused names what the values get wrong."""
     problems = render_switches.refusals(env_dir, repo_root)
     if problems:
-        raise SystemExit("; ".join(problems))
+        raise Refused("; ".join(problems))
     copy = work / env_dir.name
     shutil.copytree(env_dir, copy, ignore=lambda folder, _names: [FLUX_DIR] if Path(folder) == env_dir else [])
     _render_into(copy, repo_root)
@@ -55,7 +55,7 @@ def _fresh(env_dir: Path, work: Path, repo_root: Path) -> Path:
 # A render, not a Flux ResourceSet: the app wiring's values are computed and checked (jarvis.features.app_hosting.render) before
 # anything reaches the cluster, and a ResourceSet would still need them from a generated file.
 def render_env(env_dir: Path, repo_root: Path) -> None:
-    """Replace env_dir's flux/ with a fresh render; SystemExit names what the values get wrong, and leaves flux/ as it was."""
+    """Replace env_dir's flux/ with a fresh render; Refused names what the values get wrong, and leaves flux/ as it was."""
     with tempfile.TemporaryDirectory() as work:
         fresh = _fresh(env_dir, Path(work), repo_root)
         shutil.rmtree(env_dir / FLUX_DIR, ignore_errors=True)
@@ -90,8 +90,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo_root = instance_root(REPO_ROOT)
     env_dir = repo_root / "envs" / args.env
-    if not (env_dir / "values" / "cluster-vars.yaml").is_file():
-        raise SystemExit(f"missing {env_dir / 'values' / 'cluster-vars.yaml'}")
     if args.check:
         problems = stale(env_dir, repo_root)
         for problem in problems:

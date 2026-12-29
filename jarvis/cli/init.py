@@ -32,6 +32,7 @@ import yaml
 
 from jarvis import features as _features
 from jarvis.env import scaffold
+from jarvis.env.runtime import tool
 from jarvis.secrets import age as _age
 from jarvis.secrets import mint
 from jarvis.secrets import recipients as _recipients
@@ -181,7 +182,7 @@ def _deploy_key(instance: Path, spec: scaffold.EnvSpec) -> str | None:
         env=spec.name,
         name="flux-deploy-key",
         document=yaml.safe_load(scaffold.deploy_key_secret(private)),
-        sops_bin=_sops.require_sops(),
+        sops_bin=tool("sops"),
     )
     print(f"PASS sealed envs/{spec.name}/secrets/flux-deploy-key.sops.yaml")
     return public

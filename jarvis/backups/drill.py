@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import secrets
 import signal
 import subprocess
@@ -20,6 +19,7 @@ from jarvis.backups.volsync import HOLD_NAME, HOLD_NAMESPACE, volsync_status
 from jarvis.env.runtime import (
     EnvError,
     Kubectl,
+    Refused,
     instance_root,
     json_object,
     kubeconfig_for,
@@ -56,7 +56,7 @@ NO_SNAPSHOT = "ETCD-NO-SNAPSHOT"
 Restore = Callable[[Sequence[str]], CompletedProcess[str]]
 
 
-class DrillError(Exception):
+class DrillError(EnvError):
     pass
 
 
@@ -78,10 +78,7 @@ def _ok(proc: CompletedProcess[str], what: str) -> None:
 
 
 def _body(kubectl: Kubectl, args: list[str], what: str) -> dict:
-    try:
-        return json_object(kubectl(args), what)
-    except EnvError as exc:
-        raise DrillError(str(exc)) from exc
+    return json_object(kubectl(args), what)
 
 
 def _apply(kubectl: Kubectl, body: dict, what: str) -> None:
@@ -193,7 +190,7 @@ def _pod_status(kubectl: Kubectl, name: str, namespace: str) -> str:
     """A pod's phase and its conditions that are not True, for a wait that timed out."""
     try:
         pod = _body(kubectl, ["get", "pod", name, "-n", namespace, "-o", "json"], f"read pod {namespace}/{name}")
-    except DrillError as exc:
+    except EnvError as exc:
         return str(exc)
     status = pod.get("status") or {}
     held = [f"{item.get('type')}: {item.get('message') or item.get('reason')}" for item in status.get("conditions") or []
@@ -473,7 +470,7 @@ def _cleanup(kubectl: Kubectl, template: dict) -> bool:
             NAMESPACE,
             timeout=DELETE_TIMEOUT_SECONDS,
         )
-    except (DrillError, KeyboardInterrupt, DrillSignal) as exc:
+    except (EnvError, KeyboardInterrupt, DrillSignal) as exc:
         _line(f"FAIL cleanup namespace: {exc}")
         namespace_deleted = False
         ok = False
@@ -485,7 +482,7 @@ def _cleanup(kubectl: Kubectl, template: dict) -> bool:
             BACKUP_NAMESPACE,
             timeout=DELETE_TIMEOUT_SECONDS,
         )
-    except (DrillError, KeyboardInterrupt, DrillSignal) as exc:
+    except (EnvError, KeyboardInterrupt, DrillSignal) as exc:
         _line(f"FAIL cleanup etcd pod: {exc}")
         ok = False
     if not namespace_deleted:
@@ -505,14 +502,14 @@ def _cleanup(kubectl: Kubectl, template: dict) -> bool:
             "repository cleanup",
         )
         _delete(kubectl, "pod", CLEANUP_POD, BACKUP_NAMESPACE)
-    except (DrillError, KeyboardInterrupt, DrillSignal) as exc:
+    except (EnvError, KeyboardInterrupt, DrillSignal) as exc:
         _line(f"FAIL cleanup repository: {exc}")
         return False
     return ok
 
 
-def _leftover(env: str) -> DrillError:
-    return DrillError(f"run jarvis drill --cleanup-only --env {env} first.")
+def _leftover(env: str) -> Refused:
+    return Refused(f"run jarvis drill --cleanup-only --env {env} first.")
 
 
 def _repo_exists(kubectl: Kubectl, template: dict, env: str) -> bool:
@@ -537,7 +534,7 @@ def _repo_exists(kubectl: Kubectl, template: dict, env: str) -> bool:
             BACKUP_NAMESPACE,
             timeout=DELETE_TIMEOUT_SECONDS,
         )
-    except (DrillError, KeyboardInterrupt, DrillSignal) as exc:
+    except (EnvError, KeyboardInterrupt, DrillSignal) as exc:
         _line(f"RECOVERY jarvis drill --cleanup-only --env {env}")
         if failure is None:
             raise
@@ -552,7 +549,7 @@ def _preflight(kubectl: Kubectl, env: str, cleanup_template: dict) -> None:
         ["get", "configmap", HOLD_NAME, "-n", HOLD_NAMESPACE, "-o", "json"]
     )
     if hold.returncode == 0:
-        raise DrillError(f"backup rebuild hold is present: run jarvis restore --all --env {env} first")
+        raise Refused(f"backup rebuild hold is present: run jarvis restore --all --env {env} first")
     if not not_found(hold):
         raise DrillError(f"read backup rebuild hold: {reason(hold)}")
     namespace = kubectl(["get", "namespace", NAMESPACE, "-o", "json"])
@@ -628,7 +625,7 @@ def _run(
 ) -> int:
     started = False
     cleanup_template: dict | None = None
-    code = 1
+    word, code = EnvError.word, EnvError.code
     failed: str | None = None
     try:
         repository_values(instance_root(REPO_ROOT), env)
@@ -689,22 +686,16 @@ def _run(
                 # Kyverno makes it once the claim binds, unless something deleted the namespace under the drill.
                 namespace = kubectl(["get", "namespace", NAMESPACE, "-o", "json"])
                 if not not_found(namespace):
-                    try:
-                        metadata = json_object(namespace, f"read namespace {NAMESPACE}").get("metadata") or {}
-                    except EnvError as exc:
-                        raise DrillError(str(exc)) from exc
+                    metadata = json_object(namespace, f"read namespace {NAMESPACE}").get("metadata") or {}
                     if not metadata.get("deletionTimestamp"):
                         return None
                 raise DrillError(f"namespace {NAMESPACE} went away while the drill waited for its backup")
-            try:
-                return json_object(proc, "read ReplicationSource")
-            except EnvError as exc:
-                raise DrillError(str(exc)) from exc
+            return json_object(proc, "read ReplicationSource")
 
         def source_status() -> str:
             try:
                 return f"ReplicationSource {NAMESPACE}/{PVC}: {volsync_status(source())}"
-            except DrillError as exc:
+            except EnvError as exc:
                 return str(exc)
 
         _wait(lambda: bool(((source() or {}).get("status") or {}).get("lastSyncTime")), "fresh volume backup",
@@ -754,7 +745,7 @@ def _run(
                 "etcd restore pod",
                 status=lambda: _pod_status(kubectl, ETCD_POD, BACKUP_NAMESPACE),
             )
-        except DrillError:
+        except EnvError:
             _raise_for_etcd_pod(kubectl, env)
             raise
         etcd = _logs(kubectl, ETCD_POD, BACKUP_NAMESPACE)
@@ -773,15 +764,15 @@ def _run(
         code, failed = 130, "interrupted"
     except DrillSignal as exc:
         failed = f"interrupted by {exc}"
-    except (DrillError, EnvError, json.JSONDecodeError) as exc:
-        failed = str(exc)
+    except EnvError as exc:
+        word, code, failed = exc.word, exc.code, str(exc)
     finally:
         if started and cleanup_template is not None:
             if not _cleanup(kubectl, cleanup_template):
                 _line(f"RECOVERY jarvis drill --cleanup-only --env {env}")
                 failed = failed or "cleanup incomplete"
     if failed:
-        _line(f"FAIL drill: {failed}")
+        _line(f"{word} drill: {failed}")
         return code
     _line("PASS drill cleanup complete")
     return 0
@@ -820,7 +811,7 @@ def main(argv: list[str] | None = None) -> int:
     kubeconfig = kubeconfig_for(args.env)
     if not kubeconfig.is_file():
         _line(f"FAIL kubeconfig does not exist: {kubeconfig}")
-        return 1
+        return 4
 
     def bound(args_: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
         return run_kubectl(

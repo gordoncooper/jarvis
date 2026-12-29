@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from jarvis.env.runtime import WrongEnvironment
 from jarvis.schema.values import env_name_ok
 
 PUBLIC_KEY = re.compile(r"age1[0-9a-z]{58}")
@@ -18,7 +19,7 @@ KEYGEN = ("age-keygen", "-pq=false")
 KIND = f"{' '.join(KEYGEN)} makes one"
 
 
-class AgeError(Exception):
+class AgeError(WrongEnvironment):
     pass
 
 

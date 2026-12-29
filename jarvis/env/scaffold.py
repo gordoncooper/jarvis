@@ -15,6 +15,7 @@ import yaml
 
 from jarvis import features as _features
 from jarvis.env.pin import TAG_PREFIX, tag_commit
+from jarvis.env.runtime import EnvError, Misused, Refused
 from jarvis.paths import core_root, git_env
 from jarvis.schema import values as _values
 from jarvis.schema.values import env_name_ok
@@ -42,7 +43,7 @@ def env_key_file(name: str) -> str:
 _GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/]+?)(?:\.git)?")
 
 
-class ScaffoldError(Exception):
+class ScaffoldError(Misused):
     pass
 
 
@@ -236,12 +237,12 @@ mise, uv and the jarvis CLI, and mounts your age keys, kubeconfigs and SSH keys 
 
 def _refuse_rule(instance: Path, env: str) -> None:
     if _age.recipients(instance / ".sops.yaml", env):
-        raise ScaffoldError(f".sops.yaml already has a creation rule for envs/{env}/secrets/")
+        raise Refused(f".sops.yaml already has a creation rule for envs/{env}/secrets/")
 
 
 def _refuse_folder(instance: Path, env: str) -> None:
     if (instance / "envs" / env).exists():
-        raise ScaffoldError(f"envs/{env} already exists")
+        raise Refused(f"envs/{env} already exists")
 
 
 def refuse_taken(instance: Path, env: str) -> None:
@@ -337,7 +338,7 @@ def deploy_key(env: str) -> tuple[str, str]:
             check=False,
         )
         if proc.returncode:
-            raise ScaffoldError(f"ssh-keygen failed: {proc.stderr.strip()}")
+            raise EnvError(f"ssh-keygen failed: {proc.stderr.strip()}")
         return key.read_text(encoding="utf-8"), (key.with_suffix(".pub")).read_text(encoding="utf-8").strip()
 
 
@@ -350,6 +351,4 @@ def deploy_key_secret(private_key: str) -> str:
 
 
 def git_init(instance: Path, branch: str) -> None:
-    if shutil.which("git") is None:
-        raise ScaffoldError("git is not on PATH")
     subprocess.run(["git", "init", "-q", "-b", branch, str(instance)], check=True, env=git_env())

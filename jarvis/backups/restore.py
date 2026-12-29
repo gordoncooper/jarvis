@@ -37,6 +37,8 @@ from jarvis.backups.volsync import (
 from jarvis.env.runtime import (
     EnvError,
     Kubectl,
+    Misused,
+    Refused,
     instance_root,
     kubeconfig_for,
     kubectl_command,
@@ -101,7 +103,7 @@ Mono = Callable[[], float]
 Sleeper = Callable[[float], None]
 
 
-class Fail(Exception):
+class Fail(EnvError):
     """Why a restore ends; again says that running it again finishes it, where the message doesn't say what to do."""
 
     def __init__(self, message: str, *, again: bool = True) -> None:
@@ -168,9 +170,9 @@ def normalize_as_of(value: str) -> str:
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise Fail(f"--as-of must be RFC3339: {value}") from exc
+        raise Misused(f"--as-of must be RFC3339: {value}") from exc
     if stamp.tzinfo is None:
-        raise Fail(f"--as-of must include a timezone: {value}")
+        raise Misused(f"--as-of must include a timezone: {value}")
     return stamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -317,12 +319,12 @@ def mover_placement(kubectl: Kubectl, namespace: str, pvc: str, node: str | None
     placements = [_workload_placement(_pod_template(obj, kind))
                   for kind in _WORKLOADS for obj in _items(kubectl, kind, namespace) if _owns(obj, kind, pvc)]  # fmt: skip
     if not placements:
-        raise Fail(
+        raise Refused(
             f"{namespace}/{pvc}: unbound and no Deployment, StatefulSet or CronJob mounts it;"
             " pass --node <node> to choose the node its volume lives on"
         )
     if any(placement != placements[0] for placement in placements[1:]):
-        raise Fail(
+        raise Refused(
             f"{namespace}/{pvc}: the workloads that mount it ask for different placement;"
             " pass --node <node>"
         )
@@ -332,7 +334,7 @@ def mover_placement(kubectl: Kubectl, namespace: str, pvc: str, node: str | None
 def _check_node(kubectl: Kubectl, node: str) -> None:
     proc = kubectl(["get", "node", node, "-o", "name"])
     if proc.returncode != 0:
-        raise Fail(f"node {node}: {reason(proc)}")
+        raise (Misused if not_found(proc) else Fail)(f"node {node}: {reason(proc)}")
 
 
 def _matches(term: dict, name: str, labels: dict) -> bool:
@@ -459,7 +461,7 @@ class _Record:
         meta, data = body["metadata"], body.get("data") or {}
         namespace = str((meta.get("labels") or {}).get(RECORD_LABEL))
         if other := other_format(body):
-            raise Fail(f"{namespace}: a restore stopped partway: {other}", again=False)
+            raise Refused(f"{namespace}: a restore stopped partway: {other}")
         return cls(namespace, meta=meta, origin=record_origin(body), **json.loads(data["plan"]))
 
     def plan(self) -> str:
@@ -642,13 +644,13 @@ class _Restore:
                           for ref in job["metadata"].get("ownerReferences") or [])  # fmt: skip
             for claim in () if ended or volsync else todo:
                 if _owns(job, "job", claim):
-                    raise Fail(f"{namespace}/{claim}: Job {job['metadata']['name']} mounts it and hasn't finished: wait for it, or delete it")
+                    raise Refused(f"{namespace}/{claim}: Job {job['metadata']['name']} mounts it and hasn't finished: wait for it, or delete it")
         for sts in _items(self.kubectl, "statefulset", namespace):
             policy = (sts.get("spec") or {}).get("persistentVolumeClaimRetentionPolicy") or {}
             for claim in todo if policy.get("whenScaled") == "Delete" else ():
                 if _made_claim(sts, claim):
-                    raise Fail(f"{namespace}/{claim}: StatefulSet {sts['metadata']['name']} would delete it as restore scales the set down:"
-                               " set its persistentVolumeClaimRetentionPolicy.whenScaled to Retain first")
+                    raise Refused(f"{namespace}/{claim}: StatefulSet {sts['metadata']['name']} would delete it as restore scales the set down:"
+                                  " set its persistentVolumeClaimRetentionPolicy.whenScaled to Retain first")
 
     def _unenrolled(self, record: _Record) -> str:
         """Why a claim's own backups can't be paused and resumed: it is being deleted, or Kyverno hasn't made its Secret or, once bound, its source."""
@@ -759,7 +761,7 @@ class _Restore:
                        if written else "")
             refused.append(f"no snapshot as of its time for {', '.join(none)}, so nothing was changed: run it again with --as-of <time>{accept}{stopped}{missing}")
         if refused:
-            raise Fail("; ".join(refused))
+            raise Refused("; ".join(refused))
         for where, name in sorted(accepted) if chosen else ():
             entry = records[where].claims[name]
             # A chosen time finds a snapshot for most claims, and this one holds data to keep, unless its node is gone.
@@ -1127,7 +1129,7 @@ class _Restore:
             if records[namespace].node is None:
                 then = ("and restore it there" if records[namespace].claims[name]["backedUp"]
                         else "(backup: none, so it binds where its pod next runs)")  # fmt: skip
-                raise Fail(f"{namespace}/{name}: no node matches this volume's rule: {rule}; pass --node <node> to make the claim again {then}")
+                raise Refused(f"{namespace}/{name}: no node matches this volume's rule: {rule}; pass --node <node> to make the claim again {then}")
         for namespace, record in sorted(records.items()):
             for name in record.todo() if record.meta else ():
                 entry, claim = record.claims[name], live.get((namespace, name))
@@ -1135,8 +1137,8 @@ class _Restore:
                 if claim and going and not (entry["backedUp"] and self._ours(record, claim, going)):
                     self._note_written(record, name, going)
                 if not entry["backedUp"] and entry["state"] == "half restored":
-                    raise Fail(f"{namespace}/{name} is half restored by a stopped run, and backup: none now: take that off to finish its restore, or"
-                               f" end it as it is with --namespace {namespace} --give-up")
+                    raise Refused(f"{namespace}/{name} is half restored by a stopped run, and backup: none now: take that off to finish its restore,"
+                                  f" or end it as it is with --namespace {namespace} --give-up")
         self._check_snapshots(records, fresh, unclaimed, chosen=chosen)
         for namespace, record in sorted(records.items()):
             if not (todo := record.todo()):
@@ -1149,7 +1151,7 @@ class _Restore:
                 if record.claims[name]["backedUp"] and not bound:
                     self.placements[key] = mover_placement(self.kubectl, namespace, name, record.node)
             if waiting := self._wait(lambda record=record: self._unenrolled(record), self.pause_budget_s):
-                raise Fail(waiting)
+                raise Refused(waiting)
 
     def run(self, *, namespace: str | None, as_of: str | None, retire: set[str], accept_empty: set[str], node: str | None) -> None:
         everywhere = self._find()
@@ -1159,19 +1161,19 @@ class _Restore:
         present = {_key(claim) for claim in claims}
         known = {"/".join(_key(claim)) for claim in claims if eligible(claim)}
         if unknown := sorted(accept_empty - known - {f"{where}/{name}" for where, record in found.items() for name in record.claims}):
-            raise Fail(f"accepted PVC is not selected: {unknown[0]}")
+            raise Misused(f"accepted PVC is not selected: {unknown[0]}")
         # With the hold gone and a record there, a stopped run has lifted it already.
         for repository in sorted(retire) if hold is not None or not found else ():
             if repository not in (hold or []) or parse_repo(repository) is None or parse_repo(repository) in present:
-                raise Fail(f"retired repository is not missing from the hold: {repository}")
+                raise Misused(f"retired repository is not missing from the hold: {repository}")
         for where, record in found.items():
             if record.given_up and as_of and namespace:
                 ends = "--all, which lifts the hold" if hold is not None else f"--namespace {where}"
-                raise Fail(f"{where}: its restore was given up: end it first, with jarvis restore {ends}")
+                raise Refused(f"{where}: its restore was given up: end it first, with jarvis restore {ends}")
         fresh = self._plan(found, claims, namespace=namespace, node=node, as_of=as_of)
         if not found and (hold is None or namespace):
             if namespace:
-                raise Fail("no PVC to restore" + (": --node takes only an unbound one or one whose node is gone" if claims and node else ""))
+                raise Misused("no PVC to restore" + (": --node takes only an unbound one or one whose node is gone" if claims and node else ""))
             # A fresh env has no volumes yet; that is a finished restore, not a failure.
             _line("nothing to restore: no rebuild hold and no PVC")
             return
@@ -1226,7 +1228,7 @@ class _Restore:
         """End a stopped restore without restoring the rest: no mover left, every claim there, the app started."""
         everywhere = self._find()
         if namespace not in everywhere:
-            raise Fail(f"{namespace}: no stopped restore to give up")
+            raise Misused(f"{namespace}: no stopped restore to give up")
         record = _Record.read(everywhere[namespace])
         self.hold = _hold_repos(self.kubectl)
         record.given_up = True
@@ -1258,23 +1260,20 @@ def run(
 ) -> int:
     if all_pvcs == (in_namespace is not None):
         _line("pass --namespace <namespace> or --all")
-        return 1
+        return 2
     restore = _Restore(kubectl, every=all_pvcs, kubeconfig=kubeconfig, monotonic=monotonic or time.monotonic, sleep=sleep or time.sleep,
                        started=datetime.fromtimestamp((now or time.time)(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                        pause_budget_s=pause_budget_s, restore_budget_s=restore_budget_s)  # fmt: skip
     failed = None
     try:
         if node is not None and not _NODE_NAME.fullmatch(node):
-            raise Fail(f"invalid node name: {node}")
-        try:
-            restore.core = str(repository_values(instance_root(REPO_ROOT), env).get("core_git_ref"))
-            validate_cluster(kubectl, env)
-        except EnvError as exc:
-            raise Fail(str(exc)) from exc
+            raise Misused(f"invalid node name: {node}")
         if retire and not all_pvcs:
-            raise Fail("--retire is only valid with --all")
+            raise Misused("--retire is only valid with --all")
         if give_up and in_namespace is None or give_up and (as_of or accept_empty or node):
-            raise Fail("--give-up takes --namespace and nothing else")
+            raise Misused("--give-up takes --namespace and nothing else")
+        restore.core = str(repository_values(instance_root(REPO_ROOT), env).get("core_git_ref"))
+        validate_cluster(kubectl, env)
         if node is not None:
             _check_node(kubectl, node)
         if give_up and in_namespace:
@@ -1282,7 +1281,7 @@ def run(
         else:
             restore.run(namespace=in_namespace, as_of=normalize_as_of(as_of) if as_of else None, retire=_names(retire),
                         accept_empty=_names(accept_empty), node=node)  # fmt: skip
-    except Fail as exc:
+    except EnvError as exc:
         failed = exc
     except KeyboardInterrupt:
         restore.say_unfinished()
@@ -1290,10 +1289,10 @@ def run(
     _line(f"SUMMARY restored={restore.restored} accepted={restore.accepted} retired={restore.retired}")
     if failed is None:
         return 0
-    _line(f"FAIL {failed.message}")
-    if failed.again:
+    _line(f"{failed.word} {failed}")
+    if isinstance(failed, Fail) and failed.again:
         restore.say_unfinished()
-    return 1
+    return failed.code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1332,7 +1331,7 @@ def main(argv: list[str] | None = None) -> int:
     kubeconfig = kubeconfig_for(args.env)
     if not kubeconfig.is_file():
         _line(f"FAIL kubeconfig does not exist: {kubeconfig}")
-        return 1
+        return 4
 
     def kubectl(args_: Sequence[str], input: str | None = None) -> CompletedProcess[str]:
         return _kubectl(args_, input=input, kubeconfig=kubeconfig)

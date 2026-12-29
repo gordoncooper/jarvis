@@ -34,7 +34,7 @@ from cryptography.x509.oid import NameOID
 from jarvis import features as _features
 from jarvis.env import scaffold
 from jarvis.env import switches as _switches
-from jarvis.env.runtime import instance_root, kubeconfig_for, kubectl_command
+from jarvis.env.runtime import EnvError, Refused, instance_root, kubeconfig_for, kubectl_command, tool
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.schema import values as _values
 from jarvis.secrets import age as _age
@@ -82,7 +82,7 @@ def _cluster_vars(env: str) -> dict:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise SystemExit("cluster-vars.yaml is required") from exc
+        raise Refused("cluster-vars.yaml is required") from exc
     return data if isinstance(data, dict) else {}
 
 
@@ -96,7 +96,7 @@ def _generate_ca_material(dns_suffix: str) -> tuple[str, str]:
     # The suffix is the CA's one permitted DNS subtree, so it holds two or more labels (the schema's
     # rule): a CA for a whole top-level name would sign for anything under it.
     if not _values.cluster_var_ok("dns_suffix", dns_suffix):
-        raise SystemExit(f"refusing to mint a CA for dns_suffix {dns_suffix!r}, which the schema refuses")
+        raise Refused(f"refusing to mint a CA for dns_suffix {dns_suffix!r}, which the schema refuses")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "jarvis-internal-ca"), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "jarvis")])
     usage = dict.fromkeys(("digital_signature", "content_commitment", "key_encipherment", "data_encipherment", "key_agreement", "encipher_only", "decipher_only"), False)
@@ -131,7 +131,7 @@ def _ca_root_path(env: str) -> Path:
 
 def _public_certificate(pem: str) -> str:
     if _KEY_MARK in pem or _CERT_MARK not in pem:
-        raise SystemExit("refusing to write a CA root that is not a certificate")
+        raise Refused("refusing to write a CA root that is not a certificate")
     if not pem.endswith("\n"):
         pem += "\n"
     return pem
@@ -212,7 +212,7 @@ def _htpasswd_line(username: str, password: str) -> str:
     if not username or any(char in username for char in ":\r\n") or any(
         char in password for char in "\r\n\x00"
     ):
-        raise SystemExit("refusing to build an htpasswd line")
+        raise Refused("refusing to build an htpasswd line")
     hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("ascii")
     return f"{username}:{hashed}\n"
 
@@ -257,10 +257,7 @@ def _specs(env: str) -> list[SecretSpec]:
 
 
 def _secret_name(filename: str) -> str:
-    suffix = ".sops.yaml"
-    if not filename.endswith(suffix):
-        raise SystemExit("bootstrap secret filename must end with .sops.yaml")
-    return filename[: -len(suffix)]
+    return filename.removesuffix(".sops.yaml")
 
 
 def _git_env() -> dict[str, str]:
@@ -271,7 +268,7 @@ def _git_env() -> dict[str, str]:
 def _git_unavailable(result: subprocess.CompletedProcess[str], rel: str) -> None:
     detail = (result.stderr or "").strip().splitlines()
     summary = detail[0] if detail else f"exit {result.returncode}"
-    raise SystemExit(
+    raise Refused(
         "refusing to mint secrets because git could not say whether "
         f"{rel} is already recorded: {summary}"
     )
@@ -294,7 +291,7 @@ def _git_run(repo: Path, args: list[str], rel: str) -> subprocess.CompletedProce
             env=_git_env(),
         )
     except OSError as exc:
-        raise SystemExit(
+        raise Refused(
             "refusing to mint secrets because git could not say whether "
             f"{rel} is already recorded: {exc}"
         ) from exc
@@ -309,7 +306,7 @@ def _git_records(rel: str) -> bool:
     inside = _git_run(repo, ["rev-parse", "--is-inside-work-tree"], rel)
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         if inside.returncode == 0:
-            raise SystemExit(
+            raise Refused(
                 "refusing to mint secrets because git could not say whether "
                 f"{rel} is already recorded: not a work tree"
             )
@@ -337,7 +334,7 @@ def _git_records(rel: str) -> bool:
 def refuse_recorded(rel: str, anyway: str) -> None:
     """Stop before a new backup password takes the place of one git already records at rel; anyway: the command that makes it."""
     if _git_records(rel):
-        raise SystemExit(f"refusing to recreate {rel} because git already records it: restore it from git's history, or run"
+        raise Refused(f"refusing to recreate {rel} because git already records it: restore it from git's history, or run"
                          f" {anyway}: the new password opens no existing repository")
 
 
@@ -353,13 +350,13 @@ def _refuse_unsafe_regeneration(env: str, *, new_restic_password: bool) -> None:
         _secrets_dir(env) / spec.filename for spec in _specs(env) if spec.filename != K3S_TOKEN_FILENAME
     ]
     if not (_secrets_dir(env) / K3S_TOKEN_FILENAME).exists() and any(p.exists() for p in others):
-        raise SystemExit(
+        raise Refused(
             "refusing to mint k3s tokens for an env that already has secrets; "
             "its cluster has a token already, so the owner seals it as k3s-token "
             "(docs/backups.md, Rebuild a dead node)"
         )
     if not ca_secret.exists() and ca_root.is_file():
-        raise SystemExit(
+        raise Refused(
             f"refusing to mint a CA while {ca_root.relative_to(repo)} is present; "
             "delete it with the sealed CA only as part of the CA rotation"
         )
@@ -369,7 +366,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
     """Write each file the env lacks, once everything that can refuse has passed; returns their paths."""
     created: list[str] = []
     _refuse_unsafe_regeneration(env, new_restic_password=new_restic_password)
-    sops = sops_bin or _sops.require_sops()
+    sops = sops_bin or tool("sops")
     repo = _repo_root()
     ca_root = _ca_root_path(env)
     documents = {name: spec.build() for spec in _specs(env)
@@ -396,10 +393,7 @@ def bootstrap(env: str, *, sops_bin: str | None = None, new_restic_password: boo
 
 
 def _key_file(env: str) -> Path:
-    try:
-        return _age.key_path(_cluster_vars(env).get("age_key_file"))
-    except _age.AgeError as exc:
-        raise SystemExit(f"secrets: {exc}") from exc
+    return _age.key_path(_cluster_vars(env).get("age_key_file"))
 
 
 def _reseal(env: str, *, add_recovery_key: bool = False, rotate: bool = False) -> int:
@@ -421,15 +415,14 @@ def _reseal(env: str, *, add_recovery_key: bool = False, rotate: bool = False) -
             print(f"PASS new working key {new} in {key_file}, in place of {old} in .sops.yaml")
         changed = _recipients.update(repo, env)
     except BaseException as exc:
-        refused = isinstance(exc, (_recipients.RecipientsError, _age.AgeError))
-        print(f"FAIL secrets: {exc if refused else 'stopped partway'}")
+        print(f"FAIL secrets: {exc if isinstance(exc, EnvError) else 'stopped partway'}")
         restored = _restore(before)
         if restored:
             print(f"     Put back as they were: {', '.join(_display(repo, path) for path in restored)}.")
             if add_recovery_key:
                 print("     The recovery key printed above was never used: discard it.")
-        if refused:
-            return 1
+        if isinstance(exc, EnvError):
+            return exc.code
         raise
     for rel in changed:
         print(f"PASS re-encrypted {rel}")
@@ -488,7 +481,7 @@ def _rotate_deploy_key(env: str) -> int:
         env=env,
         name="flux-deploy-key",
         document=yaml.safe_load(scaffold.deploy_key_secret(_private)),
-        sops_bin=_sops.require_sops(),
+        sops_bin=tool("sops"),
     )
     print(f"PASS sealed a new envs/{env}/secrets/flux-deploy-key.sops.yaml")
     then = (

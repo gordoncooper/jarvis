@@ -157,7 +157,8 @@ def wait_for_flux(instance: Path, env: str) -> int:
     revision, expected, error = _target(instance, env)
     if error:
         print(f"FAIL up: {error}", flush=True)
-        return 1
+        # With no commit, the repository can't be read; with one, its tree doesn't build.
+        return 1 if revision else 4
     deadline = _clock() + FLUX_READY_TIMEOUT_SECONDS
     waiting = {name: "not created yet" for name in expected}
     shown: set[str] | None = None
@@ -177,7 +178,7 @@ def wait_for_flux(instance: Path, env: str) -> int:
             if failures == KUBECTL_FAILURES:
                 print(f"FAIL up: kubectl with {kubeconfig_for(env)} cannot read Flux's objects at {_server(env)},"
                       f" {failures} times in a row: {failure}", flush=True)  # fmt: skip
-                return 1
+                return 4
         else:
             failures = 0
             kustomizations, sources = ((json.loads(proc.stdout or "{}") or {}).get("items") or [] for proc in listed)

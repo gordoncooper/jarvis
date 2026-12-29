@@ -69,7 +69,7 @@ def _run(
         )
     except FileNotFoundError:
         print(f"{argv[0]} is not on PATH (run jarvis doctor)", flush=True)
-        raise SystemExit(1) from None
+        raise SystemExit(4) from None
     except subprocess.TimeoutExpired:
         return CompletedProcess(list(argv), 1, "", f"{argv[0]} timed out")
 

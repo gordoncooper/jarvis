@@ -23,7 +23,27 @@ INSTANCE_VAR = "INSTANCE"
 
 
 class EnvError(Exception):
-    pass
+    """Why a command stops, with how its line starts and its exit code (jarvis --help): here, a check or a step failed."""
+
+    word, code = "FAIL", 1
+
+
+class Misused(EnvError):
+    """An option or input that can't be used: it doesn't fit another, or names nothing here."""
+
+    code = 2
+
+
+class Refused(EnvError):
+    """Refused for safety, with nothing changed."""
+
+    word, code = "REFUSE", 3
+
+
+class WrongEnvironment(EnvError):
+    """A missing tool, key or access."""
+
+    code = 4
 
 
 @functools.cache
@@ -41,7 +61,7 @@ def instance_root(product_root: Path) -> Path:
 def tool(name: str) -> str:
     path = shutil.which(name)
     if path is None:
-        raise RuntimeError(f"{name} is not on PATH (run jarvis doctor)")
+        raise WrongEnvironment(f"{name} is not on PATH (run jarvis doctor)")
     return path
 
 
@@ -86,7 +106,7 @@ def kubectl(
         )
     except FileNotFoundError:
         print("kubectl is not on PATH (run jarvis doctor)", flush=True)
-        raise SystemExit(1) from None
+        raise SystemExit(4) from None
     except subprocess.TimeoutExpired:
         return CompletedProcess(argv, 1, "", "kubectl timed out")
 
@@ -122,9 +142,9 @@ def repository_values(repo_root: Path, env: str) -> dict:
     try:
         values = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise EnvError(f"ENV={env} is not a valid repository environment") from exc
+        raise WrongEnvironment(f"ENV={env} is not a valid repository environment") from exc
     if not isinstance(values, dict) or values.get("jarvis_env") != env:
-        raise EnvError(f"ENV={env} does not match its repository marker")
+        raise WrongEnvironment(f"ENV={env} does not match its repository marker")
     return values
 
 
@@ -133,6 +153,9 @@ def validate_cluster(kubectl_: Kubectl, env: str) -> None:
     if not_found(marker):
         raise EnvError("Flux has not applied the env's repository to this cluster yet (it has no ConfigMap cluster-vars):"
                        f" jarvis up --env {env} waits for it, and says what Flux can't fetch")
+    # A command's first read of the cluster: one that fails has no access to it.
+    if marker.returncode:
+        raise WrongEnvironment(f"read cluster environment marker: {reason(marker)}")
     body = json_object(marker, "read cluster environment marker")
     if (body.get("data") or {}).get("jarvis_env") != env:
-        raise EnvError(f"refusing cluster whose environment marker is not ENV={env}")
+        raise Refused(f"refusing cluster whose environment marker is not ENV={env}")
