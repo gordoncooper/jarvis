@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import io
 import os
 import subprocess
 from pathlib import Path
@@ -18,6 +19,7 @@ from jarvis.secrets import encrypt
 from jarvis.secrets.sops import SopsError
 
 CREDENTIAL = "backups-restic-app-demo"
+NO_MAPPING = "the manifest's metadata, and any annotations in it, are mappings"
 SEGMENTS = "an env, a namespace and a name hold only [a-z0-9-]"
 NAMESPACE = "{} holds a Secret in namespace platform-backups; to seal it in app-demo, delete the file and seal it again"
 NOT_A_SECRET = "stdin must be a Kubernetes Secret manifest (kind: Secret)"
@@ -130,6 +132,9 @@ def test_a_features_secret_without_a_namespace_is_sealed_with_a_warning(root: Pa
                      id="other-kind"),
         pytest.param(encrypt.seal, "env-test", "sample-secret", "- kind: Secret\n", NOT_A_SECRET, id="list"),
         pytest.param(encrypt.seal, "env-test", "sample-secret", "just text\n", NOT_A_SECRET, id="scalar"),
+        pytest.param(encrypt.seal, "env-test", "sample-secret", "kind: Secret\nmetadata: sample-secret\n", NO_MAPPING, id="metadata-text"),
+        pytest.param(encrypt.seal, "env-test", "sample-secret", "kind: Secret\nmetadata: [sample-secret]\n", NO_MAPPING, id="metadata-list"),
+        pytest.param(encrypt.seal, "env-test", "sample-secret", "kind: Secret\nmetadata: {annotations: x}\n", NO_MAPPING, id="annotations-text"),
         pytest.param(encrypt.seal, "env-test", "sample-secret", _secret("another-name"), "metadata.name must match --name",
                      id="name-differs"),
     ],
@@ -172,6 +177,7 @@ def test_seal_runs_sops_last_and_a_failed_run_writes_nothing(tmp_path: Path, mon
     [
         pytest.param(None, "cannot read {plain}: No such file or directory", id="missing-file"),
         pytest.param(b"kind: Secret\nstringData: {token: \xff}\n", "cannot read {plain}: it is not UTF-8 text", id="not-utf-8"),
+        pytest.param("\n", "empty input", id="empty"),
         pytest.param("kind: Secret\nstringData:\n  token: PLAINTEXT-MARKER\n bad: [\n", "the manifest is not YAML at line 4, column 2",
                      id="not-yaml"),
         # The parser's own problem here would quote the value.
@@ -195,6 +201,13 @@ def test_encrypt_says_why_it_cannot_read_the_manifest(tmp_path: Path, monkeypatc
 
     # capfd reads the process fds, so a parser message printed on the way out fails here too.
     assert (str(refused.value), marker.exists(), capfd.readouterr()) == (message.format(plain=plain), False, ("", ""))
+
+
+def test_encrypt_says_when_stdin_is_not_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A manifest on stdin that isn't text gives a traceback, which can quote it."""
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"token: \xff\n"), encoding="utf-8"))
+    with pytest.raises(Misused, match="^cannot read stdin: it is not UTF-8 text$"):
+        encrypt.main(["--env", "env-test", "--name", "sample-secret"])
 
 
 @pytest.mark.parametrize(

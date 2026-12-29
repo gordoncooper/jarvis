@@ -32,7 +32,7 @@ import yaml
 
 from jarvis import features as _features
 from jarvis.env import scaffold
-from jarvis.env.runtime import tool
+from jarvis.env.runtime import ask, tool
 from jarvis.secrets import age as _age
 from jarvis.secrets import mint
 from jarvis.secrets import recipients as _recipients
@@ -90,7 +90,7 @@ def _ask(value: str | None, question: str) -> str:
         return value
     if not sys.stdin.isatty():
         raise scaffold.ScaffoldError(f"missing {question} (pass it as a flag, or run from a terminal)")
-    answer = input(f"{question}: ").strip()
+    answer = ask(f"{question}: ").strip()
     if not answer:
         raise scaffold.ScaffoldError(f"missing {question}")
     return answer
@@ -102,7 +102,7 @@ def _ssh_user(given: str | None) -> str:
 
     if given or not sys.stdin.isatty():
         return given or ""
-    return input(f"the user Ansible logs in to the nodes as (--ssh-user; blank for {DEFAULT_SSH_USER}): ").strip()
+    return ask(f"the user Ansible logs in to the nodes as (--ssh-user; blank for {DEFAULT_SSH_USER}): ").strip()
 
 
 def _spec(args: argparse.Namespace, *, name: str, repo_url: str, branch: str, core: tuple[str, str], key_file: str) -> scaffold.EnvSpec:
@@ -239,8 +239,8 @@ def _render_first(spec: scaffold.EnvSpec) -> None:
 def run_init(argv: list[str], core: tuple[str, str]) -> int:
     args = parser("init").parse_args(argv)
     instance = Path(args.dir).expanduser().resolve()
-    if instance.exists() and any(instance.iterdir()):
-        print(f"REFUSE init: {instance} is not empty", flush=True)
+    if instance.exists() and (not instance.is_dir() or any(instance.iterdir())):
+        print(f"REFUSE init: {instance} is not an empty folder", flush=True)
         return 3
     name = _ask(args.name, "the first env's name (--env)")
     repo_url = _ask(args.repo_url, "the URL Flux reads this repo from (--repo-url)")

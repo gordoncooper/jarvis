@@ -67,20 +67,26 @@ def _host_state() -> tuple:
 @pytest.mark.parametrize(
     ("host", "error", "message"),
     [
-        pytest.param("prep-node-does-not-resolve.invalid", WrongEnvironment, "prep-node-does-not-resolve.invalid does not resolve on this"
-                     " machine, which reaches the node by that name. Nothing was changed.", id="does-not-resolve"),
-        pytest.param("localhost", Misused, "localhost is not a host in the inventory. Add it with node_roles first.", id="not-in-inventory"),
+        pytest.param("wk-1", WrongEnvironment, "wk-1 does not resolve on this machine, which reaches the node by that name."
+                     " Nothing was changed.", id="does-not-resolve"),
+        pytest.param("wk-11", Misused, "wk-11 is not a host in the inventory. Add it with node_roles first.", id="not-in-inventory"),
     ],
 )
 def test_a_host_that_does_not_resolve_or_is_not_listed_exits_before_any_change(monkeypatch: pytest.MonkeyPatch, host: str,
                                                                                error: type[EnvError], message: str) -> None:
-    """prep changes something for a host it can't reach or the env doesn't list, or exits for one as for the other."""
+    """prep changes something for a host whose name doesn't resolve or the env doesn't list, or sends a mistyped name to the operator's DNS."""
+    module = _load()
+
+    def unresolved(*_args: object) -> None:
+        raise OSError("Name or service not known")
+
+    monkeypatch.setattr(module.socket, "getaddrinfo", unresolved)
     monkeypatch.setenv("INSTANCE", str(sample_root()))
     monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(sample_root() / ".age" / "keys.txt"))
     monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
     before = _host_state()
     with pytest.raises(error) as raised:
-        _load().run(["--env", "env-00", host, "--login-user", "tester"])
+        module.run(["--env", "env-00", host, "--login-user", "tester"])
     assert (str(raised.value), _host_state()) == (message, before)
 
 
@@ -439,6 +445,24 @@ def test_prep_asks_for_the_user_and_the_host_key_alone_and_writes_nothing_to_the
         "true", "sudo -n true", *server, "timedatectl show -p NTPSynchronized --value"))]
     assert {path: path.read_bytes() for path in (tmp_path / "lab").rglob("*") if path.is_file()} == before
     assert capsys.readouterr().out.splitlines()[-1] == f"PASS {host} is ready for jarvis node apply."
+
+
+def test_a_no_to_the_host_key_leaves_no_new_ssh_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a machine with no SSH key, prep makes one before the operator has said no to the node's host key, so its refusal comes after a change."""
+    module = _load()
+    _ssh_user_env(tmp_path / "lab", None)
+    (home := tmp_path / "home").mkdir()
+    fake_tool(tmp_path / "bin", "ssh", _SSH)
+    fake_tool(tmp_path / "bin", "ssh-keyscan", '#!/bin/sh\necho "$3 ssh-ed25519 AAAA"\n')
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(tmp_path / "lab" / ".age" / "keys.txt"))
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path / "lab")
+    monkeypatch.setattr(module, "assert_host_resolves", lambda _host: None)
+    monkeypatch.setattr("builtins.input", lambda text: "n" if "host key" in text else "y")
+    with pytest.raises(Refused, match="^host key was not accepted$"):
+        module.run(["--env", "env-new", "wk-1", "--login-user", "login"])
+    assert list(home.iterdir()) == []
 
 
 @pytest.mark.parametrize(

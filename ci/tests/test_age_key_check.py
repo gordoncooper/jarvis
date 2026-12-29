@@ -65,7 +65,7 @@ def test_key_check_fails_before_sops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], mode: int | str | None,
     other_owner: bool, secret: bool, sops_ran: bool, cause: str,
 ) -> None:  # fmt: skip
-    """A bad key file (missing, not a file, not 0600, not the runner's) or an env with no secret reaches sops."""
+    """A bad key file (missing, not a file, not 0600, not the runner's) or an env with no secret reaches sops, or a bad file exits as a key that opens nothing does."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     bin_dir, marker = support.marker_sops(tmp_path)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -82,7 +82,7 @@ def test_key_check_fails_before_sops(
     owner = os.getuid() + other_owner
     monkeypatch.setattr(age_key_check.os, "getuid", lambda: owner)
 
-    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == 1
+    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == (1 if sops_ran or not secret else 4)
 
     assert capfd.readouterr() == (f"FAIL {cause.format(key=key)}\n", "")
     assert marker.exists() is sops_ran

@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from jarvis.checks.rendered import scan_kubeconform, scan_policies
-from jarvis.env.runtime import Refused, instance_root, tool
+from jarvis.env.runtime import EnvError, Refused, instance_root, tool
 from jarvis.paths import PRODUCT_ROOT, git_env
 from jarvis.render import env as _render
 from jarvis.schema.env import ENVS_VAR, ValidationError, env_dirs, validate_env_tree
@@ -116,7 +116,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", choices=list(CHECKS), help="Run only this check (repeatable)")
     args = parser.parse_args(argv)
-    return run(instance_root(PRODUCT_ROOT), args.only)
+    try:
+        return run(instance_root(PRODUCT_ROOT), args.only)
+    except EnvError as exc:
+        print(f"{exc.word} validate: {exc}", file=sys.stderr)
+        return exc.code
 
 
 if __name__ == "__main__":

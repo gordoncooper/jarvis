@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.env.runtime import EnvError, Misused, Refused, WrongEnvironment, instance_root, warn
+from jarvis.env.runtime import EnvError, Misused, Refused, WrongEnvironment, ask, instance_root, warn
 from jarvis.node.site import EXITS
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, read_cluster_vars, validate_one_env
@@ -28,15 +28,10 @@ _STRICT = ("-o", "StrictHostKeyChecking=yes")
 PREP_PLAY = PRODUCT_ROOT / "infra" / "ansible" / "prep.yml"
 
 
-def _input(text: str) -> str:
-    try:
-        return input(text)
-    except EOFError as exc:
-        raise Misused(f"needs a terminal to ask: {text.strip()}") from exc
 
 
 def prompt(label: str) -> str:
-    value = _input(f"{label}: ").strip()
+    value = ask(f"{label}: ").strip()
     if not value:
         raise Misused(f"{label} is required")
     return value
@@ -44,7 +39,7 @@ def prompt(label: str) -> str:
 
 def confirm(question: str, *, default_yes: bool = False) -> bool:
     suffix = " [Y/n] " if default_yes else " [y/N] "
-    answer = _input(question + suffix).strip().lower()
+    answer = ask(question + suffix).strip().lower()
     if not answer:
         return default_yes
     return answer in {"y", "yes"}
@@ -349,15 +344,16 @@ def run(argv: list[str] | None = None) -> None:
     require_tools()
     repo = instance_root(REPO_ROOT)
     run_env_schema(repo, env)
+    require_inventory_host(repo, env, host)
     ansible_user = settle_ansible_user(repo, env, host)
     # The key node apply needs, checked before any host is touched.
     check_age_key(repo, env)
     assert_host_resolves(host)
-    require_inventory_host(repo, env, host)
 
+    # Before a key is made: a no to it leaves everything as it was.
+    ensure_host_key(host)
     public = ensure_public_key(ansible_user, host)
     pubkey = public_key_text(public)
-    ensure_host_key(host)
     copy_login_key(login, host, public)
     run_prep_play(login, host, user=ansible_user, pubkey=pubkey)
     proof(ansible_user, host, control_plane(repo, env, host))

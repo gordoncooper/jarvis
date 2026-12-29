@@ -431,7 +431,7 @@ def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path
 
 
 def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """A command that needs a CLI the controller lacks doesn't name it, or exits as if a check had failed."""
+    """A command that needs a CLI the controller lacks doesn't name it, exits as if a check had failed, or puts its FAIL on stdout, where jarvis node update takes it for a check that ran."""
     from jarvis.verify import platform
 
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
@@ -439,8 +439,8 @@ def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         runtime.kubectl(["get", "nodes"], repo_root=tmp_path, kubeconfig=tmp_path / "kubeconfig")
     with pytest.raises(SystemExit) as stopped_too:
         platform._run(["curl", "--version"])
-    assert (stopped.value.code, stopped_too.value.code, capsys.readouterr().out) == (
-        4, 4, "kubectl is not on PATH (run jarvis doctor)\ncurl is not on PATH (run jarvis doctor)\n")
+    assert (stopped.value.code, stopped_too.value.code, capsys.readouterr()) == (
+        4, 4, ("", "FAIL kubectl is not on PATH (run jarvis doctor)\nFAIL curl is not on PATH (run jarvis doctor)\n"))
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -112,12 +113,25 @@ def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, 
 
 
 def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Path, capsys) -> None:
-    """init makes a new instance repo only in an empty folder, and touches nothing else."""
+    """init makes a new instance repo in a folder that holds something, gives a traceback for a file, or touches either."""
+    (tmp_path / "file").write_text("mine\n", encoding="utf-8")
+    assert (init.run_init([str(tmp_path / "file")], CORE), capsys.readouterr().out) == (
+        3, f"REFUSE init: {tmp_path / 'file'} is not an empty folder\n")
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab" / "notes.txt").write_text("mine\n", encoding="utf-8")
     code, dest = _init(tmp_path)
-    assert (code, capsys.readouterr().out) == (3, f"REFUSE init: {dest} is not empty\n")
+    assert (code, capsys.readouterr().out) == (3, f"REFUSE init: {dest} is not an empty folder\n")
     assert sorted(path.name for path in dest.iterdir()) == ["notes.txt"]
+
+
+@pytest.mark.parametrize("question", [pytest.param(lambda: init._ask(None, "the first env's name (--env)"), id="a-value-it-needs"),
+                                      pytest.param(lambda: init._ssh_user(None), id="the-ssh-user")])
+def test_ctrl_d_at_a_question_is_a_usage_error(monkeypatch: pytest.MonkeyPatch, question) -> None:
+    """Ctrl-D at one of init's questions gives a traceback."""
+    monkeypatch.setattr("sys.stdin", typed := io.StringIO(""))
+    monkeypatch.setattr(typed, "isatty", lambda: True, raising=False)
+    with pytest.raises(Misused, match="^needs a terminal to ask: the "):
+        question()
 
 
 def test_init_writes_nothing_when_a_tool_is_missing(tmp_path: Path, controller: Path, monkeypatch, capsys) -> None:

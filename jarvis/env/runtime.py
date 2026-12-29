@@ -58,6 +58,13 @@ def instance_root(product_root: Path) -> Path:
     return Path(value).expanduser().resolve() if value else product_root
 
 
+def ask(question: str) -> str:
+    try:
+        return input(question)
+    except EOFError as exc:
+        raise Misused(f"needs a terminal to ask: {question.strip()}") from exc
+
+
 def tool(name: str) -> str:
     path = shutil.which(name)
     if path is None:
@@ -105,7 +112,8 @@ def kubectl(
             check=False,
         )
     except FileNotFoundError:
-        print("kubectl is not on PATH (run jarvis doctor)", flush=True)
+        # On stderr: jarvis node update takes a FAIL line on verify's stdout for a check that ran.
+        print("FAIL kubectl is not on PATH (run jarvis doctor)", file=sys.stderr)
         raise SystemExit(4) from None
     except subprocess.TimeoutExpired:
         return CompletedProcess(argv, 1, "", "kubectl timed out")

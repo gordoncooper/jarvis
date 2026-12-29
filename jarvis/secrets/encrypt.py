@@ -41,6 +41,8 @@ def seal(
     if not isinstance(doc, dict) or doc.get("kind") != "Secret":
         raise Misused("stdin must be a Kubernetes Secret manifest (kind: Secret)")
     meta = doc.get("metadata") or {}
+    if not isinstance(meta, dict) or not isinstance(meta.get("annotations") or {}, dict):
+        raise Misused("the manifest's metadata, and any annotations in it, are mappings")
     if meta.get("name") and meta.get("name") != name:
         raise Misused("metadata.name must match --name")
     if out.exists() and not force:
@@ -80,15 +82,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("file", nargs="?", help="Plaintext Secret YAML (default: stdin)")
     args = parser.parse_args(argv)
 
-    if args.file:
-        try:
-            plaintext = Path(args.file).read_text(encoding="utf-8")
-        except OSError as exc:
-            raise Misused(f"cannot read {args.file}: {exc.strerror}") from None
-        except UnicodeDecodeError:
-            raise Misused(f"cannot read {args.file}: it is not UTF-8 text") from None
-    else:
-        plaintext = sys.stdin.read()
+    try:
+        plaintext = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+    except OSError as exc:
+        raise Misused(f"cannot read {args.file or 'stdin'}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise Misused(f"cannot read {args.file or 'stdin'}: it is not UTF-8 text") from None
     if not plaintext.strip():
         raise Misused("empty input")
 

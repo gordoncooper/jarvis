@@ -95,7 +95,7 @@ def run(
     failed = _report(checks)
     try:
         cert_issuer = check_https(repo_root, env, str(values["dns_suffix"]), fetch, issuer, addresses=traefik_addresses(kubectl))
-    except (CheckError, EnvError, KeyError, TypeError) as exc:
+    except (EnvError, KeyError, TypeError) as exc:
         _line(f"FAIL LAN HTTPS and certificate: {exc}")
         failed += 1
     else:
@@ -123,7 +123,7 @@ def _report(checks: Sequence[tuple[str, Callable[[], object]]]) -> int:
             note = check()
         except CheckWarning as exc:
             _line(f"WARN {label}: {exc}")
-        except (CheckError, EnvError, KeyError, TypeError) as exc:
+        except (EnvError, KeyError, TypeError) as exc:
             _line(f"FAIL {label}: {exc}")
             failed += 1
         else:
@@ -136,7 +136,7 @@ def _run_smoke(ctx: Context, listed: Sequence[str]) -> int:
     try:
         probes = _checks([_smoke.platform_probes], listed, "smoke", ctx)
         _smoke.open_scratch(ctx)
-    except (CheckError, EnvError) as exc:
+    except EnvError as exc:
         _line(f"FAIL smoke: {exc}")
         return 1
     try:
@@ -144,7 +144,7 @@ def _run_smoke(ctx: Context, listed: Sequence[str]) -> int:
     finally:
         try:
             _smoke.close_scratch(ctx)
-        except (CheckError, EnvError) as exc:
+        except EnvError as exc:
             _line(f"FAIL smoke: {exc}; delete namespace {_smoke.NAMESPACE} by hand")
             failed = 1
         else:
@@ -154,12 +154,13 @@ def _run_smoke(ctx: Context, listed: Sequence[str]) -> int:
 
 def kubeconfig_expiry(kubeconfig: Path, env: str, now: datetime) -> str | None:
     """A WARN line when the kubeconfig's client certificate expires within KUBECONFIG_WARN, else None."""
-    users = (yaml.safe_load(kubeconfig.read_text(encoding="utf-8")) or {}).get("users") or []
-    data = next((user["user"]["client-certificate-data"] for user in users if "client-certificate-data" in user.get("user", {})), None)
-    if data is None:
-        return None
-    expires = x509.load_pem_x509_certificate(base64.b64decode(data)).not_valid_after_utc
-    if expires - now > KUBECONFIG_WARN:
+    try:
+        users = (yaml.safe_load(kubeconfig.read_text(encoding="utf-8")) or {}).get("users") or []
+        data = next((user["user"]["client-certificate-data"] for user in users if "client-certificate-data" in user.get("user", {})), None)
+        expires = data and x509.load_pem_x509_certificate(base64.b64decode(data)).not_valid_after_utc
+    except (OSError, yaml.YAMLError, AttributeError, TypeError, ValueError):
+        return None  # kubectl says why it can't read the file, at verify's first read of the cluster
+    if not expires or expires - now > KUBECONFIG_WARN:
         return None
     return (f"WARN kubeconfig: its client certificate expires on {expires:%Y-%m-%d}: run jarvis node update --env {env},"
             f" which renews it and copies {kubeconfig} again")  # fmt: skip

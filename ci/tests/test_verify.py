@@ -1128,6 +1128,16 @@ def test_verify_warns_a_month_before_the_kubeconfig_expires(tmp_path: Path, monk
     assert capsys.readouterr().out == f"{expected}PASS checks\n"
 
 
+@pytest.mark.parametrize("text", [
+    pytest.param(b"users: [\n", id="not-yaml"), pytest.param(b"just text\n", id="text-alone"), pytest.param(b"\xff\n", id="not-text"),
+    pytest.param(b"users: [{user: {client-certificate-data: bm8gY2VydA==}}]\n", id="no-certificate"),
+])  # fmt: skip
+def test_a_kubeconfig_verify_cannot_read_is_kubectls_to_report(tmp_path: Path, text: bytes) -> None:
+    """A broken kubeconfig ends verify with a traceback over a certificate's date, before kubectl can say what's wrong with it."""
+    (path := tmp_path / "config").write_bytes(text)
+    assert verify_tool.kubeconfig_expiry(path, "env-test", datetime.now(UTC)) is None
+
+
 def test_verify_starts_from_its_real_entry_point(tmp_path: Path) -> None:
     """jarvis verify starts from the installed CLI, with no test's import path to lean on."""
     # Python 3.14's argparse colours its help under FORCE_COLOR or PYTHON_COLORS=1; PYTHON_COLORS=0 wins over both.

@@ -47,17 +47,17 @@ def _decrypt_env(key_file: Path, empty: str) -> dict[str, str]:
 
 
 def check(env: str, key_file: Path) -> str | None:
-    """None when key_file decrypts one of the env's secrets, else why not."""
+    """None when key_file decrypts one of the env's secrets, else why not; a file that is no key file of yours stops the check."""
     try:
         info = key_file.stat()
     except OSError:
-        return f"{key_file} is missing"
+        raise WrongEnvironment(f"{key_file} is missing") from None
     if not key_file.is_file():
-        return f"{key_file} is not a file"
+        raise WrongEnvironment(f"{key_file} is not a file")
     if info.st_uid != os.getuid():
-        return f"{key_file} is not yours"
+        raise WrongEnvironment(f"{key_file} is not yours")
     if (info.st_mode & 0o777) != _MODE_0600:
-        return f"{key_file} is mode {info.st_mode & 0o777:04o}, not 0600 (chmod 600 {key_file})"
+        raise WrongEnvironment(f"{key_file} is mode {info.st_mode & 0o777:04o}, not 0600 (chmod 600 {key_file})")
     secret = _one_secret(env)
     if secret is None:
         return f"envs/{env}/secrets/ holds no sealed file to open"
