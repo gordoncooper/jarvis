@@ -1258,14 +1258,13 @@ def run(
     pause_budget_s: float = PAUSE_BUDGET_SECONDS,
     restore_budget_s: float = RESTORE_BUDGET_SECONDS,
 ) -> int:
-    if all_pvcs == (in_namespace is not None):
-        _line("pass --namespace <namespace> or --all")
-        return 2
     restore = _Restore(kubectl, every=all_pvcs, kubeconfig=kubeconfig, monotonic=monotonic or time.monotonic, sleep=sleep or time.sleep,
                        started=datetime.fromtimestamp((now or time.time)(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                        pause_budget_s=pause_budget_s, restore_budget_s=restore_budget_s)  # fmt: skip
     failed = None
     try:
+        if all_pvcs == (in_namespace is not None):
+            raise Misused("pass --namespace <namespace> or --all")
         if node is not None and not _NODE_NAME.fullmatch(node):
             raise Misused(f"invalid node name: {node}")
         if retire and not all_pvcs:

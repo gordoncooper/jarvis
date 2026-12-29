@@ -806,6 +806,10 @@ def _stopped_before_any_change(change: Callable[[_Model], object] | None, flags:
     ("change", "flags", "message"),
     [
         pytest.param(_hold_drill, {"in_namespace": "typo"}, "no PVC to restore", id="no-pvc-in-namespace"),
+        # --namespace "", say from a variable that isn't set.
+        pytest.param(None, {"in_namespace": None}, "pass --namespace <namespace> or --all", id="an-empty-namespace"),
+        pytest.param(None, {"as_of": "yesterday"}, "--as-of must be RFC3339: yesterday", id="as-of-not-a-time"),
+        pytest.param(None, {"as_of": "2026-10-28T12:00:00"}, "--as-of must include a timezone: 2026-10-28T12:00:00", id="as-of-without-a-timezone"),
         pytest.param(None, {"retire": ["ns-other/pvc-gone"]}, "--retire is only valid with --all", id="retire-without-all"),
         pytest.param(None, {"accept_empty": ["other/missing"]}, "accepted PVC is not selected: other/missing", id="accept-empty-unselected"),
         pytest.param(_hold_drill, {**_ALL, "retire": ["ns-other/pvc-gone"]},
