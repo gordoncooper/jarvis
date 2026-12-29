@@ -73,11 +73,11 @@ def test_a_listed_app_takes_its_name_and_its_pin(tmp_path: Path) -> None:
     before = _tree(copy)
     assert "app-hello-web-wiring" not in before["flux/generated/apps.yaml"]
 
-    _edit(copy.env_dir, "apps", {"apps": {"hello-web": {"version": "v0.4.0"}}})
+    _edit(copy.env_dir, "apps", {"apps": {"hello-web": {"version": "v0.4.2"}}})
     render_switches(copy.env_dir, copy.root)
     after = _tree(copy)
     assert "app-hello-web-wiring" in after["flux/generated/apps.yaml"]
-    assert "refs/tags/hello-web/v0.4.0" in after["flux/generated/apps.yaml"]
+    assert "refs/tags/hello-web/v0.4.2" in after["flux/generated/apps.yaml"]
     assert {path for path in after if after[path] != before.get(path)} == {
         "values/apps.yaml", "flux/generated/apps.yaml", "flux/apps/hello-web/kustomization.yaml", "flux/apps/hello-web/network.yaml",
         "flux/apps/hello-web/resources.yaml"}

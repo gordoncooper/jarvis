@@ -404,7 +404,7 @@ def test_render_pins_each_source_to_the_commit_its_tag_names(tmp_path: Path, mon
     instance = _tree(tmp_path)
     apps = sample.apps_repo(tmp_path / "apps")
     git = ["git", "-C", str(apps), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
-    tagged = subprocess.run([*git, "rev-parse", "hello-web/v0.4.0^{commit}"], check=True, capture_output=True, text=True).stdout.strip()
+    tagged = subprocess.run([*git, "rev-parse", "hello-web/v0.4.2^{commit}"], check=True, capture_output=True, text=True).stdout.strip()
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "after the tag"], check=True, capture_output=True)
     monkeypatch.setenv("APPS_REPO", str(apps))
     env_dir = instance / "envs" / "env-00"
@@ -754,9 +754,9 @@ def test_each_app_is_checked_at_its_pinned_tag(tmp_path: Path, monkeypatch: pyte
     assert _schema_errors(instance) == []
     # A new release of hello-web that core refuses, and the env's pin moved to it.
     _edit(apps / "hello-web" / "app.yaml", "        port: 80\n", "")
-    sample.tag_apps(apps, {"hello-web": "v0.4.1"})
-    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "  hello-web:\n    version: v0.4.0\n", "  hello-web:\n    version: v0.4.1\n")
-    assert any("hello-web v0.4.1: hello-web/app.yaml:" in error and "missing property 'port'" in error for error in _schema_errors(instance))
+    sample.tag_apps(apps, {"hello-web": "v0.4.3"})
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "  hello-web:\n    version: v0.4.2\n", "  hello-web:\n    version: v0.4.3\n")
+    assert any("hello-web v0.4.3: hello-web/app.yaml:" in error and "missing property 'port'" in error for error in _schema_errors(instance))
 
 
 def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -766,11 +766,11 @@ def test_two_apps_making_one_web_name_fail(tmp_path: Path, monkeypatch: pytest.M
     shutil.copytree(apps / "hello-web", apps / "notes-admin")
     _edit(apps / "notes-admin" / "app.yaml", "name: hello-web", "name: notes-admin")
     _edit(apps / "notes" / "app.yaml", "        port: 80\n", "        port: 80\n      - name: admin\n        service: notes\n        port: 80\n")
-    sample.tag_apps(apps, {"notes": "v0.4.0", "notes-admin": "v0.4.0"})
+    sample.tag_apps(apps, {"notes": "v0.4.2", "notes-admin": "v0.4.2"})
     monkeypatch.setenv("APPS_REPO", str(apps))
-    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port http 18080\n", "      - lan-port http 18080\n  notes-admin:\n    version: v0.4.0\n")
+    _edit(instance / "envs" / "env-00" / _apps.APPS_VALUES, "      - lan-port http 18080\n", "      - lan-port http 18080\n  notes-admin:\n    version: v0.4.2\n")
     errors = _schema_errors(instance)
-    assert any("notes-admin v0.4.0: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
+    assert any("notes-admin v0.4.2: web name notes-admin.apps.<dns suffix> is also app notes's" in error for error in errors), errors
 
 
 def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -783,7 +783,7 @@ def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node
     monkeypatch.setenv("APPS_REPO", str(apps))
     path = env_dir / _apps.APPS_VALUES
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
-    values["apps"] |= {"notes-two": {"app": "notes", "version": "v0.4.0", "backups": False, "resources": {"cpu": "100m", "memory": "64Mi"}},
+    values["apps"] |= {"notes-two": {"app": "notes", "version": "v0.4.2", "backups": False, "resources": {"cpu": "100m", "memory": "64Mi"}},
                        "gpu-demo-big": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu wk-2"]},
                        "gpu-demo-small": {"app": "gpu-demo", "version": "v0.3.1", "grants": ["gpu 8G wk-9"]}}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
@@ -795,7 +795,7 @@ def test_validate_checks_each_copy_as_its_folders_app_with_its_size_and_gpu_node
         f"{where}: gpu-demo-small v0.3.1: grants: gpu 8G: below the app's own floor, 16G; grant gpu 16G or more",
         f"{where}: gpu-demo-small v0.3.1: grants: gpu wk-9: no node wk-9 in the inventory; name a host in inventory/hosts.yml"]
     assert capsys.readouterr().err == (
-        f"WARN apps: {where}: notes-two v0.4.0: resources give it cpu 100m and memory 64Mi, below its file's ask of 500m and 512Mi\n"
+        f"WARN apps: {where}: notes-two v0.4.2: resources give it cpu 100m and memory 64Mi, below its file's ask of 500m and 512Mi\n"
         f"WARN apps: {where}: gpu-demo-big v0.3.1: grants: gpu wk-2: node wk-2 has no gpu role, so NVIDIA's driver isn't there;"
         " add gpu to its node_roles\n")
 
@@ -807,7 +807,7 @@ def test_an_app_with_backups_on_needs_its_credential(tmp_path: Path) -> None:
     assert _schema_errors(instance) == []
     (instance / "envs" / "env-00" / "secrets" / "app-notes" / "backups-restic-app-notes.sops.yaml").unlink()
     assert any("notes: backups are on" in error for error in _schema_errors(instance))
-    _edit(values, "  notes:\n    version: v0.4.0\n", "  notes:\n    version: v0.4.0\n    backups: false\n")
+    _edit(values, "  notes:\n    version: v0.4.2\n", "  notes:\n    version: v0.4.2\n    backups: false\n")
     assert _schema_errors(instance) == []
 
 

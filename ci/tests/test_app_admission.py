@@ -829,6 +829,8 @@ _SCHEMA = "web-demo/app.yaml: App web-demo: problem validating schema. Check JSO
         pytest.param(lambda folder: (folder / "app.yaml").unlink(), "web-demo: missing app.yaml; nothing of an app deploys without its app file", id="missing"),
         pytest.param(lambda folder: (folder / "app.yaml").write_text("kind: App\n", encoding="utf-8"),
                      "web-demo/app.yaml: apiVersion and kind are hosting.jarvis.io/v1 App", id="invalid"),
+        pytest.param(lambda folder: _edit_app(folder, lambda app: app.update(apiVersion="hosting.jarvis.io/v2")),
+                     "web-demo/app.yaml: apiVersion and kind are hosting.jarvis.io/v1 App", id="unserved-version"),
         pytest.param(lambda folder: folder.rename(folder.parent / "renamed"),
                      "renamed/app.yaml: metadata.name is 'web-demo'; an app's name is its folder name, renamed", id="misnamed"),
         pytest.param(lambda folder: _rename(folder, "a" * 60),
@@ -907,8 +909,8 @@ def test_derive_makes_what_the_app_file_asks_for(tmp_path: Path) -> None:
     """app-derive makes more than web routes and Traefik's allow (a GPU app's included); its quota and what the env opens are the render's."""
     notes, photos, web, lan = app_doc(APPS, "notes"), app_doc(APPS, "photos"), app_doc(APPS, "web-demo"), ENV["lan"][0]
     wiki = app_doc(APPS, "wiki", network={"web": [{"service": "wiki", "port": 80}, {"name": "admin", "service": "wiki-admin", "port": 8080}]})
-    # An App made for at v1alpha1: were it no longer matched, Kyverno would delete its routes.
-    wiki["apiVersion"] = "hosting.jarvis.io/v1alpha1"
+    # An App at another version: were it no longer matched, Kyverno would delete its routes.
+    wiki["apiVersion"] = "hosting.jarvis.io/v2"
     web_allow = _network_policy("web-demo", "app-web", {"policyTypes": ["Ingress"], "ingress": [{
         "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]}]})

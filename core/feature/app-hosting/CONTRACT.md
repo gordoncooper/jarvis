@@ -4,7 +4,7 @@ Hosted apps, each a folder in an apps repository, run in `app-<name>` and held t
 
 ## The app file
 
-`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1`, or until v1.0.0 its old name `v1alpha1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`.
+`<name>/app.yaml`, an `App` (`hosting.jarvis.io/v1`) named like its folder; types and defaults are the CRD's, `crd/app-crd.yaml`.
 
 | Field | Meaning |
 | --- | --- |

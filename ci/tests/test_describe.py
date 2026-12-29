@@ -341,7 +341,7 @@ def _apps_cluster() -> Cluster:
         _obj("HTTPRoute", "app-web", "app-notes", spec={"hostnames": ["notes.apps.home.lan"]}),
         _obj("HTTPRoute", "files", "app-notes", spec={"hostnames": ["notes-files.apps.home.lan"]}),
         _obj("Kustomization", "flux-system", "flux-system", status={"lastAppliedRevision": "refs/heads/main@sha1:40ffb2d"}),
-        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": f"refs/tags/notes/v0.4.0@sha1:{SHA}"}),
+        _obj("Kustomization", "app-notes-file", "flux-system", status={"lastAppliedRevision": f"refs/tags/notes/v0.4.2@sha1:{SHA}"}),
     ]
     return cluster
 
@@ -360,7 +360,7 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
               "load_balancers": []}
     expected = {app: {"version": entry["version"], "grants": entry.get("grants", []), **unread} for app, entry in entries.items()}
     expected["notes"] |= {
-        "applied": f"refs/tags/notes/v0.4.0@sha1:{SHA}", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
+        "applied": f"refs/tags/notes/v0.4.2@sha1:{SHA}", "web": ["notes.apps.home.lan", "notes-files.apps.home.lan"],
         "ports": ["http notes:80/TCP"], "needs": ["model"], "gpu": "16G",
         "workloads": [{"name": "notes", "ready": "0/1"}],
         "jobs": [{"name": "report", "schedule": "0 * * * *", "last_success": None}],
@@ -374,15 +374,15 @@ def test_app_hostings_view_states_each_listed_app_from_the_env_and_its_objects(c
     assert _describe(root, cluster.kubectl, "apps", capsys=capsys, env="env-00") == (0, f"""\
 env-00 · read 2026-12-21T18:41:07Z
 NAME       VERSION  APPLIED              WORKLOADS  WEB                                             LOAD BALANCERS  VOLUMES
-hello-web  v0.4.0   -                    none       none                                            none            none
-notes      v0.4.0   v0.4.0@194cd1ed2700  1          notes.apps.home.lan, notes-files.apps.home.lan  1               1
-lan-demo   v0.3.0   -                    none       none                                            none            none
+hello-web  v0.4.2   -                    none       none                                            none            none
+notes      v0.4.2   v0.4.2@194cd1ed2700  1          notes.apps.home.lan, notes-files.apps.home.lan  1               1
+lan-demo   v0.3.2   -                    none       none                                            none            none
 {sources.format(pad="  ")}""")
     assert _describe(root, cluster.kubectl, "apps", "notes", capsys=capsys, env="env-00") == (0, f"""\
 notes · env-00 · read 2026-12-21T18:41:07Z
-Version         v0.4.0
+Version         v0.4.2
 Grants          none
-Applied         refs/tags/notes/v0.4.0@sha1:{SHA}
+Applied         refs/tags/notes/v0.4.2@sha1:{SHA}
 Web             notes.apps.home.lan, notes-files.apps.home.lan
 Ports           http notes:80/TCP
 Needs           model
