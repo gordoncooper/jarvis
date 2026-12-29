@@ -67,13 +67,13 @@ For any node but the env's control plane, backup node and only edge node, `<host
 3. `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml drain <host> --ignore-daemonsets --delete-emptydir-data --timeout=300s`, then `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>`. A drain that times out names the pod a PodDisruptionBudget holds: delete it, and drain again.
 4. On the node, run k3s's uninstall script as [Start over](operations.md#start-over)'s step 1 does.
 5. For each namespace with a claim on it, `jarvis restore --env <env> --namespace <namespace> --node <node>`, with another node for `<node>`, makes each again there from its latest backup ([more](backups.md#restore-one-namespace)). A `backup: none` claim comes back empty, where its pod next runs.
-6. Take it out of `inventory/hosts.yml`, commit and push. Without an edge node, the env's names must resolve to the others.
+6. Take it out of `inventory/hosts.yml`, commit and push. If it was an edge node, the env's names must now resolve to the others.
 
 ### A dead node that isn't coming back
 
 What its volumes got since their last backups is lost.
 
-1. Step 3's `delete node`, then steps 5 and 6.
+1. Step 3's `delete node` above, then steps 5 and 6.
 2. Its old volumes stay `Released` in `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml get pv`: `delete pv <pv>` each the same way. One that hangs waits for its driver on the dead node: `patch pv <pv> --type merge -p '{"metadata":{"finalizers":null}}'`.
 
 ## A data disk

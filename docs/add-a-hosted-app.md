@@ -23,7 +23,7 @@ In the instance repository (`<env>` is the env's name):
    ```
 
    Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky or GPU ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
-3. `jarvis secrets mint --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one that isn't Ready.
+3. `jarvis secrets mint --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>`, commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one that isn't Ready.
 
 A new release is a new tag, live when the entry's `version` moves. Render pins the commit the tag names, so a tag moved later shows up as a `jarvis render --check` diff.
 
@@ -67,7 +67,7 @@ A password or token its pods read is a Secret the env seals into its namespace. 
 
 ## Its backups
 
-A `backup: true` volume is backed up with the app's own credential while its entry's `backups` is on (the default): `jarvis secrets mint` makes it, sealed under `secrets/app-myapp/`, and `jarvis validate` fails until it is. A release that adds one waits for it ([operations](operations.md#a-renovate-pr-that-stays-red)). A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-myapp <pvc> backup-credential=registered --overwrite`, with the claim's name for `<pvc>`.
+A `backup: true` volume is backed up with the app's own credential while its entry's `backups` is on (the default): `jarvis secrets mint` makes it, sealed under `secrets/app-myapp/`, and `jarvis validate` fails until it is. A release that adds one waits for it ([operations](operations.md#a-renovate-pr-that-stays-red)). A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-myapp <pvc> backup-credential=registered --overwrite`.
 
 On k3s's `local-path`, a volume lives on the node that made it, so the app stays there. Once that node is [deleted from the cluster](nodes.md#a-dead-node-that-isnt-coming-back), [`jarvis restore --node`](backups.md#restore-one-namespace) makes the claim again on another and restores it.
 

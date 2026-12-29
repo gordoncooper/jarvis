@@ -19,7 +19,7 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
 | The internet, or the whole LAN | `egress`, and the env's `internet` or `lan-all` grant |
 | Root, privileged mode, the host's network or a host path | Its `risky` item, and the env's grant for it (`privileged`, `root`, `host-network` or `host-path`) |
-| A GPU | `gpu: {memory: 16G}` (a floor in G, as cards are sold, so `16G` and not `16Gi`; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate`. It sets `resources` too: the default cap refuses a pod that large at run time, which the check can't see |
+| A GPU | `gpu: {memory: 16G}` (a floor in G, not Gi, as cards are sold; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate`. It sets `resources` too: the default cap refuses a pod that large at run time, which the check can't see |
 
 Not as an app: cluster-wide objects or API rights (CRDs, operators, webhooks, DaemonSets), its own Ingress, LoadBalancer or NodePort, or a name outside `apps.<dns suffix>`.
 
@@ -52,7 +52,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
          backup: true
    ```
 
-   An app never names another app, a LAN address or a LAN port number. Its `deploy/` objects and a chart's values read where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default. Render fills them in, so a changed grant reaches the objects, but an app that copies its config into its volume on first start keeps the first value: pass such a value through a container env var its config reads. Optional: `risky`, and `resources`, what all its pods need together; above 500m CPU or 512Mi, the env's entry must set its cap. CPU counts by its requests, which share a busy node, so a container needs no CPU limit.
+   An app never names another app, a LAN address or a LAN port number. Its `deploy/` objects and a chart's values read where its needs and LAN ports are from [variables](../core/feature/app-hosting/CONTRACT.md#the-app-file), such as `${need_db:=db.invalid}` with a default. Render fills them in, so a changed grant reaches the objects, but an app that copies its config into its volume on first start keeps the first value: pass such a value through a container env var its config reads. Optional: `risky`, and `resources`, what all its pods need together; above 500m CPU or 512Mi, the env's entry must set its cap. CPU counts by requests, which share a busy node, so a container needs no CPU limit.
 2. Put its objects in `myapp/deploy/`, plain manifests or a kustomization, with no `metadata.namespace`. Or ship no `deploy/` and name an upstream chart, which core installs as it is:
 
    ```yaml
@@ -66,7 +66,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
 
    Either way, the objects meet admission: [its table](../core/feature/app-hosting/GRANTS.md#what-admission-holds). Nothing waits for an app's pods, so a long first start, such as a model download, needs a `startupProbe` that outlasts it. Images by digest are your apps repository's choice; core asks for none.
 3. Check it from your apps repository, with [the CLI](quickstart.md#2-install-the-tools): `jarvis app check myapp`. It checks against the CLI's own core release; run inside an instance repository, with the folder's path, against the one the env pins. CI runs it as `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; like the cluster, each policy reports only its first refusal of an object, so fix it and run again. An object's misspelt field, or a web entry with no such Service, shows only in the cluster.
-4. Release it as the tag an env runs, `myapp/v0.1.0`, and never move a released tag: an env pins the commit it named, so a moved tag shows up as a render diff on the env's next pull request.
+4. Release it as the tag an env runs, `myapp/v0.1.0`, and never move a released tag: an env pins the commit it named.
 
 ## Limits
 
