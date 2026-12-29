@@ -20,8 +20,9 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   app's NetworkPolicies. A `Host` header in `httpHeaders` still works.
 - **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
   counts its CPU requests, not its limits. A limit an app sets still holds.
-- **`cluster-read`** lists Apps at `v1`, and `GET /stats` leaves out the counters of a node that takes over 5 seconds to
-  give them all.
+- **`cluster-read`** lists Apps at `v1`, reads the kubelets every 5 seconds, not 15, and leaves out the counters of a node
+  that takes over 4 to give them all. `GET /stats/history` holds 15 minutes, not 5, and a pod's `netTime` says when its
+  network was read.
 - **An env sets only what it alone can say:** seven keys in `values/cluster-vars.yaml`, and every other takes core's
   default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
 - **`k3s_kubelet_eviction_hard`** leaves `memory.available` to `node_memory_reserve_percent`. Dropping an env's old line
