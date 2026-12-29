@@ -25,7 +25,7 @@ ValidatingAdmissionPolicies in `policies/admission.yaml`; `jarvis app check` run
 | Namespace `app-<name>` exactly when labelled `<name>`; an App only in its own namespace | `app-identity` |
 | The tenant writes only in `app-<name>`, and only ConfigMaps, Secrets, Services, PVCs, Deployments, StatefulSets, Jobs, CronJobs, HTTPRoutes, PodDisruptionBudgets, HorizontalPodAutoscalers and its App | `app-tenant` |
 | Services are ClusterIP (headless included), with no `externalIPs`, hostname annotation (`coredns.io/hostname`, external-dns) or Traefik annotation; a Job names no owner; Jobs, Services and HTTPRoutes gain no finalizer | `app-tenant` |
-| Pod Security `restricted`, and no root, host network, host port or `hostPath`, unless the App asks and the env grants the `risky` item | `app-file`, `app-grants` |
+| Pod Security `restricted`, and no root, host network, host port or `hostPath`, unless the App asks and the env grants the `risky` item; no probe or lifecycle hook names a `host`, granted or not | `app-file`, `app-grants` |
 | Volumes only configMap, secret, emptyDir, PVC, projected, downwardAPI, csi or ephemeral | `app-file` |
 | Each container's memory request equals its limit (or a limit alone) | `app-file` |
 | PriorityClass `hosted-app` only, which MutatingPolicy `app-priority` sets on every workload | `app-file` |

@@ -438,6 +438,9 @@ PASS = {"app-file": "pass", "app-grants": "pass"}
 FILE_FAILS = {"app-file": "fail"}
 GRANT_FAILS = {"app-grants": "fail"}
 BOTH_FAIL = {"app-file": "fail", "app-grants": "fail"}
+# app-file's refusal of a probe or lifecycle hook that names a host.
+NO_HOST = ("an app's probes and lifecycle hooks name no host, granted or not; an app that answers for one hostname gets it as a Host"
+           " header in httpHeaders")
 _TENANT = "system:serviceaccount:flux-system:app-{app}"
 _APP_SETTINGS = {"repository": "https://example.invalid/apps"}
 _RESTRICTED = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}

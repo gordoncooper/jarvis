@@ -24,6 +24,7 @@ from support import (
     BOTH_FAIL,
     FILE_FAILS,
     GRANT_FAILS,
+    NO_HOST,
     PASS,
     POLICIES,
     REPO_ROOT,
@@ -579,6 +580,8 @@ _CLUSTER_IP = ("an app's Services are ClusterIP (headless included), with no ext
     ("app", "doc", "problem"),
     [
         pytest.param("web-demo", app_job("j", "web-demo", **_PRIVILEGED), f"app-file: app-web-demo/Job/j: {_ASKS_PRIVILEGED}", id="privileged"),
+        pytest.param("web-demo", _workload("Deployment", "d", "web-demo", containers=[{**_container(), "lifecycle": {"preStop": {"httpGet": {
+            "path": "/", "port": 8080, "host": "10.0.0.1"}}}}]), f"app-file: app-web-demo/Deployment/d: {NO_HOST}", id="hook-host"),
         pytest.param("web-demo", _object("NetworkPolicy", "n", "web-demo", "networking.k8s.io/v1"),
                      f"app-tenant: app-web-demo/NetworkPolicy: {_SHIPS_ONLY}", id="networkpolicy"),
         pytest.param("web-demo", _object("Service", "s", "web-demo", type="NodePort", ports=[{"port": 80}]),

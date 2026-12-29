@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ansible.errors import ExitCode
 
 import jarvis.schema.env as env_schema
 from jarvis.env import runtime
@@ -411,14 +412,15 @@ def test_cli_requires_env(module, argv: list[str], prog: str, missing: str, monk
     assert (exited.value.code, out, err.splitlines()[-1]) == (2, "", f"{prog}: error: the following arguments are required: {missing}")
 
 
-def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main) -> tuple[int, list[str]]:
-    """Run jarvis node apply (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook; return its exit code and the stub's argv, extra-vars as @vars."""
+def _run_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, main=site.main, exits: int = 0) -> tuple[int, list[str]]:
+    """Run jarvis node apply (or main, as jarvis node update) on tmp_path/instance's env-00 with a stub ansible-playbook that exits so; return its exit code and the stub's argv, extra-vars as @vars."""
     log = tmp_path / "ap.log"
     log.unlink(missing_ok=True)
     stub = tmp_path / "bin" / "ansible-playbook"
     stub.parent.mkdir(exist_ok=True)
     stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"${CALL_LOG}\"\n"
-                    "for a; do case \"$a\" in @*) cp \"${a#@}\" \"${CALL_LOG}.vars\";; esac; done\n")
+                    "for a; do case \"$a\" in @*) cp \"${a#@}\" \"${CALL_LOG}.vars\";; esac; done\n"
+                    f"exit {exits}\n")
     stub.chmod(0o755)
     monkeypatch.setenv("CALL_LOG", str(log))
     monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
@@ -445,6 +447,23 @@ def test_site_passes_inventories_tags_limit_and_check(tmp_path: Path, monkeypatc
     set_switches(root / "envs/env-00", features=["app-dns"])
     assert _run_site(tmp_path, monkeypatch) == (0, command)
     assert json.loads((tmp_path / "ap.log.vars").read_text(encoding="utf-8"))["jarvis_feature_hosts"] == [{**app_dns, "listed": True}, gpu]
+
+
+@pytest.mark.parametrize(
+    ("ansible", "code"),
+    [
+        pytest.param(ExitCode.GENERIC_ERROR, 1, id="ansible-error"),
+        pytest.param(ExitCode.HOST_FAILED, 1, id="host-failed"),
+        pytest.param(ExitCode.HOST_UNREACHABLE, 4, id="host-unreachable"),
+        pytest.param(ExitCode.INVALID_CLI_OPTION, 4, id="ansible-setting-invalid"),
+        pytest.param(ExitCode.KEYBOARD_INTERRUPT, 130, id="ctrl-c"),
+        pytest.param(ExitCode.UNKNOWN_ERROR, 1, id="ansible-crashed"),
+    ],
+)
+def test_a_playbooks_exit_code_becomes_jarviss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ansible: int, code: int) -> None:
+    """jarvis node apply or node update exits with one of Ansible's own codes, or with a jarvis code that means something else."""
+    copy_sample(tmp_path / "instance")
+    assert [_run_site(tmp_path, monkeypatch, main=main, exits=ansible)[0] for main in (site.main, site.update_main)] == [code, code]
 
 
 def _invalid(root: Path, name: str) -> dict:
