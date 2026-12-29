@@ -7,6 +7,10 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.16.0
+
+v1.0.0's release candidate: an env runs it for 30 days, and v1.0.0 then follows with nothing new.
+
 ### Changed
 
 - **Every command exits with the code for the kind of failure it met,** where many exited 1. `jarvis --help` lists them:
