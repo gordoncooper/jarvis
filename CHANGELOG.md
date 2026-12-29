@@ -38,9 +38,10 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   - App DNS: the names of a LoadBalancer with no `coredns.io/hostname` annotation, and pods resolving the env's names.
   - Backups: `backup: paused`, the last 7 days kept beyond `backup_retention_*`, and the hours of the etcd and off-host
     copies.
-  - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`.
-  - Hosted apps: the names `app-web`, `app-nodeports`, `app-gpu`, `env-gpu`, `env-from-<caller>-<need>` and
-    `app-grant-revoke`.
+  - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`. An app still
+    asks with `nvidia.com/gpu: 1`.
+  - Hosted apps: the name of each object core makes for an app that isn't in its contract's Offers or Grants, such as
+    `app-web`, `app-gpu` and `env-gpu`, and `app-grant-revoke`.
   - Traefik's hour for a request, and what the `platform-configs` stage lists.
 - **The off-host copy's contract** reads a repository back with one `restic restore`, no longer through the drill's namespace.
 

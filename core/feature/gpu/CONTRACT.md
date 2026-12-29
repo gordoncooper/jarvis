@@ -7,7 +7,7 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 | What | Detail |
 | --- | --- |
 | The driver | NVIDIA's open driver, from Ubuntu's archive, on each `gpu` host with a `-generic` kernel (`host.yml`). It loads at the host's next boot |
-| When it moves | Once installed, the driver and the kernel move only with `jarvis node update`, which gives the reboot they need; `jarvis node apply` names the updates waiting |
+| When it moves | Once installed, the driver and the kernel move only with `jarvis node update`, which gives the reboot they need, but for a release that changes the driver's branch (Limits); `jarvis node apply` names the updates waiting |
 | DeviceClass `gpu.nvidia.com` | One whole GPU. Each card is a device with capacity `memory`, in a ResourceSlice pool named for its node |
 
 ## Expects
@@ -25,14 +25,14 @@ NVIDIA's driver on each host with the `gpu` role, and NVIDIA's DRA driver offeri
 
 ## Limits
 
-- The driver's branch, now `580-server`, is core's: a release may move it, and that release's `jarvis up` then installs the new one.
-- Core promises no way to a card but that DeviceClass. The chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com` come with it unpromised, and NVIDIA's container toolkit and compute domains aren't installed.
+- The driver's branch is core's: a release may move it, and that release's `jarvis up` then installs the new one.
+- Of what NVIDIA's chart brings, core promises that DeviceClass alone, not the extended resource `nvidia.com/gpu`, `mig.nvidia.com` or `vfio.gpu.nvidia.com`. A hosted app's `nvidia.com/gpu: 1` is [app hosting's](../app-hosting/CONTRACT.md#the-app-file), and stays. NVIDIA's container toolkit and compute domains aren't installed.
 
 ## Turn it on
 
 1. Give each GPU host the `gpu` role in `inventory/hosts.yml`, add `gpu` to `features`, render, commit and push.
 2. `jarvis up`: each `gpu` host gets the driver and `REBOOT PENDING`, and `up` ends with two FAILs until step 3's reboot: `GPUs`, and `core workloads available` on the plugin's DaemonSet.
-3. `jarvis node update`: each reboots into it, but one that is this controller, which the run leaves to you. `jarvis verify` then lists every card.
+3. `jarvis node update`: each reboots into it. One that is this controller reboots a minute after the run or, among other nodes, is left for you to reboot. `jarvis verify` then lists every card.
 
 ## Turn it off
 
