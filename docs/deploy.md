@@ -12,7 +12,7 @@ What lies beyond the [Quickstart](quickstart.md). Commands run from the instance
 
 ## jarvis up
 
-`jarvis up` runs doctor, validate (the render check included), `jarvis secrets` (which mints only what is missing), `jarvis site` on every node, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. While it waits, it says what Flux can't fetch, and follows a push that lands. Each step must pass before the next; running it again is safe. Flux also applies a push on its own within minutes: `jarvis up` is how to wait for it and check it.
+`jarvis up` runs doctor, validate (the render check included), `jarvis secrets mint` (only what is missing), `jarvis node apply`, a wait of up to 20 minutes for every Flux Kustomization and HelmRelease to be Ready, then `jarvis verify`. While it waits, it says what Flux can't fetch, and follows a push that lands. Each step must pass before the next; running it again is safe. Flux also applies a push on its own within minutes: `jarvis up` is how to wait for it and check it.
 
 `jarvis verify` prints `PASS`, `WARN` or `FAIL` per check, and exits 1 on any `FAIL`. A `PASS` with a note in brackets needs nothing yet (a scheduled job's first run still due, a volume declared not backed up); a `WARN` is something to look at, such as an app's pod that isn't Ready. Right after a boot or a move it fails until the cluster is there, naming what it waits on. A listed feature's checks are in its contract's Health.
 
@@ -33,7 +33,7 @@ To bring back an env you removed, take its rule out of `.sops.yaml` and pass `--
 
 ## Address ranges
 
-An env's `pod_cidr` 10.42.0.0/16 and `service_cidr` 10.43.0.0/16 are k3s's own. If your LAN or a VPN uses either, change them in `values/cluster-vars.yaml` before the first `jarvis up`: a running cluster keeps its ranges.
+An env's pods take 10.42.0.0/16 and its services 10.43.0.0/16, k3s's own. If your LAN or a VPN uses either, set `pod_cidr` or `service_cidr` in `values/cluster-vars.yaml` before the first `jarvis up`: a running cluster keeps its ranges.
 
 ## k3s
 

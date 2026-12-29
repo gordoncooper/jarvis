@@ -6,13 +6,13 @@ A cluster foundation you run on day 1. Each cluster lives in a git repository yo
 - **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, GPUs, and an off-host copy of the backups.
 - **Hosted apps:** anyone's software, each in its own namespace, held there by admission and opened only where your cluster grants it.
 
-It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says what a cluster must do to move to it.
+It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says what a cluster must do to move to it, and [docs/releasing.md](docs/releasing.md#what-v100-promises) what v1.0.0 will promise.
 
 ## Requirements
 
 - Nodes: as [docs/nodes.md](docs/nodes.md) says, with one control-plane node: there is no high-availability control plane.
 - GPUs: NVIDIA cards on `gpu` nodes with Ubuntu's `-generic` kernel, with feature `gpu` ([its contract](core/feature/gpu/CONTRACT.md)); a hosted app asks for one by its memory.
-- A controller: macOS or Linux, amd64 or arm64, with `curl` and `git`.
+- A controller: Linux on amd64, or macOS on Apple silicon, with `curl` and `git`.
 - GitHub, for the instance repository's CI and Renovate.
 
 ## Start
