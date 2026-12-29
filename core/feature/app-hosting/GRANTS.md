@@ -8,13 +8,13 @@ Each of an app's `grants` in `values/apps.yaml` matches an ask in its file at it
 
 | Grant | Asked by | Opens |
 | --- | --- | --- |
-| `internet` | `egress.internet` | Any port to public addresses, never RFC 1918, `100.64.0.0/10`, link-local or the env's ranges |
-| `lan-all` | `egress.lan` | The env's `lan_cidrs` |
-| `lan-port <port> <number>` | a named port | That number on each edge node, open to any address, for the port's Service (LoadBalancer `lan-<port>`); App DNS, where it's on, names it `<app>.apps.<dns_suffix>` |
-| `provide <need> <app or feature>:<port>` | a need | The provider's port, to the caller's pods, and no other |
-| `provide <need> <cidr> <port>/<protocol>` | a need | That range and port, inside `lan_cidrs` |
+| `internet` | `egress.internet` | NetworkPolicy `env-internet`: any port to public addresses, never RFC 1918, `100.64.0.0/10`, link-local or the env's ranges |
+| `lan-all` | `egress.lan` | `env-lan-all`: the env's `lan_cidrs` |
+| `lan-port <port> <number>` | a named port | LoadBalancer and NetworkPolicy `lan-<port>`: the port's Service at that number on each edge node, open to any address; App DNS, where it's on, names it `<app>.apps.<dns_suffix>` |
+| `provide <need> <app or feature>:<port>` | a need | `env-need-<need>` in the caller: the provider's port, and no other |
+| `provide <need> <cidr> <port>/<protocol>` | a need | `env-need-<need>`: that range and port, inside `lan_cidrs` |
 | `privileged`, `root`, `host-network`, `host-path` | its `risky` item | Admission passes it |
-| `gpu [<n>G] [<node>]` | `gpu` | One GPU of at least `<n>G` (the App's floor if none, never below it), on that inventory node if named |
+| `gpu [<n>G] [<node>]` | `gpu` | One GPU of at least `<n>G` (the App's floor if none, never below it), on that inventory node if named (the namespace's annotation `hosting.jarvis.io/gpu-node`) |
 
 ## What admission holds
 

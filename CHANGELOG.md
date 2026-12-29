@@ -39,7 +39,8 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
   - Backups: `backup: paused`, the last 7 days kept beyond `backup_retention_*`, and the hours of the etcd and off-host
     copies.
   - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`.
-  - Hosted apps: the names of the objects core makes for an app, its namespace, quota and `lan-<port>` aside.
+  - Hosted apps: the names `app-web`, `app-nodeports`, `app-gpu`, `env-gpu`, `env-from-<caller>-<need>` and
+    `app-grant-revoke`.
   - Traefik's hour for a request, and what the `platform-configs` stage lists.
 - **The off-host copy's contract** reads a repository back with one `restic restore`, no longer through the drill's namespace.
 
@@ -519,7 +520,7 @@ host in `inventory/hosts.yml`, since `jarvis validate` now refuses it, before th
   restores the repositories from the off-host copy when the data disk is lost, where it said to
   restore one etcd snapshot file. [etcd cluster reset](docs/backups.md#etcd-cluster-reset) ends with
   `jarvis up --env <env>`. The off-host
-  [restore into the drill namespace](core/feature/offsite-backup-copy/CONTRACT.md#restore-from-it-into-the-drill-namespace)
+  restore into the drill namespace (`core/feature/offsite-backup-copy/CONTRACT.md`)
   opens a hosted app's repository with that app's password, where it used the off-host copy's for
   every repository. [docs/operations.md](docs/operations.md) is new: what to run each month and each
   year.

@@ -62,7 +62,7 @@ What each grant opens, what admission holds every app to, and what neither holds
 
 ## Limits
 
-- The names of core's other objects for an app may change in any release.
+- What core makes for an app and names in neither this nor [GRANTS.md](GRANTS.md) may take another name in any release.
 - Turning an app's `backups` off unregisters its credential, so `restic-check` fails on the backups it has until `<backup_path>/restic/ns-app-<name>` is deleted.
 - What an app can still do: [GRANTS.md](GRANTS.md#limits).
 
