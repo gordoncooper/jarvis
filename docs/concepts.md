@@ -12,18 +12,18 @@ Jarvis informs; it doesn't control. A command runs what your checkout holds, and
 | **Instance** (yours, made by `jarvis init`) | One folder per cluster (an env) under `envs/`: its values, inventory and sealed secrets, and the Flux wiring `jarvis render` writes from them | The owner's: every change is a decision they merge |
 | **Apps** (your apps repository, such as `jarvis-apps`) | Hosted apps: anyone's software, one folder per app, released by tag | Untrusted: held to its app file by admission |
 
-An env is decisions only: `values/` holds what the owner decides (the DNS suffix, features, apps and their grants), `inventory/hosts.yml` the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is render output, which nobody edits.
+An env is decisions only: `values/` holds what the owner decides (the DNS suffix, features, apps and their grants; a key left out takes [core's default](reference.md)), `inventory/hosts.yml` the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is render output, which nobody edits.
 
 ## How a change reaches the cluster
 
 Each env pins one core release, and each app one release of its own, at the commit its tag named when `jarvis render` read it. A change starts in the instance repository: you edit an env's values, `jarvis render` writes its `flux/`, and `jarvis validate` checks the result, on commit through the hook `jarvis init` installs, and again in CI. Once it's merged, two paths apply it:
 
 - **Flux applies the cluster.** It follows the instance repository's branch that `flux_git_ref` names, or a work branch while you [try a change](operations.md#try-a-change-before-merging), and applies each commit within minutes, putting back a hand edit to core's objects or what its charts set. A bad commit fails Flux's build, and Flux keeps the last good state applied.
-- **`jarvis up` applies the hosts.** It runs `jarvis site`, which sets up each node with Ansible (k3s and its settings, a GPU node's driver), then waits for Flux and ends with `jarvis verify`. A host setting reaches the nodes only through `jarvis site`. `jarvis up` refuses an env that fails validation, and `jarvis site` one that fails the env schema.
+- **`jarvis up` applies the hosts.** It runs `jarvis node apply`, which sets up each node with Ansible (k3s and its settings, a GPU node's driver) and alone brings it a host setting, then waits for Flux and ends with `jarvis verify`. `jarvis up` refuses an env that fails validation, and `jarvis node apply` one that fails the env schema.
 
 Every `jarvis` command on an env runs the core release that env pins, from a cached checkout with its own tools, so CI, the cluster and the operator run one core. Moving is merging a pin bump: Renovate opens the pull request, and core's instance workflow renders and checks it.
 
-`jarvis verify` reads the cluster's state, and `--smoke` also runs short-lived probes: a certificate, admission, a new pod under default-deny, and App DNS and app hosting where listed. CI runs the same `jarvis validate`: a convenience, never the only safety.
+`jarvis verify` reads the cluster's state, and `--smoke` also runs short-lived probes: a certificate, admission, a new pod under default-deny, and App DNS and app hosting where listed.
 
 ## Layers
 
@@ -49,7 +49,7 @@ Each host in `inventory/hosts.yml` takes one or more roles; no role implies anot
 | `backup` | exactly one | Keeps every restic repository on its disk, served by the backup servers |
 | `edge` | at least one | Answers on its own address for every LoadBalancer: Traefik's 80 and 443, App DNS, each app's LAN port |
 | `workers` | any | Runs pods: core's and the apps' |
-| `gpu` | any | With feature `gpu`, gets NVIDIA's driver and offers its cards to apps ([nodes.md](nodes.md#a-gpu-node)); `jarvis site` warns when it has no NVIDIA device |
+| `gpu` | any | With feature `gpu`, gets NVIDIA's driver and offers its cards to apps ([nodes.md](nodes.md#a-gpu-node)); `jarvis node apply` warns when it has no NVIDIA device |
 
 A node with neither `workers` nor `edge` is tainted `node-role.jarvis.io/dedicated`, so only the core pods its roles need, and the pods of apps that ask for a GPU, run there.
 

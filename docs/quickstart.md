@@ -5,7 +5,7 @@ From nothing to a verified cluster on one node. Every command runs on your contr
 ## You need
 
 - **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that resolves on your controller. The rest it needs: [nodes.md](nodes.md).
-- **A controller:** macOS or Linux, with `curl` and `git`, and git set up to push to GitHub as you.
+- **A controller:** Linux on amd64, or macOS on Apple silicon, with `curl` and `git`, and git set up to push to GitHub as you.
 - **An empty private repository on GitHub** for your clusters. Flux reads it with a read-only deploy key that `jarvis init` makes; you push with your own access. A controller that reaches GitHub only over HTTPS: [deploy.md](deploy.md#prerequisites).
 
 ## 1. Your choices
@@ -49,7 +49,7 @@ This writes a repository for one cluster, `home`, whose names end in `home.lan`,
 
 - The recovery key's private half is printed **once**. Store it offline now and prove your copy ([how](secrets.md#age-key-custody)): it opens every secret of this cluster if this machine is lost.
 - A **deploy key** is printed for an `ssh://` repository, first in the **Next** list. Add it on GitHub before `jarvis up`, or Flux can't read the repository: **Settings → Deploy keys → Add deploy key**, with **Allow write access** off.
-- The cluster takes the ranges `10.42.0.0/16` and `10.43.0.0/16`. If your network uses either, change them now: a running cluster keeps its own ([how](deploy.md#address-ranges)).
+- The cluster takes the ranges `10.42.0.0/16` and `10.43.0.0/16`. If your network uses either, set others now: a running cluster keeps its own ([how](deploy.md#address-ranges)).
 
 More nodes: [nodes.md](nodes.md#shapes). The rest of init's options: `jarvis init --help`.
 
@@ -61,14 +61,12 @@ A login with no password needs your public key in its `~/.ssh/authorized_keys` f
 jarvis node prep "$NODE" --login-user "$LOGIN"
 ```
 
-It gives `$LOGIN` your SSH key and passwordless `sudo`. Run it at a terminal, since it asks four things:
+It gives `$LOGIN` your SSH key and passwordless `sudo`. Run it at a terminal, since it asks two things:
 
 1. Whether to use the recorded Ansible user: press Enter.
 2. Whether to add the node's SSH host key: compare the `SHA256:` of its `ED25519` line with what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints at the node's console, then `y`.
-3. The node's short hostname: press Enter to keep it.
-4. Whether to turn SSH password login off: your choice (`y` is safer).
 
-It may also ask for `$LOGIN`'s password (once for your key, and as `BECOME password:` for `sudo`), offer to make you an SSH key, replace a host key it recorded before, or go on with the node's clock unsynced.
+It may also ask for `$LOGIN`'s password (once for your key, and as `BECOME password:` for `sudo`), offer to make you an SSH key, or to replace a host key it recorded before.
 
 ## 5. Push
 

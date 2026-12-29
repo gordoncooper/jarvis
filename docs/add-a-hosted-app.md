@@ -23,13 +23,13 @@ In the instance repository (`<env>` is the env's name):
    ```
 
    Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky or GPU ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
-3. `jarvis secrets --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one that isn't Ready.
+3. `jarvis secrets mint --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>` and `jarvis validate`, and commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one that isn't Ready.
 
 A new release is a new tag, live when the entry's `version` moves. Render pins the commit the tag names, so a tag moved later shows up as a `jarvis render --check` diff.
 
 ## Size it
 
-An entry's `resources` caps the app's namespace, as ResourceQuota `env-quota`: its pods' summed requests, and their summed limits, a rollout's extra pod included. A backup's mover doesn't count.
+An entry's `resources` caps the app's namespace, as ResourceQuota `env-quota`: its pods' summed CPU requests and summed memory, a rollout's extra pod included. An app may use a node's idle CPU beyond it. A backup's mover doesn't count.
 
 ```yaml
     myapp:
@@ -63,19 +63,19 @@ A chart app's entry may set `values`, merged over the app's own; a `deploy/` app
 
 ## Its credentials
 
-A password or token its pods read is a Secret the env seals into its namespace. Write a mode `0600` manifest outside the repo with `metadata.namespace: app-myapp`, then `jarvis encrypt --env <env> --folder app-myapp --name <name> <manifest>`, delete the manifest, render, commit and push; `jarvis validate` fails one sealed for another namespace. To rotate it, seal it again with `--force`, push, and restart the pods that read it.
+A password or token its pods read is a Secret the env seals into its namespace. Write a mode `0600` manifest outside the repo with `metadata.namespace: app-myapp`, then `jarvis secrets encrypt --env <env> --folder app-myapp --name <name> <manifest>`, delete the manifest, render, commit and push; `jarvis validate` fails one sealed for another namespace. To rotate it, seal it again with `--force`, push, and restart the pods that read it.
 
 ## Its backups
 
-A `backup: true` volume is backed up with the app's own credential while its entry's `backups` is on (the default): `jarvis secrets` mints it, sealed under `secrets/app-myapp/`, and `jarvis validate` fails until it is. A release that adds one waits for it ([operations](operations.md#a-renovate-pr-that-stays-red)). A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-myapp <pvc> backup-credential=registered --overwrite`, with the claim's name for `<pvc>`.
+A `backup: true` volume is backed up with the app's own credential while its entry's `backups` is on (the default): `jarvis secrets mint` makes it, sealed under `secrets/app-myapp/`, and `jarvis validate` fails until it is. A release that adds one waits for it ([operations](operations.md#a-renovate-pr-that-stays-red)). A claim made before its credential was registered: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml annotate pvc -n app-myapp <pvc> backup-credential=registered --overwrite`, with the claim's name for `<pvc>`.
 
-On k3s's `local-path`, a volume lives on the node that made it, so the app stays there. Once that node is deleted from the cluster (`kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>`), [`jarvis restore --node`](backups.md#restore-one-namespace) makes the claim again on another and restores it.
+On k3s's `local-path`, a volume lives on the node that made it, so the app stays there. Once that node is [deleted from the cluster](nodes.md#a-dead-node-that-isnt-coming-back), [`jarvis restore --node`](backups.md#restore-one-namespace) makes the claim again on another and restores it.
 
 ### Replace its backup credential
 
 The new one opens none of the app's old backups.
 
-1. Delete `envs/<env>/secrets/app-myapp/backups-restic-app-myapp.sops.yaml`, run `jarvis secrets --env <env> --new-restic-password`, commit, push, and `jarvis up --env <env>`.
+1. Delete `envs/<env>/secrets/app-myapp/backups-restic-app-myapp.sops.yaml`, run `jarvis secrets mint --env <env> --new-restic-password`, commit, push, and `jarvis up --env <env>`.
 2. Restart the rest-server and touch each backed-up claim, since neither follows the credential alone:
 
    ```bash

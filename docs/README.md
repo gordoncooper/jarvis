@@ -27,8 +27,8 @@
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Sending a change |
 | [ci/README.md](../ci/README.md) | The checks and the suite |
 | [ci/tests/README.md](../ci/tests/README.md) | The bar each test meets |
-| [infra/ansible/README.md](../infra/ansible/README.md) | What `jarvis site`, `node prep` and `node update` run |
-| [releasing.md](releasing.md) | Cutting a release |
+| [infra/ansible/README.md](../infra/ansible/README.md) | What `jarvis node apply`, `node prep` and `node update` run |
+| [releasing.md](releasing.md) | Cutting a release, and what v1.0.0 promises |
 | [AGENTS.md](../AGENTS.md) | Coding agents |
 
 ## Reference

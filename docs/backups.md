@@ -50,7 +50,7 @@ Repeat the last until it prints a time.
 
 ## A backup that fails on a lock
 
-A mover killed as it ran leaves a lock: each later backup fails with `repository is already locked`, saved or not. Once the lock is 30 minutes old, print the password on the controller, and give it to `unlock` as root on the backup node:
+A mover killed as it ran leaves a lock: each later backup fails with `repository is already locked`. Once the lock is 30 minutes old, print the password on the controller, and give it to `unlock` as root on the backup node:
 
 ```bash
 kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml -n <namespace> get secret restic-<pvc> -o jsonpath='{.data.RESTIC_PASSWORD}' | base64 -d
@@ -69,7 +69,7 @@ Done: `jarvis up` exits 0. Delete the replaced datastore, `/var/lib/rancher/k3s/
 
 ## Roll back k3s
 
-Before `jarvis site` moves a server to another k3s release, it takes the snapshot `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`. To go back:
+Before `jarvis node apply` moves a server to another k3s release, it takes the snapshot `pre-<release>-<node>-<time>` in `<backup_path>/etcd-snapshots`. To go back:
 
 1. In the instance repository, revert the move (the core release, or the env's own `k3s_version` and `k3s_sha256`), and push.
 2. As root on every node, stop k3s (`k3s-agent` on an agent) and put the old release's binary at `/usr/local/bin/k3s` (`https://github.com/k3s-io/k3s/releases/download/<k3s_version>/k3s`, `+` as `%2B`, checked against its `sha256sum-amd64.txt`; the env's own `k3s_version`, or the one in the old core's `infra/ansible/group_vars/all.yml`). Then on the server, once: `/usr/local/bin/k3s server --cluster-reset --cluster-reset-restore-path=<backup_path>/etcd-snapshots/<the pre-… file>`.
@@ -79,21 +79,21 @@ What the cluster wrote since is lost; volumes keep their newer data.
 
 ## Repair Flux
 
-A bad commit: revert it and push. A broken FluxInstance: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml apply -f` the pinned core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. An unusable Flux Operator: delete its Deployment and run `jarvis site --env <env> --tags flux-operator`.
+A bad commit: revert it and push. A broken FluxInstance: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml apply -f` the pinned core's `core/flux/flux-instance.yaml` and the env's `flux/sync.yaml`. An unusable Flux Operator: delete its Deployment and run `jarvis node apply --env <env> --tags flux-operator`.
 
 ## Rebuild a dead node
 
-A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secrets/k3s-token.sops.yaml`, which encrypts the datastore and its snapshots. To seal a running cluster's: a mode `0600` Secret manifest with `stringData.server_token` (the passphrase after `::server:` in `/var/lib/rancher/k3s/server/token`, not the full `K10…` form) and `stringData.agent_token`, then `jarvis encrypt --env <env> --name k3s-token <manifest>`.
+A rebuilt server needs the server token `jarvis init` sealed in `envs/<env>/secrets/k3s-token.sops.yaml`, which encrypts the datastore and its snapshots. To seal a running cluster's: a mode `0600` Secret manifest with `stringData.server_token` (the passphrase after `::server:` in `/var/lib/rancher/k3s/server/token`) and `stringData.agent_token`, then `jarvis secrets encrypt --env <env> --name k3s-token <manifest>`.
 
 **Server.**
 
 1. Reinstall the node, mount the surviving data disk ([nodes.md](nodes.md#a-data-disk)), and run `jarvis node prep`. A reinstall erases backups on the OS disk, so with the OS sound, rebuild in place instead: as root, fetch k3s's `install.sh` at the release `k3s --version` prints (`https://raw.githubusercontent.com/k3s-io/k3s/<release>/install.sh`, `+` as `%2B`), run `INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_ENABLE=true INSTALL_K3S_SKIP_START=true INSTALL_K3S_BIN_DIR=/usr/local/bin sh install.sh` for its uninstall script, then `/usr/local/bin/k3s-uninstall.sh`, which leaves `<backup_path>` alone.
-2. `jarvis site --env <env>`: with repositories there and no Flux yet, it makes the rebuild hold.
+2. `jarvis node apply --env <env>`: with repositories there and no Flux yet, it makes the rebuild hold.
 3. Once Flux has reconciled: `jarvis restore --all --env <env>`.
 
-**Data disk lost:** before `jarvis site`, which holds only the repositories already in `<backup_path>/restic`, restore them all from the off-host copy ([its contract](../core/feature/offsite-backup-copy/CONTRACT.md#restore-every-repository-onto-a-new-disk)).
+**Data disk lost:** before `jarvis node apply`, which holds only the repositories already in `<backup_path>/restic`, restore them all from the off-host copy ([its contract](../core/feature/offsite-backup-copy/CONTRACT.md#restore-every-repository-onto-a-new-disk)).
 
-**Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>` first, then `jarvis site --env <env> --limit <control plane>,<host>`. Volumes it held come back empty under the same claims: `jarvis restore --env <env> --namespace <namespace> --as-of <time before the loss>` for each.
+**Agents.** A reinstalled agent with the same hostname is refused by its stored node password: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml delete node <host>` first, then `jarvis node apply --env <env> --limit <control plane>,<host>`. Volumes it held come back empty under the same claims: `jarvis restore --env <env> --namespace <namespace> --as-of <time before the loss>` for each.
 
 Done: `jarvis verify --env <env>` passes.
 
