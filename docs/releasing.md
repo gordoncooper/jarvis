@@ -38,7 +38,7 @@ The next Ubuntu LTS (28.04, due April 2028), and arm64 for nodes and Linux contr
 | An instance repository's layout, and the names of the sealed files core reads | [concepts.md](concepts.md#repositories-and-trust), [secrets.md](secrets.md#the-files) |
 | Commands, subcommands and flags, the exit codes, and the prefixes `PASS`, `FAIL`, `WARN` and `REFUSE` | `jarvis --help`, `jarvis <command> --help` |
 | Two tags of `jarvis node apply --tags`: `feature-hosts` and `flux-operator` | `jarvis node apply --help` |
-| At a core tag: the instance workflow's inputs and secret, the Renovate preset, and the app-check Action's `path` and `exclude` | [`instance.yml`](../.github/workflows/instance.yml), [`instance.json`](../renovate/instance.json), [`action.yml`](../.github/actions/app-check/action.yml) |
+| At a core tag: the instance workflow's inputs, its secret and its job's name, `ci`, the Renovate preset, and the app-check Action's `path` and `exclude` | [`instance.yml`](../.github/workflows/instance.yml), [`instance.json`](../renovate/instance.json), [`action.yml`](../.github/actions/app-check/action.yml) |
 | Each contract's Offers, `GET /cluster` of `cluster-read` among them | [the contracts](README.md#reference) |
 | The agent kit's deny lines, and the module paths they name | [`jarvis/kit/agents/`](../jarvis/kit/agents/) |
 

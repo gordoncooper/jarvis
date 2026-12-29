@@ -41,9 +41,7 @@ serve() {
   [[ -n "${host_key}" ]] || { echo "::error::no ssh host key at ${address}"; exit 1; }
   sed -i "s|^flux_git_repo_url:.*|flux_git_repo_url: ssh://$(id -un)@${address}${repo}|" "${env_dir}/values/cluster-vars.yaml"
   printf 'flux_known_hosts: "%s"\n' "${host_key}" >> "${env_dir}/values/cluster-vars.yaml"
-  # The upgrade job's <checkout> may be v0.14.2, whose secrets command took the key as a flag.
-  (cd "${from}" && { .venv/bin/jarvis --env "${E2E_ENV}" secrets rotate deploy-key \
-    || .venv/bin/jarvis --env "${E2E_ENV}" secrets --rotate deploy-key; } >/dev/null)
+  (cd "${from}" && .venv/bin/jarvis --env "${E2E_ENV}" secrets rotate deploy-key >/dev/null)
   deploy="$(mktemp)"
   (cd "${from}" && SOPS_AGE_KEY_FILE="${RUNNER_TEMP}/age/keys.txt" "$(mise which sops)" -d \
     --extract '["stringData"]["identity"]' "envs/${E2E_ENV}/secrets/flux-deploy-key.sops.yaml") > "${deploy}"

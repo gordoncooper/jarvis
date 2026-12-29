@@ -7,6 +7,18 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Changed
+
+- **An instance's CI is one job with one check, `checks / ci`,** green only when every env passes. It was up to four
+  jobs and one more per env, and a private repository is billed at least a minute for each.
+
+### Upgrading
+
+In an instance repository whose `.github/workflows/ci.yml` calls core's instance workflow, any time from v0.15.0 on:
+
+1. If a ruleset requires `ci`, or any other check whose name starts with `checks /`, require `checks / ci` in its place.
+2. Then delete the `ci` job from `.github/workflows/ci.yml`. Left there it still works, but it's a job of its own.
+
 ## v0.15.0
 
 ### Added
