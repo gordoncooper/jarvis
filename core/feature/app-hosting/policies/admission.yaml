@@ -322,7 +322,7 @@ spec:
     - expression: >-
         variables.containers.all(c,
           [c.?livenessProbe, c.?readinessProbe, c.?startupProbe, c.?lifecycle.?postStart, c.?lifecycle.?preStop].all(p,
-            p.?httpGet.?host.orValue('') == '' && p.?tcpSocket.?host.orValue('') == ''))
+            [p.?httpGet.?host.orValue(''), p.?tcpSocket.?host.orValue('')].all(h, h == null || h == '')))
       message: >-
         an app's probes and lifecycle hooks name no host, granted or not; an app that answers for one hostname
         gets it as a Host header in httpHeaders

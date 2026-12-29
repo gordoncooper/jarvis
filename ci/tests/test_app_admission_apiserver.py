@@ -218,7 +218,7 @@ def api():
             return all(server.request("GET", PATHS[kind].format(namespace="app-wired"))[0] == 200 for kind in ("App", "HTTPRoute"))
 
         eventually(served, "the App and HTTPRoute CRDs to be served")
-        for app in (app_doc(APPS, "wired"), app_doc(APPS, "granted", risky={"privileged": True}),
+        for app in (app_doc(APPS, "wired"), app_doc(APPS, "granted", risky={"privileged": True, "hostNetwork": True}),
                     app_doc(APPS, "annotation-gone", risky={"privileged": True}), app_doc(APPS, "upgraded"), app_doc(APPS, "notes"),
                     app_doc(APPS, "own", network={"web": [{"service": "own", "port": 80, "ownRoute": True}]})):
             server.create(app)
