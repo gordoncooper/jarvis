@@ -213,7 +213,7 @@ def test_raw_stats_includes_exact_counters_and_omits_missing_kubelet_samples() -
                     "podRef": {"namespace": "app-myapp", "name": "myapp-0"},
                     "cpu": {"time": "2026-01-01T00:00:00Z", "usageCoreNanoSeconds": 1_000_000_000, "usageNanoCores": 50_000_000},
                     "memory": {"workingSetBytes": 256 * 1024**2},
-                    "network": {"rxBytes": 100_000, "txBytes": 50_000},
+                    "network": {"time": "2026-01-01T00:00:07Z", "rxBytes": 100_000, "txBytes": 50_000},
                 }
             ],
         }
@@ -253,6 +253,7 @@ def test_raw_stats_includes_exact_counters_and_omits_missing_kubelet_samples() -
             "cpuNanoSeconds": 1_000_000_000,
             "cpuUsageNanoCores": 50_000_000,
             "memWorkingSetBytes": 256 * 1024**2,
+            "netTime": "2026-01-01T00:00:07Z",
             "rxBytes": 100_000,
             "txBytes": 50_000,
         }
@@ -463,17 +464,22 @@ def test_feature_provides_port() -> None:
     assert resolver.address("cluster-read", "http") == "cluster-read.platform-cluster-read.svc.cluster.local:8080"
 
 
-def test_stats_history_keeps_five_minutes_oldest_first() -> None:
+def test_stats_are_read_every_five_seconds_and_history_keeps_fifteen_minutes() -> None:
+    """The history holds a sample for each 15 seconds, oldest first: every one would triple what each new page fetches."""
     srv = _load_server_module()
     node = {"kind": "Node", "metadata": {"name": "node1"}, "status": {"addresses": [{"type": "InternalIP", "address": "192.0.2.1"}]}}
     client = _FakeClient([node], {})
-    state = srv.ClusterState(client)
+    now = [0.0]
+    state = srv.ClusterState(client, clock=lambda: now[0])
     state.poll_cluster()
 
     polled = []
-    for tick in range(1, 22):
+    for tick in range(200):
         client.stats["192.0.2.1"] = {"node": {"cpu": {"usageCoreNanoSeconds": tick * 1_000_000_000}}}
+        now[0] = tick * 5 + (0.3 if tick % 2 else 0.0)  # one poll takes longer than the next
         state.poll_stats()
         polled.append(json.loads(state.stats_pack()[0]))
 
-    assert json.loads(state.stats_history_pack()[0]) == {"intervalSeconds": 15, "samples": polled[-20:]}
+    assert polled[-1]["intervalSeconds"] == 5
+    history = json.loads(state.stats_history_pack()[0])
+    assert history == {"intervalSeconds": 15, "samples": polled[::3][-60:]}

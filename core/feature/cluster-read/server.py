@@ -28,8 +28,10 @@ from typing import Any
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 POLL_INTERVAL_SECONDS = 60
 STALE_AFTER_SECONDS = 900.0
-STATS_INTERVAL_SECONDS = 15
-STATS_HISTORY_SECONDS = 300
+STATS_INTERVAL_SECONDS = 5
+# The history holds fewer samples than are read: each page that opens fetches all of it.
+STATS_HISTORY_SECONDS = 900
+STATS_HISTORY_STEP_SECONDS = 15
 REFRESH_COOLDOWN_SECONDS = 30.0
 KUBELET_PORT = 10250
 
@@ -280,7 +282,8 @@ class ClusterState:
 
         self._cluster_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._stats_pack: tuple[bytes, bytes, str] = (b"", b"", "")
-        self._stats_history: deque[dict[str, Any]] = deque(maxlen=STATS_HISTORY_SECONDS // self.stats_interval)
+        self._stats_history: deque[dict[str, Any]] = deque(maxlen=STATS_HISTORY_SECONDS // STATS_HISTORY_STEP_SECONDS)
+        self._history_mono: float | None = None
         self._stats_history_pack: tuple[bytes, bytes, str] = (b"", b"", "")
         self._fetched_at = ""
         self._last_attempt_mono: float | None = None
@@ -416,6 +419,9 @@ class ClusterState:
                     _set_int(pod_entry, "cpuNanoSeconds", pcpu, "usageCoreNanoSeconds")
                     _set_int(pod_entry, "cpuUsageNanoCores", pcpu, "usageNanoCores")
                     _set_int(pod_entry, "memWorkingSetBytes", pmem, "workingSetBytes")
+                    # Taken at another moment than the pod's CPU, so a rate needs its own time.
+                    if pnet.get("time") is not None:
+                        pod_entry["netTime"] = pnet["time"]
                     _set_int(pod_entry, "rxBytes", pnet, "rxBytes")
                     _set_int(pod_entry, "txBytes", pnet, "txBytes")
                     pods_out[f"{pns}/{pname}"] = pod_entry
@@ -429,12 +435,15 @@ class ClusterState:
         }
         packed = _pack(sample)
         with self._lock:
-            self._stats_history.append(sample)
-            history_samples = list(self._stats_history)
             self._stats_pack = packed
-        history_packed = _pack({"intervalSeconds": self.stats_interval, "samples": history_samples})
-        with self._lock:
-            self._stats_history_pack = history_packed
+        now_mono = self._clock()
+        # Half a read early still counts: polls take unequal time.
+        if self._history_mono is None or now_mono - self._history_mono >= STATS_HISTORY_STEP_SECONDS - self.stats_interval / 2:
+            self._history_mono = now_mono
+            self._stats_history.append(sample)
+            history_packed = _pack({"intervalSeconds": STATS_HISTORY_STEP_SECONDS, "samples": list(self._stats_history)})
+            with self._lock:
+                self._stats_history_pack = history_packed
         return sample
 
     def cluster_pack(self) -> tuple[bytes, bytes, str]:
@@ -557,11 +566,13 @@ def main() -> None:
     def _stats_loop() -> None:
         first_cluster.wait()
         while not stop.is_set():
+            began = time.monotonic()
             try:
                 state.poll_stats()
             except Exception as exc:
                 print(f"warn: stats poll failed: {exc}", file=sys.stderr, flush=True)
-            stop.wait(state.stats_interval)
+            # A node that is down holds up a read by seconds: the wait makes up for it, so the others' numbers stay as fresh.
+            stop.wait(max(1.0, state.stats_interval - (time.monotonic() - began)))
 
     threading.Thread(target=_cluster_loop, daemon=True, name="cluster-poll").start()
     threading.Thread(target=_stats_loop, daemon=True, name="stats-poll").start()
