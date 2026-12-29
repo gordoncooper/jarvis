@@ -16,20 +16,21 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ### Changed
 
-- **The app file is `hosting.jarvis.io/v1`** (`v1alpha1` works until v1.0.0). Probes and lifecycle hooks naming a `host`
-  are refused; a `Host` header in `httpHeaders` still works.
-- **App CPU shares by requests:** containers without a CPU limit get none (was `100m`), and an app's CPU cap counts
-  requests. Explicit container limits still hold.
-- **`cluster-read`** lists `v1` Apps, polls kubelets every 5 seconds (was 15, skipping nodes over 4 s), holds 15 minutes
-  of `/stats/history`, and adds `netTime` per pod.
+- **The app file is `hosting.jarvis.io/v1`** (`v1alpha1` works until v1.0.0). Move an app to `v1` only once every env
+  that runs it is on this release. Probes and lifecycle hooks naming a `host` are refused; a `Host` header in
+  `httpHeaders` still works.
+- **An app's CPU is shared by its requests:** a container without a CPU limit gets none (was `100m`), and an app's CPU
+  cap counts requests. A limit a container sets still holds.
+- **`cluster-read`** lists `v1` Apps, polls kubelets every 5 seconds (was 15) and leaves out the counters of a node that
+  takes over 4, holds 15 minutes of `/stats/history`, and adds `netTime` per pod.
 - **Env config and time:** `values/cluster-vars.yaml` requires only seven keys; `k3s_kubelet_eviction_hard` leaves
-  `memory.available` to `node_memory_reserve_percent`; core drops `chrony.conf` and time-zone management, running
-  schedules in UTC and warning on unsynced clocks.
+  `memory.available` to `node_memory_reserve_percent` (dropping an env's old line restarts k3s once); core drops
+  `chrony.conf` and time-zone management, running schedules in UTC and warning on unsynced clocks.
 - **CLI and contracts:** commands are regrouped (see **Upgrading**); `node apply`/`update`/`up` exit with jarvis's codes
-  (1 failed host, 4 unreachable; `drill` exits 1 on signals); `node prep` no longer edits the env or asks about
-  hostname/SSH/clock; `validate` allows user `.sops.yaml` rules and `ansible_*` host vars (warns on unused sealed files);
-  and each contract's Offers now promises only v1.0.0 guarantees (other behaviours moved to Limits in the
-  [contracts](docs/README.md#reference), and off-host copy restore uses a single `restic restore`).
+  (1 failed host, 4 unreachable; `drill` exits 1 when a signal other than Ctrl-C stops it); `node prep` no longer edits
+  the env or asks about hostname/SSH/clock; `validate` allows user `.sops.yaml` rules and `ansible_*` host vars (warns
+  on unused sealed files); and each contract's Offers now promises only v1.0.0 guarantees (other behaviours moved to
+  Limits in the [contracts](docs/README.md#reference), and off-host copy restore uses a single `restic restore`).
 
 ### Removed
 
