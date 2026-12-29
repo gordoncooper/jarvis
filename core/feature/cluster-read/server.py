@@ -243,7 +243,8 @@ class KubeClient:
                 items.append(clean)
         return items
 
-    def fetch_node_stats(self, ip: str, timeout: float = 5.0) -> dict[str, Any] | None:
+    # The stats loop waits at least a second more, so a node that never answers still fits in one interval.
+    def fetch_node_stats(self, ip: str, timeout: float = 4.0) -> dict[str, Any] | None:
         if not ip:
             return None
         host_fmt = f"[{ip}]" if ":" in ip else ip
@@ -261,17 +262,11 @@ class ClusterState:
         self,
         client: KubeClient,
         *,
-        poll_interval: int = POLL_INTERVAL_SECONDS,
-        stats_interval: int = STATS_INTERVAL_SECONDS,
         refresh_cooldown: float = REFRESH_COOLDOWN_SECONDS,
-        stale_after: float = STALE_AFTER_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.client = client
-        self.poll_interval = max(30, poll_interval)
-        self.stats_interval = max(5, stats_interval)
         self.refresh_cooldown = max(0.0, refresh_cooldown)
-        self.stale_after = stale_after
         self._clock = clock
 
         self._lock = threading.Lock()
@@ -344,7 +339,7 @@ class ClusterState:
             self._last_attempt_mono = now_mono
             items = self.client.fetch_cluster_items()
             fetched_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            packed = _pack({"fetchedAt": fetched_at, "ttlSeconds": self.poll_interval, "items": items})
+            packed = _pack({"fetchedAt": fetched_at, "ttlSeconds": POLL_INTERVAL_SECONDS, "items": items})
             with self._lock:
                 self._items_count = len(items)
                 self._cluster_pack = packed
@@ -429,7 +424,7 @@ class ClusterState:
 
         sample: dict[str, Any] = {
             "t": int(time.time()),
-            "intervalSeconds": self.stats_interval,
+            "intervalSeconds": STATS_INTERVAL_SECONDS,
             "nodes": nodes_out,
             "pods": pods_out,
         }
@@ -438,7 +433,7 @@ class ClusterState:
             self._stats_pack = packed
         now_mono = self._clock()
         # Half a read early still counts: polls take unequal time.
-        if self._history_mono is None or now_mono - self._history_mono >= STATS_HISTORY_STEP_SECONDS - self.stats_interval / 2:
+        if self._history_mono is None or now_mono - self._history_mono >= STATS_HISTORY_STEP_SECONDS - STATS_INTERVAL_SECONDS / 2:
             self._history_mono = now_mono
             self._stats_history.append(sample)
             history_packed = _pack({"intervalSeconds": STATS_HISTORY_STEP_SECONDS, "samples": list(self._stats_history)})
@@ -462,7 +457,7 @@ class ClusterState:
         with self._lock:
             ready = (
                 self._last_success_mono is not None
-                and (self._clock() - self._last_success_mono) <= self.stale_after
+                and (self._clock() - self._last_success_mono) <= STALE_AFTER_SECONDS
             )
             return ready, {
                 "ready": ready,
@@ -561,7 +556,7 @@ def main() -> None:
                 first_cluster.set()
             except Exception as exc:
                 print(f"warn: cluster poll failed: {exc}", file=sys.stderr, flush=True)
-            stop.wait(state.poll_interval)
+            stop.wait(POLL_INTERVAL_SECONDS)
 
     def _stats_loop() -> None:
         first_cluster.wait()
@@ -571,13 +566,13 @@ def main() -> None:
                 state.poll_stats()
             except Exception as exc:
                 print(f"warn: stats poll failed: {exc}", file=sys.stderr, flush=True)
-            # A node that is down holds up a read by seconds: the wait makes up for it, so the others' numbers stay as fresh.
-            stop.wait(max(1.0, state.stats_interval - (time.monotonic() - began)))
+            # A node that is down holds up a read by seconds: the wait makes up for it, so the next read isn't late.
+            stop.wait(max(1.0, STATS_INTERVAL_SECONDS - (time.monotonic() - began)))
 
     threading.Thread(target=_cluster_loop, daemon=True, name="cluster-poll").start()
     threading.Thread(target=_stats_loop, daemon=True, name="stats-poll").start()
 
-    print(f"cluster-read listening on :{port} (poll={state.poll_interval}s, stats={state.stats_interval}s)", flush=True)
+    print(f"cluster-read listening on :{port} (poll={POLL_INTERVAL_SECONDS}s, stats={STATS_INTERVAL_SECONDS}s)", flush=True)
     server.serve_forever()
 
 

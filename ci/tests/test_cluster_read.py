@@ -327,7 +327,7 @@ def test_http_endpoints_refresh_past_cooldown_and_failed_poll_keeps_snapshot() -
         assert client.cluster_calls == 3
         assert preserved == refreshed
 
-        # Once stale past stale_after without a successful poll, /healthz fails readiness (503)
+        # Once 15 minutes pass without a successful poll, /healthz fails readiness (503)
         now[0] += 950.0
         with pytest.raises(urllib.error.HTTPError) as exc:
             urllib.request.urlopen(f"{base}/healthz")
