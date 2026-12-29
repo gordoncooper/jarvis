@@ -725,6 +725,13 @@ patches:
     patch: |
       - {{op: add, path: /spec/template/spec/containers/0/args, value: [-c, "{}set -e\\nserve\\n"]}}
 """
+# As a chart leaves an unset value; the API server drops it.
+_EMPTY_HOST = """resources: [web.yaml]
+patches:
+  - target: {kind: Deployment}
+    patch: |
+      - {op: add, path: /spec/template/spec/containers/0/readinessProbe, value: {httpGet: {path: /, port: 8080, host: ""}}}
+"""
 _REFUSES = "app-file: app-web-demo/Deployment/{}: grant: host network and host ports need the app file's risky.hostNetwork"
 _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotations: {{{}}}\ndata: {{run: 'echo ${{HOME_DIR}}'}}\n"
 
@@ -748,6 +755,7 @@ _SCRIPT = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: script\n  annotat
         pytest.param({"web.yaml": "# nothing yet\n"}, "builds no object; a link isn't read", id="no-object"),
         pytest.param({"kustomization.yaml": _ARGS.format("\\n")}, None, id="text-that-starts-with-an-empty-line"),
         pytest.param({"kustomization.yaml": _ARGS.format("  ")}, None, id="text-that-starts-with-a-space"),
+        pytest.param({"kustomization.yaml": _EMPTY_HOST}, None, id="probe-with-an-empty-host"),
     ],
 )  # fmt: skip
 def test_app_check_reads_deploy_as_flux_applies_it(tmp_path: Path, files: dict[str, str | None], problem: str | None) -> None:

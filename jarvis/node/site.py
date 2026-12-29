@@ -26,8 +26,8 @@ from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, validate_one_env
 from jarvis.secrets import age
 
-# Ansible's exit codes (ansible.errors.ExitCode) as jarvis's; any other is a failed run, 1. Its 4 is a host out of reach or a
-# playbook it can't read, its 5 a setting it can't: jarvis writes its command line, so that's an ANSIBLE_* variable's.
+# Ansible's exit codes (ansible.errors.ExitCode) that mean one of jarvis's; any other is a failed run, 1. Its 4 is a host out
+# of reach, or a playbook it can't read; its 5 a bad setting, an ANSIBLE_* variable's, as jarvis writes its command line.
 _EXITS = {0: 0, 4: 4, 5: 4, 99: 130}
 
 
