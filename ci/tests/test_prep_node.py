@@ -17,7 +17,8 @@ from ansible_role_proof import fake_tool
 from conftest import require_cli
 
 from jarvis.env import runtime
-from support import REPO_ROOT, RUN_MODULE, sample_root
+from jarvis.env.runtime import EnvError, Misused, Refused, WrongEnvironment
+from support import REPO_ROOT, sample_root
 
 
 def _load() -> ModuleType:
@@ -64,24 +65,23 @@ def _host_state() -> tuple:
 
 
 @pytest.mark.parametrize(
-    ("host", "message"),
+    ("host", "error", "message"),
     [
-        ("prep-node-does-not-resolve.invalid", "does not resolve on this machine\nNothing was changed."),
-        ("localhost", "not a host in the inventory"),
+        pytest.param("prep-node-does-not-resolve.invalid", WrongEnvironment, "prep-node-does-not-resolve.invalid does not resolve on this"
+                     " machine, which reaches the node by that name. Nothing was changed.", id="does-not-resolve"),
+        pytest.param("localhost", Misused, "localhost is not a host in the inventory. Add it with node_roles first.", id="not-in-inventory"),
     ],
-    ids=["does-not-resolve", "not-in-inventory"],
 )
-def test_a_host_that_does_not_resolve_or_is_not_listed_exits_before_any_change(host: str, message: str) -> None:
+def test_a_host_that_does_not_resolve_or_is_not_listed_exits_before_any_change(monkeypatch: pytest.MonkeyPatch, host: str,
+                                                                               error: type[EnvError], message: str) -> None:
+    """prep changes something for a host it can't reach or the env doesn't list, or exits for one as for the other."""
+    monkeypatch.setenv("INSTANCE", str(sample_root()))
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(sample_root() / ".age" / "keys.txt"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
     before = _host_state()
-    result = subprocess.run(
-        [*RUN_MODULE, "jarvis.node.prep", "--env", "env-00", host, "--login-user", "tester"],
-        cwd=REPO_ROOT,
-        env={**os.environ, "INSTANCE": str(sample_root()), "SOPS_AGE_KEY_FILE": str(sample_root() / ".age" / "keys.txt")},
-        input="\n", capture_output=True, text=True, timeout=30, check=False,
-    )  # fmt: skip
-    assert result.returncode != 0
-    assert all(line in result.stderr for line in message.splitlines())
-    assert _host_state() == before
+    with pytest.raises(error) as raised:
+        _load().run(["--env", "env-00", host, "--login-user", "tester"])
+    assert (str(raised.value), _host_state()) == (message, before)
 
 
 def _host_keys(tmp_path: Path, count: int) -> list[str]:
@@ -120,7 +120,7 @@ def test_host_key_is_asked_only_when_new_or_no_longer_offered(tmp_path: Path, mo
     asked: list[str] = []
     monkeypatch.setattr(module, "confirm", lambda question, **_: asked.append(question) or answer)
     if refusal:
-        with pytest.raises(module.PrepError, match=refusal):
+        with pytest.raises(Refused, match=refusal):
             module.ensure_host_key("node.example")
     else:
         module.ensure_host_key("node.example")
@@ -157,8 +157,9 @@ def test_the_proof_wants_the_control_planes_name_on_an_agent_alone(node: Path, c
     if passes:
         module.proof("ops", "wk-1.example", server)
     else:
-        with pytest.raises(module.PrepError, match="proof failed"):
+        with pytest.raises(EnvError, match="proof failed") as raised:
             module.proof("ops", "wk-1.example", server)
+        assert type(raised.value) is EnvError
     named = [line for line in capsys.readouterr().out.splitlines() if "cp-1.example" in line]
     assert named == ([] if server is None else [f"{'PASS' if passes else 'FAIL'}  cp-1.example resolves on the node, and not to itself"])
 
@@ -180,7 +181,7 @@ def test_a_question_asked_with_no_terminal_is_named(monkeypatch: pytest.MonkeyPa
     """prep run with no terminal stops without saying what it wanted to ask."""
     module = _load()
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    with pytest.raises(module.PrepError) as raised:
+    with pytest.raises(Misused) as raised:
         module.confirm("Add this host key to known_hosts?")
     assert str(raised.value) == "needs a terminal to ask: Add this host key to known_hosts? [y/N]"
 
@@ -241,7 +242,7 @@ def test_a_key_that_is_not_a_recipient_is_refused_and_changes_nothing(
     module = _load()
     repo, _key, _public = _keyed_env(tmp_path, monkeypatch, recipients="age1" + "q" * 58)
     before = {path: path.read_bytes() for path in repo.rglob("*") if path.is_file()}
-    with pytest.raises(module.PrepError, match="docs/secrets.md"):
+    with pytest.raises(WrongEnvironment, match="docs/secrets.md"):
         module.check_age_key(repo, "env-test")
     assert {path: path.read_bytes() for path in repo.rglob("*") if path.is_file()} == before
 
@@ -250,7 +251,7 @@ def test_a_missing_key_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     module = _load()
     repo, key, _public = _keyed_env(tmp_path, monkeypatch, recipients="{public}")
     key.unlink()
-    with pytest.raises(module.PrepError, match="is missing; copy it here"):
+    with pytest.raises(WrongEnvironment, match="is missing; copy it here"):
         module.check_age_key(repo, "env-test")
 
 
@@ -260,12 +261,12 @@ def test_env_schema_checks_only_the_env_it_prepares(tmp_path: Path) -> None:
     shutil.copytree(sample_root(), tmp_path, dirs_exist_ok=True)
     shutil.copytree(tmp_path / "envs" / "env-00", tmp_path / "envs" / "other")
     module.run_env_schema(tmp_path, "env-00")
-    with pytest.raises(module.PrepError, match="jarvis_env must match the env directory name"):
+    with pytest.raises(Refused, match="jarvis_env must match the env directory name"):
         module.run_env_schema(tmp_path, "other")
 
 
 def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:
-    """A seeded invalid copy of env-00 fails as PrepError, not a traceback."""
+    """A seeded invalid copy of env-00 is refused, not a traceback."""
     module = _load()
     dest = tmp_path / "envs" / "env-00"
     shutil.copytree(sample_root() / "envs" / "env-00", dest)
@@ -274,7 +275,7 @@ def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:
     seeded = original + "pod_cidr: not-a-range\n"
     cluster.write_text(seeded, encoding="utf-8")
 
-    with pytest.raises(module.PrepError) as excinfo:
+    with pytest.raises(Refused) as excinfo:
         module.run_env_schema(tmp_path, "env-00")
     message = str(excinfo.value)
     assert "pod_cidr" in message
@@ -282,15 +283,15 @@ def test_env_schema_rejects_a_seeded_bad_copy(tmp_path: Path) -> None:
     assert "FileNotFoundError" not in message
 
 
-def test_env_schema_oserror_is_prep_error(tmp_path: Path) -> None:
-    """An unreadable values file is a PrepError message, not a traceback."""
+def test_env_schema_oserror_is_one_line(tmp_path: Path) -> None:
+    """An unreadable values file is a message, not a traceback."""
     if os.geteuid() == 0:
         pytest.skip("root bypasses file mode 000")
     module = _load()
     shutil.copytree(sample_root() / "envs" / "env-00", tmp_path / "envs" / "env-00")
     values = tmp_path / "envs" / "env-00" / "values" / "cluster-vars.yaml"
     values.chmod(0)
-    with pytest.raises(module.PrepError) as excinfo:
+    with pytest.raises(EnvError) as excinfo:
         module.run_env_schema(tmp_path, "env-00")
     message = str(excinfo.value)
     assert "env schema check failed" in message
@@ -344,7 +345,7 @@ def test_schema_error_makes_zero_host_calls(
     host_calls = _block_host_calls(module, monkeypatch)
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
 
-    with pytest.raises(module.PrepError) as excinfo:
+    with pytest.raises(Refused) as excinfo:
         module.run(["--env", "env-00", "cp-1", "--login-user", "ubuntu"])
     assert "dns_suffix" in str(excinfo.value)
     assert host_calls == []
@@ -424,9 +425,31 @@ def test_run_refuses_a_different_ansible_user_before_any_host_call(
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
 
-    with pytest.raises(module.PrepError) as raised:
+    with pytest.raises(Refused) as raised:
         module.run(["--env", "env-new", "wk-1", "--login-user", "other"])
     assert (str(raised.value), host_calls) == (refusal, [])
+
+
+@pytest.mark.parametrize(
+    ("tool", "exits", "error"),
+    [
+        pytest.param("ssh-keyscan", 1, WrongEnvironment, id="no-host-key"),
+        pytest.param("ssh-copy-id", 1, WrongEnvironment, id="login-refused"),
+        pytest.param("ansible-playbook", 4, WrongEnvironment, id="play-cannot-reach-it"),
+        pytest.param("ansible-playbook", 2, EnvError, id="play-fails"),
+    ],
+)
+def test_a_node_out_of_reach_is_no_failed_step(node: Path, monkeypatch: pytest.MonkeyPatch, tool: str, exits: int, error: type[EnvError]) -> None:
+    """prep exits for a node it can't reach or log in to as for a step that failed there, or the other way round."""
+    module = _load()
+    fake_tool(node, tool, f"#!/bin/sh\nexit {exits}\n")
+    monkeypatch.setenv("PATH", f"{node}{os.pathsep}{os.environ['PATH']}")
+    step = {"ssh-keyscan": lambda: module.scan_host_keys("node1"),
+            "ssh-copy-id": lambda: module.copy_login_key("login", "node1", Path("id.pub")),
+            "ansible-playbook": lambda: module.run_prep_play("login", "node1", user="ops", pubkey="ssh-test key")}[tool]
+    with pytest.raises(EnvError) as raised:
+        step()
+    assert type(raised.value) is error
 
 
 def test_missing_age_keygen_exits_before_host_calls(
@@ -444,6 +467,6 @@ def test_missing_age_keygen_exits_before_host_calls(
     host_calls = _block_host_calls(module, monkeypatch)
     monkeypatch.setattr(module.shutil, "which", which)
 
-    with pytest.raises(module.PrepError, match="age-keygen"):
+    with pytest.raises(WrongEnvironment, match="age-keygen"):
         module.run(["--env", "env-00", "cp-1", "--login-user", "ubuntu"])
     assert host_calls == []

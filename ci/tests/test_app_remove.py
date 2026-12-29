@@ -197,7 +197,7 @@ def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
         pytest.param(Cluster(sources=[]), "lab", 3, f"REFUSE app remove: no fresh backup: app-notes/data: no ReplicationSource."
                      f" {_KEEP} to remove it without one\n", id="refused"),
         pytest.param(Cluster(), "lab", 0, "".join(f"{line}\n" for line in _SAID), id="removed"),
-        pytest.param(Cluster(), "other", 1, "FAIL app remove: refusing cluster whose environment marker is not ENV=lab\n",
+        pytest.param(Cluster(), "other", 3, "REFUSE app remove: refusing cluster whose environment marker is not ENV=lab\n",
                      id="wrong-cluster"),
         pytest.param(Cluster(pvcs=["data"]), "lab", 1, "FAIL app remove: list app-notes PVCs: invalid items\n", id="unreadable-volumes"),
     ],

@@ -16,6 +16,7 @@ from jarvis.cli import core as cli_core
 from jarvis.cli import init
 from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
+from jarvis.env.runtime import Misused, Refused
 from jarvis.schema import values as _values
 from jarvis.secrets import age
 from support import REPO_ROOT, checks_without_charts, git, marker_sops, no_match
@@ -221,7 +222,7 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
 def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch, capsys, setup, message: str
 ) -> None:
-    """env add makes a key, prints one or writes a file before refusing a taken name, another env's key or a value the schema refuses."""
+    """env add makes a key, prints one or writes a file before refusing a taken name, another env's key or a value the schema refuses, or exits for a taken name as for a value."""
     code, dest = _init(tmp_path)
     assert code == 0
     home = controller / ".config" / "sops" / "age" / "keys.txt"
@@ -231,7 +232,7 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     before = _files(dest, controller)
     capsys.readouterr()
     # A row's flags come after the shared ones, so its --domain wins (argparse keeps the last).
-    with pytest.raises(scaffold.ScaffoldError) as raised:
+    with pytest.raises(Refused if name_and_flags == ["home"] else Misused) as raised:
         init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
     assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
                                                lan=no_match("lan", _DNS_SUFFIX))  # fmt: skip
@@ -251,7 +252,7 @@ def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Pat
     capsys.readouterr()
     # A new command starts without it: init set it in this process.
     os.environ.pop("INSTANCE")
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Refused) as refused:
         _lab(dest)
     assert str(refused.value).endswith(", or run this again with --new-restic-password: the new password opens no existing repository")
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
@@ -356,7 +357,7 @@ def test_examples_that_do_not_render_stop_init_and_env_add_before_any_change(tmp
     git(empty, "init", "-q")
     monkeypatch.setenv("APPS_REPO", str(empty))
     for run in (lambda: _lab(dest, "--with-examples"), lambda: _init(tmp_path / "second", "--with-examples")):
-        with pytest.raises(SystemExit) as stopped:
+        with pytest.raises(Refused) as stopped:
             run()
         assert "no tag hello-web/" in str(stopped.value)
     assert (_files(dest, controller), (tmp_path / "second").exists(), capsys.readouterr().out) == (before, False, "")

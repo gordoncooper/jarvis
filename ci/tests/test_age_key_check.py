@@ -97,7 +97,7 @@ def test_key_check_fails_before_sops(
 )  # fmt: skip
 def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
                                               sops_script: str | None, cause: str) -> None:
-    """A missing or broken sops goes unnamed in the FAIL line."""
+    """A missing or broken sops goes unnamed in the FAIL line, or exits as if the key had failed the check."""
     monkeypatch.setenv("INSTANCE", str(tmp_path))
     (tmp_path / "envs" / "env-test" / "secrets").mkdir(parents=True)
     (tmp_path / "envs" / "env-test" / "secrets" / "app.sops.yaml").write_text("fake-ciphertext\n", encoding="utf-8")
@@ -110,7 +110,7 @@ def test_key_check_names_a_sops_it_cannot_run(tmp_path: Path, monkeypatch: pytes
         (bin_dir / "sops").chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
 
-    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == 1
+    assert age_key_check.main(["--env", "env-test", "--key-file", str(key)]) == 4
 
     assert capfd.readouterr() == (f"FAIL {cause}\n", "")
 

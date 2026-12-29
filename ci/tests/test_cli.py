@@ -19,13 +19,17 @@ import pytest
 import sample
 import yaml
 
+from jarvis.backups import drill, restore
+from jarvis.checks import flux_build
 from jarvis.cli import core as cli_core
 from jarvis.cli import doctor, up
 from jarvis.cli import main as cli
-from jarvis.env import scaffold, validate
+from jarvis.env import runtime, scaffold, validate
 from jarvis.env.pin import pin_problem
-from jarvis.features.app_hosting import checkout
+from jarvis.features.app_hosting import checkout, remove
 from jarvis.node import site
+from jarvis.secrets import age_key_check, encrypt, mint, recipients
+from jarvis.verify import run as verify
 from support import REPO_ROOT, copy_sample, git, render_switches, sample_root, serve_as
 
 
@@ -427,8 +431,7 @@ def test_a_core_whose_tools_do_not_install_keeps_the_tools_reason(tmp_path: Path
 
 
 def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """A command that needs a CLI the controller lacks names it, then stops."""
-    from jarvis.env import runtime
+    """A command that needs a CLI the controller lacks doesn't name it, or exits as if a check had failed."""
     from jarvis.verify import platform
 
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
@@ -437,7 +440,29 @@ def test_a_missing_tool_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     with pytest.raises(SystemExit) as stopped_too:
         platform._run(["curl", "--version"])
     assert (stopped.value.code, stopped_too.value.code, capsys.readouterr().out) == (
-        1, 1, "kubectl is not on PATH (run jarvis doctor)\ncurl is not on PATH (run jarvis doctor)\n")
+        4, 4, "kubectl is not on PATH (run jarvis doctor)\ncurl is not on PATH (run jarvis doctor)\n")
+
+
+@pytest.mark.parametrize(
+    ("tool", "needs"),
+    [
+        pytest.param("gitleaks", lambda root: validate.CHECKS["secret-scan"](root), id="validate"),
+        pytest.param("flux", lambda root: flux_build.build(root, {}, {}), id="validate-app-check-and-up"),
+        pytest.param("sops", lambda root: encrypt.seal("env-00", "myapp-token", "kind: Secret\n"), id="secrets-encrypt"),
+        pytest.param("sops", lambda root: mint.bootstrap("env-00"), id="secrets-mint"),
+        pytest.param("sops", lambda root: recipients.unopened(root, "env-00", root / ".age" / "keys.txt"), id="secrets-rotate"),
+        pytest.param("sops", lambda root: age_key_check.check("env-00", root / ".age" / "keys.txt"), id="secrets-check-key"),
+    ],
+)
+def test_a_tool_a_command_lacks_is_the_environments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, needs) -> None:
+    """A command that lacks a tool goes on, or reports it as a failed check, a refusal or a bad option."""
+    root = copy_sample(tmp_path / "instance")
+    monkeypatch.setenv("INSTANCE", str(root))
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(root / ".age" / "keys.txt"))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    with pytest.raises(runtime.WrongEnvironment) as stopped:
+        needs(root)
+    assert str(stopped.value) == f"{tool} is not on PATH (run jarvis doctor)"
 
 
 def test_a_printed_kubectl_command_runs_where_only_jarvis_finds_kubectl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -462,6 +487,58 @@ def test_ctrl_c_stops_a_command_with_one_line(monkeypatch: pytest.MonkeyPatch, c
 
     monkeypatch.setattr(cli, "_main", interrupted)
     assert (cli.main(["node", "prep", "node1"]), capsys.readouterr()) == (130, ("", "\njarvis: stopped with Ctrl-C\n"))
+
+
+@pytest.mark.parametrize("argv", [pytest.param(["render"], id="in-an-instance"), pytest.param(["app", "check", "myapp"], id="app-check-outside-one")])
+@pytest.mark.parametrize(
+    ("stop", "code", "line"),
+    [
+        pytest.param(runtime.EnvError("no luck"), 1, "FAIL {command}: no luck", id="a-failed-step"),
+        pytest.param(runtime.Misused("no luck"), 2, "FAIL {command}: no luck", id="misused"),
+        pytest.param(runtime.Refused("no luck"), 3, "REFUSE {command}: no luck", id="refused"),
+        pytest.param(runtime.WrongEnvironment("no luck"), 4, "FAIL {command}: no luck", id="the-environment"),
+        pytest.param(FileNotFoundError(2, "No such file or directory", "age-keygen"), 4, "FAIL jarvis: age-keygen is not on PATH (run jarvis doctor)",
+                     id="a-program-it-runs-by-name"),
+    ],
+)
+def test_a_command_exits_with_the_code_of_what_stopped_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, argv: list[str],
+                                                          stop: Exception, code: int, line: str) -> None:
+    """A command that stops itself prints a traceback, or exits with a code or starts its line with a word that means something else."""
+
+    def run(instance: Path, env: str, args: list[str]) -> int:
+        raise stop
+
+    command = " ".join(argv[:2])
+    monkeypatch.setitem(cli.COMMANDS, command, cli.Command("jarvis.render.env", run))
+    monkeypatch.setenv(cli_core.UNPINNED_VAR, "1")
+    monkeypatch.chdir(tmp_path if command == "app check" else _env(_repo(tmp_path), "home", "refs/tags/v1.0.0"))
+    assert cli.main(argv) == code
+    assert capsys.readouterr().err.splitlines()[-1] == line.format(command=command)
+
+
+def test_a_file_that_is_missing_is_no_missing_program(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A bug that reads a file that isn't there is told as a program to install."""
+    monkeypatch.setattr(cli, "_main", lambda _argv: (tmp_path / "gone").read_text())
+    with pytest.raises(FileNotFoundError):
+        cli.main(["validate"])
+
+
+@pytest.mark.parametrize(
+    ("module", "argv", "line"),
+    [
+        pytest.param(verify, [], "FAIL kubeconfig does not exist: {}", id="verify"),
+        pytest.param(drill, [], "FAIL kubeconfig does not exist: {}", id="drill"),
+        pytest.param(restore, ["--namespace", "demo"], "FAIL kubeconfig does not exist: {}", id="restore"),
+        pytest.param(remove, ["myapp"], "FAIL app remove: kubeconfig does not exist: {}", id="app-remove"),
+    ],
+)
+def test_a_missing_kubeconfig_is_the_environments_before_any_kubectl_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, module,
+                                                                          argv: list[str], line: str) -> None:
+    """With no ~/.kube/jarvis-<env>.yaml, a command that needs the cluster calls kubectl, or exits as if a check had failed."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: pytest.fail("ran a program"))
+    assert module.main(["--env", "env-00", *argv]) == 4
+    assert capsys.readouterr().out == line.format(tmp_path / ".kube" / "jarvis-env-00.yaml") + "\n"
 
 
 def test_a_failed_sops_run_is_one_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -938,7 +1015,20 @@ def test_up_stops_when_kubectl_fails_three_times_in_a_row(monkeypatch: pytest.Mo
     refused = subprocess.CompletedProcess([], 1, "", "The connection to the server cp-1:6443 was refused\n")
     between = [refused] if in_a_row else [_listing(("flux-system", True, 2, "f" * 40))]
     code = _wait(monkeypatch, {"flux-system": True}, refused, *between, refused, refused, _listing(("flux-system", True, 2, _SHA)))
-    assert (code, capsys.readouterr().out) == (int(in_a_row), out)
+    assert (code, capsys.readouterr().out) == (4 if in_a_row else 0, out)
+
+
+@pytest.mark.parametrize(
+    ("tip", "code"),
+    [
+        pytest.param(("", {}, "cannot read refs/heads/main from ssh://git@forge/me/lab: timed out"), 4, id="no-access"),
+        pytest.param((_SHA, {}, "flux build flux-system failed: no such file"), 1, id="the-tree-does-not-build"),
+    ],
+)
+def test_up_tells_a_repository_it_cannot_read_from_a_tree_that_does_not_build(monkeypatch: pytest.MonkeyPatch, capsys, tip: tuple, code: int) -> None:
+    """up exits for a repository out of reach as for a commit that doesn't build, or the other way round."""
+    monkeypatch.setattr(up, "_target", lambda instance, env: tip)
+    assert (up.wait_for_flux(Path(), "home"), capsys.readouterr().out) == (code, f"FAIL up: {tip[2]}\n")
 
 
 def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -955,7 +1045,7 @@ def test_up_waits_on_the_env_tree_flux_reads_not_this_checkouts(tmp_path: Path, 
     monkeypatch.setattr(up, "kubectl", _polls(_REFUSED, _REFUSED, _REFUSED))
     monkeypatch.setattr(up, "_sleep", lambda seconds: None)
     monkeypatch.setenv("HOME", "/home/op")
-    assert up.wait_for_flux(clone, "env-00") == 1
+    assert up.wait_for_flux(clone, "env-00") == 4
     assert capsys.readouterr().out == ("FAIL up: kubectl with /home/op/.kube/jarvis-env-00.yaml cannot read Flux's objects at"
                                        " https://cp-1:6443, 3 times in a row: The connection to the server cp-1:6443 was refused\n")
 
@@ -1106,7 +1196,7 @@ def test_app_check_in_an_instance_runs_at_the_envs_pin(tmp_path: Path, monkeypat
 
 
 def test_app_check_says_which_core_ran_and_judges_each_folder(tmp_path: Path, core: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """app check doesn't say which core ran (its tag, how far past it, or the folder of a copy without its repository), stops at the first bad app, passes one, or won't run in the checkout an installed jarvis handed it to."""
+    """app check doesn't say which core ran (its tag, how far past it, or the folder of a copy without its repository), stops at the first bad app, passes one, takes a folder that isn't there for a bad app, or won't run in the checkout an installed jarvis handed it to."""
     copy = tmp_path / "jarvis" / "v1.0.0"
     copy.mkdir(parents=True)
     assert (cli_core.release(core), cli_core.release(copy)) == ("v1.0.0", str(copy))
@@ -1116,6 +1206,10 @@ def test_app_check_says_which_core_ran_and_judges_each_folder(tmp_path: Path, co
     shutil.copytree(sample.FIXTURE_APPS_REPO / "notes", tmp_path / "apps" / "notes")
     monkeypatch.chdir(tmp_path / "apps" / "notes" / "deploy")
     monkeypatch.setenv(cli_core.DELEGATED_VAR, "1")
+    with pytest.raises(SystemExit) as misused:
+        cli.main(["app", "check", "..", "../../gone"])
+    assert (misused.value.code, capsys.readouterr().err.splitlines()[-1]) == (
+        2, f"jarvis app check: error: not a folder: {tmp_path / 'apps' / 'gone'}")
     assert cli.main(["app", "check", "../../empty", ".."]) == 1
     assert capsys.readouterr().out == (
         f"app check: core {cli_core.release(REPO_ROOT)}\n"
