@@ -7,6 +7,10 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.16.0
+
+v1.0.0's release candidate: an env runs it for 30 days, and v1.0.0 then follows with nothing new.
+
 ### Changed
 
 - **Every command exits with the code for the kind of failure it met,** where many exited 1. `jarvis --help` lists them:
@@ -40,7 +44,7 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
    # Kyverno reads which versions the API serves only when it starts.
    kubectl -n kyverno rollout restart deployment kyverno-background-controller
    kubectl -n kyverno rollout status deployment kyverno-background-controller
-   # Each App, and the version Flux applied it at, or Flux can't apply it again. The patch runs only once all are done.
+   # Each App, and the version Flux applied it at, or Flux cannot apply it again. The patch runs only once all are done.
    (set -o pipefail; kubectl get apps.hosting.jarvis.io -A -o json --show-managed-fields \
      | sed 's|hosting.jarvis.io/v1[a-z0-9]*|hosting.jarvis.io/v1|' | kubectl replace -f -) \
      && kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1"]}}'
