@@ -90,7 +90,7 @@ sudo systemctl daemon-reload && sudo udevadm settle && sudo mount /var/lib/jarvi
 findmnt /var/lib/jarvis
 ```
 
-`<disk-id>` is a whole disk's name in that list, with no `-part<n>` at its end. Reusing a disk, unmount it and take its old line out of `/etc/fstab` first. If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk, because its unit requires the mount. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).
+`<disk-id>` is a whole disk's name in that list, with no `-part<n>`. Reusing a disk, unmount it and take its old line out of `/etc/fstab` first. If the disk doesn't mount, the node still boots, and k3s stays down rather than write to the OS disk, because its unit requires the mount. A replacement disk starts empty: on the backup node, keep k3s stopped until the repositories are back ([Data disk lost](backups.md#rebuild-a-dead-node)).
 
 ## Your own storage class
 
@@ -106,8 +106,8 @@ To move a namespace's backed-up claims onto it, every one, since the restore tak
 2. Keep each old volume's folder, as a database's live copy may not restore: `kubectl --kubeconfig ~/.kube/jarvis-<env>.yaml patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'`, with `<pv>` from `get pvc -n <namespace>`.
 3. Delete the claims and their pods together. Flux makes each again, a chart app's once you run `flux --kubeconfig ~/.kube/jarvis-<env>.yaml reconcile helmrelease app-<name> -n flux-system --force`.
 4. [Restore the namespace](backups.md#restore-one-namespace) with `--as-of` that time.
-5. Once the app has its data, `delete pv <pv>` each old volume the same way, then remove its folder on its node, `<pv>_<namespace>_<pvc>` under the env's `local_path_data`.
+5. Once the app has its data, `delete pv <pv>` each old volume (`Released`) the same way, then remove its folder on its node, `<pv>_<namespace>_<pvc>` under the env's `local_path_data`.
 
-After a rebuild, install the driver, then do step 3 alone before `jarvis restore --all`.
+After a rebuild, install the driver and redo the move's step 3 before `jarvis restore --all`.
 
 TopoLVM deletes a node's claims with it, unless its chart sets `controller.nodeFinalize.skipped: true`.

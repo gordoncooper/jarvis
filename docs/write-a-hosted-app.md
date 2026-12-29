@@ -13,13 +13,13 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | Web pages over HTTPS | A web entry: `https://myapp.apps.<dns suffix>`, under the env's DNS suffix, or `myapp-<entry>.apps.<dns suffix>` for one named `<entry>` |
 | Routing one Service and port can't express | `ownRoute: true` on the entry, and the app's own HTTPRoute |
 | Data that's kept | A volume, backed up or declared `backup: false`: a PVC named exactly as declared (a chart's `fullnameOverride`, app-template's `forceRename`), annotated `backup: none` when it isn't backed up. k3s's local-path makes its root mode `0777` and ignores `fsGroup`, so a private home goes in a subdirectory (`subPath`). Set `fsGroup` all the same: an env's own storage class may need it |
-| A database | Its own dump, written into its volume by a sidecar or CronJob, keeping a few: unless the env's storage takes snapshots, a backup copies files while the app writes, and a live database can restore corrupt. Its Deployment takes `strategy: Recreate`, or a rollout runs two pods on one database |
+| A database | Its own dump, written into its volume by a sidecar or CronJob, keeping a few: unless the env's storage takes snapshots, a backup copies files while the app writes, and a live database can restore corrupt. Its Deployment takes the `Recreate` strategy, or a rollout runs two pods on one database |
 | A password or token | A Secret the env seals for it ([its credentials](add-a-hosted-app.md#its-credentials)), named in its pods with `optional:` as they need |
 | A TCP or UDP port on the LAN | A named port, and the env's `lan-port` grant |
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
 | The internet, or the whole LAN | `egress`, and the env's `internet` or `lan-all` grant |
 | Root, privileged mode, the host's network or a host path | Its `risky` item, and the env's grant for it (`privileged`, `root`, `host-network` or `host-path`) |
-| A GPU | `gpu: {memory: 16G}` (a floor in G, not Gi, as cards are sold; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes `strategy: Recreate`. It sets `resources` too: the default cap refuses a pod that large at run time, which the check can't see |
+| A GPU | `gpu: {memory: 16G}` (a floor in G, not Gi, as cards are sold; `{}` for any), the env's `gpu` grant, and `nvidia.com/gpu: 1` on its container. One card, so a Deployment takes the `Recreate` strategy. It sets `resources` too: the default cap refuses a pod that large at run time, which the check can't see |
 
 Not as an app: cluster-wide objects or API rights (CRDs, operators, webhooks, DaemonSets), its own Ingress, LoadBalancer or NodePort, or a name outside `apps.<dns suffix>`.
 
