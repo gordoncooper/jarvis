@@ -98,8 +98,8 @@
       no_log: true
 
     # sops_age_recipients: the env's .sops.yaml rule's, which jarvis node apply resolves. The first is the
-    # working key (jarvis init and jarvis secrets keep it first). The cluster gets
-    # that one only: the recovery key stays offline, out of etcd and its snapshots.
+    # working key (jarvis init and jarvis secrets rotate age put it first). The cluster gets that one
+    # only: the recovery key stays offline, out of etcd and its snapshots.
     - name: Keep only the identity for the env's working key
       ansible.builtin.set_fact:
         flux_sops_age_key_content: >-
