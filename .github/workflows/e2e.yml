@@ -339,8 +339,6 @@ jobs:
           cp -r "${E2E_RELEASE_DIR}/envs" .
           cp "${E2E_RELEASE_DIR}/.sops.yaml" .
           sed -i "s|^core_git_ref:.*|core_git_ref: ${CORE_REF}|" "envs/${E2E_ENV}/values/cluster-vars.yaml"
-          # The three time keys go. The env's schedules are already in UTC, its time_zone.
-          sed -i -E '/^(time_zone|chrony_nts|ntp_pools):/d; /^  - [1-4]\.ntp\.ubuntu\.com$/d' "envs/${E2E_ENV}/values/cluster-vars.yaml"
           grep -qx "core_git_ref: ${CORE_REF}" "envs/${E2E_ENV}/values/cluster-vars.yaml"
           # This leg skips jarvis up's host step, which moves k3s, so the node keeps the release's k3s and the env pins it.
           (cd "${E2E_RELEASE_DIR}" && .venv/bin/python -c 'from jarvis.env.k3s import core_release
