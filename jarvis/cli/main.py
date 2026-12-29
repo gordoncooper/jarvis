@@ -45,7 +45,7 @@ Each command's own options: jarvis <command> --help or jarvis help <command>, fr
 instance repo (they are those of the release the env pins); init, env add and app check show
 theirs anywhere. jarvis passes --env itself when the repo holds one env.
 
-Exit codes: 0 ok, 1 a check failed, 2 usage error, 3 refused for safety (nothing changed),
+Exit codes: 0 ok, 1 a check or a step failed, 2 usage error, 3 refused for safety (nothing changed),
 4 the environment is wrong (a missing tool, key or access), 130 stopped with Ctrl-C.
 """
 
@@ -271,6 +271,17 @@ def _at_core(core: str | None, argv: list[str]) -> None:
             _core.hand_off(checkout, argv)
 
 
+def _run(name: str, command: Callable[[], int]) -> int:
+    """command's exit code; an EnvError that stops it prints one line and gives its own."""
+    from jarvis.env.runtime import EnvError
+
+    try:
+        return command()
+    except EnvError as exc:
+        print(f"{exc.word} {name}: {exc}", file=sys.stderr)
+        return exc.code
+
+
 def _start(command: str, args: list[str], core: str | None, env_name: str | None) -> int:
     """jarvis init and jarvis env add: the new env pins the core release this CLI came from, or --core-url and --core-ref's."""
     from jarvis.cli import init
@@ -296,18 +307,8 @@ def _start(command: str, args: list[str], core: str | None, env_name: str | None
             raise _core.CoreError(f"{PRODUCT_ROOT} is not core {tag}")
         _core.hand_off(_core.checkout_tag(url, tag), [command, *args, "--core-url", url, "--core-ref", tag])
     activate_toolchain(PRODUCT_ROOT)
-    from jarvis.secrets.sops import SopsError
-
-    try:
-        if command == "init":
-            return init.run_init(args, (url, tag))
-        return init.run_env_add(find_instance(Path.cwd()), args[1:], (url, tag))
-    except init.scaffold.ScaffoldError as exc:
-        print(f"FAIL {command}: {exc}", file=sys.stderr)
-        return USAGE
-    except (init._age.AgeError, SopsError) as exc:
-        print(f"FAIL {command}: {exc}", file=sys.stderr)
-        return ENVIRONMENT
+    return _run(command, lambda: init.run_init(args, (url, tag)) if command == "init"
+                else init.run_env_add(find_instance(Path.cwd()), args[1:], (url, tag)))
 
 
 def _app_check(args: list[str], core: str | None, wants_help: bool) -> int:
@@ -326,7 +327,7 @@ def _app_check(args: list[str], core: str | None, wants_help: bool) -> int:
             checkout = _core.newest(own[1], unread)
         _core.hand_off(checkout, argv)
     activate_toolchain(PRODUCT_ROOT)
-    return COMMANDS["app check"].run(Path.cwd(), "", args)
+    return _run("app check", lambda: COMMANDS["app check"].run(Path.cwd(), "", args))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -341,6 +342,12 @@ def main(argv: list[str] | None = None) -> int:
         return REFUSED
     except _core.CoreError as exc:
         print(f"FAIL jarvis: {exc}", file=sys.stderr)
+        return ENVIRONMENT
+    except FileNotFoundError as exc:
+        if exc.filename is None or os.sep in str(exc.filename):
+            raise
+        # A program jarvis runs by its name: git, age-keygen, ssh-keygen.
+        print(f"FAIL jarvis: {exc.filename} is not on PATH (run jarvis doctor)", file=sys.stderr)
         return ENVIRONMENT
     except KeyboardInterrupt:
         print("\njarvis: stopped with Ctrl-C", file=sys.stderr)
@@ -399,13 +406,7 @@ def _main(argv: list[str]) -> int:
     activate_toolchain(PRODUCT_ROOT)
     if instance != PRODUCT_ROOT:
         os.environ[INSTANCE_VAR] = str(instance)
-    from jarvis.secrets.sops import SopsError
-
-    try:
-        return COMMANDS[name].run(instance, env, args)
-    except SopsError as exc:
-        print(f"FAIL {name}: {exc}", file=sys.stderr)
-        return ENVIRONMENT
+    return _run(name, lambda: COMMANDS[name].run(instance, env, args))
 
 
 if __name__ == "__main__":

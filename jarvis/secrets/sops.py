@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 import yaml
 
+from jarvis.env.runtime import Misused, Refused, WrongEnvironment
 from jarvis.schema.values import env_name_ok
 
 # A Secret's name, and its namespace's folder: one path segment. Rejects "..", slashes, and uppercase.
@@ -20,17 +20,17 @@ def secret_path(repo_root: Path, env: str, name: str, namespace: str | None = No
     """Return envs/<env>/secrets/[<namespace>/]<name>.sops.yaml, or refuse before sops runs."""
     segments = (name,) if namespace is None else (name, namespace)
     if not env_name_ok(env) or not all(_SEGMENT.fullmatch(segment) for segment in segments):
-        raise SystemExit("refusing env, namespace or name: only [a-z0-9-] segments are allowed")
+        raise Misused("an env, a namespace and a name hold only [a-z0-9-]")
     root = repo_root.resolve()
     env_dir = root / "envs" / env
     if not env_dir.is_dir():
-        raise SystemExit("env folder does not exist")
+        raise Misused("env folder does not exist")
     folder = Path("secrets") if namespace is None else Path("secrets") / namespace
     expected_parent = env_dir / folder
     destination = expected_parent / f"{name}.sops.yaml"
     # A symlinked secrets/ cannot lead outside the repo.
     if destination.resolve().parent != expected_parent:
-        raise SystemExit("refusing a secret path outside envs/<env>/secrets")
+        raise Refused("refusing a secret path outside envs/<env>/secrets")
     return repo_root / "envs" / env / folder / f"{name}.sops.yaml"
 
 
@@ -43,7 +43,7 @@ def clear_namespace(path: Path) -> str | None:
     return ((doc if isinstance(doc, dict) else {}).get("metadata") or {}).get("namespace")
 
 
-class SopsError(Exception):
+class SopsError(WrongEnvironment):
     """sops failed; the message names what it was doing and gives sops's own reason."""
 
 
@@ -52,16 +52,6 @@ def reason(result: subprocess.CompletedProcess[str]) -> str:
     # sops prints no secret value on a failure.
     lines = [line.strip() for line in (result.stderr or result.stdout or "").splitlines() if line.strip()]
     return " ".join(lines) or f"exit status {result.returncode}"
-
-
-def require_sops() -> str:
-    sops = shutil.which("sops")
-    if not sops:
-        raise SystemExit(
-            "sops not found on PATH; install sops (https://github.com/getsops/sops) "
-            "and age (https://github.com/FiloSottile/age) for the age backend"
-        )
-    return sops
 
 
 def encrypt_secret_to_file(

@@ -15,8 +15,10 @@ from conftest import require_cli
 from cryptography import x509
 
 import support
+from jarvis.env.runtime import Misused, Refused
 from jarvis.features.app_hosting import backups
 from jarvis.secrets import mint
+from jarvis.secrets.age import AgeError
 from jarvis.secrets.sops import SopsError
 
 ENV = "env-test"
@@ -60,8 +62,8 @@ def _opened(root: Path, rel: str) -> dict:
 
 
 def _refused(run, *args, **kwargs) -> str:
-    """The message run(*args, **kwargs) exits with."""
-    with pytest.raises(SystemExit) as refused:
+    """The message run(*args, **kwargs) refuses with."""
+    with pytest.raises(Refused) as refused:
         run(*args, **kwargs)
     return str(refused.value)
 
@@ -186,15 +188,16 @@ def test_sops_failure_leaves_no_target_file(root: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        pytest.param("../x", "refusing env, namespace or name: only [a-z0-9-] segments are allowed", id="not-a-name"),
+        pytest.param("../x", "an env, a namespace and a name hold only [a-z0-9-]", id="not-a-name"),
         pytest.param("env-missing", "env folder does not exist", id="no-env-folder"),
     ],
 )
 def test_bootstrap_refuses_a_bad_env_before_sops(root: Path, tmp_path: Path, env: str, message: str) -> None:
     """A bad env name, or an env with no folder, reaches sops."""
     bin_dir, marker = support.marker_sops(tmp_path)
-    assert _refused(mint.bootstrap, env, sops_bin=str(bin_dir / "sops")) == message
-    assert not marker.exists()
+    with pytest.raises(Misused) as refused:
+        mint.bootstrap(env, sops_bin=str(bin_dir / "sops"))
+    assert (str(refused.value), marker.exists()) == (message, False)
 
 
 def test_a_ca_or_root_it_cannot_make_stops_bootstrap_before_any_file(root: Path) -> None:
@@ -210,7 +213,8 @@ def test_a_ca_or_root_it_cannot_make_stops_bootstrap_before_any_file(root: Path)
     (root / CA_ROOT).unlink()
     before = _tree(root)
     # The env names no age key, so the CA stays sealed.
-    assert _refused(mint.bootstrap, ENV).startswith("secrets: the env names no working age key")
+    with pytest.raises(AgeError, match="^the env names no working age key"):
+        mint.bootstrap(ENV)
     assert _tree(root) == before
 
 

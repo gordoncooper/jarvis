@@ -20,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("folders", metavar="folder", nargs="+", type=Path,
                         help="An app's folder, named after it: app.yaml, and deploy/ unless it runs a chart")  # fmt: skip
     folders = [Path(os.path.abspath(folder)) for folder in parser.parse_args(argv).folders]
+    if missing := [str(folder) for folder in folders if not folder.is_dir()]:
+        parser.error(f"not a folder: {', '.join(missing)}")
     # Here, since an installed jarvis, which holds no core trees to check against, prints this command's options too.
     from jarvis.features.app_hosting.app_file import check_folder
 

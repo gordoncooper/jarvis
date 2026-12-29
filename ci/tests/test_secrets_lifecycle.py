@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import serialization
 
 import support
 from jarvis.cli.doctor import check_recovery
-from jarvis.env.runtime import kubeconfig_for, kubectl_command
+from jarvis.env.runtime import WrongEnvironment, kubeconfig_for, kubectl_command
 from jarvis.env.validate import CHECKS
 from jarvis.node import prep
 from jarvis.secrets import age, mint, recipients
@@ -195,7 +195,7 @@ def test_prep_accepts_a_key_file_that_holds_the_old_and_new_keys(instance: Path,
     recipients.set_rule(instance / ".sops.yaml", ENV, [held[which]])
     prep.check_age_key(instance, ENV)
     recipients.set_rule(instance / ".sops.yaml", ENV, [age.new_key_in_memory()[1]])
-    with pytest.raises(prep.PrepError, match="is not one of"):
+    with pytest.raises(WrongEnvironment, match="is not one of"):
         prep.check_age_key(instance, ENV)
 
 
@@ -221,14 +221,14 @@ def test_a_lost_working_key_is_replaced_from_the_recovery_key(instance: Path, tm
 def test_a_key_that_opens_nothing_changes_nothing_and_shows_no_recovery_key(
     instance: Path, tmp_path: Path, capsys, monkeypatch, key: str, command, arg: str
 ) -> None:
-    """A working key that opens nothing gets a recovery key made, printed or added to the rule before the refusal."""
+    """A working key that opens nothing gets a recovery key made, printed or added to the rule before it stops, or exits as a failed check."""
     key_file = tmp_path / f"{key}.txt"
     if key == "stranger":
         age.create_key(key_file)
     monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(key_file))
     files = recipients.sealed_files(instance / "envs" / ENV)
     before = _snapshot([instance / ".sops.yaml", key_file, *files])
-    assert command(["--env", ENV, arg]) == 1
+    assert command(["--env", ENV, arg]) == 4
     assert capsys.readouterr().out == "FAIL secrets: " + (
         f"{key_file} does not open {len(files)} of envs/{ENV}'s sealed files ({files[0].relative_to(instance)} and"
         " more): it is not this env's working key; nothing was changed\n"
@@ -262,7 +262,7 @@ def test_a_failure_partway_puts_everything_back(instance: Path, capsys, monkeypa
         with pytest.raises(KeyboardInterrupt):
             command(["--env", ENV, arg])
     else:
-        assert command(["--env", ENV, arg]) == 1
+        assert command(["--env", ENV, arg]) == 4
     printed, failure = capsys.readouterr().out.split("FAIL secrets: ")
     assert _snapshot(files) == before
     if arg == "age":

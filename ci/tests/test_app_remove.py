@@ -157,6 +157,8 @@ def test_the_credential_the_env_still_seals_stays_with_the_backups(tmp_path: Pat
     [
         pytest.param(Cluster(), {"notes": {"version": "v0.3.0"}}, "values/apps.yaml lists notes: take its entry out, run jarvis"
                      " render, commit and push, then run this again", id="still-listed"),
+        pytest.param(Cluster(), {"notes": "v0.3.0"}, "values/apps.yaml: expected one entry per app under apps, <app>: {version: v<x.y.z>}",
+                     id="unreadable-list"),
         pytest.param(Cluster(), {"hello-web": {"version": "v0.4.0", "grants": ["internet", "provide files notes:http"]},
                                  "photos": {"version": "v0.1.0", "grants": ["provide nas 10.200.0.10/32 445/TCP", "provide db notes-db:sql"]}},
                      "values/apps.yaml still provides another app's need from notes: hello-web (provide files notes:http). Take each line"
@@ -197,7 +199,7 @@ def test_a_second_run_finds_nothing_left(tmp_path: Path) -> None:
         pytest.param(Cluster(sources=[]), "lab", 3, f"REFUSE app remove: no fresh backup: app-notes/data: no ReplicationSource."
                      f" {_KEEP} to remove it without one\n", id="refused"),
         pytest.param(Cluster(), "lab", 0, "".join(f"{line}\n" for line in _SAID), id="removed"),
-        pytest.param(Cluster(), "other", 1, "FAIL app remove: refusing cluster whose environment marker is not ENV=lab\n",
+        pytest.param(Cluster(), "other", 3, "REFUSE app remove: refusing cluster whose environment marker is not ENV=lab\n",
                      id="wrong-cluster"),
         pytest.param(Cluster(pvcs=["data"]), "lab", 1, "FAIL app remove: list app-notes PVCs: invalid items\n", id="unreadable-volumes"),
     ],

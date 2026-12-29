@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import tempfile
 from datetime import UTC, datetime
@@ -11,11 +10,12 @@ from pathlib import Path
 
 import yaml
 
+from jarvis.env.runtime import WrongEnvironment, tool
 from jarvis.secrets import age as _age
 from jarvis.secrets.age_key_check import _decrypt_env
 
 
-class RecipientsError(Exception):
+class RecipientsError(WrongEnvironment):
     pass
 
 
@@ -101,7 +101,7 @@ def update(instance: Path, env: str) -> list[str]:
 
 def unopened(instance: Path, env: str, key_file: Path) -> list[str]:
     """The env's sealed files key_file alone cannot open, decrypted in memory with an empty home; nothing is printed or kept."""
-    sops = shutil.which("sops") or "sops"
+    sops = tool("sops")
     failed = []
     with tempfile.TemporaryDirectory(prefix="jarvis-key-check-") as empty:
         for path in sealed_files(instance / "envs" / env):

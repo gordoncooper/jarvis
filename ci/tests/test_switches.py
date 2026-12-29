@@ -13,6 +13,7 @@ import yaml
 
 from jarvis import features as _features
 from jarvis.env import switches as _switches
+from jarvis.env.runtime import Refused
 from jarvis.render.env import render_env
 from jarvis.schema import values as _values
 from jarvis.schema.env import ValidationError, validate_one_env
@@ -110,9 +111,9 @@ def test_an_unknown_name_fails_and_refuses_the_render(tmp_path: Path, features: 
     with pytest.raises(ValidationError) as caught:
         validate_one_env(copy.root, copy.name)
     before = _tree(copy)
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Refused) as refused:
         render_switches(copy.env_dir, copy.root)
-    assert (caught.value.messages, refused.value.code, _tree(copy)) == ([message], message, before)
+    assert (caught.value.messages, str(refused.value), _tree(copy)) == ([message], message, before)
 
 
 @pytest.mark.parametrize(

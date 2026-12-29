@@ -45,8 +45,6 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
                  network: dict[str, str] | None = None, source: str | None = None) -> list[str]:
     """Every problem with one app folder, or none: as the env runs it, given its values, k3s release and network, and a copy's source folder."""
     folder = Path(folder)
-    if not folder.is_dir():
-        return [f"{folder}: not a folder"]
     name, own = folder.name, source or folder.name
     errors: list[str] = []
     if problem := name_problem(name):

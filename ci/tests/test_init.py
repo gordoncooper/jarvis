@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -11,11 +12,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ansible_role_proof import fake_tool
 
 from jarvis.cli import core as cli_core
 from jarvis.cli import init
 from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
+from jarvis.env.runtime import EnvError, Misused, Refused
 from jarvis.schema import values as _values
 from jarvis.secrets import age
 from support import REPO_ROOT, checks_without_charts, git, marker_sops, no_match
@@ -110,12 +113,25 @@ def test_secrets_open_with_the_working_key_and_the_recovery_key(tmp_path: Path, 
 
 
 def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path, controller: Path, capsys) -> None:
-    """init makes a new instance repo only in an empty folder, and touches nothing else."""
+    """init makes a new instance repo in a folder that holds something, gives a traceback for a file, or touches either."""
+    (tmp_path / "file").write_text("mine\n", encoding="utf-8")
+    assert (init.run_init([str(tmp_path / "file")], CORE), capsys.readouterr().out) == (
+        3, f"REFUSE init: {tmp_path / 'file'} is not an empty folder\n")
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab" / "notes.txt").write_text("mine\n", encoding="utf-8")
     code, dest = _init(tmp_path)
-    assert (code, capsys.readouterr().out) == (3, f"REFUSE init: {dest} is not empty\n")
+    assert (code, capsys.readouterr().out) == (3, f"REFUSE init: {dest} is not an empty folder\n")
     assert sorted(path.name for path in dest.iterdir()) == ["notes.txt"]
+
+
+@pytest.mark.parametrize("question", [pytest.param(lambda: init._ask(None, "the first env's name (--env)"), id="a-value-it-needs"),
+                                      pytest.param(lambda: init._ssh_user(None), id="the-ssh-user")])
+def test_ctrl_d_at_a_question_is_a_usage_error(monkeypatch: pytest.MonkeyPatch, question) -> None:
+    """Ctrl-D at one of init's questions gives a traceback."""
+    monkeypatch.setattr("sys.stdin", typed := io.StringIO(""))
+    monkeypatch.setattr(typed, "isatty", lambda: True, raising=False)
+    with pytest.raises(Misused, match="^needs a terminal to ask: the "):
+        question()
 
 
 def test_init_writes_nothing_when_a_tool_is_missing(tmp_path: Path, controller: Path, monkeypatch, capsys) -> None:
@@ -201,6 +217,8 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
     ("setup", "message"),
     [
         pytest.param(lambda dest, home: (["home"], {}), "envs/home already exists", id="name-taken"),
+        pytest.param(lambda dest, home: scaffold.write_sops_rule(dest, "lab", age.recipients(dest / ".sops.yaml", "home")) or (["lab"], {}),
+                     ".sops.yaml already has a creation rule for envs/lab/secrets/", id="rule-taken"),
         pytest.param(lambda dest, home: (["lab", "--age-key-file", str(home)], {}),
                      "the age key file {home} holds another env's key, a recipient of its rule in .sops.yaml; each env has its"
                      " own: pass another --age-key-file (default ~/.config/sops/age/lab.txt)", id="another-envs-working-key"),
@@ -221,7 +239,7 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
 def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     tmp_path: Path, controller: Path, monkeypatch: pytest.MonkeyPatch, capsys, setup, message: str
 ) -> None:
-    """env add makes a key, prints one or writes a file before refusing a taken name, another env's key or a value the schema refuses."""
+    """env add makes a key, prints one or writes a file before refusing a taken name, another env's key or a value the schema refuses, or exits for a taken name as for a value."""
     code, dest = _init(tmp_path)
     assert code == 0
     home = controller / ".config" / "sops" / "age" / "keys.txt"
@@ -231,7 +249,7 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     before = _files(dest, controller)
     capsys.readouterr()
     # A row's flags come after the shared ones, so its --domain wins (argparse keeps the last).
-    with pytest.raises(scaffold.ScaffoldError) as raised:
+    with pytest.raises(Refused if " already " in message else Misused) as raised:
         init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
     assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
                                                lan=no_match("lan", _DNS_SUFFIX))  # fmt: skip
@@ -251,12 +269,21 @@ def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Pat
     capsys.readouterr()
     # A new command starts without it: init set it in this process.
     os.environ.pop("INSTANCE")
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(Refused) as refused:
         _lab(dest)
     assert str(refused.value).endswith(", or run this again with --new-restic-password: the new password opens no existing repository")
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
     assert _lab(dest, "--new-restic-password") == 0
     assert (dest / "envs" / "lab" / "secrets" / "backups-restic.sops.yaml").is_file()
+
+
+def test_an_ssh_keygen_that_fails_is_a_failed_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy key ssh-keygen can't make is told as a bad option, or without its reason."""
+    fake_tool(tmp_path / "bin", "ssh-keygen", "#!/bin/sh\necho 'no space left' >&2\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(EnvError) as failed:
+        scaffold.deploy_key("home")
+    assert (type(failed.value), str(failed.value)) == (EnvError, "ssh-keygen failed: no space left")
 
 
 _REFUSED = "the schema refuses the env's values: inventory/hosts.yml: "
@@ -356,7 +383,7 @@ def test_examples_that_do_not_render_stop_init_and_env_add_before_any_change(tmp
     git(empty, "init", "-q")
     monkeypatch.setenv("APPS_REPO", str(empty))
     for run in (lambda: _lab(dest, "--with-examples"), lambda: _init(tmp_path / "second", "--with-examples")):
-        with pytest.raises(SystemExit) as stopped:
+        with pytest.raises(Refused) as stopped:
             run()
         assert "no tag hello-web/" in str(stopped.value)
     assert (_files(dest, controller), (tmp_path / "second").exists(), capsys.readouterr().out) == (before, False, "")

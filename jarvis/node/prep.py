@@ -15,7 +15,8 @@ from pathlib import Path
 
 import yaml
 
-from jarvis.env.runtime import instance_root, warn
+from jarvis.env.runtime import EnvError, Misused, Refused, WrongEnvironment, ask, instance_root, warn
+from jarvis.node.site import EXITS
 from jarvis.paths import PRODUCT_ROOT
 from jarvis.schema.env import ValidationError, read_cluster_vars, validate_one_env
 from jarvis.secrets import age as _age
@@ -27,27 +28,18 @@ _STRICT = ("-o", "StrictHostKeyChecking=yes")
 PREP_PLAY = PRODUCT_ROOT / "infra" / "ansible" / "prep.yml"
 
 
-class PrepError(Exception):
-    """A prep step failed. Later steps must not run."""
-
-
-def _input(text: str) -> str:
-    try:
-        return input(text)
-    except EOFError as exc:
-        raise PrepError(f"needs a terminal to ask: {text.strip()}") from exc
 
 
 def prompt(label: str) -> str:
-    value = _input(f"{label}: ").strip()
+    value = ask(f"{label}: ").strip()
     if not value:
-        raise PrepError(f"{label} is required")
+        raise Misused(f"{label} is required")
     return value
 
 
 def confirm(question: str, *, default_yes: bool = False) -> bool:
     suffix = " [Y/n] " if default_yes else " [y/N] "
-    answer = _input(question + suffix).strip().lower()
+    answer = ask(question + suffix).strip().lower()
     if not answer:
         return default_yes
     return answer in {"y", "yes"}
@@ -61,7 +53,7 @@ def require_token(value: str, label: str) -> None:
         or "@" in value
         or any(char.isspace() for char in value)
     ):
-        raise PrepError(f"invalid {label}")
+        raise Misused(f"invalid {label}")
 
 
 def assert_host_resolves(host: str) -> None:
@@ -69,13 +61,13 @@ def assert_host_resolves(host: str) -> None:
     try:
         socket.getaddrinfo(host, None)
     except OSError as exc:
-        raise PrepError(f"{host} does not resolve on this machine, which reaches the node by that name. Nothing was changed.") from exc
+        raise WrongEnvironment(f"{host} does not resolve on this machine, which reaches the node by that name. Nothing was changed.") from exc
 
 
 def require_tools() -> None:
     missing = [name for name in _TOOLS if shutil.which(name) is None]
     if missing:
-        raise PrepError("missing required tools: " + ", ".join(missing))
+        raise WrongEnvironment("missing required tools: " + ", ".join(missing))
 
 
 def ssh_dir() -> Path:
@@ -97,9 +89,9 @@ def ensure_public_key(user: str, host: str) -> Path:
             print(f"Using SSH public key {public}")
             return public
     if not offered:
-        raise PrepError(shown.stderr.strip() or f"ssh -G {user}@{host} names no identity file")
+        raise WrongEnvironment(shown.stderr.strip() or f"ssh -G {user}@{host} names no identity file")
     if not confirm("No SSH public key found. Create an ed25519 key?"):
-        raise PrepError("an SSH public key is required")
+        raise WrongEnvironment("an SSH public key is required")
     private = next((path for path in offered if path.name == "id_ed25519"), offered[0])
     private.parent.mkdir(mode=0o700, exist_ok=True)
     private.parent.chmod(0o700)
@@ -109,7 +101,7 @@ def ensure_public_key(user: str, host: str) -> Path:
     )
     public = private.with_name(private.name + ".pub")
     if result.returncode != 0 or not public.is_file():
-        raise PrepError("could not create an ed25519 key")
+        raise EnvError("could not create an ed25519 key")
     print(f"Created SSH public key {public}")
     return public
 
@@ -117,7 +109,7 @@ def ensure_public_key(user: str, host: str) -> Path:
 def public_key_text(path: Path) -> str:
     line = path.read_text(encoding="utf-8").strip()
     if not line or "PRIVATE" in line:
-        raise PrepError(f"not a public key: {path.name}")
+        raise WrongEnvironment(f"not a public key: {path.name}")
     return line
 
 
@@ -162,7 +154,7 @@ def scan_host_keys(host: str) -> list[str]:
     )
     lines = [line.strip() for line in result.stdout.splitlines() if key_material(line)]
     if not lines:
-        raise PrepError(result.stderr.strip() or f"could not scan a host key for {host}")
+        raise WrongEnvironment(result.stderr.strip() or f"could not scan a host key for {host}")
     return lines
 
 
@@ -207,14 +199,14 @@ def ensure_host_key(host: str) -> None:
     if not existing:
         _show_keys(f"Host key for {host}:", scanned)
         if not confirm("Add this host key to known_hosts?"):
-            raise PrepError("host key was not accepted")
+            raise Refused("host key was not accepted")
         _append_keys(scanned)
         print(f"Host key for {host} added.")
         return
     _show_keys(f"Recorded host key for {host}:", existing)
     _show_keys(f"Scanned host key for {host}:", scanned)
     if not confirm("Replace the recorded host key?"):
-        raise PrepError("host key was not replaced")
+        raise Refused("host key was not replaced")
     path = known_hosts_path()
     result = subprocess.run(
         ["ssh-keygen", "-R", host, "-f", str(path)],
@@ -223,7 +215,7 @@ def ensure_host_key(host: str) -> None:
         check=False,
     )
     if result.returncode != 0:
-        raise PrepError(result.stderr.strip() or "could not remove the recorded host key")
+        raise EnvError(result.stderr.strip() or "could not remove the recorded host key")
     _append_keys(scanned)
     print(f"Host key for {host} replaced.")
 
@@ -240,7 +232,7 @@ def copy_login_key(login: str, host: str, public: Path) -> None:
     """The login user gets the key with ssh-copy-id, which asks for that user's password while key login does not work."""
     sys.stdout.flush()
     if subprocess.run(["ssh-copy-id", *_STRICT, "-i", str(public), f"{login}@{host}"], check=False).returncode:
-        raise PrepError(f"ssh-copy-id could not give {login}@{host} the key {public}")
+        raise WrongEnvironment(f"ssh-copy-id could not give {login}@{host} the key {public}")
 
 
 def _hosts(repo: Path, env: str) -> dict:
@@ -253,7 +245,7 @@ def settle_ansible_user(repo: Path, env: str, host: str) -> str:
     own = (_hosts(repo, env).get(host) or {}).get("ssh_user")
     recorded = own or read_cluster_vars(repo / "envs" / env)["ssh_user"]
     if not confirm(f"Use {recorded} as the Ansible user?", default_yes=True):
-        raise PrepError(f"ssh_user is {recorded}; for another, {'change' if own else 'set'} ssh_user on that host in inventory/hosts.yml")
+        raise Refused(f"ssh_user is {recorded}; for another, {'change' if own else 'set'} ssh_user on that host in inventory/hosts.yml")
     return recorded
 
 
@@ -266,8 +258,8 @@ def run_prep_play(login: str, host: str, *, user: str, pubkey: str) -> None:
         extra.write_text(json.dumps(values), encoding="utf-8")
         command = ["ansible-playbook", PREP_PLAY.name, "-i", f"{host},", "-e", f"@{extra}", *asks]
         sys.stdout.flush()
-        if subprocess.run(command, cwd=PREP_PLAY.parent, check=False).returncode:
-            raise PrepError(f"{PREP_PLAY.name} failed on {host}")
+        if code := EXITS.get(subprocess.run(command, cwd=PREP_PLAY.parent, check=False).returncode, 1):
+            raise (WrongEnvironment if code == 4 else EnvError)(f"{PREP_PLAY.name} failed on {host}")
 
 
 def control_plane(repo: Path, env: str, host: str) -> str | None:
@@ -294,7 +286,7 @@ def proof(user: str, host: str, server: str | None) -> None:
         if detail:
             print(detail, file=sys.stderr)
     if failed:
-        raise PrepError("proof failed")
+        raise EnvError("proof failed")
 
 
 def check_clock(user: str, host: str) -> None:
@@ -305,37 +297,29 @@ def check_clock(user: str, host: str) -> None:
 
 def require_inventory_host(repo: Path, env: str, host: str) -> None:
     if host not in _hosts(repo, env):
-        raise PrepError(f"{host} is not a host in the inventory. Add it with node_roles first.")
+        raise Misused(f"{host} is not a host in the inventory. Add it with node_roles first.")
 
 
 def check_age_key(repo: Path, env: str) -> None:
     """The env's working age key is on this controller and one of its .sops.yaml recipients; changes nothing."""
-    try:
-        path = _age.key_path(read_cluster_vars(repo / "envs" / env)["age_key_file"])
-    except _age.AgeError as exc:
-        raise PrepError(str(exc)) from exc
+    path = _age.key_path(read_cluster_vars(repo / "envs" / env)["age_key_file"])
     if not path.is_file():
-        raise PrepError(f"age key {path} is missing; copy it here from where you keep it (mode 0600)")
-    try:
-        held = _age.public_keys(path)
-    except _age.AgeError as exc:
-        raise PrepError(str(exc)) from exc
-    if not set(held) & set(_age.recipients(repo / ".sops.yaml", env)):
-        raise PrepError(
+        raise WrongEnvironment(f"age key {path} is missing; copy it here from where you keep it (mode 0600)")
+    if not set(_age.public_keys(path)) & set(_age.recipients(repo / ".sops.yaml", env)):
+        raise WrongEnvironment(
             f"age key {path} is not one of envs/{env}/secrets/'s recipients in .sops.yaml; "
             "nothing was changed. Use the env's key, or follow the age key recovery in docs/secrets.md."
         )
 
 
 def run_env_schema(repo: Path, env: str) -> None:
-    """Validate this env alone, in-process: another env is checked by the core it pins. Failures are a PrepError."""
+    """Validate this env alone, in-process: another env is checked by the core it pins."""
     try:
         validate_one_env(repo, env)
     except ValidationError as exc:
-        detail = str(exc).strip() or "env schema check failed"
-        raise PrepError(detail) from exc
+        raise Refused(str(exc)) from exc
     except OSError as exc:
-        raise PrepError(f"env schema check failed: {exc}") from exc
+        raise WrongEnvironment(f"env schema check failed: {exc}") from exc
 
 
 def _fill_args(args: argparse.Namespace) -> tuple[str, str, str]:
@@ -360,15 +344,16 @@ def run(argv: list[str] | None = None) -> None:
     require_tools()
     repo = instance_root(REPO_ROOT)
     run_env_schema(repo, env)
+    require_inventory_host(repo, env, host)
     ansible_user = settle_ansible_user(repo, env, host)
     # The key node apply needs, checked before any host is touched.
     check_age_key(repo, env)
     assert_host_resolves(host)
-    require_inventory_host(repo, env, host)
 
+    # Before a key is made: a no to it leaves everything as it was.
+    ensure_host_key(host)
     public = ensure_public_key(ansible_user, host)
     pubkey = public_key_text(public)
-    ensure_host_key(host)
     copy_login_key(login, host, public)
     run_prep_play(login, host, user=ansible_user, pubkey=pubkey)
     proof(ansible_user, host, control_plane(repo, env, host))
@@ -377,11 +362,7 @@ def run(argv: list[str] | None = None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    try:
-        run(argv)
-    except PrepError as exc:
-        print(exc, file=sys.stderr)
-        return 1
+    run(argv)
     return 0
 
 

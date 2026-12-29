@@ -59,6 +59,15 @@ def test_validate_skips_what_reads_the_env_once_env_schema_fails(tmp_path: Path,
         else f"SKIP {name}: env-schema failed\n" for name in validate.CHECKS)  # fmt: skip
 
 
+def test_a_check_run_alone_names_the_tool_it_lacks(tmp_path: Path, monkeypatch, capsys) -> None:
+    """One check by name, as core's CI runs it, ends in a traceback without its tool, or exits as if it had failed."""
+    from jarvis.env import validate
+
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    assert validate.main(["--only", "secret-scan"]) == 4
+    assert capsys.readouterr() == ("", "FAIL validate: gitleaks is not on PATH (run jarvis doctor)\n")
+
+
 def test_a_missing_sealed_file_fails_validate_once_and_names_its_command(tmp_path: Path, capsys) -> None:
     """Alerts on without its sealed file fails other than once, in env-schema, naming the command that seals it."""
     from jarvis.env import validate
