@@ -64,8 +64,8 @@ def check_folder(folder: Path | str, env_values: dict | None = None, k3s: str | 
     errors.extend(f"{name}/{APP_FILE}: {problem}" for problem in app_problems(app, own, k3s, host=name))
     if errors:
         return errors
-    # As the cluster holds it: at the version core reads, a copy's under its own name (core/feature/app-hosting/app/file.yaml).
-    app = {**app, "apiVersion": API_VERSION, "metadata": {"name": name}}
+    # Flux's nameSuffix gives a copy's App the copy's name (core/feature/app-hosting/app/file.yaml).
+    app = {**app, "metadata": {"name": name}}
     chart = app["spec"].get("chart")
     if chart and (folder / DEPLOY_DIR).exists():
         return [f"{name}/{DEPLOY_DIR}: an app with a chart ships no {DEPLOY_DIR}/; its objects are the chart's"]
@@ -141,7 +141,7 @@ def web_labels(folder: Path) -> list[str]:
 
 def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | None = None) -> list[str]:
     """The folder's rules (one App, named after its folder), then kubeconform against the App CRD; host is a copy's name, which starts its web names."""
-    if app.get("apiVersion") not in _served() or app.get("kind") != KIND:
+    if app.get("apiVersion") != API_VERSION or app.get("kind") != KIND:
         return [f"apiVersion and kind are {API_VERSION} {KIND}"]
     metadata = app.get("metadata")
     if not isinstance(metadata, dict) or set(metadata) != {"name"}:
@@ -154,13 +154,6 @@ def app_problems(app: dict, name: str, k3s: str | None = None, *, host: str | No
             if entry.get("name") and len(host or name) + 1 + len(entry["name"]) > 63:
                 errors.append(f"spec.network.web: entry {entry['name']!r} makes host label {host or name}-{entry['name']}, longer than 63")
     return errors
-
-
-@functools.cache
-def _served() -> list[str]:
-    """Each apiVersion the App CRD serves, all under one schema."""
-    spec = yaml.safe_load(CRD_FILE.read_text(encoding="utf-8"))["spec"]
-    return [f"{spec['group']}/{version['name']}" for version in spec["versions"] if version["served"]]
 
 
 # validate's env-schema and render each check every listed app, so one process checks the same App

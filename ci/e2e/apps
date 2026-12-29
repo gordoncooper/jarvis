@@ -391,8 +391,8 @@ open(path, "w").write(yaml.safe_dump(values, sort_keys=False))
   ci/e2e/env-repo push "e2e: gpu-demo ${2}" >/dev/null
   kubectl -n flux-system annotate --overwrite gitrepository/flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
 }
-big="{app: gpu-demo, version: v0.1.0, grants: [gpu 16G ${agent1}]}"
-apps "{gpu-demo-big: ${big}, gpu-demo-small: {app: gpu-demo, version: v0.1.0, grants: [gpu ${agent0}]}}" "copies"
+big="{app: gpu-demo, version: v0.1.2, grants: [gpu 16G ${agent1}]}"
+apps "{gpu-demo-big: ${big}, gpu-demo-small: {app: gpu-demo, version: v0.1.2, grants: [gpu ${agent0}]}}" "copies"
 # Each copy: one claim made, on its node's 16G card; its other Deployment refused by its quota app-gpu.
 held() {
   local claims events refused
