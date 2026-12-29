@@ -19,7 +19,7 @@ What each env under an instance repository's `envs/<env>/` may set. Every key, i
 | `jarvis_env` is the env's folder name; `pod_cidr` and `service_cidr` are CIDRs; an `ssh://` root's host is among `flux_known_hosts` (by default GitHub's key) | `values/cluster-vars.yaml` |
 | Each role on as many hosts as [concepts](../docs/concepts.md#nodes-and-roles) says | `inventory/hosts.yml` |
 | Each feature listed is one core knows, and its settings hold to its schema and its contract's own rules; one not listed holds nothing that needs it on ([features](../core/feature/CONTRACT.md)) | `values/switches.yaml` and each feature's settings file |
-| `secrets/` holds `k3s-token`, `cert-manager-ca`, `backups-restic`, with an `ssh://` root `flux-deploy-key`, and each file a listed feature's contract asks for | `jarvis init` and `jarvis secrets`, or the owner |
+| `secrets/` holds `k3s-token`, `cert-manager-ca`, `backups-restic`, with an `ssh://` root `flux-deploy-key`, and each file a listed feature's contract asks for | `jarvis init` and `jarvis secrets mint`, or the owner |
 | `secrets/` holds sealed `*.sops.yaml` files and nothing else, each opening for exactly the env's recipients | the same |
 | `.sops.yaml` has exactly one age creation rule per env, as jarvis writes it, to X25519 age keys (`age1…`), above any other rule that matches the env's `secrets/` | `jarvis init`, `jarvis env add` |
 | Something reads each sealed file and each file under `values/`; one nothing reads is a `WARN` | the owner |
