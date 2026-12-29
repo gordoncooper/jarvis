@@ -63,6 +63,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # A fixed author the instance preset lists in gitIgnoredAuthors, so Renovate still treats
+          # the branch as its own: it keeps rebasing it, and each rebase is rendered again.
+          git config user.name jarvis-render
+          git config user.email jarvis-render@noreply.invalid
+          # A commit this job pushed is the render already.
+          [[ "$(git log -1 --format=%ae "${HEAD_SHA}")" != "$(git config user.email)" ]] || exit 0
           # The push extends the PR's own commit; the checks read its merge with the base, as on any PR.
           git checkout -q --detach "${HEAD_SHA}"
           for dir in envs/*/; do
@@ -91,10 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           git add -A -- envs
-          # A fixed author the instance preset lists in gitIgnoredAuthors, so Renovate still treats
-          # the branch as its own: it keeps rebasing it, and each rebase is rendered again.
-          git -c user.name=jarvis-render -c user.email=jarvis-render@noreply.invalid \
-            commit -q -m "Render envs for this pin change" -m "jarvis render at each env's pinned core."
+          git commit -q -m "Render envs for this pin change" -m "jarvis render at each env's pinned core."
           git push -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${BRANCH}"
           echo "::error::Rendered and pushed: the checks run on the pushed commit."
           exit 1
