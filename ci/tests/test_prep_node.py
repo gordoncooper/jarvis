@@ -186,6 +186,40 @@ def test_a_question_asked_with_no_terminal_is_named(monkeypatch: pytest.MonkeyPa
     assert str(raised.value) == "needs a terminal to ask: Add this host key to known_hosts? [y/N]"
 
 
+@pytest.mark.parametrize(
+    ("argv", "typed", "message"),
+    [
+        pytest.param(["node1"], "\n", "Login user is required", id="no-login-user"),
+        pytest.param(["me@node1", "--login-user", "ubuntu"], "", "invalid host", id="not-a-host-name"),
+    ],
+)
+def test_an_answer_or_argument_it_cannot_use_is_a_usage_error(monkeypatch: pytest.MonkeyPatch, argv: list[str], typed: str, message: str) -> None:
+    """prep goes on with a blank or impossible name, or exits for one as for a failed step."""
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    with pytest.raises(Misused, match=f"^{message}$"):
+        _load().run(["--env", "env-00", *argv])
+
+
+@pytest.mark.parametrize(
+    ("offered", "message"),
+    [
+        pytest.param("", "ssh -G ops@node1 names no identity file", id="ssh-offers-none"),
+        pytest.param("identityfile {folder}/id_ed25519", "an SSH public key is required", id="none-made"),
+        pytest.param("identityfile {folder}/private", "not a public key: private.pub", id="not-a-public-key"),
+    ],
+)
+def test_a_missing_or_wrong_ssh_key_is_the_environments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offered: str, message: str) -> None:
+    """prep takes a private key for the public one, or exits for a key it lacks as for a failed step."""
+    module = _load()
+    for name in ("private", "private.pub"):
+        (tmp_path / name).write_text("a PRIVATE key\n", encoding="utf-8")
+    fake_tool(tmp_path / "bin", "ssh", f"#!/bin/sh\necho '{offered.format(folder=tmp_path)}'\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
+    with pytest.raises(WrongEnvironment, match=f"^{message}$"):
+        module.public_key_text(module.ensure_public_key("ops", "node1"))
+
+
 def test_age_key_create_does_not_overwrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Creating an age key replaces an existing file, or ignores the env's path or SOPS_AGE_KEY_FILE."""
     require_cli("age-keygen")

@@ -78,11 +78,7 @@ def _random_token(nbytes: int = 32) -> str:
 
 
 def _cluster_vars(env: str) -> dict:
-    path = _repo_root() / "envs" / env / "values" / "cluster-vars.yaml"
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise Refused("cluster-vars.yaml is required") from exc
+    data = yaml.safe_load((_repo_root() / "envs" / env / "values" / "cluster-vars.yaml").read_text(encoding="utf-8"))
     return data if isinstance(data, dict) else {}
 
 

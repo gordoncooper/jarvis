@@ -11,12 +11,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ansible_role_proof import fake_tool
 
 from jarvis.cli import core as cli_core
 from jarvis.cli import init
 from jarvis.cli import main as cli
 from jarvis.env import scaffold, validate
-from jarvis.env.runtime import Misused, Refused
+from jarvis.env.runtime import EnvError, Misused, Refused
 from jarvis.schema import values as _values
 from jarvis.secrets import age
 from support import REPO_ROOT, checks_without_charts, git, marker_sops, no_match
@@ -202,6 +203,8 @@ def test_env_add_gives_the_env_its_own_keys_and_passes_the_env_checks(tmp_path: 
     ("setup", "message"),
     [
         pytest.param(lambda dest, home: (["home"], {}), "envs/home already exists", id="name-taken"),
+        pytest.param(lambda dest, home: scaffold.write_sops_rule(dest, "lab", age.recipients(dest / ".sops.yaml", "home")) or (["lab"], {}),
+                     ".sops.yaml already has a creation rule for envs/lab/secrets/", id="rule-taken"),
         pytest.param(lambda dest, home: (["lab", "--age-key-file", str(home)], {}),
                      "the age key file {home} holds another env's key, a recipient of its rule in .sops.yaml; each env has its"
                      " own: pass another --age-key-file (default ~/.config/sops/age/lab.txt)", id="another-envs-working-key"),
@@ -232,7 +235,7 @@ def test_env_add_refuses_a_taken_name_or_another_envs_key_before_any_change(
     before = _files(dest, controller)
     capsys.readouterr()
     # A row's flags come after the shared ones, so its --domain wins (argparse keeps the last).
-    with pytest.raises(Refused if name_and_flags == ["home"] else Misused) as raised:
+    with pytest.raises(Refused if " already " in message else Misused) as raised:
         init.run_env_add(dest, ["--domain", "lab.lan", "--node", "n1.lab.lan", *name_and_flags], CORE)
     assert str(raised.value) == message.format(home=home, recovery=age.recipients(dest / ".sops.yaml", "home")[1],
                                                lan=no_match("lan", _DNS_SUFFIX))  # fmt: skip
@@ -258,6 +261,15 @@ def test_env_add_of_a_removed_env_needs_the_flag_before_any_change(tmp_path: Pat
     assert (_files(dest, controller), capsys.readouterr().out) == (before, "")
     assert _lab(dest, "--new-restic-password") == 0
     assert (dest / "envs" / "lab" / "secrets" / "backups-restic.sops.yaml").is_file()
+
+
+def test_an_ssh_keygen_that_fails_is_a_failed_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy key ssh-keygen can't make is told as a bad option, or without its reason."""
+    fake_tool(tmp_path / "bin", "ssh-keygen", "#!/bin/sh\necho 'no space left' >&2\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(EnvError) as failed:
+        scaffold.deploy_key("home")
+    assert (type(failed.value), str(failed.value)) == (EnvError, "ssh-keygen failed: no space left")
 
 
 _REFUSED = "the schema refuses the env's values: inventory/hosts.yml: "

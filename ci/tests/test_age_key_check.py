@@ -130,7 +130,7 @@ def test_an_error_in_the_check_prints_only_fail(monkeypatch: pytest.MonkeyPatch,
 @pytest.mark.parametrize("make", [lambda path: age.create_key(path), lambda path: age.new_key_in_memory()],
                          ids=["to-a-file", "in-memory"])
 def test_an_age_keygen_too_old_for_pq_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make) -> None:
-    """An age-keygen older than 1.3.0 (no -pq) fails as only "age-keygen failed" instead of in its own words."""
+    """An age-keygen older than 1.3.0 (no -pq) fails as only "age-keygen failed" instead of in its own words, or as a failed step."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     # What age 1.2.1's age-keygen prints for -pq=false: Go's flag package, then its usage.
@@ -140,4 +140,4 @@ def test_an_age_keygen_too_old_for_pq_says_so(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     with pytest.raises(age.AgeError) as raised:
         make(tmp_path / "keys.txt")
-    assert str(raised.value) == "age-keygen failed: flag provided but not defined: -pq"
+    assert (str(raised.value), raised.value.code) == ("age-keygen failed: flag provided but not defined: -pq", 4)
