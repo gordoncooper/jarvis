@@ -18,7 +18,7 @@ spec:
     - name: v1
       served: true
       storage: true
-      schema: &schema
+      schema:
         openAPIV3Schema:
           type: object
           required: [spec]
@@ -211,8 +211,3 @@ spec:
                         need_<need>, lan_port_<port>, each in a dollar and braces); a literal one doubles its dollar.
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
-    # v1 under its old name, for the app tags that still say it.
-    - name: v1alpha1
-      served: true
-      storage: false
-      schema: *schema
