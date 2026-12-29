@@ -344,8 +344,7 @@ jobs:
           sys.exit(wait_for_flux(Path.cwd(), sys.argv[1]))' "${E2E_ENV}"
           kubectl -n kyverno rollout restart deployment kyverno-background-controller
           kubectl -n kyverno rollout status deployment kyverno-background-controller
-          kubectl get apps.hosting.jarvis.io -A -o json --show-managed-fields \
-            | sed 's|hosting.jarvis.io/v1[a-z0-9]*|hosting.jarvis.io/v1|' | kubectl replace -f -
+          kubectl get apps.hosting.jarvis.io -A -o json | kubectl replace -f -
           kubectl patch crd apps.hosting.jarvis.io --subresource=status --type=merge -p '{"status": {"storedVersions": ["v1"]}}'
 
       # What jarvis up does for a move, less the host step k3d lacks. A release whose Upgrading adds a step adds it
