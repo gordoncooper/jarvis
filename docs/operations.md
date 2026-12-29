@@ -17,7 +17,7 @@ Each env moves on its own PR, one release at a time.
 
 1. Read the release's **Upgrading** in `CHANGELOG.md`, and do its steps that come before the move.
 2. Merge the PR once green; [one that stays red](#a-renovate-pr-that-stays-red) waits for you. Renovate's core PR sets `core_git_ref` and renders; by hand, set `core_git_ref` to `refs/tags/<tag>` and run `jarvis render`.
-3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It applies the hosts' side, asks Flux to apply the new core at once, and verifies. **Upgrading**'s steps on the cluster come after it.
+3. On the controller, `git pull`, then `jarvis up --env <env>` for each env the merge moved. It applies the hosts' side and the new core, and verifies. **Upgrading**'s steps on the cluster come after it.
 
 Skipping releases means applying each skipped release's **Upgrading**, oldest first, and k3s one minor at a time. The installed `jarvis` hands each command on an env to the release that env pins. Its own release counts only for `jarvis init`, `jarvis env add` and, outside an instance repository, `jarvis app check`: move it with the Quickstart's `uv tool install` at the tag.
 
@@ -28,8 +28,9 @@ A PR waits for you when its release needs a decision CI can't make. The failing 
 | The PR brings | What makes it green |
 | --- | --- |
 | A core release that changes a value your env sets | The changes its **Upgrading** lists for the env's files |
-| An app release that asks for something risky or a GPU, reads a need or a LAN port with no default (the check names its variable, `need_<need>` or `lan_port_<port>`), or drops what a grant names | That grant, added to or dropped from `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
+| An app release that asks for something risky or a GPU, reads a need or a LAN port with no default, or drops what a grant names | That grant, added to or dropped from `values/apps.yaml` ([Turn it on in an env](add-a-hosted-app.md#turn-it-on-in-an-env)) |
 | An app release asking above 500m CPU or 512Mi, or a GPU floor above its grant's | The `resources` line the check names ([Size it](add-a-hosted-app.md#size-it)), or the grant's floor raised |
+| An app release whose chart no longer takes the entry's `values` | Those `values`, changed to suit it ([Chart values](add-a-hosted-app.md#chart-values)) |
 | An app release with a new `backup: true` volume | The credential `jarvis secrets mint --env <env>` seals ([Its backups](add-a-hosted-app.md#its-backups)) |
 | An app release whose file holds a field your core doesn't know | Nothing on this PR: merge the env's core PR first, then tick this one's rebase box |
 
@@ -50,7 +51,7 @@ Until step 4, `describe` and `verify` name the branch, and merges to `flux_git_r
 
 ## Nodes
 
-Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis node apply` prints `REBOOT PENDING on <host>` where a reboot is due, as after each k3s move (its AppArmor profile loads at boot). `jarvis node update` installs pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes; `--check` lists what it would do. On a `gpu` node it alone moves the NVIDIA driver and the kernel, held between runs; `jarvis node apply` names their updates waiting.
+Nodes install security updates as Ubuntu is set to ([what a node needs](nodes.md#what-a-node-needs)); `jarvis node apply` prints `REBOOT PENDING on <host>` where a reboot is due, as after each k3s move (its AppArmor profile loads at boot). `jarvis node update` installs pending updates one node at a time, drains and reboots where needed, renews k3s's certificates, and waits for `jarvis verify` between nodes. On a `gpu` node it alone moves the NVIDIA driver and the kernel, held between runs; `jarvis node apply` names their updates waiting.
 
 ### While a node reboots
 

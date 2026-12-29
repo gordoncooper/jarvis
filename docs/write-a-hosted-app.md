@@ -13,7 +13,7 @@ A hosted app is one folder at the root of your apps repository, released by tag.
 | Web pages over HTTPS | A web entry: `https://myapp.apps.<dns suffix>`, under the env's DNS suffix, or `myapp-<entry>.apps.<dns suffix>` for one named `<entry>` |
 | Routing one Service and port can't express | `ownRoute: true` on the entry, and the app's own HTTPRoute |
 | Data that's kept | A volume, backed up or declared `backup: false`: a PVC named exactly as declared (a chart's `fullnameOverride`, app-template's `forceRename`), annotated `backup: none` when it isn't backed up. k3s's local-path makes its root mode `0777` and ignores `fsGroup`, so a private home goes in a subdirectory (`subPath`). Set `fsGroup` all the same: an env's own storage class may need it |
-| A database | Its own dump, written into its volume by a sidecar or CronJob, keeping a few: unless the env's storage takes snapshots, a backup copies files while the app writes, and a live database can restore corrupt |
+| A database | Its own dump, written into its volume by a sidecar or CronJob, keeping a few: unless the env's storage takes snapshots, a backup copies files while the app writes, and a live database can restore corrupt. Its Deployment takes `strategy: Recreate`, or a rollout runs two pods on one database |
 | A password or token | A Secret the env seals for it ([its credentials](add-a-hosted-app.md#its-credentials)), named in its pods with `optional:` as they need |
 | A TCP or UDP port on the LAN | A named port, and the env's `lan-port` grant |
 | Another app, or a LAN device (a NAS's API, a printer) | A need, and the env's `provide` grant |
@@ -64,7 +64,7 @@ In your apps repository, the folder `myapp/` names the app: a lowercase DNS labe
        values: {}                # the chart's values, set so its output meets admission
    ```
 
-   Either way, the objects meet admission: [its table](../core/feature/app-hosting/GRANTS.md#what-admission-holds). Nothing waits for an app's pods, so a long first start, such as a model download, needs a `startupProbe` that outlasts it. Images by digest are your apps repository's choice; core asks for none.
+   Either way, the objects meet admission: [its table](../core/feature/app-hosting/GRANTS.md#what-admission-holds). Nothing waits for an app's pods, so a long first start, such as a model download, needs a `startupProbe` that outlasts it.
 3. Check it from your apps repository, with [the CLI](quickstart.md#2-install-the-tools): `jarvis app check myapp`. It checks against the CLI's own core release; run inside an instance repository, with the folder's path, against the one the env pins. CI runs it as `uses: gordoncooper/jarvis/.github/actions/app-check@<tag>`, at a core tag. It holds `app.yaml` to its schema and the objects to admission; like the cluster, each policy reports only its first refusal of an object, so fix it and run again. An object's misspelt field, or a web entry with no such Service, shows only in the cluster.
 4. Release it as the tag an env runs, `myapp/v0.1.0`, and never move a released tag: an env pins the commit it named.
 
