@@ -7,60 +7,39 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+## v0.15.0
+
 ### Added
 
-- **`jarvis app check <folder>...`** checks an app against core's rules, at the installed CLI's release or, inside an
-  instance repository, at the env's pin. The app-check Action runs it.
+- **`jarvis app check <folder>...`** validates an app against core's rules (at the env's pin inside an instance repo, or
+  the installed CLI's release outside). The app-check Action runs it.
 
 ### Changed
 
-- **The app file is `hosting.jarvis.io/v1`.** One at `v1alpha1` works the same until v1.0.0. An older core refuses `v1`, so
-  move an app at its next version once the envs that run it are on this release.
-- **An app's probe or lifecycle hook that names a `host`** is refused, granted or not: the node's kubelet calls it, past the
-  app's NetworkPolicies. A `Host` header in `httpHeaders` still works.
-- **An app's CPU is shared by its requests:** a container that sets no CPU limit gets none (it got 100m), and an app's cap
-  counts its CPU requests, not its limits. A limit an app sets still holds.
-- **`cluster-read`** lists Apps at `v1`, reads the kubelets every 5 seconds, not 15, and leaves out the counters of a node
-  that takes over 4 to give them all. `GET /stats/history` holds 15 minutes, not 5, and a pod's `netTime` says when its
-  network was read.
-- **An env sets only what it alone can say:** seven keys in `values/cluster-vars.yaml`, and every other takes core's
-  default ([reference](docs/reference.md)). An env's lines stay valid, but the three below.
-- **`k3s_kubelet_eviction_hard`** leaves `memory.available` to `node_memory_reserve_percent`. Dropping an env's old line
-  restarts k3s once.
-- **Time is Ubuntu's:** core writes no `chrony.conf` and sets no time zone. Its schedules run in UTC, and `jarvis up` warns
-  of a node whose clock isn't synced.
-- **`jarvis validate`** takes your own rules in `.sops.yaml`, below the envs', and Ansible's `ansible_*` settings on a
-  host, but no password. A sealed file nothing reads is a `WARN`.
-- **`jarvis node prep`** asks nothing about the node's name, SSH password login or clock, writes nothing to the env, and
-  prefers your `id_ed25519` key to `id_rsa`.
-- **`jarvis node apply`, `jarvis node update` and `jarvis up`** exit with jarvis's codes, not Ansible's: 1 for a failed host,
-  4 for one out of reach. `jarvis drill` exits 1 when a signal other than Ctrl-C stops it.
-- **Commands are regrouped** (Upgrading), and `jarvis node apply --tags` promises `feature-hosts` and `flux-operator` alone.
-- **The installed CLI** leaves each command on an env to the release that env pins, one it doesn't know included. Outside
-  an instance repository, `jarvis <command> --help` prints that command's line alone.
-- **Each contract's Offers** holds only what v1.0.0 will promise. These work as before, but are Limits now, and a later
-  release may change them:
-  - App DNS: the names of a LoadBalancer with no `coredns.io/hostname` annotation, and pods resolving the env's names.
-  - Backups: `backup: paused`, the last 7 days kept beyond `backup_retention_*`, and the hours of the etcd and off-host
-    copies.
-  - GPUs: the driver's branch, and the chart's `nvidia.com/gpu`, `mig.nvidia.com` and `vfio.gpu.nvidia.com`. An app still
-    asks with `nvidia.com/gpu: 1`.
-  - Hosted apps: the name of each object core makes for an app that isn't in its contract's Offers or Grants, such as
-    `app-web`, `app-gpu` and `env-gpu`, and `app-grant-revoke`.
-  - Traefik's hour for a request, and what the `platform-configs` stage lists.
-- **The off-host copy's contract** reads a repository back with one `restic restore`, no longer through the drill's namespace.
+- **The app file is `hosting.jarvis.io/v1`** (`v1alpha1` works until v1.0.0). Probes and lifecycle hooks naming a `host`
+  are refused; a `Host` header in `httpHeaders` still works.
+- **App CPU shares by requests:** containers without a CPU limit get none (was `100m`), and an app's CPU cap counts
+  requests. Explicit container limits still hold.
+- **`cluster-read`** lists `v1` Apps, polls kubelets every 5 seconds (was 15, skipping nodes over 4 s), holds 15 minutes
+  of `/stats/history`, and adds `netTime` per pod.
+- **Env config and time:** `values/cluster-vars.yaml` requires only seven keys; `k3s_kubelet_eviction_hard` leaves
+  `memory.available` to `node_memory_reserve_percent`; core drops `chrony.conf` and time-zone management, running
+  schedules in UTC and warning on unsynced clocks.
+- **CLI and contracts:** commands are regrouped (see **Upgrading**); `node apply`/`update`/`up` exit with jarvis's codes
+  (1 failed host, 4 unreachable; `drill` exits 1 on signals); `node prep` no longer edits the env or asks about
+  hostname/SSH/clock; `validate` allows user `.sops.yaml` rules and `ansible_*` host vars (warns on unused sealed files);
+  and each contract's Offers now promises only v1.0.0 guarantees (other behaviours moved to Limits in the
+  [contracts](docs/README.md#reference), and off-host copy restore uses a single `restic restore`).
 
 ### Removed
 
-- `time_zone`, `ntp_pools` and `chrony_nts` in `values/cluster-vars.yaml`, `--time-zone` of `jarvis init` and
-  `jarvis env add`, and the tags `time` and `resolved`.
+- `time_zone`, `ntp_pools` and `chrony_nts` in `values/cluster-vars.yaml`, `--time-zone` on `init`/`env add`, and the
+  `time` and `resolved` tags.
 
 ### Fixed
 
-- **`restic-check`** passes on a new env before its first etcd copy.
-- **`${need_<need>}`** is set, as `<address>:<port>`, when an env provides the need from one LAN address (`/32`).
-- **`jarvis validate` and `jarvis render`** crashed on a container's text, a script in `args` say, that starts with an empty
-  line.
+- `restic-check` passes before the first etcd copy; `${need_<need>}` sets `<address>:<port>` for `/32` LAN providers;
+  `validate`/`render` no longer crash on container text starting with an empty line.
 
 ### Upgrading
 
