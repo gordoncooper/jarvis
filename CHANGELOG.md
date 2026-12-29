@@ -7,6 +7,18 @@ the render it needs, is the upgrade ([Updates](docs/operations.md#updates)).
 
 ## Unreleased
 
+### Changed
+
+- **Every command exits with the code for the kind of failure it met,** where many exited 1. `jarvis --help` lists them:
+  - **1, a check or a step failed.** Everything not below.
+  - **2, usage.** `restore` options that can't go together or name nothing, a `--limit` that leaves no host, a host that
+    isn't in the inventory, a manifest `secrets encrypt` can't use, and an `app check` folder that isn't there.
+  - **3, refused with nothing changed,** on a line that starts with `REFUSE`. `render`, `secrets mint` and `secrets encrypt`;
+    `restore` and `drill` before they start; `app remove` with an unreadable `values/apps.yaml`; `env add` with a taken name
+    (was 2); `node prep` with an invalid env or after a no; and any command on another env's cluster.
+  - **4, the environment.** No kubeconfig, a cluster or repository out of reach, a missing tool, an age key that is missing or
+    isn't the env's, and a node that `node prep` can't reach or log in to.
+
 ## v0.15.0
 
 ### Added

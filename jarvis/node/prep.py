@@ -324,7 +324,7 @@ def run_env_schema(repo: Path, env: str) -> None:
     except ValidationError as exc:
         raise Refused(str(exc)) from exc
     except OSError as exc:
-        raise EnvError(f"env schema check failed: {exc}") from exc
+        raise WrongEnvironment(f"env schema check failed: {exc}") from exc
 
 
 def _fill_args(args: argparse.Namespace) -> tuple[str, str, str]:

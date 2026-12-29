@@ -291,7 +291,7 @@ def test_env_schema_oserror_is_one_line(tmp_path: Path) -> None:
     shutil.copytree(sample_root() / "envs" / "env-00", tmp_path / "envs" / "env-00")
     values = tmp_path / "envs" / "env-00" / "values" / "cluster-vars.yaml"
     values.chmod(0)
-    with pytest.raises(EnvError) as excinfo:
+    with pytest.raises(WrongEnvironment) as excinfo:
         module.run_env_schema(tmp_path, "env-00")
     message = str(excinfo.value)
     assert "env schema check failed" in message
