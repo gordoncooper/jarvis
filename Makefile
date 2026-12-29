@@ -34,7 +34,7 @@ venv:
 	@$(NEED_MISE)
 	mise trust --quiet "$(CURDIR)/mise.toml"
 	mise install --locked uv
-	mise exec -- uv sync --frozen --no-dev
+	mise exec uv -- uv sync --frozen --no-dev
 
 ci-verify: deps
 	@bash ci/ci-local-verify

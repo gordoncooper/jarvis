@@ -181,22 +181,13 @@ permissions:
   contents: read
 
 jobs:
+  # Its one check is checks / ci, green only when every env passes.
   checks:
     uses: {caller}
     with:
       render-client-id: ${{{{ vars.RENDER_CLIENT_ID }}}}
     secrets:
       render-private-key: ${{{{ secrets.RENDER_PRIVATE_KEY }}}}
-
-  # The required check, under a plain name: a called workflow's own jobs show as "checks / ...".
-  ci:
-    needs: checks
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          RESULT: ${{{{ needs.checks.result }}}}
-        run: test "${{RESULT}}" = success
 """
 
 
