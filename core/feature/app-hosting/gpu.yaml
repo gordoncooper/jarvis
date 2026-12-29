@@ -29,7 +29,7 @@ spec:
       expression: request.userInfo.username != 'system:serviceaccount:volsync:volsync'
   variables:
     - name: app
-      expression: resource.get("hosting.jarvis.io/v1alpha1", "apps", object.metadata.namespace, object.metadata.namespace.substring(4))
+      expression: resource.get("hosting.jarvis.io/v1", "apps", object.metadata.namespace, object.metadata.namespace.substring(4))
     - name: node
       expression: >-
         resource.get("v1", "namespaces", "", object.metadata.namespace).metadata.?annotations[?"hosting.jarvis.io/gpu-node"].orValue("")

@@ -67,7 +67,7 @@ def _admission_env(values: dict) -> dict[str, tuple[dict, list[str]]]:
 
 @pytest.mark.parametrize("app", [*APPS, "gpu-demo"])
 def test_app_check_passes_each_example(app: str) -> None:
-    """Each app file and its objects pass app-check."""
+    """Each app file, gpu-demo's still at v1alpha1 among them, and its objects pass app-check."""
     assert check_folder(EXAMPLES / app) == []
 
 

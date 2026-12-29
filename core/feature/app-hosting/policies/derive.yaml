@@ -13,8 +13,10 @@ spec:
       enabled: true
   matchConstraints:
     resourceRules:
+      # Any version: Kyverno deletes what it made for an App at one this list drops, and makes it again only once the App
+      # or Kyverno changes.
       - apiGroups: [hosting.jarvis.io]
-        apiVersions: [v1alpha1]
+        apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [apps]
     namespaceSelector:

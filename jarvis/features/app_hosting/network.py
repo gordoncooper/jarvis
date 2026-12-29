@@ -103,14 +103,20 @@ def var(kind: str, name: str) -> str:
 
 
 def variables(grants: list[str], providers: Providers) -> dict[str, str]:
-    """What a deploy/ app reads from its network ConfigMap: each need's address inside the cluster, each LAN port's number."""
-    found = {}
+    """What a deploy/ app reads from its network ConfigMap: each need's address, each LAN port's number."""
+    found: dict[str, str] = {}
     for grant in grants:
         kind, _, value = grant.partition(" ")
-        if kind == "provide" and not from_lan(value):
-            need, provider, port = provide_source(value)
-            if address := providers.address(provider, port):
-                found[var("need", need)] = address
+        if kind == "provide":
+            need, source, port = provide_source(value)
+            if from_lan(value):
+                # A range is no address to call.
+                host, _, length = source.partition("/")
+                address = f"{host}:{port.partition('/')[0]}" if length == "32" else None
+            else:
+                address = providers.address(source, port)
+            if address:
+                found.setdefault(var("need", need), address)
         elif kind == "lan-port":
             name, number = value.split(" ")
             found[var("lan_port", name)] = number

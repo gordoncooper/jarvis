@@ -164,7 +164,7 @@ data:
 
     def read_app(namespace, name):
         """The App, or None once the API server says it is gone."""
-        status, app = call("GET", f"/apis/hosting.jarvis.io/v1alpha1/namespaces/{namespace}/apps/{name}")
+        status, app = call("GET", f"/apis/hosting.jarvis.io/v1/namespaces/{namespace}/apps/{name}")
         if status == 404:
             return None
         if status != 200:

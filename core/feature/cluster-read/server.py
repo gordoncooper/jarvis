@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -72,7 +73,7 @@ RESOURCE_PATHS: tuple[str, ...] = (
     "/apis/traefik.io/v1alpha1/ingressroutes",
     "/apis/traefik.io/v1alpha1/ingressroutetcps",
     "/apis/traefik.io/v1alpha1/ingressrouteudps",
-    "/apis/hosting.jarvis.io/v1alpha1/apps",
+    "/apis/hosting.jarvis.io/v1/apps",
     "/apis/resource.k8s.io/v1/resourceslices",
     "/apis/resource.k8s.io/v1/resourceclaims",
     "/apis/volsync.backube/v1alpha1/replicationsources",
@@ -196,14 +197,21 @@ class KubeClient:
         ssl_ctx = ssl.create_default_context(cafile=str(SA_DIR / "ca.crt"))
         return cls(f"https://{host_fmt}:{port}", lambda: token_path.read_text(encoding="utf-8").strip(), ssl_ctx)
 
-    def get_json(self, url: str, timeout: float = 15.0) -> dict[str, Any] | None:
+    def get_json(self, url: str, timeout: float = 15.0, whole: float = math.inf) -> dict[str, Any] | None:
+        """The answer, or None on a 404; timeout is for each wait on the socket, whole for all of the answer."""
+        deadline = time.monotonic() + whole
         req = urllib.request.Request(
             url,
             headers={"Authorization": f"Bearer {self._token()}", "Accept": "application/json"},
         )
         try:
             with urllib.request.urlopen(req, context=self.ssl_ctx, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+                body = bytearray()
+                while chunk := resp.read1(65536):
+                    body += chunk
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"no whole answer within {whole:g} s")
+                data = json.loads(body)
                 return data if isinstance(data, dict) else None
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -238,7 +246,7 @@ class KubeClient:
             return None
         host_fmt = f"[{ip}]" if ":" in ip else ip
         try:
-            return self.get_json(f"https://{host_fmt}:{KUBELET_PORT}/stats/summary", timeout=timeout)
+            return self.get_json(f"https://{host_fmt}:{KUBELET_PORT}/stats/summary", timeout=timeout, whole=timeout)
         except Exception as exc:
             print(f"warn: kubelet stats {ip}: {exc}", file=sys.stderr, flush=True)
             return None

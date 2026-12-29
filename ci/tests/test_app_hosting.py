@@ -313,8 +313,9 @@ def test_render_opens_what_the_env_grants(grants: list[str], settings: dict, bac
 
 
 def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> None:
-    """A provided need lets the caller in at the provider, and a deploy/ app reads its address and each LAN port's number."""
-    grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.10/32 445/TCP", "lan-port https 8443"]
+    """A provided need lets the caller in at the provider, and a deploy/ app reads its address (the first one on the LAN, none of a range) and each LAN port's number."""
+    grants = ["provide db db:sql", "provide back-up app-hosting:rest", "provide nas 10.200.0.0/24 445/TCP", "provide nas 10.200.0.10/32 445/TCP",
+              "provide nas 10.200.0.10/32 137/UDP", "provide printers 10.200.0.0/24 9100/TCP", "lan-port https 8443"]
     resolver = _resolver(_OBJECTS, _FEATURE)
     sql = resolver.port("db", "sql")
     assert isinstance(sql, _network.Port), sql
@@ -325,7 +326,7 @@ def test_a_provided_need_opens_its_provider_and_tells_a_deploy_app_where() -> No
                  "ingress": [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app-web"}}}],
                               "ports": [{"port": 5432, "protocol": "TCP"}]}]}}  # fmt: skip
     assert _network.variables(grants, resolver) == {"lan_port_https": "8443", "need_back_up": "restic-apps.platform-backups.svc.cluster.local:8000",
-                                                 "need_db": "db.app-db.svc.cluster.local:5432"}  # fmt: skip
+                                                 "need_db": "db.app-db.svc.cluster.local:5432", "need_nas": "10.200.0.10:445"}  # fmt: skip
 
 
 def test_a_listed_feature_provides_a_need_through_the_render(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -383,7 +384,7 @@ def test_a_copys_app_file_applies_as_the_copys_app(tmp_path: Path, entry: str) -
     assert kustomization["spec"].get("nameSuffix", "none") == ("-big" if entry == "model-big" else "none")
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "app.yaml").write_text(yaml.safe_dump(
-        {"apiVersion": "hosting.jarvis.io/v1alpha1", "kind": "App", "metadata": {"name": "model"}, "spec": {"volumes": []}}), encoding="utf-8")
+        {"apiVersion": "hosting.jarvis.io/v1", "kind": "App", "metadata": {"name": "model"}, "spec": {"volumes": []}}), encoding="utf-8")
     docs, error = flux_build.build(tmp_path, kustomization, {})
     assert error is None and [(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]) for doc in docs] == [("App", f"app-{entry}", entry)]
 
@@ -482,7 +483,7 @@ def test_render_sizes_each_app_and_its_gpu(entry: dict, spec: dict, cap: tuple[s
     quota, *template = _render.resources_documents(data, "model", spec)
     cpu, memory = cap
     assert quota == {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "env-quota", "namespace": "app-model"}, "spec": {
-        "hard": {"limits.cpu": cpu, "limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory},
+        "hard": {"limits.memory": memory, "requests.cpu": cpu, "requests.memory": memory},
         "scopeSelector": {"matchExpressions": [{"scopeName": "PriorityClass", "operator": "In", "values": ["hosted-app"]}]}}}
     expected = copy.deepcopy(_TEMPLATE)
     selector = expected["spec"]["spec"]["devices"]["requests"][0]["exactly"]
