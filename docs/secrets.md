@@ -21,7 +21,7 @@ How an env's secrets are made, kept, rotated and recovered. Commands run from th
 
 Each env's secrets are sealed to two age keys of its own (its rule in `.sops.yaml`): the **working key** on the controller, at the env's `age_key_file`, and the **recovery key**, offline only. Either opens every secret of the env, and no other env's. `jarvis init` and `jarvis env add` print the recovery key's private half once and keep no copy: store it on paper or in a password manager entry you don't use day to day. Or make it where you will keep it (`age-keygen -pq=false`) and pass its public half, `--recovery-recipient <age1…>`: no private key is printed then. `jarvis doctor` warns while an env has only one key; `jarvis secrets mint --add-recovery-key` adds one. To replace one, say after a missed print: delete its public key, the second on the env's rule, run `jarvis secrets mint --add-recovery-key`, then commit and push.
 
-Prove a copy of either key (the recovery key yearly); it prints `PASS`, or `FAIL` and why:
+Prove a copy of either key (the recovery key yearly), in a mode `0600` file; it prints `PASS`, or `FAIL` and why:
 
 ```bash
 jarvis secrets check-key --env <env> --key-file <path-to-that-copy>

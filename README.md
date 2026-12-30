@@ -1,6 +1,6 @@
 # Jarvis
 
-A cluster foundation you run on day 1. Each cluster lives in a git repository you own and pins one core release; it moves when you merge the pull request that bumps the pin.
+A cluster foundation you run on day 1. Each cluster lives in a git repository you own (the instance repository) and pins one release of this one (core); it moves when you merge the pull request that bumps the pin.
 
 - **The platform:** k3s on Ubuntu Server nodes, with Flux applying everything from your repository; a Gateway API front door with certificates from the cluster's own CA; admission policies; sealed secrets (SOPS and age); and backups of each volume not opted out, with restore and a drill that proves it.
 - **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, GPUs, and an off-host copy of the backups.
@@ -12,7 +12,7 @@ It is pre-1.0: each release's **Upgrading** in [CHANGELOG.md](CHANGELOG.md) says
 
 - Nodes: as [docs/nodes.md](docs/nodes.md) says, with one control-plane node: there is no high-availability control plane.
 - GPUs: NVIDIA cards on `gpu` nodes with Ubuntu's `-generic` kernel, with feature `gpu` ([its contract](core/feature/gpu/CONTRACT.md)); a hosted app asks for one by its memory.
-- A controller: Linux on amd64, or macOS on Apple silicon, with `curl` and `git`.
+- A controller: Linux on amd64, or macOS on Apple silicon, with `curl`, `git` and `openssl`.
 - GitHub, for the instance repository's CI and Renovate.
 
 ## Start

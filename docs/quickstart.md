@@ -4,15 +4,15 @@ From nothing to a verified cluster on one node. Every command runs on your contr
 
 ## You need
 
-- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it a name that resolves on your controller. The rest it needs: [nodes.md](nodes.md).
-- **A controller:** Linux on amd64, or macOS on Apple silicon, with `curl` and `git`, and git set up to push to GitHub as you.
+- **A node:** a fresh Ubuntu Server 26.04 machine (amd64) that you can SSH into as a user who can `sudo`. Give it any name that resolves on your controller, by DNS or `/etc/hosts`; its own hostname can differ. The rest it needs: [nodes.md](nodes.md).
+- **A controller:** Linux on amd64, or macOS on Apple silicon, with `curl`, `git` and `openssl`, and git set up to push to GitHub as you.
 - **An empty private repository on GitHub** for your clusters. Flux reads it with a read-only deploy key that `jarvis init` makes; you push with your own access. A controller that reaches GitHub only over HTTPS: [deploy.md](deploy.md#prerequisites).
 
 ## 1. Your choices
 
 Set these once in your shell. Every command after uses them:
 
-- `JARVIS_VERSION`: the core release to start from.
+- `JARVIS_VERSION`: the core release to start from; this page's own is below.
 - `REPO_URL`: your new, empty, private repository, with your GitHub account for `<you>`.
 - `BRANCH`: the branch Flux follows.
 - `NODE`: your node's name, as your controller resolves it.
@@ -36,7 +36,7 @@ export PATH="$HOME/.local/bin:$PATH"
 mise exec uv -- uv tool install "git+https://github.com/gordoncooper/jarvis@$JARVIS_VERSION"
 ```
 
-Both live in `~/.local/bin`, which new shells need on their `PATH` too (on macOS, add the `export` line to `~/.zshrc`). uv lists the package as `jarvis==0`; `jarvis --version` names the release.
+Both live in `~/.local/bin`, which new shells need on their `PATH` too (on macOS, add the `export` line to `~/.zshrc`); mise needs no activation. uv lists the package as `jarvis==0`; `jarvis --version` names the release.
 
 ## 3. Write your repository
 
@@ -61,9 +61,9 @@ A login with no password needs your public key in its `~/.ssh/authorized_keys` f
 jarvis node prep "$NODE" --login-user "$LOGIN"
 ```
 
-It gives `$LOGIN` your SSH key and passwordless `sudo`. Run it at a terminal, since it asks two things:
+It gives `$LOGIN` your SSH key and passwordless `sudo`, and ends with `PASS`. Run it at a terminal, since it asks two things:
 
-1. Whether to use the recorded Ansible user: press Enter.
+1. Whether to use `$LOGIN` as the Ansible user: press Enter.
 2. Whether to add the node's SSH host key: compare the `SHA256:` of its `ED25519` line with what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints at the node's console, then `y`.
 
 It may also ask for `$LOGIN`'s password (once for your key, and as `BECOME password:` for `sudo`), offer to make you an SSH key, or to replace a host key it recorded before.
@@ -86,7 +86,7 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then gets a certificate issued and tries what admission refuses; [a drill](backups.md#drill) proves the backups. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
+`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then gets a certificate issued and checks that admission refuses a bad pod. [A drill](backups.md#drill) proves the backups once the first hourly etcd copy is made. On one node they share its disk: only the [off-host copy](../core/feature/offsite-backup-copy/CONTRACT.md), a feature, outlives it. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
 
 ## 7. Reach it
 
@@ -98,5 +98,5 @@ jarvis verify --smoke
 
 - **Day 2:** install Renovate's GitHub App on the repository and set up the render App ([Renovate and CI](deploy.md#renovate-and-ci)), then keep the cluster current as [operations.md](operations.md) says.
 - **More nodes or clusters:** [nodes.md](nodes.md), [deploy.md](deploy.md).
-- **A hosted app:** [write-a-hosted-app.md](write-a-hosted-app.md), [add-a-hosted-app.md](add-a-hosted-app.md).
+- **A hosted app:** [add-a-hosted-app.md](add-a-hosted-app.md), [write-a-hosted-app.md](write-a-hosted-app.md).
 - **When something breaks:** [backups.md](backups.md), [secrets.md](secrets.md).

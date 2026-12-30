@@ -57,7 +57,7 @@ What each grant opens, what admission holds every app to, and what neither holds
 | --- | --- |
 | `app-<name>-wiring`, `app-<name>-file`, and the app's Kustomization or HelmRelease | Ready (`jarvis verify`'s `Flux Ready`) |
 | `jarvis verify`'s `hosted app` lines | Each app's namespace has its baseline and quota, the env's `gpu` and risky grants, and its web entries' routes and no others; where the entry's `backups` is on, each volume not declared `backup: false` has a ReplicationSource; each LAN port and need made from a Service still matches it; the job behind a revoke keeps succeeding; where a `gpu` grant names a node, each claim's card is there (a claim waiting while another namespace holds one there warns). A dropped app's namespace warns |
-| `jarvis verify`'s `pod health` | An app's pod that isn't Ready or is refused warns |
+| `jarvis verify`'s `pod health` | An app's pod that isn't Ready for five minutes, crash-loops or is refused warns |
 | `jarvis verify --smoke` | A risky item the env doesn't grant is refused, and so are a pod's `nvidia.com/gpu` and a tenant's LoadBalancer |
 
 ## Limits
