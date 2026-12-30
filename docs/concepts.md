@@ -10,7 +10,7 @@ Jarvis informs; it doesn't control. A command runs what your checkout holds, and
 | --- | --- | --- |
 | **Core** (this one) | k3s and Flux setup, the platform, the features, the `jarvis` CLI and its checks | Trusted: the maintainer's |
 | **Instance** (yours, made by `jarvis init`) | One folder per cluster (an env) under `envs/`: its values, inventory and sealed secrets, and the Flux wiring `jarvis render` writes from them | The owner's: every change is a decision they merge |
-| **Apps** (your apps repository, such as `jarvis-apps`) | Hosted apps: anyone's software, one folder per app, released by tag | Untrusted: held to its app file by admission |
+| **Apps** (any public one, such as `jarvis-apps`) | Hosted apps: anyone's software, one folder per app, released by tag | Untrusted: held to its app file by admission |
 
 An env is decisions only: `values/` holds what the owner decides (the DNS suffix, features, apps and their grants; a key left out takes [core's default](reference.md)), `inventory/hosts.yml` the nodes and their roles, and `secrets/` the sealed secrets. Everything under `flux/` is render output, which nobody edits.
 

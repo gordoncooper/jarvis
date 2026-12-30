@@ -2,7 +2,7 @@
 
 What backs up: [the backups contract](../core/platform/backups/CONTRACT.md). Commands run from the instance repository; `<env>` is the env, `<backup_path>` its `backup_path` on the backup node. Merge no core release until a restore has finished.
 
-On the controller, core's own `sops`, `restic`, `kubectl` or `flux` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's in `flux/sync.yaml`. A backup node that isn't the controller needs that restic too: a Linux amd64 controller's binary, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
+On the controller, core's own `sops`, `restic`, `kubectl` or `flux` is `"$(mise -C ~/.cache/jarvis/core/<tag>-<commit> which sops)"`: `<tag>` is the env's `core_git_ref` tag, `<commit>` the core source's in `flux/sync.yaml`. A backup node that isn't the controller needs that restic too: a Linux amd64 controller's, or restic's `linux_amd64` release checked against its `SHA256SUMS`.
 
 ## Restore one namespace
 
@@ -34,7 +34,7 @@ Done: `HOLD lifted` (when there was one), exit 0.
 jarvis drill --env <env>
 ```
 
-It backs up and restores a scratch volume, and restores the newest etcd snapshot from its hourly copy, comparing checksums. Done: `PASS drill cleanup complete`; a failure names its next step.
+It backs up and restores a scratch volume, and the newest etcd snapshot from its hourly copy, comparing checksums. Done: `PASS drill cleanup complete`; a failure, such as before the first copy, names its next step.
 
 ## Back up a volume now
 
@@ -113,7 +113,7 @@ Core repositories only, not the drill's or [an app's](add-a-hosted-app.md#replac
    RESTIC_PASSWORD_FILE=old-password restic -r <repo> key add --new-password-file new-password
    ```
 
-2. Seal it with the env's working key, then commit and push:
+2. Seal it with the working key, commit and push:
 
    ```bash
    python3 -c 'import json; json.dump(open("new-password").read(), open("new-password.json", "w"))'
