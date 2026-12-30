@@ -12,7 +12,7 @@ From nothing to a verified cluster on one node. Every command runs on your contr
 
 Set these once in your shell. Every command after uses them:
 
-- `JARVIS_VERSION`: the core release to start from; this page's own is below.
+- `JARVIS_VERSION`: the core release this page is for.
 - `REPO_URL`: your new, empty, private repository, with your GitHub account for `<you>`.
 - `BRANCH`: the branch Flux follows.
 - `NODE`: your node's name, as your controller resolves it.
@@ -86,7 +86,7 @@ jarvis up
 jarvis verify --smoke
 ```
 
-`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then gets a certificate issued and checks that admission refuses a bad pod. [A drill](backups.md#drill) proves the backups once the first hourly etcd copy is made. On one node they share its disk: only the [off-host copy](../core/feature/offsite-backup-copy/CONTRACT.md), a feature, outlives it. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
+`jarvis up` installs k3s and Flux on the node and ends with `jarvis verify`, `PASS` on every line, in three to ten minutes. `jarvis verify --smoke` then gets a certificate issued and checks that admission refuses a bad pod. After the cluster's first hour, [a drill](backups.md#drill) proves the backups. On one node they share its disk: only the [off-host copy](../core/feature/offsite-backup-copy/CONTRACT.md), a feature, outlives it. `jarvis up` also writes the cluster's kubeconfig, `~/.kube/jarvis-home.yaml`, for a `kubectl` of your own or [core's](backups.md).
 
 ## 7. Reach it
 

@@ -1,6 +1,6 @@
 # Jarvis
 
-A cluster foundation you run on day 1. Each cluster lives in a git repository you own (the instance repository) and pins one release of this one (core); it moves when you merge the pull request that bumps the pin.
+A cluster foundation you run on day 1. Each cluster lives in a git repository you own (the instance repository) and pins one release of core (this repository); it moves when you merge the pull request that bumps the pin.
 
 - **The platform:** k3s on Ubuntu Server nodes, with Flux applying everything from your repository; a Gateway API front door with certificates from the cluster's own CA; admission policies; sealed secrets (SOPS and age); and backups of each volume not opted out, with restore and a drill that proves it.
 - **Features you switch on:** alerts, DNS for the cluster's names, hosted apps, GPUs, and an off-host copy of the backups.

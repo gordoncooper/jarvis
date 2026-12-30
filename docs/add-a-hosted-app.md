@@ -22,10 +22,10 @@ In the instance repository (`<env>` is the env's name):
          - provide db mydb:sql        # need db from mydb's named port sql
    ```
 
-   Jarvis's own apps are at `https://github.com/gordoncooper/jarvis-apps`, where each folder's `VERSION` is its newest release.
+   Jarvis's own apps are at `https://github.com/gordoncooper/jarvis-apps`, where each folder's `VERSION` file holds its newest release, without the `v`.
 
    Every grant matches an ask in the app's file at its tag, and `jarvis validate` fails a risky or GPU ask with no grant; an internet, LAN or need ask with none warns and stays closed. A provide reaches only the providing app's named port, and the provider needs no grant. A need can come from the LAN instead, one line per port, `provide db 192.168.1.20/32 5432/TCP`, inside the env's `lan_cidrs`, which `lan-all` needs too.
-3. `jarvis secrets mint --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>`, commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one not Ready for five minutes. Then open `https://myapp.apps.<dns suffix>`.
+3. `jarvis secrets mint --env <env>` if the app keeps a `backup: true` volume ([Its backups](#its-backups)), then `jarvis render --env <env>`, commit and push. `jarvis up --env <env>` waits until the app's objects apply, not its pods; `jarvis verify`'s `pod health` warns of one still not Ready after five minutes. Once Ready, the app answers at `https://myapp.apps.<dns suffix>`.
 
 A new release is a new tag, live when the entry's `version` moves. Render pins the commit the tag names, so a tag moved later shows up as a `jarvis render --check` diff.
 
