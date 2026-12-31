@@ -26,7 +26,7 @@ A copy of every local backup repository on a target off the backup host. A featu
 
 ## Turn it on
 
-1. Set up the target: an empty bucket, or a rest-server path only this env writes, whose login may create repositories under `RESTIC_REPOSITORY`.
+1. Set up the target: an empty bucket, or a rest-server only this env writes, whose login may create repositories under `RESTIC_REPOSITORY`. For rest-server, that's its root, such as `rest:http://<host>:8000/`: it takes a repository at most two folders deep, and a claim's is already two, `ns-<namespace>/pvc-<pvc>`.
 2. Write a mode `0600` manifest outside the repo, with a new password (`openssl rand -base64 32`) and the backend's login:
 
    ```yaml
